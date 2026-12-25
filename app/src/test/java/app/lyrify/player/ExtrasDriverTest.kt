@@ -48,7 +48,10 @@ class ExtrasDriverTest {
         /** A write under way waits for it, as one in its retry wait does. */
         var hold: CompletableDeferred<Unit>? = null
 
-        override suspend fun load(): SongState = if (reads) stored else throw IOException("not now")
+        /** What happens as the file is read, before the reader goes on. */
+        var asRead: () -> Unit = {}
+
+        override suspend fun load(): SongState = if (reads) stored.also { asRead() } else throw IOException("not now")
 
         override suspend fun save(state: SongState): Boolean {
             hold?.await()
@@ -279,7 +282,7 @@ class ExtrasDriverTest {
 
     @Test
     fun `a place a full disk refused is written once the song is paused there again, read at the start or only later`() = runTest {
-        for (reads in listOf(true, false)) {
+        val after = listOf(true, false).map { reads ->
             val storage = MemoryStorage(SongState(places = mapOf(other.path to 10_000L))).apply {
                 this.reads = reads
                 writes = false
@@ -301,11 +304,11 @@ class ExtrasDriverTest {
             assertEquals("tried with nothing said, read at the start: $reads", 0, storage.saves)
             run.driver.playingChanged(false)
             runCurrent()
-            assertEquals("read at the start: $reads", extras.state.value, storage.stored)
             run.driver.playingChanged(false)
             runCurrent()
-            assertEquals("written again though it is in the file", 1, storage.saves)
+            Triple(reads, storage.stored == extras.state.value, storage.saves)
         }
+        assertEquals("read at the start, in the file, writes", listOf(Triple(true, true, 1), Triple(false, true, 1)), after)
     }
 
     @Test
@@ -630,6 +633,29 @@ class ExtrasDriverTest {
         assertEquals(part.copy(path = movedFile.path), run.extras.state.value.part)
         assertEquals(part.copy(path = movedFile.path), disk.stored.part)
         assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+    }
+
+    @Test
+    fun `a place the person went to wins over the kept one also when the song's file is found moved as that is read`() = runTest {
+        val port = FakeExtrasPort()
+        val storage = MemoryStorage(SongState(places = mapOf(long.path to 600_000L), ids = mapOf(long.path to 101L))).apply { reads = false }
+        val extras = PlayerExtras(storage, backgroundScope)
+        val run = Run(port, storage, extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.ALL_SONGS }, mutableListOf())
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { run.driver.run() }
+        backgroundScope.launch { extras.followLibrary(library) }
+        runCurrent()
+        run.start(long)
+        run.driver.seeked(1_390_000)
+        run.pausedAt(1_390_000)
+        // The library's new state is there, and followLibrary's collector has not run yet.
+        storage.asRead = { library.value = LibraryState.Ready(Library.of(listOf(movedFile), Settings())) }
+        storage.reads = true
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertTrue(extras.readable)
+        assertEquals(mapOf(movedFile.path to 1_390_000L), extras.state.value.places)
+        assertEquals(mapOf(movedFile.path to 1_390_000L), storage.stored.places)
     }
 
     @Test

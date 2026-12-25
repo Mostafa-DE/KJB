@@ -4,6 +4,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
@@ -11,6 +12,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.books.BookMarks
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.Chapter
+import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerState
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
@@ -18,11 +25,16 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
@@ -39,6 +51,7 @@ import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -151,6 +164,97 @@ class SongSheetsIosTest {
         onNodeWithText("Move to trash").performClick()
         waitForIdle()
         assertEquals(listOf("GO_TO_ARTIST", "hide", "trash"), done)
+    }
+
+    @Test
+    fun withTheSongSheetsOnASongsSheetHasWhatThisPhoneCanDoAndEachRowDoesIt() {
+        val own = OwnSettings()
+        own.start()
+        val offline = OfflineGraph()
+        val kept = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = SongState()
+                override suspend fun save(state: SongState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val marks = BookStore(
+            object : BookStorage {
+                override suspend fun load() = BookState()
+                override suspend fun save(state: BookState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val sent = mutableListOf<String>()
+        // As the iPhone's own once its player plays.
+        val graph = object : UiGraph by offline {
+            override val features = IosUiGraph.features.copy(songSheets = true, newPlaylists = true, books = true)
+            override val extras = kept
+            override val books = marks
+            override val chapterReader = ChapterReader { path, durationMs -> listOf(Chapter(0, durationMs, null)).takeIf { path == lantern.path } }
+            override val player = FakePlayer()
+            override val shareSheet = object : ShareSheet {
+                override fun shareText(text: String): Boolean = error("a song's sheet shares no text")
+
+                override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = Shared.Opened.also { sent += songs.map(title) }
+            }
+        }
+        val sheets = SongSheets()
+        try {
+            runComposeUiTest {
+                setContent {
+                    CompositionLocalProvider(
+                        LocalToasts provides rememberToastState(null),
+                        LocalUiGraph provides graph,
+                        LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                        LocalLedger provides remember { mutableStateOf(LedgerState()) },
+                    ) {
+                        LyrifyTheme { SongSheetsHost(sheets, ui) }
+                    }
+                }
+                fun waitFor(text: String) {
+                    waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
+                    waitForIdle()
+                }
+                val rows = listOf(
+                    "Add to…", "Share", "Send to a friend", "Favourite", "Go to album", "Go to artist", "More like this", "Play next", "Keep this mood", "Lyrics", "Make a tone",
+                    "Cut", "Song info", "Edit tags", "Covers & tags", "Mark as book", "Hide", "Move to trash",
+                )
+                runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
+                waitFor("Song info")
+                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                onNodeWithText("Share").performClick()
+                waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
+                assertEquals(listOf("Paper Lantern"), sent)
+                assertNull(sheets.open)
+
+                runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
+                waitFor("This looks like a book.")
+                onNodeWithText("Mark as book").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 10_000) { marks.state.value.marks == BookMarks(songs = setOf(lantern.path)) }
+                assertNull(sheets.open)
+
+                runOnIdle { sheets.show(OpenSheet.Info(lantern.ref)) }
+                waitFor("Format")
+                assertEquals(emptyList(), listOf("Plays", "Last played", "Lyrics", "Edit tags").filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                runOnIdle { sheets.show(OpenSheet.More(listOf(lantern.ref))) }
+                waitFor("1 selected")
+                assertEquals(listOf("Song info"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+
+                runOnIdle { sheets.show(OpenSheet.AddTo(listOf(lantern.ref), null, "Paper Lantern")) }
+                waitFor("New playlist")
+                onNodeWithText("New queue").assertExists()
+                onNodeWithText("Add to the Camp").assertDoesNotExist()
+                onNodeWithText("New playlist").performScrollTo().performClick()
+                waitFor("Create")
+                onNodeWithText("Create").performClick()
+                waitUntil(timeoutMillis = 10_000) { sheets.open == null }
+                assertEquals(listOf(listOf(lantern.ref)), runBlocking { graph.playlists.state.first { it.playlists.isNotEmpty() } }.playlists.map { it.songs })
+            }
+        } finally {
+            offline.close()
+            own.close()
+        }
     }
 
     @Test

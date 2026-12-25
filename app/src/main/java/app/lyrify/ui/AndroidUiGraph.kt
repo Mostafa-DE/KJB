@@ -14,15 +14,19 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.Lyrify
+import app.lyrify.R
 import app.lyrify.audio.LiveEq
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
+import app.lyrify.books.ChapterReader
+import app.lyrify.books.Media3Chapters
 import app.lyrify.data.LedgerEntry
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.Camp
@@ -36,6 +40,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -48,6 +53,8 @@ import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.Suggested
+import app.lyrify.player.Undo
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -76,7 +83,7 @@ class AndroidUiGraph(
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -127,23 +134,42 @@ class AndroidUiGraph(
 
     override fun readChapters(book: Book) = BooksGraph.chapters(context).ensure(book)
 
+    override val chapterReader: ChapterReader get() = Media3Chapters(context)
+
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
-    @Composable
-    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets {
-        val sheets = rememberSongSheets()
-        rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed = onActed) }
-        return remember(sheets) {
-            object : TrashSheets {
-                override val open: Boolean get() = sheets.open != null
+    override val songTools: SongTools = object : SongTools {
+        @Composable
+        override fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit = app.lyrify.ui.rememberMoveToTrash()
 
-                override fun show(songs: List<SongRef>) = sheets.show(OpenSheet.Trash(songs))
-            }
+        @Composable
+        override fun rememberSongPlays(song: SongRef): PlaysInfo? = songPlaysInfo(song)
+
+        @Composable
+        override fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSheet(entry, song, onPickLyrics, onDismiss)
+
+        @Composable
+        override fun ToneEditorFor(song: Song, entry: LedgerEntry?, onSaved: (Toast) -> Unit, onClose: () -> Unit) {
+            val resources = LocalResources.current
+            app.lyrify.ui.ToneEditorFor(song, entry, onSaved = { onSaved(messageToast(R.string.tones_saved_as, resources.getString(R.string.tones_saved_as, it.name))) }, onClose)
         }
-    }
 
-    @Composable
-    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = SongSheetsHost(sheets, ui, onActed)
+        @Composable
+        override fun CutEditorFor(song: Song, onSaved: (Toast) -> Unit, onClose: () -> Unit) {
+            val resources = LocalResources.current
+            app.lyrify.ui.CutEditorFor(song, onSaved = { saved ->
+                val words = if (saved.tagged) R.string.cut_saved else R.string.cut_saved_untagged
+                onSaved(messageToast(words, resources.getString(words, saved.file.name, saved.file.parentFile?.name.orEmpty())))
+            }, onClose)
+        }
+
+        @Composable
+        override fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit) = app.lyrify.ui.WhySheet(song, after, by, onDismiss, onHold = onHold)
+
+        override suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?) = toasts.hold(context, SuggestionsGraph.suggestions(context), song, never, taken)
+
+        override fun openSongCoversTags(song: Song, nav: Navigator) = openCoversTags(song, nav)
+    }
 
     @Composable
     override fun RecapCard(month: YearMonth, modifier: Modifier) = RecapStartCard(month.toJavaYearMonth(), modifier)
@@ -193,6 +219,9 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = app.lyrify.ui.rememberLyricsShare(path, entry)
+
+    override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared =
+        if (file) shareLyricsFile(context, song, title) else shareLyricsText(context, song, title, entry)
 
     @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSearchSheet(track, onDismiss)
@@ -246,6 +275,12 @@ class AndroidUiGraph(
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {
         val m3u = rememberM3uActions()
         return { close -> PlaylistsM3uRows(m3u, close) }
+    }
+
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit {
+        val m3u = rememberM3uActions()
+        return { playlist, close -> PlaylistExportRow(m3u, playlist, close) }
     }
 
     @Composable

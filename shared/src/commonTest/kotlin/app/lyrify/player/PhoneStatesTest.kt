@@ -90,8 +90,10 @@ class PhoneStatesTest {
     private val items = (1..2).map { Projected(it.toLong(), song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000)) }
     private val graph = SlotEngineTest.FakeNodeGraph().apply { items.forEach { formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) } }
     private val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
-        /** Each pause the player makes itself is told. As IosPlayerGraph's listener does. */
-        override fun onEnded() = states.pause()
+        /** Each pause the player makes itself is told, and an emptied queue is none. As IosPlayerGraph's listener does. */
+        override fun onEnded() {
+            if (engine.loaded.isNotEmpty()) states.pause()
+        }
 
         override fun onError(error: SlotError, next: Int) {
             if (!engine.playWhenReady) states.pause()

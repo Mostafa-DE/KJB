@@ -428,8 +428,8 @@ object OpenedFiles {
         val songs = (state as? LibraryState.Ready)?.library?.all.orEmpty()
         val refs = withContext(Dispatchers.IO) { prepare(app, uris, songs) }
         if (refs.isNotEmpty()) Lyrify.playback(app).play(refs, 0, QueueSource(SourceKind.OPENED, SOURCE_KEY, ""))
-        // Not before the queues are read, nor when they could not be: the empty book then holds no copy, and every batch
-        // but this one would go.
+        // Not before the queues are read, nor when they could not be or a late read is not written yet: a copy only the
+        // file names, or every batch but this one, would go.
         val core = PlayerGraph.core(app)
         core.ready.first { it }
         if (core.stored) {

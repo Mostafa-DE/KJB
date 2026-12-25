@@ -63,6 +63,58 @@
     <string name="lib_more_artist">More for this artist</string>
     <string name="lib_sort_track">Track</string>
     <string name="lib_sort_album_order">Album order</string>
+    <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
+    <string name="lib_sort_custom">Custom order</string>
+    <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
+    <string name="lib_sort_never_played_first">Never played first</string>
+    <string name="lib_played_empty">Play some music and it shows here.</string>
+    <!-- Recently added with nothing in its period: every period ends today, so a new song shows. -->
+    <string name="lib_added_empty">New songs on your phone show here.</string>
+    <!-- Not played with every song played: all time, and a chip of days (Past 15 days and the others). -->
+    <string name="lib_not_played_empty_title">You've played every song</string>
+    <string name="lib_not_played_empty">New songs show here until you play them.</string>
+    <string name="lib_not_played_empty_period">Songs you haven't played in this time show here.</string>
+    <!-- The period chips of Recently added, Recently played, Most played and Not played: today and the days before it. -->
+    <plurals name="lib_past_days">
+        <item quantity="one">Past day</item>
+        <item quantity="other">Past %1$s days</item>
+    </plurals>
+    <string name="lib_find_in_list">Search in this list</string>
+    <string name="lib_playlist_empty">Use Add to on any song.</string>
+    <!-- A playlist whose songs are all hidden or not on the phone; the count is its entries. -->
+    <string name="lib_playlist_none_shown_title">No songs to show</string>
+    <plurals name="lib_playlist_none_shown">
+        <item quantity="one">Its %1$s song is hidden or not on this phone.</item>
+        <item quantity="other">Its %1$s songs are hidden or not on this phone.</item>
+    </plurals>
+    <string name="lib_more_playlist">More for this playlist</string>
+    <string name="lib_rename_playlist">Rename playlist</string>
+    <string name="lib_delete_playlist">Delete playlist</string>
+    <string name="lib_delete_title">Delete this playlist?</string>
+    <string name="lib_delete_text">Only the playlist goes. Your songs stay on your phone.</string>
+    <!-- Favourites' line, "12 songs · 3 more". -->
+    <plurals name="lib_more_count">
+        <item quantity="one">%1$s more</item>
+        <item quantity="other">%1$s more</item>
+    </plurals>
+    <!-- A Favourites tab with its count, "Songs 120". -->
+    <string name="lib_tab_count">%1$s %2$s</string>
+    <string name="lib_fav_empty_title">No favourites yet</string>
+    <string name="lib_fav_empty">Tap the heart on a song, or on an album, artist, folder or playlist page.</string>
+    <string name="insights_open">Open Insights</string>
+    <string name="stats_all_time">All time</string>
+    <!-- A song's plays and when it was last played: Most played, Recently played and Song info. -->
+    <plurals name="stats_plays">
+        <item quantity="one">%1$s play</item>
+        <item quantity="other">%1$s plays</item>
+    </plurals>
+    <string name="stats_never">Never</string>
+    <string name="stats_today">Today %1$s</string>
+    <string name="stats_yesterday">Yesterday</string>
+    <plurals name="stats_days_ago">
+        <item quantity="one">%1$s day ago</item>
+        <item quantity="other">%1$s days ago</item>
+    </plurals>
     <plurals name="lib_minutes">
         <item quantity="one">%1$s min</item>
         <item quantity="other">%1$s min</item>
@@ -192,4 +244,10 @@
         <item quantity="one">%1$s song</item>
         <item quantity="other">%1$s songs</item>
     </plurals>
+    <!-- Add to -->
+    <string name="lib_add_to_title">Add to</string>
+    <string name="lib_add_to_queue">Add to queue</string>
+    <string name="lib_add_to_end">Add to end</string>
+    <string name="lib_new_queue">New queue</string>
+    <string name="lib_added">Added</string>
 </resources>

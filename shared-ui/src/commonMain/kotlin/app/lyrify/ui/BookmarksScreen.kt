@@ -267,7 +267,7 @@ fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark) -> Unit)
     // The toast outlives the sheet or page the bookmark was removed in: it runs in the scope of the screens' lifecycle, not theirs.
     val scope = LocalLifecycleOwner.current.lifecycleScope
     var editing by rememberSaveable(stateSaver = BookmarkSaver) { mutableStateOf<Bookmark?>(null) }
-    val edited = editing?.let { mark -> marks.map { it.mark }.find { it.id == mark.id } }
+    val edited = editing?.let { mark -> marks.map { it.mark }.same(mark) }
     marks.forEach { at ->
         key(at.mark.id) {
             BookmarkRow(

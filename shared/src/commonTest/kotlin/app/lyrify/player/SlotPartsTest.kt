@@ -53,11 +53,17 @@ class SlotPartsTest {
 
         /** No file can be read, as on an iPhone before its first unlock. */
         var locked = false
+
+        /** The phone is full: song state's writes fail. */
+        var full = false
+
+        /** The song state last written. */
+        var stored: SongState? = null
         val extras = PlayerExtras(
             object : SongStateStorage {
                 override suspend fun load() = if (locked) throw IOException("not permitted") else state
 
-                override suspend fun save(state: SongState) = true
+                override suspend fun save(state: SongState) = !full.also { if (!it) stored = state }
             },
             test.backgroundScope,
         )
@@ -381,6 +387,27 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aBooksPartRepeatingBeforeTheBooksPlaceCouldBeReadIsNoTapAndTheBookGoesToItsPlace() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for (gone in listOf(false, true)) {
+            var unread = true
+            val rig = Rig(this, parts, SongState(part = AbPart(parts[0].path, 589_000, 599_000))) { library ->
+                if (unread) throw IOException("not permitted")
+                BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1)
+            }
+            if (gone) rig.graph.formats -= parts[1].path
+            rig.play(bookSource(rig.library.books.single()))
+            rig.rendered(595_000)
+            rig.toTheEnd()
+            assertEquals(0 to 589_000L, rig.engine.index to rig.engine.positionMs, "the part after it gone: $gone")
+            unread = false
+            advanceTimeBy(2_001)
+            rig.sync()
+            assertEquals(2 to 300_000L, rig.engine.index to rig.engine.positionMs, "the part after it gone: $gone")
+        }
+    }
+
+    @Test
     fun aSongStartedBeforeItsPlaceCouldBeReadGoesThereOnceItCan() = runTest {
         val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
         rig.locked = true
@@ -390,6 +417,39 @@ class SlotPartsTest {
         advanceTimeBy(2_001)
         assertEquals(60_000L, rig.engine.positionMs)
         assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Resumed(songs[0].path, 60_000)), rig.said)
+    }
+
+    @Test
+    fun aSongWhoseFileMovedStartedAsTheLibraryIsReadGoesOnFromThePlaceKeptUnderItsOldPath() = runTest {
+        val moved = song("Music/Archive/02 Paper Lantern 2.flac", durationMs = 180_000, id = 2)
+        val rig = Rig(this, listOf(songs[0], moved), SongState(places = mapOf(songs[1].path to 60_000L), ids = mapOf(songs[1].path to 2L)))
+        rig.read.value = LibraryState.Loading
+        backgroundScope.launch { rig.extras.followLibrary(rig.read) }
+        rig.play(list)
+        // Tapped before anything that listens to the library has heard of it.
+        rig.read.value = LibraryState.Ready(rig.library)
+        rig.engine.seek(1, 0)
+        assertEquals(60_000L, rig.engine.positionMs)
+        rig.rendered(10_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(mapOf(moved.path to 70_000L), rig.extras.state.value.places)
+    }
+
+    @Test
+    fun aPlaceAFullPhoneCouldNotWriteIsWrittenOnceTheSongIsPausedThereAgain() = runTest {
+        val rig = Rig(this, songs)
+        rig.full = true
+        rig.play(album)
+        rig.rendered(60_000)
+        rig.engine.setPlayWhenReady(false)
+        runCurrent()
+        rig.full = false
+        assertNull(rig.stored)
+        rig.engine.setPlayWhenReady(true)
+        rig.rendered(0)
+        rig.engine.setPlayWhenReady(false)
+        runCurrent()
+        assertEquals(mapOf(songs[0].path to 60_000L), rig.stored?.places)
     }
 
     @Test

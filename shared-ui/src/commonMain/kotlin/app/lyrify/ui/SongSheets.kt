@@ -234,7 +234,7 @@ fun SongMenuSheet(
                                         SheetRow.TONE -> MenuTile(glyph(Glyph.RING_VOLUME), stringResource(Res.string.player_menu_tone), onClick = { onRow(row) })
                                         SheetRow.CUT -> MenuTile(glyph(Glyph.CONTENT_CUT), stringResource(Res.string.cut_row), onClick = { onRow(row) })
                                         // "Song info and tags" where Edit tags has no tile of its own (the player's): Song info has it at its foot.
-                                        SheetRow.SONG_INFO -> MenuTile(glyph(Glyph.INFO), stringResource(if (SheetRow.EDIT_TAGS in rows) Res.string.lib_song_info else Res.string.player_menu_info), onClick = { onRow(row) })
+                                        SheetRow.SONG_INFO -> MenuTile(glyph(Glyph.INFO), stringResource(if (SheetRow.EDIT_TAGS in rows || !LocalUiGraph.current.features.tagEditing) Res.string.lib_song_info else Res.string.player_menu_info), onClick = { onRow(row) })
                                         SheetRow.EDIT_TAGS -> MenuTile(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = { onRow(row) })
                                         SheetRow.COVERS_TAGS -> MenuTile(glyph(Glyph.ALBUM), stringResource(Res.string.tools_covers), onClick = { onRow(row) })
                                         SheetRow.BOOK -> {
@@ -386,11 +386,12 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 
 /**
  * Song info: its tags, length, file, format, plays and last play ([plays], KJB's own player's, as Your listening says
- * them; null leaves them out), when it was added, and its lyrics; Edit tags pinned at its foot ([onEditTags]), so the
+ * them; null leaves them out), when it was added, and its lyrics where KJB looks them up ([UiFeatures.lyricsLookup]);
+ * Edit tags pinned at its foot ([onEditTags], none without tag editing), so the
  * player's "Song info and tags" is one row (user feedback 2026-11-25, item 86).
  */
 @Composable
-fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: () -> Unit, onDismiss: () -> Unit) {
+fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: (() -> Unit)?, onDismiss: () -> Unit) {
     val format = listOfNotNull(
         song.fileName.substringAfterLast('.', "").ifEmpty { song.mimeType?.substringAfterLast('/').orEmpty() }.uppercase().ifEmpty { null },
         song.durationMs.takeIf { it > 0 }?.let { stringResource(Res.string.lib_kbps, plainNumber(song.sizeBytes * BITS_PER_BYTE / it)) },
@@ -400,7 +401,7 @@ fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: () -
         onDismiss = onDismiss,
         spacing = 0.dp,
         room = false,
-        footer = { LyrifyButton(stringResource(Res.string.lib_edit_tags), onEditTags, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SELL)) },
+        footer = onEditTags?.let { { LyrifyButton(stringResource(Res.string.lib_edit_tags), it, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SELL)) } },
     ) {
         Text(stringResource(Res.string.lib_song_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
         InfoRow(glyph(Glyph.MUSIC_NOTE), Res.string.lib_info_title, song.title)
@@ -417,7 +418,7 @@ fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: () -
             InfoRow(glyph(Glyph.HISTORY), Res.string.lib_info_last_played, it.lastPlayed)
         }
         song.addedAt?.let { InfoRow(glyph(Glyph.DOWNLOAD), Res.string.lib_info_added, dateText(it)) }
-        InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
+        if (LocalUiGraph.current.features.lyricsLookup) InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
     }
 }
 
@@ -449,9 +450,9 @@ private fun InfoRow(icon: Int, label: StringResource, value: String, middleEllip
     }
 }
 
-/** The selection's More: Song info (one song only), Edit tags and Move to trash. */
+/** The selection's More: Song info (one song only), Edit tags, Hide and Move to trash; a null one has no row. */
 @Composable
-fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: () -> Unit, onHide: () -> Unit, onTrash: () -> Unit, onDismiss: () -> Unit) {
+fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Unit)?, onHide: (() -> Unit)?, onTrash: (() -> Unit)?, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         Text(
             pluralStringResource(Res.plurals.lib_selected, count, plainNumber(count.toLong())),
@@ -460,9 +461,9 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: () -> Unit
         )
         Column {
             onInfo?.let { ActionRow(glyph(Glyph.INFO), stringResource(Res.string.lib_song_info), onClick = it) }
-            ActionRow(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = onEditTags)
-            ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = onHide)
-            ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true, onClick = onTrash)
+            onEditTags?.let { ActionRow(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = it) }
+            onHide?.let { ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = it) }
+            onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true, onClick = it) }
         }
     }
 }

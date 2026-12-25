@@ -306,14 +306,13 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
         ExtrasSheet.BOOKMARK -> extras.noting?.let { at ->
             BookmarkNoteDialog(at.mark, onDismiss = extras::close) { note ->
                 extras.close()
-                extras.extras.change { it.withNote(at.song.path, at.mark.id, note) }
+                extras.extras.change { it.withNote(at.song.path, at.mark, note) }
             }
         }
         ExtrasSheet.BOOKMARKS -> BookmarksSheet(ui, extras::close)
         null -> Unit
     }
-    val graph = LocalUiGraph.current
-    rememberLibraryUi()?.let { graph.SongSheetsSlot(extras.songSheets, it) {} }
+    SongSheetsHost(extras.songSheets)
 }
 
 // The sleep timer
@@ -548,7 +547,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
         }
         SheetSwitch(glyph(Glyph.MUSIC_NOTE), stringResource(Res.string.speed_this_song), stringResource(if (own) Res.string.speed_this_song_on else Res.string.speed_this_song_off), own) { on ->
             // Opened before the usual speed was read, and none set by then: back to the one kept.
-            store.change { it.thisSongOnly(ui.ref(), on, usualAtOpen) }
+            store.change { it.thisSongOnly(ui.ref(), on, store.usualKept?.takeIf { !readAtOpen && usualAtOpen == Speed() } ?: usualAtOpen) }
         }
         Text(stringResource(if (own) Res.string.speed_own_sentence else Res.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

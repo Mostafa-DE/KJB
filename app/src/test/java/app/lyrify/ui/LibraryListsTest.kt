@@ -312,7 +312,7 @@ class LibraryListsTest {
     fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
         // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
         // u4, P3-7).
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("fun AddToSheet(").substringBefore("\n}\n")
         listOf(
             "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
             "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
@@ -326,9 +326,9 @@ class LibraryListsTest {
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("fun AddToSheet(").substringBefore("\n}\n")
         val tab = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
-        assertTrue(sheet.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()"))
+        assertTrue(sheet.contains("val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()"))
         assertTrue(tab.contains("val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()"))
     }
 
@@ -637,7 +637,7 @@ class LibraryListsTest {
     @Test
     fun `a list with chips hands the songs its search leaves to its hero line, header and frame, and stores the chip picked (the page's wiring, read from its source)`() {
         // No Compose renderer on the JVM: the period lists are ListeningTest's and BuiltInListsTest's, the search findInList's above.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         // The songs shown are those the search leaves of the chip's list.
         assertTrue(page.contains("findInList("))
         // The hero's line, the header's count, and Shuffle, Play and Add all (the frame's songs) take them. The line says the
@@ -649,20 +649,20 @@ class LibraryListsTest {
         assertTrue(page.contains("ListPeriod.entries"))
         assertTrue(page.contains("Role.RadioButton"))
         assertTrue(page.contains("listPeriods = it.library.listPeriods + (list.songList to"))
-        val strings = File("src/main/res/values/strings_library.xml").readText()
-        assertTrue(strings.contains("<item quantity=\"other\">Past %d days</item>"))
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
+        assertTrue(strings.contains("<item quantity=\"other\">Past %1\$s days</item>"))
         assertTrue(strings.contains(">Search in this list<"))
     }
 
     @Test
     fun `Not played is a list with chips like the others, with its own songs, queue and empty words, in Library and Search after Recently added (the wiring, read from the source)`() {
         // Its songs are notPlayed's (BuiltInListsTest, ListeningTest), the page's head, chips and search the other lists' own.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> withContext(Dispatchers.Default) { notPlayed(plays, library, since) }"))
         assertTrue(page.contains("BuiltInList.NOT_PLAYED -> SourceKind.NOT_PLAYED"))
-        assertTrue(page.contains("R.string.lib_not_played_empty_title"))
+        assertTrue(page.contains("Res.string.lib_not_played_empty_title"))
         // Its own order is named in the head's chip and the sort sheet (only Not played has one among these lists).
-        assertEquals(2, Regex("""R\.string\.lib_sort_never_played_first""").findAll(page).count())
+        assertEquals(2, Regex("""Res\.string\.lib_sort_never_played_first""").findAll(page).count())
         // Library's Built for you and the lists Search finds count it over its chip, after Recently added.
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.indexOf("BuiltInRow(BuiltInList.RECENTLY_ADDED, added)") < library.indexOf("BuiltInRow(BuiltInList.NOT_PLAYED, unplayed)"))
@@ -671,22 +671,22 @@ class LibraryListsTest {
         assertTrue(search.contains("BuiltInList.NOT_PLAYED -> notPlayed(graph.plays, library, sinceOf(settings.periodOf(SongList.NOT_PLAYED)"))
         // An imported playlist never takes its name.
         assertTrue(File("src/main/java/app/lyrify/ui/ImportScreens.kt").readText().contains("R.string.lib_recently_added, R.string.lib_not_played)"))
-        val strings = File("src/main/res/values/strings_library.xml").readText()
-        assertTrue(strings.contains("""<string name="lib_not_played_empty_title">You\'ve played every song</string>"""))
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
+        assertTrue(strings.contains("""<string name="lib_not_played_empty_title">You've played every song</string>"""))
         assertTrue(strings.contains("""<string name="lib_sort_never_played_first">Never played first</string>"""))
         // Grok review: "You've played every song" only where there are songs (else the other lists' "No songs yet"), and a
         // chip's own line, as a song not played in its days shows there too.
         assertTrue(page.contains("list == BuiltInList.NOT_PLAYED && library.songs.any { !it.isPodcast }"))
-        assertTrue(page.contains("if (period == ListPeriod.ALL_TIME) R.string.lib_not_played_empty else R.string.lib_not_played_empty_period"))
-        assertTrue(page.contains("if (list == BuiltInList.RECENTLY_PLAYED || list == BuiltInList.MOST_PLAYED) R.string.lib_played_empty else R.string.lib_added_empty"))
-        assertTrue(strings.contains("""<string name="lib_not_played_empty_period">Songs you haven\'t played in this time show here.</string>"""))
+        assertTrue(page.contains("if (period == ListPeriod.ALL_TIME) Res.string.lib_not_played_empty else Res.string.lib_not_played_empty_period"))
+        assertTrue(page.contains("if (list == BuiltInList.RECENTLY_PLAYED || list == BuiltInList.MOST_PLAYED) Res.string.lib_played_empty else Res.string.lib_added_empty"))
+        assertTrue(strings.contains("""<string name="lib_not_played_empty_period">Songs you haven't played in this time show here.</string>"""))
     }
 
     @Test
     fun `a period list words each row's note as the row is shown, never every song's at each key typed (the wiring, read from the source)`() {
         // Grok review: Not played over a chip holds most of the library, and the notes were all worked out on the main thread
         // at each recomposition, each letter typed in Search in this list among them.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertFalse(page.contains("songs.associate"))
         assertTrue(page.contains("songRows(songList, note = { song -> rowPlays?.get(song.path)?.let { p -> if (list == BuiltInList.MOST_PLAYED) playsNote(p.count) else lastPlayedText(p.lastPlayedAt) } })"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryPages.kt").readText().contains("note: (@Composable (Song) -> String?)? = null,"))

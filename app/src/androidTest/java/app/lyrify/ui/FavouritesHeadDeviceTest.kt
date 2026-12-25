@@ -91,7 +91,7 @@ class FavouritesHeadDeviceTest {
             LyrifyTheme {
                 Box(Modifier.requiredWidth(width).testTag(PAGE)) {
                     FavouritesHead(title, META) {
-                        ListHeader(COUNT, pluralStringResource(R.plurals.lib_noun_songs, COUNT), {}, {}, onAddAll = {}, sort = context.getString(R.string.lib_sort_custom), gutter = 0.dp)
+                        ListHeader(COUNT, pluralStringResource(R.plurals.lib_noun_songs, COUNT), {}, {}, onAddAll = {}, sort = "Custom order", gutter = 0.dp)
                     }
                 }
             }

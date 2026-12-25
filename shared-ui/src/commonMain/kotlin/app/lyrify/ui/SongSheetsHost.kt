@@ -1,7 +1,5 @@
 package app.lyrify.ui
 
-import androidx.annotation.StringRes
-import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.currentCompositeKeyHash
@@ -9,56 +7,36 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalResources
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
-import app.lyrify.Lyrify
-import app.lyrify.R
-import app.lyrify.books.BooksGraph
-import app.lyrify.books.Media3Chapters
 import app.lyrify.cut.CutFormats
-import app.lyrify.dupes.Confirmation
-import app.lyrify.dupes.trashFile
 import app.lyrify.huddle.CardKind
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
-import app.lyrify.stats.StatsGraph
-import app.lyrify.stats.Target
-import app.lyrify.stats.TargetKind
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.lib_new_playlist
+import app.lyrify.sharedui.lib_new_queue
+import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.suggest_keep_mood
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 // The song sheet, Add to, Song info and Move to trash, over any page that opens them; what each action does is
 // SongActions.kt's.
-
-/**
- * The song sheet's rows that other milestones fill (plan section 4), each with a one-line change here; until then a slot
- * is null and its row does not show. "Make synced" and "Edit timing" (P3) and "Edit tags" (T3) open views declared in
- * Nav.kt, which those milestones fill, so their rows show already; Song info's plays line reads [Lyrify.plays] (S1).
- */
-internal object SongSheetSlots {
-    /** P2: the song's bookmarks under the rows, each jumping there; [close] closes the sheet. */
-    val bookmarks: (@Composable (song: SongRef, close: () -> Unit) -> Unit)? = { song, close -> SongBookmarks(song, close) }
-
-    /** T2: "Covers & tags", which opens the review of the song's album. */
-    val coversTags: ((song: Song, nav: Navigator) -> Unit)? = ::openCoversTags
-}
 
 /**
  * A page outside the Library's lists that opens song sheets (Your listening's Top songs, Search): keep
  * `val sheets = rememberSongSheets()`, call `sheets.openSong(ref)` on a tap, and place this once on the page.
  */
 @Composable
-fun SongSheetsHost(sheets: SongSheets) {
-    rememberLibraryUi()?.let { SongSheetsHost(sheets, it) }
+fun SongSheetsHost(sheets: SongSheets, onActed: () -> Unit = {}) {
+    rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed) }
 }
 
 /**
@@ -69,18 +47,19 @@ fun SongSheetsHost(sheets: SongSheets) {
  */
 @Composable
 fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) {
+    val graph = LocalUiGraph.current
+    val features = graph.features
+    if (!features.songSheets) return
+    val tools = graph.songTools
     val nav = LocalNavigator.current
-    val context = LocalContext.current
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
     val playNext = rememberPlayNextTo() != null
     val settings = rememberSettingsStore()
-    val trash = rememberDuplicates().trash
-    val phoneTrash = rememberPhoneTrash(trash, toasts)
-    val suggestions = rememberSuggestions()
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    // Placed while no sheet is open too: the phone's own dialog answers it after KJB's has closed.
+    val moveToTrash = if (features.trash) tools?.rememberMoveToTrash() else null
+    val connection = remember(graph) { graph.player }
     // A queue's changes from the sheet in the activity's scope, as the queue's own swipe: their toasts and Undo outlive the page.
     val lasting = LocalLifecycleOwner.current.lifecycleScope
     // This host's place in the composition, which is the same when its page comes back, as rememberSaveable's keys are.
@@ -114,54 +93,55 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         sheets.close()
         val inQueue = queued(place)
         if (inQueue == null) {
-            scope.launch { toasts.hold(context, suggestions, song, never) }
+            scope.launch { tools?.hold(toasts, song, never, taken = null) }
             return
         }
         val (queue, index) = inQueue
-        lasting.launch { toasts.hold(context, suggestions, song, never, if (index == queue.index) null else connection.remove(queue.id, queue.items[index].uid)) }
+        lasting.launch { tools?.hold(toasts, song, never, if (index == queue.index) null else connection.remove(queue.id, queue.items[index].uid)) }
     }
     // The sheets lead to one another in one window; the dialogs, the Tone editor and the cutter open over it once it has gone.
     SheetFlow(open.takeIf { it.inSheet }, onDismiss = sheets::close) { step ->
         when (step) {
             is OpenSheet.Menu -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
-                val lyrics = rememberLyricsShare(song.path, ui.ledger.entries[song.path])
+                val lyrics = graph.rememberLyricsShare(song.path, ui.ledger.entries[song.path])
                 val cut = CutFormats.reads(song.path) && library.bookOf(song.path) == null
                 val artists = library.artistsOf(song).map { it.name }
                 val album = albumPageOf(song, library)
                 // Read as the queues change: a sheet kept across a restart can show before they are read.
                 val book by connection.book.collectAsStateWithLifecycle()
                 val suggested = step.place is SheetPlace.Suggestion || queued(step.place, book)?.let { (queue, index) -> queue.items[index].suggested } != null
+                val mood = stringResource(Res.string.suggest_keep_mood)
                 SongMenuSheet(
                     song = song,
                     title = ui.title(song),
                     artists = artists,
-                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),
+                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext).filter(graph::offers),
                     onArtist = { name -> sheets.close(); nav.open(Page.Artist(name), SheetReturn(at, step)) },
                     onAlbum = album?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
                     onShareLyrics = lyrics?.let { share -> { sheets.show(OpenSheet.ShareLyrics(song.ref, share == LyricsShare.SYNCED)) } },
                     onDismiss = sheets::close,
                     ui = ui,
-                    bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
-                    hasChapters = { Media3Chapters(context).read(it.path, it.durationMs)?.isNotEmpty() == true },
+                    bookmarks = { SongBookmarks(song.ref, sheets::close) },
+                    hasChapters = { false },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))
                         SheetRow.ADD_TO -> sheets.show(OpenSheet.AddTo(listOf(song.ref), null, ui.title(song)))
                         SheetRow.FAVOURITE -> scope.launch { toasts.say(actions.favourite(listOf(song.ref), ui.playlists.favouriteSongs)) }
                         SheetRow.LYRICS -> {
-                            StatsGraph.interactions(context).lyrics(song.path)
+                            graph.interactions.lyrics(song.path)
                             sheets.show(OpenSheet.Lyrics(song.ref))
                         }
                         SheetRow.TONE -> sheets.show(OpenSheet.MakeTone(song.ref))
                         SheetRow.CUT -> sheets.show(OpenSheet.Cut(song.ref))
                         SheetRow.SHARE -> {
                             sheets.close()
-                            scope.launch { toasts.say(shareSongs(context, listOf(song), ui::title)) }
+                            scope.launch { toasts.say(graph.shareSheet.shareSongs(listOf(song), ui::title)) }
                         }
                         SheetRow.SEND -> sheets.show(OpenSheet.SendTo(listOf(song.ref), CardKind.SONG))
                         SheetRow.SONG_INFO -> {
-                            StatsGraph.interactions(context).opened(Target(TargetKind.SONG, song.path))
+                            graph.songOpened(song.path)
                             sheets.show(OpenSheet.Info(song.ref))
                         }
                         SheetRow.EDIT_TAGS -> {
@@ -170,7 +150,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         }
                         SheetRow.COVERS_TAGS -> {
                             sheets.close()
-                            SongSheetSlots.coversTags?.invoke(song, nav)
+                            tools?.openSongCoversTags(song, nav)
                         }
                         // A row gone meanwhile (another copy of the queue, a restart) is not said to be removed.
                         SheetRow.REMOVE_FROM_QUEUE -> (step.place as? SheetPlace.Queue)?.let { place ->
@@ -188,7 +168,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         SheetRow.BOOK -> {
                             sheets.close()
                             val book = library.bookOf(song.path)
-                            scope.launch { toasts.markBooks(BooksGraph.store(context), marked = book == null) { it.toggled(song, book) } }
+                            scope.launch { toasts.markBooks(graph.books, marked = book == null) { it.toggled(song, book) } }
                         }
                         SheetRow.NOT_NOW, SheetRow.NEVER -> hold(song.ref, never = row == SheetRow.NEVER, step.place)
                         SheetRow.MORE_LIKE -> {
@@ -197,7 +177,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         }
                         SheetRow.KEEP_MOOD -> {
                             sheets.close()
-                            actions.keepMood(song.ref, resources.getString(R.string.suggest_keep_mood))
+                            actions.keepMood(song.ref, mood)
                         }
                         SheetRow.WHY -> sheets.show(OpenSheet.Why(song.ref, step.place))
                         // Go to album and Go to artist are the head's links (onAlbum, onArtist); the player's own rows are no list's.
@@ -210,7 +190,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 val book by connection.book.collectAsStateWithLifecycle()
                 val inQueue = queued(step.place, book)
-                WhySheet(
+                tools?.WhySheet(
                     song,
                     after = inQueue?.let { (queue, index) -> queue.items.getOrNull(index - 1) }?.let { songOf(it.song) },
                     by = inQueue?.let { (queue, index) -> queue.items[index].suggested },
@@ -231,7 +211,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                             lasting.launch {
                                 val added = camp.add(step.songs)
                                 if (added) onActed()
-                                toasts.show(Toast(campAddedWords(added, step.songs.size, title), R.drawable.ic_local_fire_department))
+                                toasts.show(Toast(campAddedWords(added, step.songs.size, title), glyph(Glyph.LOCAL_FIRE_DEPARTMENT)))
                             }
                         }
                         AddTarget.PlayNext -> playNext(step.songs, title)
@@ -246,15 +226,15 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             }
             is OpenSheet.Lyrics -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
-                LyricsSheet(entry = ui.ledger.entries[song.path], song = song, onPickLyrics = { sheets.close(); nav.open(Page.Check(song.path)) }, onDismiss = sheets::close)
+                tools?.LyricsSheet(entry = ui.ledger.entries[song.path], song = song, onPickLyrics = { sheets.close(); nav.open(Page.Check(song.path)) }, onDismiss = sheets::close)
             }
             is OpenSheet.Info -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 // The tag editor over where Song info was opened (the player too); Back comes back there.
-                SongInfoSheet(song, ui, songPlaysInfo(song.ref), onEditTags = {
+                SongInfoSheet(song, ui, if (features.playCounts) tools?.rememberSongPlays(song.ref) else null, onEditTags = if (features.tagEditing) ({
                     sheets.close()
                     nav.show(FullScreen.EditTags(listOf(song.ref)))
-                }, onDismiss = sheets::close)
+                }) else null, onDismiss = sheets::close)
             }
             is OpenSheet.More -> {
                 val songs = step.songs.mapNotNull(::songOf)
@@ -262,32 +242,32 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     count = songs.size,
                     onInfo = songs.singleOrNull()?.let { song ->
                         {
-                            StatsGraph.interactions(context).opened(Target(TargetKind.SONG, song.path))
+                            graph.songOpened(song.path)
                             sheets.show(OpenSheet.Info(song.ref))
                         }
                     },
-                    onEditTags = {
+                    onEditTags = if (features.tagEditing) ({
                         sheets.close()
                         onActed()
                         nav.show(FullScreen.EditTags(songs.map { it.ref }))
-                    },
-                    onHide = { doneLater { actions.hide(songs.map { it.ref }, settings) } },
-                    onTrash = { sheets.show(OpenSheet.Trash(songs.map { it.ref })) },
+                    }) else null,
+                    onHide = if (graph.offers(SheetRow.HIDE)) ({ doneLater { actions.hide(songs.map { it.ref }, settings) } }) else null,
+                    onTrash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) ({ sheets.show(OpenSheet.Trash(songs.map { it.ref })) }) else null,
                     onDismiss = sheets::close,
                 )
             }
             is OpenSheet.ShareLyrics -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 val title = ui.title(song)
-                fun share(how: suspend () -> Shared) {
+                fun share(file: Boolean) {
                     sheets.close()
-                    scope.launch { toasts.say(how()) }
+                    scope.launch { toasts.say(graph.shareLyrics(song, title, ui.ledger.entries[song.path], file)) }
                 }
                 ShareLyricsSheet(
                     title = title,
                     synced = step.synced,
-                    onText = { share { shareLyricsText(context, song, title, ui.ledger.entries[song.path]) } },
-                    onFile = { share { shareLyricsFile(context, song, title) } },
+                    onText = { share(file = false) },
+                    onFile = { share(file = true) },
                     onDismiss = sheets::close,
                 )
             }
@@ -296,47 +276,31 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
     }
     when (open) {
-        is OpenSheet.NewQueue -> NameDialog(stringResource(R.string.lib_new_queue), open.name, R.drawable.ic_queues, onDismiss = sheets::close) { name ->
+        is OpenSheet.NewQueue -> NameDialog(stringResource(Res.string.lib_new_queue), open.name, glyph(Glyph.QUEUES), onDismiss = sheets::close) { name ->
             done(actions.newQueue(name, open.songs, open.source))
         }
         is OpenSheet.NewPlaylist -> {
-            val start = nextName(stringResource(R.string.lib_new_playlist), ui.playlists.playlists.map { it.name })
-            NameDialog(stringResource(R.string.lib_new_playlist), start, R.drawable.ic_playlist_add, onDismiss = sheets::close) { name ->
+            val start = nextName(stringResource(Res.string.lib_new_playlist), ui.playlists.playlists.map { it.name })
+            NameDialog(stringResource(Res.string.lib_new_playlist), start, glyph(Glyph.PLAYLIST_ADD), onDismiss = sheets::close) { name ->
                 doneLater { actions.newPlaylist(name, open.songs) }
             }
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            val files = open.songs.mapNotNull { songOf(it)?.let(::trashFile) }
-            scope.launch {
-                if (files.size != open.songs.size || !trash.ask(files)) {
-                    toasts.say(resources, R.string.dupes_trash_failed)
-                    return@launch
-                }
-                when (val confirmation = trash.confirm(files)) {
-                    is Confirmation.Ask -> {
-                        onActed()
-                        phoneTrash(confirmation.ids, true)
-                    }
-                    Confirmation.Changed -> toasts.say(resources, R.string.lib_trash_changed)
-                    Confirmation.Unavailable -> toasts.say(resources, R.string.dupes_trash_failed)
-                    Confirmation.NotAsked -> Unit
-                }
-            }
+            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)
-            ToneEditorFor(song, ui.ledger.entries[song.path], onSaved = { tone ->
+            tools?.ToneEditorFor(song, ui.ledger.entries[song.path], onSaved = { said ->
                 sheets.close()
-                scope.launch { toasts.say(resources, R.string.tones_saved_as, tone.name) }
+                scope.launch { toasts.show(said) }
             }, onClose = sheets::close)
         }
         is OpenSheet.Cut -> {
             val song = songOf(open.song) ?: return Gone(sheets)
-            CutEditorFor(song, onSaved = { saved ->
+            tools?.CutEditorFor(song, onSaved = { said ->
                 sheets.close()
-                val words = if (saved.tagged) R.string.cut_saved else R.string.cut_saved_untagged
-                scope.launch { toasts.say(resources, words, saved.file.name, saved.file.parentFile?.name.orEmpty()) }
+                scope.launch { toasts.show(said) }
             }, onClose = sheets::close)
         }
         else -> Unit
@@ -350,7 +314,7 @@ private fun Gone(sheets: SongSheets) {
 }
 
 /** The page a song's album link opens: its album, or "Unknown album" for a song without an album tag. */
-internal fun albumPageOf(song: Song, library: Library): Page? = when (val key = albumKey(song)) {
+private fun albumPageOf(song: Song, library: Library): Page? = when (val key = albumKey(song)) {
     null -> Page.UnknownAlbum.takeIf { library.unknownAlbum.isNotEmpty() }
     else -> Page.Album(key).takeIf { library.album(key) != null }
 }
@@ -358,8 +322,4 @@ internal fun albumPageOf(song: Song, library: Library): Page? = when (val key = 
 /** Add to's line under its title: the song's name, or "7 songs". */
 @Composable
 private fun addToTitle(songs: List<SongRef>, ui: LibraryUi, library: Library): String =
-    songs.singleOrNull()?.let { library.resolver.find(it) }?.let(ui::title) ?: pluralStringResource(R.plurals.lib_songs, songs.size, songs.size)
-
-/** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
-@StringRes
-internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
+    songs.singleOrNull()?.let { library.resolver.find(it) }?.let(ui::title) ?: pluralStringResource(Res.plurals.lib_songs, songs.size, plainNumber(songs.size.toLong()))

@@ -412,7 +412,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** The songs started from their start before their places could be read ([heard]), by path. */
     private val unplaced = HashSet<String>()
 
-    /** Whether the last write failed. */
+    /** The last write failed and was not tried again since. */
     private var unwritten = false
 
     init {
@@ -438,6 +438,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             _ready.value = true
             if (!refused) return@launch
             val stored = ReadAgain().read(storage::load)
+            // What was set meanwhile first: under a moved song's old path it would lose to the kept place.
+            followNow()
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
             val library = library?.value
             val follow = library?.let(stored::followLibrary) ?: stored
@@ -463,7 +465,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         libraries.collect { followNow() }
     }
 
-    /** The state after the library as it is now: a song can start by its new path before [followLibrary] hears of that library. */
+    /** The state after the library as it is now: a song can start by its new path, or a late read end, before [followLibrary] hears of it. */
     fun followNow() {
         val read = library?.value?.takeIf { it !== followed } ?: return
         followed = read
@@ -681,11 +683,13 @@ class ExtrasDriver(
             // Played to its end (or round again for Repeat one): its place goes.
             if (left.uid != uid || lap) keep(left, if (natural) left.durationMs else lastMs)
         }
+        extras.followNow()
         val song = songOf(uid)
         current = song
         lastMs = port.positionMs
         path.value = song?.path
         if (song == null) return
+        extras.loaded = song.path
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
@@ -730,6 +734,7 @@ class ExtrasDriver(
         this.playing.value = playing
         if (playing) {
             extras.parked = null
+            extras.played = true
         }
         lastMs = port.positionMs
         if (!playing) current?.let { keep(it, lastMs) }
@@ -756,11 +761,11 @@ class ExtrasDriver(
         current?.let { keep(it, port.positionMs) }
     }
 
-    /** The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. */
+    /** The place of [song] left at [positionMs], or none; one kept already is written again if its write failed. Never for a book's part. */
     private fun keep(song: Playing, positionMs: Long) {
         if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
-        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place)
+        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place) else extras.placeSaid()
     }
 
     private companion object {

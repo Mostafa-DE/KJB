@@ -193,6 +193,7 @@ abstract class OwnPlayerPort(
             }
         }
         extras().jumpingTo = song.path
+        library?.bookOf(song.path)?.let(bookStore::chose)
         if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
@@ -285,6 +286,7 @@ abstract class OwnPlayerPort(
     }
 
     override fun toChapter(book: BookNow, index: Int) {
+        bookStore.chose(book.book)
         core.switch { it.toChapter(book, index, library(), core.now()) }
         play()
     }

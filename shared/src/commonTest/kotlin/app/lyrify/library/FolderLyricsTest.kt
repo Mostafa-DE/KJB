@@ -59,6 +59,16 @@ class FolderLyricsTest {
     }
 
     @Test
+    fun aFileWithItsTypeInCapitalsIsRead() {
+        for (type in listOf("LRC", "Lrc")) {
+            val path = root / "Music/01 Paper Lantern.$type"
+            write(path, type.encodeToByteArray())
+            assertEquals(type, source().readLrc(song))
+            files.delete(path)
+        }
+    }
+
+    @Test
     fun aFileThatHoldsMoreThanWhenItWasSeenIsNotRead() {
         assertNull(sidecarBytes(3) { Buffer().writeUtf8("four") })
         assertContentEquals("four".encodeToByteArray(), sidecarBytes(4) { Buffer().writeUtf8("four") })

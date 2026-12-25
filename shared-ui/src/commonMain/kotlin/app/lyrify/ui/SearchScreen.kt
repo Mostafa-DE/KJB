@@ -278,7 +278,7 @@ fun SearchPage() {
             }
         }
     }
-    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
+    ui?.let { SongSheetsHost(sheets, it) }
 }
 
 /** "View all" of one group of results for the page's words: every result, with Shuffle and Play over songs. */
@@ -341,7 +341,7 @@ fun SearchAllPage(page: Page.SearchAll) {
             }
         }
     }
-    ui?.let { graph.SongSheetsSlot(sheets, it) {} }
+    ui?.let { SongSheetsHost(sheets, it) }
 }
 
 /**

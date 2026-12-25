@@ -313,6 +313,7 @@
     <string name="camp_ran_out_text">Add a song to keep the Camp going.</string>
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
+    <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <string name="camp_add_text">Plays for everyone, after songs friends added before.</string>
     <string name="camp_play_now">Play it now in the Camp</string>
     <string name="camp_play_now_text">Everyone hears it now.</string>

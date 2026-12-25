@@ -168,6 +168,8 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.huddle.StepOut
 import app.lyrify.player.AbPart
@@ -663,7 +665,7 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", listOf(CampPick.ADD, CampPick.JUST_ME), "Kit", dedicate = dedicate, onPick = { pick, dedication -> picked += pick to dedication }, onDismiss = {}) } }
         fun chip(name: String) = compose.onNode(hasText(name) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo()
         val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
-        val add = compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction())
+        val add = compose.onNode(hasText(sharedWords("camp_add")) and hasClickAction())
         compose.onNodeWithText(sharedWords("camp_dedicate_to")).assertExists()
         compose.onNodeWithText(sharedWords("camp_dedicate_hint")).performScrollTo().assertExists()
         chip("Kit").assertIsNotSelected()
@@ -711,7 +713,7 @@ class CampPlayerLayoutTest {
         val dedicate = mapOf("s-auk" to CampFace("Auk", "f-auk", you = false, host = false, away = false))
         compose.setContent { Shell(1f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", listOf(CampPick.ADD), "Kit", dedicate = dedicate, onPick = { _, dedication -> picked += dedication }, onDismiss = {}) } }
         val field = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.EditableText))
-        val add = compose.onNode(hasText(compose.activity.getString(R.string.camp_add)) and hasClickAction())
+        val add = compose.onNode(hasText(sharedWords("camp_add")) and hasClickAction())
         compose.onNode(hasText("Auk") and SemanticsMatcher.keyIsDefined(SemanticsProperties.Selected)).performScrollTo().performClick()
         field.performScrollTo().performTextReplacement("a".repeat(52) + family)
         add.performScrollTo().performClick()
@@ -3897,7 +3899,7 @@ class CampPlayerLayoutTest {
             compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
             compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
             picksAuk()
-            compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText(sharedWords("camp_add")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) { noted.next.isNotEmpty() }
             assertTrue(noted.next.single().path.endsWith(TITLE))
             assertEquals(setOf(CampDedication("s-auk")), camp.view.value.addedBy.values.mapTo(HashSet()) { it.dedication })
@@ -4428,7 +4430,7 @@ class CampPlayerLayoutTest {
             shows(dedicate)
             camp(hosting.copy(state = state.copy(next = listOf(waiting))))
             compose.waitUntil(10_000) { compose.onAllNodes(dedicate).fetchSemanticsNodes().isEmpty() }
-            compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
+            compose.onNode(hasText(sharedWords("camp_add")) and hasClickAction()).performScrollTo().performClick()
             compose.waitUntil(10_000) { noted.next.isNotEmpty() }
             assertTrue(noted.next.single().path.endsWith(TITLE))
         }
@@ -4456,7 +4458,7 @@ class CampPlayerLayoutTest {
                 toasts.current?.dismiss()
                 compose.runOnIdle { playCards(AndroidUiGraph(activity, activity.resources, toasts), activity.lifecycleScope, toasts, cards, cardsSource(cards, mapOf("f-kit" to "Kit"), "Huddle"), shuffle = false) }
                 picksAuk()
-                compose.onNode(hasText(activity.getString(R.string.camp_add)) and hasClickAction()).performScrollTo().performClick()
+                compose.onNode(hasText(sharedWords("camp_add")) and hasClickAction()).performScrollTo().performClick()
                 compose.waitUntil(10_000) {
                     shadowOf(Looper.getMainLooper()).idle()
                     toasts.current != null
@@ -5080,58 +5082,50 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun deleteMineMovesTheOtherVersionToTheTrashThroughTheGraphsSheets() {
-        val trashed = mutableListOf<List<SongRef>>()
-        var open by mutableStateOf(false)
-        val sheets = object : TrashSheets {
-            override val open: Boolean get() = open
-
-            override fun show(songs: List<SongRef>) {
-                trashed += songs
-                open = true
-            }
-        }
+    fun deleteMineMovesTheOtherVersionToTheTrashThroughTheGraph() {
+        val trashed = mutableListOf<List<SongRef>?>()
         var acted: (() -> Unit)? = null
         val graph = { app: UiGraph ->
             object : UiGraph by app {
-                @Composable
-                override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = sheets.also { acted = onActed }
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(song(own.removePrefix("/storage/emulated/0/"))), Settings())))
+
+                override val songTools = object : SongTools by app.songTools!! {
+                    @Composable
+                    override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = { songs, onActed ->
+                        trashed += songs?.map { it.ref }
+                        acted = onActed
+                    }
+                }
             }
         }
         anotherVersion(graph) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
-            runCatching { compose.waitUntil(5_000) { trashed.isNotEmpty() } }
+            // While KJB's own dialog shows, the version's sheet waits under it.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedPlural("dupes_trash_title", 1, "1"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
+            compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
+            compose.waitForIdle()
             assertEquals(listOf(listOf(SongRef(own))), trashed)
-            // While the trash's sheet shows, the version's sheet waits under it.
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isEmpty() }
-            // Move to trash went ahead: the Camp no longer lists the song, and the next version's sheet shows.
-            compose.runOnIdle {
-                open = false
-                acted?.invoke()
-            }
-            runCatching {
-                compose.waitUntil(5_000) {
-                    HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") &&
-                        compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty()
-                }
-            }
+            // The Camp lists the song till the phone was asked for it; then the next version's sheet shows.
+            assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
+            compose.runOnIdle { acted?.invoke() }
+            runCatching { compose.waitUntil(5_000) { HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") } }
             assertEquals(setOf("h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
             compose.onNodeWithText(sharedWords("camp_copies_title")).assertExists()
         }
     }
 
     @Test
-    fun deleteMineOnAndroidAsksTheAppsMoveToTrash() {
-        // AndroidUiGraph's slot: SongSheetsHost.kt, which shows shared-ui's sheets (U4c).
+    fun deleteMineOnAndroidSaysSoWhenTheSongLeftTheLibraryAndTheCampKeepsAskingAboutIt() {
+        // The app's own Move to trash, whose library has no such song.
         anotherVersion({ it }) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
-            val title = sharedPlural("dupes_trash_title", 1, "1")
-            compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
+            compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedPlural("dupes_trash_title", 1, "1"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
+            compose.waitUntil(5_000) { toasts.current != null }
+            assertEquals(compose.activity.getString(R.string.dupes_trash_failed), toasts.current?.toast?.text)
+            assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
         }
-        // SongSheetsHost settles only once MediaStore's trash request is asked, which Robolectric has no rows for: the slot
-        // hands the Camp's settle on as it is.
-        assertTrue(File("src/main/java/app/lyrify/ui/AndroidUiGraph.kt").readText().contains("SongSheetsHost(sheets, it, onActed = onActed)"))
     }
 
     @Test
@@ -5142,8 +5136,10 @@ class CampPlayerLayoutTest {
             object : UiGraph by app {
                 override val features = app.features.copy(trash = false)
 
-                @Composable
-                override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = app.rememberTrashSheets(onActed).also { asked++ }
+                override val songTools = object : SongTools by app.songTools!! {
+                    @Composable
+                    override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = app.songTools!!.rememberMoveToTrash().also { asked++ }
+                }
             }
         }
         anotherVersion(graph) {
