@@ -155,7 +155,7 @@ class IosPlayerGraph internal constructor(
     }
 
     private fun say() {
-        // Not engine.isPlaying: that is false from a seek till its first render, which is no stop.
+        // Not engine.isPlaying: that is false from a Play, a seek or a song's start till the first render, which is no stop.
         _transport.value = Transport(connected = true, playing = playing.value, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000)
     }
 
