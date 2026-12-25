@@ -42,6 +42,9 @@ import okio.IOException
 import okio.Path
 import platform.AVFAudio.AVAudioFile
 import platform.AVFAudio.AVAudioPCMBuffer
+import platform.AVFAudio.AVFormatIDKey
+import platform.AVFAudio.AVNumberOfChannelsKey
+import platform.AVFAudio.AVSampleRateKey
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVAssetExportSession
@@ -58,6 +61,7 @@ import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
+import platform.CoreAudioTypes.kAudioFormatMPEG4AAC
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -362,6 +366,7 @@ class MusicImportIosTest {
         }.associateWith { name ->
             val to = temporary / "$name.m4a"
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren")
+            probe(temporary / name)
             tagsOf(to).run { "$title, $artist" } to EmbeddedLyrics.read(to)
         }
 
@@ -384,10 +389,38 @@ class MusicImportIosTest {
         val made = listOf("old.mp3", "old.wav", "old.aiff").associateWith { name ->
             val to = temporary / "$name.m4a"
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren")
+            probe(to)
             AvTagReader().artwork(to)?.toByteString()
         }
 
         assertEquals(made.mapValues { image.toByteString() }, made)
+    }
+
+    @Test
+    fun `PROBE what becomes of an ID3 tag of the oldest kind or another in a compressed WAV and in raw AAC`() = runBlocking<Unit> {
+        val tag = TagFixtures.id3v2(LyricsTagFixtures.frame("TIT2", byteArrayOf(0) + "Tin Roof".encodeToByteArray(), version = 3))
+        // Format 7 is mu-law, 8 bits a sample.
+        FileSystem.SYSTEM.write(temporary / "mulaw.wav") { write(TagFixtures.wav(audio = Random(1).nextBytes(88_200), bits = 8, id3 = tag).also { it[20] = 7 }) }
+        val source = AVAudioFile(forReading = NSURL.fileURLWithPath(fixture("first-48-mono.wav").toString()), error = null)
+        val buffer = AVAudioPCMBuffer(pCMFormat = source.processingFormat, frameCapacity = source.length.toUInt())
+        source.readIntoBuffer(buffer, null)
+        val raw = AVAudioFile(forWriting = NSURL.fileURLWithPath("$temporary/raw.aac"), settings = mapOf<Any?, Any?>(AVFormatIDKey to kAudioFormatMPEG4AAC, AVSampleRateKey to 48_000.0, AVNumberOfChannelsKey to 1), error = null)
+        println("PROBE raw.aac written: ${raw.writeFromBuffer(buffer, null)}")
+        raw.close()
+        FileSystem.SYSTEM.write(temporary / "tagged.aac") { write(tag + FileSystem.SYSTEM.read(temporary / "raw.aac") { readByteArray() }) }
+        for (name in listOf("mulaw.wav", "tagged.aac")) {
+            val to = temporary / "$name.m4a"
+            fun asset() = AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null)
+            println("PROBE $name: plain samples ${MusicImport.linearPcm(asset())}")
+            probe(temporary / name)
+            val said = runCatching {
+                MusicImport.export(asset(), to, "Tide Bell", "Wren") { session ->
+                    MusicImport.exported(session).also { println("PROBE $name: ${session.presetName}, tags given ${!session.metadata.isNullOrEmpty()}, error ${it?.domain} ${it?.code}") }
+                }
+                "${tagsOf(to).run { "$title, $artist" }}, format ${heard(to).first}"
+            }
+            println("PROBE $name in KJB: $said")
+        }
     }
 
     /** The format of the file at [path] and its samples to the end, one of each channel by turns, opened as the player opens it. */

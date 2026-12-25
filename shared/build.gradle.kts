@@ -47,7 +47,7 @@ kotlin {
             Triple("ruleD", ruleD, listOf(ruleDCases)),
             Triple("timelineCheck", timeline, emptyList()),
             Triple("rest", null, listOf(real, timeline, ruleD)),
-            Triple("booted", served, emptyList()),
+            Triple("booted", "*ID3 tag of the oldest kind*", emptyList()),
         ).forEach { (name, include, exclude) ->
             testRuns.create(name)
             val part = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64${name.replaceFirstChar { it.uppercase() }}Test") {

@@ -40,10 +40,12 @@ import platform.AVFoundation.AVMetadataKeySpaceQuickTimeUserData
 import platform.AVFoundation.AVMetadataKeySpaceiTunes
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.commonKey
+import platform.AVFoundation.dataValue
 import platform.AVFoundation.key
 import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
+import platform.AVFoundation.stringValue
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
@@ -335,6 +337,7 @@ class LibraryGraphIosTest {
             listOf(type to write("$type.mp3", tag + audio), type to write("$type.wav", TagFixtures.wav(audio = sound, id3 = tag)), type to write("$type.aiff", TagFixtures.aiff(audio = sound, id3 = tag)))
         }
 
+        songs.forEach { (_, song) -> probe(song) }
         assertEquals(songs.map { (type, song) -> song.name to images[type] }, songs.map { (_, song) -> song.name to AvTagReader().artwork(song)?.toByteString() })
     }
 
@@ -409,4 +412,11 @@ class LibraryGraphIosTest {
         assertEquals(40, asked.size)
         assertTrue(asked.all { it.statusOfValueForKey("metadata", null) == AVKeyValueStatusCancelled }, "$never let go")
     }
+}
+
+/** What iOS gives of the tags in the file at [path]. */
+internal fun probe(path: Path) {
+    val items = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null).metadata.map { it as AVMetadataItem }
+    println("PROBE ${path.name}: ${items.size} items")
+    for (item in items) println("PROBE ${path.name}: ${item.identifier}, ${item.keySpace()}, ${item.key()}, common ${item.commonKey()}, type ${item.dataType}, extra ${item.extraAttributes}, string ${item.stringValue()}, data ${"${item.dataValue()}".take(120)}, value ${"${item.value()}".take(300)}".replace('\n', ' '))
 }
