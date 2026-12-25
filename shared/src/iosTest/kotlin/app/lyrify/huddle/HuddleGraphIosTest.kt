@@ -1730,6 +1730,16 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `a card read behind the front is not shown once KJB is opened before its screen is made`() = runBlocking {
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), shown = false)
+        assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
+        reads.made.front.value = true
+        assertEquals(listOf("opened", "knock over"), reads.show())
+    }
+
+    @Test
     fun `behind the front KJB itself shows a friend's ask for your copy and an open Camp where the settings say so`() = runBlocking {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val library = library { it.copy(artist = "Rook", durationMs = 200_000) }
