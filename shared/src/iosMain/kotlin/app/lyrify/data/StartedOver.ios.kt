@@ -52,10 +52,7 @@ object IosStartedOver {
             IosPlayerGraph.graph.extras.readable
         }
         "books" -> withContext(Dispatchers.Main) {
-            IosBooks.store().run {
-                ready.first { it }
-                readable
-            }
+            IosBooks.store().readable
         }
         RecentSearchesFile.NOTE -> IosSearch.recent().run {
             state.first { it != null }

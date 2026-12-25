@@ -270,7 +270,7 @@ private fun IosShell(settings: Settings) {
                                     onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
                                     progress = { own.progress },
                                     friend = { NowBarFriend(it.title, it.artist) },
-                                    tour = Modifier.tourTarget(TourStop.NOW_BAR, stringResource(Res.string.tour_open_player), openBar),
+                                    tour = Modifier,
                                 )
                             }
                         },
