@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,6 +40,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.books.Book
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
@@ -48,6 +51,7 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
 import app.lyrify.books.chaptersStamp
+import app.lyrify.books.playingBook
 import app.lyrify.data.LedgerState
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
@@ -58,6 +62,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
@@ -710,10 +715,9 @@ class PlayerExtrasRowTest {
         noteWritten(extras)
     }
 
-    /** [choose] while `books.json`, which keeps "Lantern Keeper" at 10:00, is not read yet and the book was started: what it chose stays. */
-    private fun chosenBeforeTheRead(chosen: BookPlace, choose: (Song, BookStore) -> Unit) {
-        val part = song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)
-        val book = Library.of(listOf(part), Settings()).books.single()
+    /** [choose] while `books.json`, which keeps the book of [parts] at 10:00, is not read yet and the book was started: what it chose stays. */
+    private fun chosenBeforeTheRead(chosen: BookPlace, parts: List<Song> = listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)), choose: (Book, BookStore) -> Unit) {
+        val book = Library.of(parts, Settings()).books.single()
         inPlaceOf(BooksGraph, "store", { main ->
             BookStore(object : BookStorage {
                 override suspend fun load(): BookState = read(BookState().withPlace(book, BookPlace(0, 600_000), now = 1))
@@ -727,28 +731,41 @@ class PlayerExtrasRowTest {
                 books.ready.value
             }
             compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
-            choose(part, books)
+            choose(book, books)
             readNow { books.readable }
             assertEquals(chosen, books.state.value.placeOf(book))
         }
     }
 
-    @Test
-    fun aBookPlayedFromABookmarkBeforeItsPlaceIsReadStaysThere() = chosenBeforeTheRead(BookPlace(0, 300_000)) { part, books ->
-        player(listOf(part), part) { QueueBook().play(listOf(part.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+    /** [start] on the real player with [book] in its library, and the place it leads to kept as the book driver keeps it. */
+    private fun played(book: Book, books: BookStore, place: BookPlace, start: () -> Unit) {
+        player(book.parts, book.parts.first()) { QueueBook().play(listOf(book.parts.first().ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+        // The Play that follows asks the session's controller: here the service binds to nothing, and the Play is let go.
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         compose.runOnUiThread {
-            jumpTo(compose.activity, part.ref, 300_000)
-            // As the book driver keeps it.
-            books.change { it.withPlace(Library.of(listOf(part), Settings()).books.single(), BookPlace(0, 300_000), now = 3) }
+            start()
+            assertEquals(place, playingBook(PlayerGraph.core(compose.activity).book.value.current, Library.of(book.parts, Settings()))?.let { BookPlace(it.partIndex, PlayerGraph.core(compose.activity).book.value.current!!.positionMs) })
+            books.change { it.withPlace(book, place, now = 3) }
         }
     }
 
     @Test
-    fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { part, _ ->
-        compose.setContent { Shell(1f) { BooksTab(Library.of(listOf(part), Settings()), PaddingValues(), reselect = 0, inLibrary = false, head = null) } }
+    fun aBookPlayedFromABookmarkBeforeItsPlaceIsReadStaysThere() = chosenBeforeTheRead(BookPlace(0, 300_000)) { book, books ->
+        played(book, books, BookPlace(0, 300_000)) { jumpTo(compose.activity, book.parts.first().ref, 300_000) }
+    }
+
+    @Test
+    fun anotherPartTappedInAListBeforeTheBooksPlaceIsReadStays() =
+        chosenBeforeTheRead(BookPlace(1, 0), listOf("1", "2").map { song("Audiobooks/Tide Bell/$it.mp3", title = "Tide Bell $it", album = "Tide Bell", durationMs = 900_000) }) { book, books ->
+            played(book, books, BookPlace(1, 0)) { PlayerGraph.connection(compose.activity).play(book.parts.map { it.ref }, 1, QueueSource(SourceKind.FOLDER, "folder", "Tide Bell")) }
+        }
+
+    @Test
+    fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { book, _ ->
+        compose.setContent { Shell(1f) { BooksTab(Library.of(book.parts, Settings()), PaddingValues(), reselect = 0, inLibrary = false, head = null) } }
         compose.waitForIdle()
         // Under the Continue row, which has no menu: the book's own card.
-        val shown = compose.onAllNodesWithText(part.title)
+        val shown = compose.onAllNodesWithContentDescription(book.title, substring = true)
         shown[shown.fetchSemanticsNodes().lastIndex].performTouchInput { longClick() }
         compose.waitForIdle()
         compose.onNodeWithText(words(R.string.book_start_over)).performClick()

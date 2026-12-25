@@ -115,7 +115,7 @@ class BookDriver(
     private var failed = false
 
     /** Runs until cancelled. */
-    suspend fun run() = coroutineScope {
+    suspend fun run(): Unit = coroutineScope {
         launch { store.state.collect { goBack() } }
         sounding.collectLatest { on ->
             var looked = 0L
@@ -140,7 +140,8 @@ class BookDriver(
         current = now
         lastMs = port.positionMs
         if (now != null) {
-            if (left?.book?.id == now.book.id && left.partIndex != now.partIndex && !natural && !failed) store.chose(now.book) else store.heard(now.book)
+            if (left?.book?.id == now.book.id && left.partIndex != now.partIndex && !natural && !failed) store.tapped(now)
+            store.heard(now.book)
         }
         failed = false
         if (left != null && left.book.id != now?.book?.id) {

@@ -651,6 +651,8 @@ class QueueStoreTest {
         val pinned = core.book.value.pinned.map { id -> core.book.value.queue(id)!!.items.map { it.song } }
         assertEquals(listOf(kept.queue(kept.pinned.single())!!.items.map { it.song }), pinned)
         val chores = core.book.value.queues.single { it.name == "Sunday chores" }
+        val (before, now) = listOf(kept.current!!, chores).map { queue -> queue.unshuffled!!.map { uid -> queue.items.find { it.uid == uid }?.song } }
+        assertEquals(before, now)
         core.switch { it.resume(chores.id, currentTime) }
         core.change { it.toggleShuffle(Random(1)) }
         assertEquals(kept.toggleShuffle(Random(1)).current!!.items.map { it.song }, core.book.value.current!!.items.map { it.song })

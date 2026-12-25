@@ -14,6 +14,7 @@ import app.lyrify.books.playBook
 import app.lyrify.books.resumeAsBook
 import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
+import app.lyrify.books.toPlace
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -304,6 +305,7 @@ class QueueWritesTest {
             "QueueBook.newQueue(String, List, QueueSource, long)" to { allow(hosted) { core.switch { it.newQueue("Car", songs, songsTab, currentTime) } } },
             "BookPlaybackShared.playBook(QueueBook, BookStart, long)" to { allow(hosted) { core.switch { it.playBook(BookStart(book, BookPlace()), currentTime) } } },
             "BookPlaybackShared.toChapter(QueueBook, BookNow, int, Library, long)" to { allow(hosted) { core.switch { it.toChapter(BookNow(book, 0, emptyList(), 0, 0), 0, null, currentTime) } } },
+            "BookPlaybackShared.toPlace(QueueBook, BookStart, Library, long)" to { allow(hosted) { core.switch { it.toPlace(BookStart(book, BookPlace()), shelf, currentTime) } } },
             "BookPlaybackShared.asBook(QueueBook, Switched, Library, BookState, long)" to { allow(hosted) { core.switch { it.asBook(it.play(songs, 0, songsTab, currentTime), null, BookState(), currentTime) } } },
             "BookPlaybackShared.openedAsBook(QueueBook, Library, BookState, Function1, long)" to { stays(hosted) { core.switch { it.openedAsBook(shelf, BookState(), { null }, currentTime) } } },
             "BookPlaybackShared.toBookmark(QueueBook, String, long, Library, long)" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
