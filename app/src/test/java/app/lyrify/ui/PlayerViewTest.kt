@@ -42,7 +42,9 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
@@ -83,12 +85,16 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.player.Bookmark
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
@@ -952,6 +958,73 @@ class PlayerViewTest {
         compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
         compose.waitUntil("the song is shared", 5_000) { done.size == 3 }
         assertEquals(listOf("trash [Amber Lantern]", "delete [Amber Lantern]", "share [Amber Lantern]"), done)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theMenusRowsAboutASpotOrTheMoodWaitForTheirSongAndItsBookmarksAreItsOwn() {
+        val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
+        val both = Library.of(listOf(lantern, birch), Settings())
+        fun plays(at: Int) = playerUi(QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), both, now = 0)
+        val marked = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = SongState(bookmarks = mapOf(lantern.path to listOf(Bookmark(1, 61_000, "Bridge")), birch.path to listOf(Bookmark(2, 5_000, "Coda"))), nextBookmarkId = 3)
+
+                override suspend fun save(state: SongState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val asked = mutableListOf<String>()
+        over({ app ->
+            object : UiGraph by app {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+                override val extras = marked
+                override val player = object : PlayerUiPort by app.player {
+                    override fun keepMood(on: Boolean) = true.also { asked += "mood $on" }
+
+                    override fun jumpTo(song: SongRef, positionMs: Long) {
+                        asked += "${song.path} at $positionMs"
+                    }
+                }
+            }
+        }) { PlayerView(Settings()) }
+        compose.waitUntil("the bookmarks are read", 5_000) { marked.ready.value }
+        fun opened() {
+            loaded.value = plays(0)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+            compose.waitForIdle()
+        }
+        fun came() = Triple(marked.state.value.part?.path, marked.state.value.bookmarksOf(lantern.path).size to marked.state.value.bookmarksOf(birch.path).size, asked.toList())
+        val rows = mapOf(
+            "player_menu_ab" to Triple(lantern.path, 1 to 1, emptyList()),
+            "player_menu_bookmark" to Triple(lantern.path, 2 to 1, emptyList()),
+            "suggest_keep_mood" to Triple(lantern.path, 2 to 1, listOf("mood true")),
+        )
+        opened()
+        loaded.value = plays(1)
+        compose.waitForIdle()
+        for (row in rows.keys) {
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().assertIsNotEnabled().performTouchInput { click() }
+            compose.waitForIdle()
+            assertEquals("$row with the next song playing", Triple(null, 1 to 1, emptyList<String>()), came())
+        }
+        // Its own song plays again under the same menu.
+        loaded.value = plays(0)
+        compose.waitForIdle()
+        for ((row, due) in rows) {
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().assertIsEnabled().performClick()
+            compose.waitForIdle()
+            assertEquals("$row with its song playing", due, came())
+            opened()
+        }
+        loaded.value = plays(1)
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("bookmarks_title")).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Coda").assertDoesNotExist()
+        compose.onNodeWithText("Bridge").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("mood true", "${lantern.path} at 61000"), asked)
     }
 
     @Test(timeout = TIMEOUT_MS)

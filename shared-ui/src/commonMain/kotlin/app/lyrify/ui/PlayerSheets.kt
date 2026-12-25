@@ -201,6 +201,10 @@ class PlayerExtrasUi internal constructor(
     var noting: SongMark? by mutableStateOf(null)
         private set
 
+    /** Whose bookmarks [ExtrasSheet.BOOKMARKS] lists, though the next song plays by now. */
+    var marksOf: PlayerUi? by mutableStateOf(null)
+        private set
+
     /**
      * P2's routes of the player's "⋯" and the sleep chip, Share's, and Move to trash (the song sheet's own dialogs, then
      * the phone's where it has a trash: the song playing gives way to the next once it is gone); false for a route it does not fill.
@@ -226,7 +230,10 @@ class PlayerExtrasUi internal constructor(
             PlayerRoute.REPEAT_PART -> togglePart(ui)
             PlayerRoute.PLAY_ON -> if (!graph.playOn()) say(Res.string.play_on_none, glyph(Glyph.SPEAKER))
             PlayerRoute.BOOKMARK -> addBookmark(ui)
-            PlayerRoute.BOOKMARKS -> open = ExtrasSheet.BOOKMARKS
+            PlayerRoute.BOOKMARKS -> {
+                marksOf = about
+                open = ExtrasSheet.BOOKMARKS
+            }
             else -> return false
         }
         return true
@@ -310,7 +317,7 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
                 extras.extras.change { it.withNote(at.song.path, at.mark, note) }
             }
         }
-        ExtrasSheet.BOOKMARKS -> BookmarksSheet(ui, extras::close)
+        ExtrasSheet.BOOKMARKS -> extras.marksOf?.let { BookmarksSheet(it.copy(library = ui.library), extras::close) }
         null -> Unit
     }
     SongSheetsHost(extras.songSheets)

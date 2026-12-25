@@ -72,7 +72,6 @@ import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
-import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -455,7 +454,7 @@ private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: Lyri
         val path = about.item.song.path
         val book = knownBookPart(path, about.library)
         val lyrics = if (about === ui) lyricsShare else if (book != false) null else LocalUiGraph.current.rememberLyricsShare(path, LocalLedger.current.value.entries[path])
-        PlayerMenuSheet(ui, shownTitle(about, names), lyrics, makesTone(book), cutsSong(about.song, book), onDismiss = { menu = null }, onRoute = { onRoute(it, about, lyrics) }, song = about.song)
+        PlayerMenuSheet(ui, shownTitle(about, names), lyrics, makesTone(book), cutsSong(about.song, book), onDismiss = { menu = null }, onRoute = { onRoute(it, about, lyrics) }, about = about)
     }
 }
 
@@ -464,7 +463,8 @@ private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: Lyri
  * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu; Play on leaves it open where the
  * system's own button is its tile ([UiGraph.outputButton]). "Song info and tags" opens Song info, which has Edit tags at its
  * foot. A file another app opened has no head, as it is not in the library. No row whose feature is off ([UiGraph.offers]),
- * nor Share's Lyrics, a song sheet too. Its head and the rows that take the song are [song]'s, the rest what plays ([ui]).
+ * nor Share's Lyrics, a song sheet too. Its head and the rows that take the song are [about]'s, the rest what plays ([ui]);
+ * Bookmark, Repeat a part and Keep this mood need its song to be the one playing.
  */
 @Composable
 private fun PlayerMenuSheet(
@@ -476,11 +476,12 @@ private fun PlayerMenuSheet(
     onDismiss: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
     camp: Boolean = false,
-    song: Song? = ui.song,
+    about: PlayerUi = ui,
 ) {
     val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
     val connection = remember(graph) { graph.player }
+    val song = about.song
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
     val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
@@ -490,7 +491,7 @@ private fun PlayerMenuSheet(
         pages.isNotEmpty(),
         tone,
         cut,
-        bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
+        bookmarks = rememberPlayingMarks(about).isNotEmpty(),
         mood = !onLiveCamp(ui.queue, liveCamp),
         camp = camp,
     ).filter(graph::offers)
@@ -504,6 +505,7 @@ private fun PlayerMenuSheet(
         onShareLyrics = lyricsShare?.takeIf { graph.features.songSheets }?.let { { onDismiss(); onRoute(PlayerRoute.SHARE_LYRICS) } },
         onDismiss = onDismiss,
         player = ui,
+        playing = about.item.uid == ui.item.uid,
     ) { row ->
         onDismiss()
         when (row) {
