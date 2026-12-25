@@ -432,8 +432,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
         // Their file, asked for or come with the card (spec 3.3): on its way, saved, or not to be had.
         val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
-        // The card's file, with another version of the song here (u6): theirs only on Get it.
-        val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY }
+        // The card's file, with another version of the song here (u6): theirs only on Get it, and not offered if this phone can't play it.
+        val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY && !it.cannotPlay(graph::plays) }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,

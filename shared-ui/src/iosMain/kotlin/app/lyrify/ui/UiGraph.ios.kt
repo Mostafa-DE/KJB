@@ -33,6 +33,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.FolderSource
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
@@ -141,7 +142,7 @@ internal object IosUiGraph : UiGraph {
 
     override val songFiles: SongFilesPort = NoSongFiles
 
-    override fun plays(ending: String): Boolean = true
+    override fun plays(ending: String): Boolean = FolderSource.plays(ending)
 
     override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 

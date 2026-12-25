@@ -73,6 +73,7 @@ import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
 import app.lyrify.sharedui.huddle_file_getting
 import app.lyrify.sharedui.huddle_file_held
+import app.lyrify.sharedui.huddle_file_never_plays
 import app.lyrify.sharedui.huddle_file_no_room
 import app.lyrify.sharedui.huddle_file_other_copy
 import app.lyrify.sharedui.huddle_file_saved
@@ -216,13 +217,16 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
 }
 
 /** A song saved in a format this phone can't play (on the iPhone, any [FolderSource] does not list): its library never lists it. */
-private val IncomingFile.cannotPlay: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
+private val IncomingFile.savedInVain: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
+
+/** One this phone can't play ([UiGraph.plays]): [savedInVain], or still on the server, where it is not offered. */
+internal fun IncomingFile.cannotPlay(plays: (String) -> Boolean): Boolean = savedInVain || (stage == FileStage.HELD || stage == FileStage.OTHER_COPY) && !plays(file.ext)
 
 /** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
-fun IncomingFile.shown(plays: (String) -> Boolean): FileStage = if (cannotPlay) FileStage.FAILED else stage
+fun IncomingFile.shown(plays: (String) -> Boolean): FileStage = if (cannotPlay(plays)) FileStage.FAILED else stage
 
-/** Whether a chip reads it as any song you have: its audio was here already ([IncomingFile.had]), and not one that [cannotPlay]. */
-val IncomingFile.hadHere: Boolean get() = had && !cannotPlay
+/** Whether a chip reads it as any song you have: its audio was here already ([IncomingFile.had]), and not [savedInVain]. */
+val IncomingFile.hadHere: Boolean get() = had && !savedInVain
 
 /** Where "Get <name>'s copy" stands for a friend's song you do not have (item 140), as [copyState] reads it. */
 sealed interface CopyState {
@@ -380,12 +384,12 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
     CopyState.Asked -> stringResource(Res.string.huddle_copy_asked, name)
     CopyState.NotHere -> stringResource(Res.string.huddle_copy_not_here, name)
     CopyState.Declined -> stringResource(Res.string.huddle_get_not_now, name)
-    is CopyState.File -> when (copy.file.stage) {
+    // One this phone can't play says so first.
+    is CopyState.File -> if (copy.file.cannotPlay(LocalUiGraph.current::plays)) stringResource(if (copy.file.savedInVain) Res.string.huddle_file_cannot_play else Res.string.huddle_file_never_plays) else when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(Res.string.huddle_file_getting, plainNumber(copy.file.got * 100L / FileSeal.records(copy.file.file.size).coerceAtLeast(1)))
-        // One this phone can't play says so first. The same audio here already (u6): nothing was saved, and it is in your
-        // library as any song you have.
-        FileStage.SAVED -> stringResource(if (copy.file.cannotPlay) Res.string.huddle_file_cannot_play else if (copy.file.had) Res.string.huddle_found else Res.string.huddle_file_saved)
+        // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
+        FileStage.SAVED -> stringResource(if (copy.file.had) Res.string.huddle_found else Res.string.huddle_file_saved)
         FileStage.OTHER_COPY -> stringResource(Res.string.huddle_file_other_copy)
         FileStage.EXPIRED -> stringResource(Res.string.huddle_file_expired)
         FileStage.FAILED -> stringResource(Res.string.huddle_file_failed)
@@ -443,16 +447,16 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         copy == CopyState.Asked -> stringResource(Res.string.huddle_get_asked, name) to null
         copy == CopyState.Declined -> stringResource(Res.string.huddle_get_not_now, name) to null
         copy == CopyState.NotHere -> stringResource(Res.string.huddle_copy_not_here, name) to null
+        // Not asked for: the same file would come.
+        copy is CopyState.File && copy.file.cannotPlay(graph::plays) -> copyWords(copy, name, wifiOnly) to null
         else -> {
             val file = (copy as CopyState.File).file
             when (file.stage) {
                 FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_get_getting) to null
                 FileStage.RECEIVING -> stringResource(Res.string.huddle_get_percent, plainNumber(file.got * 100L / FileSeal.records(file.file.size).coerceAtLeast(1))) to null
                 // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
-                // on the disk the library has not listed yet is being added. One this phone can't play is not asked for again,
-                // as the same file would come.
+                // on the disk the library has not listed yet is being added.
                 FileStage.SAVED -> when {
-                    file.cannotPlay -> stringResource(Res.string.huddle_file_cannot_play) to null
                     file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value -> stringResource(Res.string.huddle_get_copy, name) to get
                     else -> stringResource(Res.string.huddle_file_saved) to null
                 }

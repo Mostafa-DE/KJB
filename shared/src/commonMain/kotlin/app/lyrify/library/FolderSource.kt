@@ -178,7 +178,10 @@ class FolderSource(
          * Whether [path], a song a friend's phone sent, is in [DOCUMENTS] with an ending that is not [PLAYABLE], or none, so
          * [read] never lists it. Any other file there (a picture, an .lrc) says true too.
          */
-        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && path.substringAfterLast('.', "").lowercase() !in PLAYABLE
+        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && !plays(path.substringAfterLast('.', ""))
+
+        /** Whether [read] lists a file with this [ending], without its dot. */
+        fun plays(ending: String): Boolean = ending.lowercase() in PLAYABLE
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
@@ -192,8 +195,8 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE]. */
-        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "mp4", "3gp", "amr", "mid", "midi")
+        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE], without mp4 and 3gp, as often videos. */
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "amr", "mid", "midi")
 
         private const val TAGS_AT_ONCE: Int = 4
 
