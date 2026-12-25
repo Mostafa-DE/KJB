@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 /// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; each step is made on the main one.
 final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
     private var started = false
+    /// Apple's token come before the start: Messaging can't be asked till then.
+    private var early: Data?
     /// Kotlin's try under way: it makes one at a time, and has given up the one before.
     private var registering: ((KotlinBoolean) -> Void)?
 
@@ -59,6 +61,7 @@ final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
             if !self.started, let options = FirebaseOptions.defaultOptions() {
                 FirebaseApp.configure(options: options)
                 Messaging.messaging().delegate = self
+                if let early = self.early { Messaging.messaging().apnsToken = early }
                 self.started = true
             }
             answer(KotlinBoolean(bool: self.started))
@@ -75,7 +78,9 @@ final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
 
     /// Apple's answer, nil when it gives no token.
     func registered(_ token: Data?) {
-        if let token { Messaging.messaging().apnsToken = token }
+        if let token {
+            if started { Messaging.messaging().apnsToken = token } else { early = token }
+        }
         registering?(KotlinBoolean(bool: token != nil))
         registering = nil
     }
