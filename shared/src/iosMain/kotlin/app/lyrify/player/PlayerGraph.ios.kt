@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
 import app.lyrify.books.inBook
@@ -56,6 +57,7 @@ class IosPlayerGraph internal constructor(
     /** Today's file of a song (FolderSource.fileOf). */
     fileOf: (SongRef) -> Path?,
     books: BookStore,
+    chapters: BookChapters,
     settings: Flow<Settings>,
     folder: Path = IosHuddleGraph.launchFolder(),
     files: FileSystem = FileSystem.SYSTEM,
@@ -99,7 +101,7 @@ class IosPlayerGraph internal constructor(
     private val settings = settings.stateIn(scope, SharingStarted.Eagerly, Settings())
 
     private val parts: SlotParts = SlotParts(
-        engine, core, library, extras, books, campSpeed,
+        engine, core, library, extras, books, chapters, campSpeed,
         mode = { this.settings.value.playback.rememberPlace },
         play = ::setPlayWhenReady,
         speedChanged = ::say,
@@ -290,7 +292,7 @@ class IosPlayerGraph internal constructor(
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()
-            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, tellPlaying = { IosHuddleGraph.graph().playing.value = it })
+            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosBooks.chapters(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, tellPlaying = { IosHuddleGraph.graph().playing.value = it })
         }
     }
 }

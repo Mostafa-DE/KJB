@@ -1,9 +1,11 @@
 package app.lyrify.player
 
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
@@ -75,6 +77,17 @@ class SlotPartsTest {
             },
             test.backgroundScope,
         )
+
+        /** The files asked for their chapters. */
+        val chaptersOf = mutableListOf<String>()
+        private val chapters = BookChapters(
+            books,
+            { path, _ ->
+                chaptersOf += path
+                listOf(Chapter(0, 60_000, "One"), Chapter(60_000, 600_000, "Two"))
+            },
+            test.backgroundScope,
+        )
         val speeds = mutableListOf<Float>()
         val said = mutableListOf<ExtrasSaid>()
         val engine: SlotEngine = SlotEngine(
@@ -97,7 +110,7 @@ class SlotPartsTest {
             },
         )
         private val parts: SlotParts = SlotParts(
-            engine, core, read, extras, books,
+            engine, core, read, extras, books, chapters,
             campSpeed = MutableStateFlow(null),
             mode = { RememberPlace.ALL_SONGS },
             play = engine::setPlayWhenReady,
@@ -332,6 +345,26 @@ class SlotPartsTest {
         rig.rendered(599_000)
         rig.toTheEnd()
         assertEquals(true, rig.books.state.value.entryOf(book)?.finished)
+    }
+
+    @Test
+    fun aOneFileBooksChaptersAreReadOnceItIsOnThePlayerNeverMusicsOrAFolderBooks() = runTest {
+        val music = Rig(this, songs)
+        music.play(album)
+        val parts = (1..2).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        val folder = Rig(this, parts)
+        folder.play(bookSource(folder.library.books.single()))
+        assertEquals(emptyList(), music.chaptersOf + folder.chaptersOf)
+
+        // Left paused, as after a launch.
+        val rig = Rig(this, listOf(song("Stories/Quiet Orchard.m4b", durationMs = 600_000)))
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), plays = false)
+        assertEquals(listOf("One", "Two"), rig.books.state.value.entryOf(book)?.chapters?.map { it.title })
+        rig.engine.setPlayWhenReady(true)
+        rig.rendered(70_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(listOf("Stories/Quiet Orchard.m4b"), rig.chaptersOf)
     }
 
     @Test

@@ -1,5 +1,6 @@
 package app.lyrify.books
 
+import app.lyrify.library.SongRef
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16
@@ -48,6 +49,14 @@ class FileChaptersTest {
     @Test
     fun `an m4b's chapters are read with their start times`() = runTest {
         for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b", "lantern-both.m4b")) assertEquals(three, read(fixture(name)), name)
+    }
+
+    @Test
+    fun `a library's book is read at its file of today and not at all without one`() = runTest {
+        val book = SongRef("kjb-docs:/Stories/Lantern Keeper.m4b")
+        val reader = FileChapters(fileOf = { ref -> (bookFixtures() / "lantern-both.m4b").takeIf { ref == book } })
+        assertEquals(three, reader.read(book.path, 12_000))
+        assertNull(reader.read("kjb-docs:/Stories/Quiet Orchard.m4b", 12_000))
     }
 
     @Test

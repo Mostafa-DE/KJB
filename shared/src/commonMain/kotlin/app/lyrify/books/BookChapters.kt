@@ -1,6 +1,7 @@
 package app.lyrify.books
 
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.regexText
 import app.lyrify.tags.PayloadFile
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.IOException
+import okio.Path
 import okio.Path.Companion.toPath
 import okio.use
 
@@ -424,7 +426,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * a FLAC's comments. The chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play, and those
  * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone.
  */
-class FileChapters(private val log: (String) -> Unit = {}) : ChapterReader {
+class FileChapters(private val log: (String) -> Unit = {}, private val fileOf: (SongRef) -> Path? = { it.path.toPath() }) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(path.toPath()).use { file ->

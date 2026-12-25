@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookDriver
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSpeeds
@@ -25,6 +26,7 @@ internal class SlotParts(
     private val library: StateFlow<LibraryState>,
     private val extras: PlayerExtras,
     books: BookStore,
+    chapters: BookChapters,
     /** A live Camp's speed, null outside one (CampPart.speed on Android). */
     campSpeed: StateFlow<Speed?>,
     mode: () -> RememberPlace,

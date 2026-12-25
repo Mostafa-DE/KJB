@@ -2,10 +2,13 @@ package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.books.FileChapters
+import app.lyrify.books.bookFixtures
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
@@ -167,6 +170,7 @@ class PlayerGraphIosTest {
             library,
             { file(it.path) },
             books,
+            BookChapters(books, FileChapters(fileOf = { bookFixtures() / "lantern-both.m4b" }), scope),
             settings,
             folder,
             object : ForwardingFileSystem(FileSystem.SYSTEM) {
@@ -537,6 +541,9 @@ class PlayerGraphIosTest {
         player.seekTo(200)
         player.setPlayWhenReady(false)
         assertEquals(BookPlace(0, 200), books.state.value.placeOf(book))
+
+        // The file made up is 300 ms, within its first chapter.
+        until("its chapters read") { books.state.value.entryOf(book)?.chapters?.map { it.title } == listOf("Chapter One") }
 
         tap(0)
         assertEquals(0L, player.engine.positionMs)
