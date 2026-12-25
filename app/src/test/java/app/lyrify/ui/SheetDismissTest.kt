@@ -271,8 +271,10 @@ class SheetDismissTest {
     private fun holdPlaylists(): () -> Unit {
         val held = CountDownLatch(1)
         val release = CountDownLatch(1)
+        // Asked for here: from another thread compose.activity waits for this one, which waits for the store below.
+        val playlists = LibraryGraph.playlists(compose.activity)
         scope.launch {
-            LibraryGraph.playlists(compose.activity).update {
+            playlists.update {
                 held.countDown()
                 release.await(60, TimeUnit.SECONDS)
                 it
