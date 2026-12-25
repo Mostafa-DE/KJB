@@ -1725,7 +1725,8 @@ class HuddleGraphIosTest {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val reads = Reads(library(), shown = false)
         assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
-        assertEquals(listOf("sent", "knock over"), reads.show())
+        // In either order: each is a turn of its own on the main queue.
+        assertEquals(listOf("knock over", "sent"), reads.show().sorted())
     }
 
     @Test
