@@ -599,6 +599,66 @@ class FolderSourceTest {
         assertEquals(1, held(text = false).size)
     }
 
+    /** What [marked] keeps, by where each file is. */
+    private val origins = mutableMapOf<Path, String>()
+
+    /** KJB's folder, where what [Picked.origin] says goes with a file. */
+    private val marked = FolderSource(files, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, move = { part, to ->
+        assertTrue(part in origins, "in its place without where it came from")
+        !files.exists(to) && files.atomicMove(part, to).let { origins.remove(part)?.let { origins[to] = it }; true }
+    }, originOf = origins::get, keepOrigin = { path, origin -> origins[path] = origin })
+
+    private var exports = 0
+
+    /** A song another app writes with other bytes each time it is asked. */
+    private fun exported(name: String, origin: String) = Picked(origin, name, origin = origin) { path -> files.write(path) { writeUtf8("$name ${exports++}") } }
+
+    @Test
+    fun `a song another app gives again with other bytes is already there and isn't asked for`() = runTest {
+        val songs = listOf(exported("Wren - Tide Bell.m4a", "1 201000"), exported("Auk - Kite.m4a", "2 90000"))
+        val here = listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a"), SongRef("kjb-docs:/Auk - Kite.m4a"))
+        assertEquals(Imported(here, emptyList(), emptyList(), emptyList()), marked.importFiles(songs))
+
+        assertEquals(Imported(emptyList(), here, emptyList(), emptyList()), marked.importFiles(songs))
+        assertEquals(2, exports)
+
+        // Renamed and put in a folder in Files, it is still that song; deleted there, it comes in again.
+        val bell = root / "Harbour" / "Bell.m4a"
+        files.createDirectories(root / "Harbour")
+        files.atomicMove(root / "Wren - Tide Bell.m4a", bell)
+        origins[bell] = origins.getValue(root / "Wren - Tide Bell.m4a").also { origins -= root / "Wren - Tide Bell.m4a" }
+        files.delete(root / "Auk - Kite.m4a")
+        origins -= root / "Auk - Kite.m4a"
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Auk - Kite.m4a")), listOf(SongRef("kjb-docs:/Harbour/Bell.m4a")), emptyList(), emptyList()), marked.importFiles(songs))
+        assertEquals(3, exports)
+    }
+
+    @Test
+    fun `another song of the same name from the same app comes in beside it`() = runTest {
+        marked.importFiles(listOf(exported("Wren - Tide Bell.m4a", "1 201000")))
+
+        assertEquals(listOf(SongRef("kjb-docs:/Wren - Tide Bell (2).m4a")), marked.importFiles(listOf(exported("Wren - Tide Bell.m4a", "1 188000"))).songs)
+        assertEquals(1, marked.importFiles(listOf(exported("Wren - Tide Bell.m4a", "1 188000"))).alreadyThere.size)
+    }
+
+    @Test
+    fun `a song whose file here says nothing of where it came from is known by its audio`() = runTest {
+        fun bell(text: String) = Picked("1", "Wren - Tide Bell.m4a", origin = "1 201000") { path -> files.write(path) { writeUtf8(text) } }
+        source.importFiles(listOf(bell("bell")))
+
+        assertEquals(listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a")), marked.importFiles(listOf(bell("bell"))).alreadyThere)
+        assertEquals(listOf(SongRef("kjb-docs:/Wren - Tide Bell (2).m4a")), marked.importFiles(listOf(bell("other"))).songs)
+    }
+
+    @Test
+    fun `songs already here are told of as that also once the phone is full`() = runTest {
+        val bell = exported("Wren - Tide Bell.m4a", "1 201000")
+        marked.importFiles(listOf(bell))
+        val full = Picked("2", "Auk - Kite.m4a", origin = "2 90000") { throw NoRoomException() }
+
+        assertEquals(Imported(emptyList(), listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a")), emptyList(), emptyList(), noRoom = 1), marked.importFiles(listOf(full, bell)))
+    }
+
     @Test
     fun `lyrics picked by themselves join the song already there`() = runTest {
         write("Tide Bell.mp3", bytes = 0)

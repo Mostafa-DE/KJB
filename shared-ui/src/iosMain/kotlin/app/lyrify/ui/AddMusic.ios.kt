@@ -98,7 +98,7 @@ internal fun AddMusic(open: Boolean, onDismiss: () -> Unit) {
     val music = remember { IosLibraryGraph.graph().music }
     val adding by music.adding.collectAsStateWithLifecycle()
     AddMusicSheet(
-        open, adding, music::musicApp,
+        open, adding, music::musicApp, music::restricted,
         onFiles = rememberDocumentPicker(music::addFiles), onSongs = music::addSongs, onStop = music::stop, onSeen = music::seen, onDismiss = onDismiss,
     )
 }
@@ -111,6 +111,7 @@ internal fun AddMusicSheet(
     open: Boolean,
     adding: Adding?,
     musicApp: suspend () -> List<MusicAppSong>?,
+    restricted: () -> Boolean,
     onFiles: () -> Unit,
     onSongs: (List<MusicAppSong>) -> Unit,
     onStop: () -> Unit,

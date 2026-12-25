@@ -370,8 +370,73 @@ class MusicImportIosTest {
             assertEquals(1, graph.source.importFiles(picked).songs.size, name)
             // The second an M4A's dates are written in passes.
             delay(1_100.milliseconds)
-            assertEquals(listOf(SongRef("kjb-docs:/$name.m4a")), graph.source.importFiles(picked).alreadyThere, name)
+            val again = graph.source.importFiles(picked)
+            val there = Imported(emptyList(), listOf(SongRef("kjb-docs:/$name.m4a")), emptyList(), emptyList())
+            // Here it has no id, and iOS's encoder promises no same bytes: an MP3 may come in once more, but its export never fails.
+            assertEquals(if (name.endsWith(".mp3") && again.songs.isNotEmpty()) Imported(listOf(SongRef("kjb-docs:/$name (2).m4a")), emptyList(), emptyList(), emptyList()) else there, again, name)
         }
+    }
+
+    @Test
+    fun `a song the Music app gives again is known by its id and length and isn't exported`() = runBlocking<Unit> {
+        val (tide, comet) = listOf("northbound-tide.m4a", "paper-comet-v23.mp3").map { NSURL.fileURLWithPath((tagged / it).toString()) }
+        val import = import()
+        suspend fun add(id: ULong, lengthMs: Long, audio: NSURL?): Adding? {
+            import.addSongs(listOf(MusicAppSong(id, "Northbound Tide", "Wren", lengthMs, audio)))
+            return import.ended().also { import.seen() }
+        }
+        val first = SongRef("kjb-docs:/Wren - Northbound Tide.m4a")
+        assertEquals(Adding.Ended(Imported(listOf(first), emptyList(), emptyList(), emptyList()), stopped = false), add(7u, 2_000, tide))
+
+        // Other audio stands for the other bytes an encoder may write, and none for no export at all.
+        for (audio in listOf(comet, null)) assertEquals(Adding.Ended(Imported(emptyList(), listOf(first), emptyList(), emptyList()), stopped = false), add(7u, 2_000, audio))
+        // The Music app may give an id to another song.
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Wren - Northbound Tide (2).m4a")), emptyList(), emptyList(), emptyList()), stopped = false), add(7u, 2_100, comet))
+        listed(2)
+    }
+
+    @Test
+    fun `where a song came from goes with its file and one that can't be written is no failure`() = runBlocking<Unit> {
+        val file = temporary / "library/Tide Bell.m4a"
+        write("library/Tide Bell.m4a")
+        assertNull(originOf(file))
+        keepOrigin(file, "7 2000")
+        keepOrigin(file, "7 2100")
+        FileSystem.SYSTEM.atomicMove(file, temporary / "library/Bell.m4a")
+        assertEquals("7 2100", originOf(temporary / "library/Bell.m4a"))
+        assertNull(originOf(file))
+
+        val locked = Picked("1", "Kite.m4a", origin = "8 2000") { path ->
+            FileSystem.SYSTEM.write(path) { writeUtf8("kite") }
+            assertTrue(NSFileManager.defaultManager.setAttributes(mapOf<Any?, Any?>(NSFilePosixPermissions to 292), path.toString(), null)) // 0444
+        }
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Kite.m4a")), emptyList(), emptyList(), emptyList()), graph.source.importFiles(listOf(locked)))
+        assertNull(originOf(temporary / "library/Kite.m4a"))
+        assertEquals(listOf(SongRef("kjb-docs:/Kite.m4a")), graph.source.importFiles(listOf(locked)).alreadyThere)
+    }
+
+    @Test
+    fun `a stopped import still tells what could not be read and that a folder had no room`() = runBlocking {
+        val waiting = CompletableDeferred<Unit>()
+        var kites = 0
+        val import = MusicImport(graph, fetch = { url ->
+            when (url.lastPathComponent) {
+                "Paper Lantern.mp3" -> throw IOException("no network")
+                "Wren" -> throw NoRoomException()
+                // Listed first, then asked for once more for its copy.
+                "Kite.mp3" -> if (++kites == 2) {
+                    waiting.complete(Unit)
+                    awaitCancellation()
+                }
+            }
+        }) { {} }
+        write("files/Wren/01.mp3")
+
+        import.addFiles(listOf(write("files/Paper Lantern.mp3"), write("files/Kite.mp3"), NSURL.fileURLWithPath("$temporary/files/Wren")))
+        withTimeout(10.seconds) { waiting.await() }
+        import.stop()
+
+        assertEquals(Adding.Ended(Imported(emptyList(), emptyList(), emptyList(), listOf("Paper Lantern.mp3"), noRoom = null), stopped = true), import.ended())
     }
 
     @Test
@@ -420,7 +485,7 @@ class MusicImportIosTest {
     fun `songs of the Music app are named by artist and title and one it keeps is told of`() = runBlocking<Unit> {
         val tide = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString())
         val import = import()
-        import.addSongs(listOf(MusicAppSong(1u, "Northbound Tide", "Wren", tide), MusicAppSong(2u, null, "Kit", tide), MusicAppSong(3u, "Paper Lantern", "Auk", null)))
+        import.addSongs(listOf(MusicAppSong(1u, "Northbound Tide", "Wren", 2_000, tide), MusicAppSong(2u, null, "Kit", 2_000, tide), MusicAppSong(3u, "Paper Lantern", "Auk", 2_000, null)))
 
         val songs = listOf(SongRef("kjb-docs:/Wren - Northbound Tide.m4a"), SongRef("kjb-docs:/Kit.m4a"))
         assertEquals(Adding.Ended(Imported(songs, emptyList(), emptyList(), listOf("Auk - Paper Lantern.m4a")), stopped = false), import.ended())
@@ -518,7 +583,7 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `picked files are opened before the picker is let go and closed when their import ends or is not taken`() = runBlocking {
+    fun `picked files are opened before the picker is let go and closed when their import ends or is stopped or not taken`() = runBlocking {
         val first = Pick(checkNotNull(write("files/Tide Bell.mp3").path))
         val second = Pick(checkNotNull(write("files/Late.mp3").path))
         val openAtStart = mutableListOf<Int>()
@@ -534,6 +599,14 @@ class MusicImportIosTest {
 
         assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
         assertEquals(0, first.opens)
+
+        val stopping = MusicImport(graph, fetch = { awaitCancellation() }) { {} }
+        val third = Pick(checkNotNull(write("files/Kite.mp3").path))
+        stopping.addFiles(listOf(third))
+        assertEquals(1, third.opens)
+        stopping.stop()
+        assertEquals(Adding.Ended(Imported(emptyList(), emptyList(), emptyList(), emptyList()), stopped = true), stopping.ended())
+        assertEquals(0, third.opens, "after Stop")
     }
 
     private var asked = 0

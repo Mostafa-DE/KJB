@@ -55,6 +55,11 @@ class Picked(
     val name: String,
     /** The folders to keep it in; none for a file picked by itself. */
     val folders: List<String> = emptyList(),
+    /**
+     * What tells it from every other song of the app it comes from, kept with its file here: such an app may write other
+     * bytes each time it gives the same song. Null for a file picked as it is, which is known by its audio.
+     */
+    val origin: String? = null,
     /** Writes the file to a path where nothing is yet, or throws an [IOException]. */
     val copyTo: suspend (Path) -> Unit,
 ) {
@@ -96,6 +101,10 @@ class FolderSource(
      * so it's for a folder no one else writes to: the iPhone has its own (moveWithoutReplacing).
      */
     private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
+    /** The [Picked.origin] kept with a file; null without one. */
+    private val originOf: (Path) -> String? = { null },
+    /** Keeps a [Picked.origin] with a file, through moves and new names. One it can't keep is no failure. */
+    private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()

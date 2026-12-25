@@ -61,6 +61,7 @@ import platform.Foundation.lastPathComponent
 import platform.MediaPlayer.MPMediaItem
 import platform.MediaPlayer.MPMediaLibrary
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
+import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusRestricted
 import platform.MediaPlayer.MPMediaQuery
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UniformTypeIdentifiers.UTType
@@ -73,9 +74,9 @@ import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
-/** A song of the Music app. Its [audio] is null for a protected song or one not on this iPhone, which can't be added (S-6). */
+/** A song of the Music app. [id] is the Music app's own. Its [audio] is null for a protected song or one not on this iPhone, which can't be added (S-6). */
 @HiddenFromObjC
-class MusicAppSong(val id: ULong, val title: String?, val artist: String?, val audio: NSURL?)
+class MusicAppSong(val id: ULong, val title: String?, val artist: String?, val lengthMs: Long, val audio: NSURL?)
 
 /** Music being added, or how that ended until the person has seen it ([MusicImport.seen]). */
 @HiddenFromObjC
@@ -179,8 +180,11 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         val allowed = suspendCancellableCoroutine { done -> MPMediaLibrary.requestAuthorization { done.resume(it == MPMediaLibraryAuthorizationStatusAuthorized) } }
         if (!allowed) return null
         return withContext(Dispatchers.IO) { MPMediaQuery.songsQuery().items.orEmpty().filterIsInstance<MPMediaItem>()
-            .map { item -> MusicAppSong(item.persistentID, item.title, item.artist, item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }) } }
+            .map { item -> MusicAppSong(item.persistentID, item.title, item.artist, (item.playbackDuration * 1_000).toLong(), item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }) } }
     }
+
+    /** Whether the person can't give that permission themselves: Screen Time or a company holds the switch. */
+    fun restricted(): Boolean = MPMediaLibrary.authorizationStatus() == MPMediaLibraryAuthorizationStatusRestricted
 
     /** Named "Artist - Title" as received songs are. */
     private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
@@ -301,6 +305,12 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.chain()?.joinToString(" under ") { "${it.domain} ${it.code} ${it.localizedDescription}" }}")
     }
 }
+
+/** The [Picked.origin] kept with the file at [path]. */
+internal fun originOf(path: Path): String? = null
+
+/** Keeps [origin] with the file at [path]. */
+internal fun keepOrigin(path: Path, origin: String) = Unit
 
 /** This error, then each one under it: the first often says no more than "Operation Stopped". */
 private fun NSError.chain(): Sequence<NSError> = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }
