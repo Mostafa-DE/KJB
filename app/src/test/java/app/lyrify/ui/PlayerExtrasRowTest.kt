@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -30,7 +31,6 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -38,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.R
+import app.lyrify.books.Book
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
@@ -66,6 +68,7 @@ import app.lyrify.player.CampPart
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -740,58 +743,113 @@ class PlayerExtrasRowTest {
     }
 
     @Test
-    fun aBookInLibrarysBooksTabPlaysFromItsPlaceAndFromABookmarkAndNotABookKeepsItsToastAndUndoOnceTheSheetIsGone() {
+    fun aBookInLibrarysBooksTabPlaysFromItsPlaceAndFromABookmarkAndNotABookKeepsItsToastAndUndoOnceTheSheetIsGone() = booksTab { tale, book, nav, starts ->
+        val books = BooksGraph.store(compose.activity)
+        val core = PlayerGraph.core(compose.activity)
+        val cards = hasContentDescription(sharedWords("book_chapter_of", plainNumber(2), plainNumber(3)), substring = true)
+        // The Continue row, then its card, each with music playing.
+        for (at in 0..1) {
+            compose.runOnUiThread {
+                core.change { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+                books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) }
+            }
+            waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().size == 2 }
+            compose.onAllNodes(cards)[at].performClick()
+            waitFor { core.book.value.current?.current?.song?.path == tale.path }
+            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            compose.runOnUiThread { nav.close(FullScreen.Player) }
+        }
+        assertEquals("the place it plays from", listOf(5_000L to 5_000L, 5_000L to 5_000L), starts)
+        compose.runOnUiThread { PlayerGraph.extras(compose.activity).change { it.withBookmark(tale.ref, 6_000, "Tide in")!!.first } }
+        val mark = sharedWords("bookmark_play_from", "0:06", "Tide in")
+        compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+        waitFor { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(mark).performClick()
+        waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+        assertEquals("the bookmark's spot", listOf(6_000L to 6_000L), starts.drop(2))
+        assertEquals("the player opened", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        val marks = books.state.value.marks
+        compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+        waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(sharedWords("book_not")).performClick()
+        waitFor { tale.path in books.state.value.marks.notSongs && compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+        waitFor { toasts.current?.toast?.text == sharedWords("book_unmarked") }
+        // Its action, not a touch: the toast is the player's own here, under the page.
+        compose.onNodeWithText(sharedWords("player_undo")).performSemanticsAction(SemanticsActions.OnClick)
+        waitFor { books.state.value.marks == marks }
+    }
+
+    @Test
+    fun aBooksSheetOffersStartOverOncePlayedAndMarkFinishedUntilItIsAndTheStoreKeepsBoth() = booksTab { _, book, _, _ ->
+        val books = BooksGraph.store(compose.activity)
+        fun entry() = books.state.value.entryOf(book)!!
+        fun tap(row: String, status: String, vararg offered: String) {
+            val cards = hasContentDescription(status, substring = true)
+            waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(status, offered.toList(), listOf("book_start_over", "book_mark_finished").filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() })
+            compose.onNodeWithText(sharedWords(row)).performClick()
+            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+        }
+        tap("book_mark_finished", sharedWords("book_not_started"), "book_mark_finished")
+        assertEquals(true, entry().finished)
+        tap("book_start_over", sharedWords("book_finished"), "book_start_over")
+        assertEquals(false, entry().finished)
+        compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
+        tap("book_start_over", sharedWords("book_chapter_of", plainNumber(2), plainNumber(3)), "book_start_over", "book_mark_finished")
+        assertEquals(BookPlace(), entry().place)
+    }
+
+    /**
+     * Library's Books tab over the real player, for [check]: its one book, never played, has its three chapters read, and
+     * the starts are the place each play asked for and the place the player had right after.
+     */
+    private fun booksTab(check: (tale: Song, book: Book, nav: Navigator, starts: List<Pair<Long, Long?>>) -> Unit) {
         // The play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
-        fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
-            shadowOf(Looper.getMainLooper()).idle()
-            condition()
-        }
         val books = BooksGraph.store(compose.activity)
         val extras = PlayerGraph.extras(compose.activity)
         waitFor { books.ready.value && extras.ready.value }
         val before = books.state.value
         val marks = extras.state.value
         lateinit var nav: Navigator
+        val starts = mutableListOf<Pair<Long, Long?>>()
         val folder = createTempDirectory("kjb-books").toFile()
         try {
-            // A device test's file (tools/make_book_fixtures.py): the tab has its three chapters read for its card.
+            // A device test's file (tools/make_book_fixtures.py).
             val file = File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "Lantern Tale.m4b"))
             val tale = song("Audiobooks/Lantern Tale.m4b", durationMs = 12_000).copy(ref = SongRef(file.path))
             val book = Library.of(listOf(seed, tale), Settings()).books.single()
-            player(listOf(seed, tale), seed, { nav = LocalNavigator.current; LibraryPage() }) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
             val core = PlayerGraph.core(compose.activity)
+            val tabs = @Composable {
+                nav = LocalNavigator.current
+                val app = LocalUiGraph.current
+                val graph = remember(app) {
+                    val real = app.player
+                    object : UiGraph by app {
+                        override val player = object : PlayerUiPort by real {
+                            override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) {
+                                real.playFrom(songs, start, positionMs, source)
+                                starts += positionMs to core.book.value.current?.positionMs
+                            }
+
+                            override fun jumpTo(song: SongRef, positionMs: Long) {
+                                real.jumpTo(song, positionMs)
+                                starts += positionMs to core.book.value.current?.positionMs
+                            }
+                        }
+                    }
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph) { LibraryPage() }
+            }
+            player(listOf(seed, tale), seed, tabs) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
             // Not the heading of the same words on its page, which Library keeps drawn beside the tab shown.
             val tab = hasText(sharedWords("library_tab_books")) and hasClickAction()
             waitFor { compose.onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(tab).performScrollTo().performClick()
             waitFor { books.state.value.entryOf(book)?.chapters?.size == 3 }
-            compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
-            // The Continue row, then its card.
-            val cards = hasContentDescription(sharedWords("book_chapter_of", plainNumber(2), plainNumber(3)), substring = true)
-            waitFor { compose.onAllNodes(cards).fetchSemanticsNodes().size == 2 }
-            compose.onAllNodes(cards).onFirst().performClick()
-            waitFor { core.book.value.current?.current?.song?.path == tale.path }
-            assertEquals(5_000L, core.book.value.current?.positionMs)
-            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
-            compose.runOnUiThread {
-                nav.close(FullScreen.Player)
-                extras.change { it.withBookmark(tale.ref, 6_000, "Tide in")!!.first }
-            }
-            val mark = sharedWords("bookmark_play_from", "0:06", "Tide in")
-            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
-            waitFor { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(mark).performClick()
-            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
-            assertEquals("the place it plays from", 6_000L, core.book.value.current?.positionMs)
-            assertEquals("the player opened", listOf<FullScreen>(FullScreen.Player), nav.state.views)
-            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
-            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithText(sharedWords("book_not")).performClick()
-            waitFor { tale.path in books.state.value.marks.notSongs && compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
-            waitFor { toasts.current?.toast?.text == sharedWords("book_unmarked") }
-            compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
-            waitFor { books.state.value.marks == before.marks }
+            check(tale, book, nav, starts)
         } finally {
             compose.runOnUiThread {
                 books.change { before }
@@ -800,6 +858,11 @@ class PlayerExtrasRowTest {
             }
             folder.deleteRecursively()
         }
+    }
+
+    private fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        condition()
     }
 
     @Test

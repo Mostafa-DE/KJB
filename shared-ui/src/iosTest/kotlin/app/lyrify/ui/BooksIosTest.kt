@@ -105,15 +105,17 @@ class BooksIosTest {
         cards("Lantern Keeper, Wren, Not started", 1)
         assertEquals(listOf(book), asked)
         runOnIdle { store.change { it.withChapters(book, "stamp", listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))).withPlace(book, BookPlace(0, 400_000), now = 1) } }
-        cards("Chapter 2 of 3", 2).onFirst().performClick()
-        waitForIdle()
-        assertEquals(listOf("playFrom ${part.path} 400000"), player.taps)
-        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
-        runOnIdle {
-            nav.close(FullScreen.Player)
-            player.taps.clear()
-            extras.change { it.withBookmark(part.ref, 620_000, "Tide in")!!.first }
+        // The Continue row, then its card.
+        for (at in 0..1) {
+            cards("Chapter 2 of 3", 2)[at].performClick()
+            waitUntil("the book plays from its place", 10_000) { player.taps == listOf("playFrom ${part.path} 400000") }
+            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            runOnIdle {
+                nav.close(FullScreen.Player)
+                player.taps.clear()
+            }
         }
+        runOnIdle { extras.change { it.withBookmark(part.ref, 620_000, "Tide in")!!.first } }
         cards("Chapter 2 of 3", 2).onLast().performTouchInput { longClick() }
         waitUntil("the sheet shows the book's bookmark", 10_000) { onAllNodesWithContentDescription("Play from 10:20, Tide in").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithContentDescription("Play from 10:20, Tide in").performClick()
