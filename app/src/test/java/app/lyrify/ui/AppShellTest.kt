@@ -117,11 +117,14 @@ import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -985,12 +988,11 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         compose.setContent {
-            val toasts = remember { ToastState() }
             val app = rememberAndroidUiGraph(toasts)
             val graph = remember(app) {
                 change(
@@ -1123,6 +1125,11 @@ class AppShellTest {
             return drawn.toSet() to listOf(said(hasText("The player")), said(hasText("The lyrics")))
         }
         assertEquals("under the lyrics", setOf(FullScreen.Player, FullScreen.FullLyrics) to listOf(false, true), views())
+        // As its notification does. It keeps its place, under the lyrics.
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        assertEquals("the player asked for again", setOf(FullScreen.Player, FullScreen.FullLyrics) to listOf(false, true), views())
+        compose.runOnUiThread { nav.back() }
+        assertEquals("the lyrics again", setOf(FullScreen.Player, FullScreen.FullLyrics) to listOf(false, true), views())
         compose.runOnUiThread { nav.close(FullScreen.FullLyrics) }
         assertEquals("the lyrics closed", setOf<FullScreen>(FullScreen.Player) to listOf(true, false), views())
         compose.runOnUiThread { nav.close(FullScreen.Player) }
@@ -1142,19 +1149,24 @@ class AppShellTest {
     @Test
     fun aRecapFromInsightsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1", fromInsights = true))
 
-    /** [views] opened one over the other on the real shell, the last a Camp's recap, whose Save the setlist is tapped. */
+    /**
+     * [views] opened one over the other on the real shell, the last a Camp's recap: a message up as it opens is said while it
+     * is still read, and then its Save the setlist is tapped.
+     */
     private fun recapSaysItsSave(vararg views: FullScreen) {
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Wren", null, 200_000), 1_764_000_000_000, 200_000)))
         val loaded = playerUi(QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
-        showShell(Tour(), track = null, change = { app ->
+        val read = CompletableDeferred<CampRecap>()
+        val toasts = ToastState()
+        showShell(Tour(), track = null, toasts = toasts, change = { app ->
             object : UiGraph by app {
                 override val settings = object : SettingsStore by app.settings {
                     // The player's hint said before: it would take the message's place.
                     override val settings = flowOf(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
                 }
                 override val campLog = object : CampLog by app.campLog {
-                    override suspend fun recapOf(campId: String): CampRecap? = recap
+                    override suspend fun recapOf(campId: String): CampRecap? = read.await()
                 }
                 override val player = object : PlayerUiPort by app.player {
                     override val ui = MutableStateFlow(loaded)
@@ -1168,45 +1180,70 @@ class AppShellTest {
         val tab = hasContentDescription("Library") and isSelectable()
         val save = hasText("Save the setlist 🎸")
         compose.waitUntil("the shell shows", 10_000) { said(tab) }
-        views.forEach { view ->
+        views.dropLast(1).forEach { view ->
             compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
-            compose.waitUntil("$view shows", 10_000) { said(if (view == FullScreen.Player) hasContentDescription("Close the player") else save) }
+            compose.waitUntil("$view shows", 10_000) { said(hasContentDescription("Close the player")) }
             compose.waitForIdle()
             assertFalse("the bar under $view", said(tab))
         }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(views.last()) }
+        compose.waitForIdle()
+        assertFalse("the bar under the recap", said(tab))
         assertFalse("the player under the recap", said(hasContentDescription("Close the player")))
+        assertTrue("a message up as the recap is read is said", said(hasText("Kit ended the Camp")))
+        read.complete(recap)
+        compose.waitUntil("the recap shows", 10_000) { said(save) }
+        compose.waitForIdle()
         compose.onNode(save).performScrollTo().performClick()
         val saved = hasText("Saved as a playlist", substring = true)
         compose.waitUntil("the message shows", 10_000) { compose.onAllNodes(saved, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the message is said", said(saved))
+        scope.cancel()
     }
 
     @Test
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun aStorySaysThatItsPictureCouldNotBeMade() {
         // As on a full phone: the picture's copy for the share can't be written.
-        File(compose.activity.cacheDir, "share").writeText("")
+        File(compose.activity.cacheDir, "share").apply { deleteRecursively() }.writeText("")
         val toasts = ToastState()
+        val scope = MainScope()
+        var page by mutableStateOf<InsightsPage?>(null)
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
                 LyrifyTheme {
                     CompositionLocalProvider(LocalReducedMotion provides true) {
                         SharedTransitionLayout {
                             ViewLayers(listOf(FullScreen.Player, FullScreen.Story()), emptyList(), barOnScreen = false, remember { BackSwipe() }, reduced = true, remember { Kept(0f) }) { view ->
-                                val story = remember { StoryState(listOf(StorySlide.SHARE)) }
-                                if (view is FullScreen.Story) StoryFrame("This month", story, onClose = {}) { Slide(it, fakeInsightsPage(), Settings(), story) } else ToastSlot()
+                                if (view is FullScreen.Story) {
+                                    StoryOf(page, Settings(), onClose = {})
+                                } else {
+                                    Text("The player")
+                                    ToastSlot()
+                                }
                             }
                         }
                     }
                 }
             }
         }
+        scope.launch { toasts.show("Kit ended the Camp") }
+        compose.waitForIdle()
+        assertTrue("a message up as the story is read is said", said(hasText("Kit ended the Camp")))
+        val read = fakeInsightsPage()
+        page = read
+        repeat(storySlides(read.cards).lastIndex) { compose.onNodeWithContentDescription(compose.activity.getString(R.string.insights_story_next)).performSemanticsAction(SemanticsActions.OnClick) }
         // The slide is drawn, and with it the picture to share, which Robolectric does only when asked.
         compose.onRoot().captureToImage()
         compose.onNodeWithText(compose.activity.getString(R.string.insights_share)).performClick()
         val told = hasText("Couldn't make the picture")
         compose.waitUntil("the message shows", 10_000) { compose.onAllNodes(told, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the message is said", said(told))
+        assertTrue("the player is drawn under the story", compose.onAllNodes(hasText("The player"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertFalse("the player under the story", said(hasText("The player")))
+        scope.cancel()
     }
 
     /** An icon is drawn on another thread: the main looper runs until it is back. */

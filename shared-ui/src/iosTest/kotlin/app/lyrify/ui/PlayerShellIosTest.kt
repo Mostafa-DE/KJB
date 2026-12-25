@@ -79,6 +79,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -560,6 +561,7 @@ class PlayerShellIosTest {
             edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
             edge.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
         }
+        fun place(view: SemanticsMatcher) = onNode(view).fetchSemanticsNode().boundsInRoot
         fun settled(expected: List<Boolean>, what: String) {
             settle()
             waitForIdle()
@@ -572,15 +574,19 @@ class PlayerShellIosTest {
         onNode(bar).performClick()
         settled(player, "the player")
         assertEquals(1, count(hasContentDescription("More options")), "the player's own and no other")
+        val still = place(hasContentDescription("Close the player"))
         halfASwipe()
         settled(player, "under a back swipe")
+        assertNotEquals(still, place(hasContentDescription("Close the player")), "the swipe moves the player")
         runOnUiThread { edge.backCancelled() }
         settled(player, "after a back swipe given up")
 
         runOnUiThread { nav().show(FullScreen.FullLyrics) }
         settled(lyrics, "the full lyrics")
+        val lyricsStill = place(hasContentDescription("Back to the player"))
         halfASwipe()
         settled(lyrics, "the full lyrics under a back swipe")
+        assertNotEquals(lyricsStill, place(hasContentDescription("Back to the player")), "the swipe moves the full lyrics")
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player")
 
@@ -610,6 +616,26 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun theFullLyricsAreStillSaidAsThePlayerUnderThemIsAskedForAgain() = runComposeUiTest {
+        show(graph())
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        fun said() = listOf("Close the player", "Back to the player").map { onAllNodes(hasContentDescription(it)).fetchSemanticsNodes().isNotEmpty() }
+        for (view in listOf(FullScreen.Player, FullScreen.FullLyrics)) {
+            runOnUiThread { nav().show(view) }
+            waitForIdle()
+        }
+        waitUntil("the full lyrics show", 10_000) { said() == listOf(false, true) }
+        // As a friend's song answered there does. It keeps its place, under the lyrics.
+        runOnUiThread { nav().show(FullScreen.Player) }
+        waitForIdle()
+        assertEquals(listOf(FullScreen.Player, FullScreen.FullLyrics, FullScreen.Player), nav().state.views)
+        assertEquals(listOf(false, true), said(), "the player asked for again")
+        runOnUiThread { nav().back() }
+        waitForIdle()
+        assertEquals(listOf(false, true), said(), "the full lyrics again")
+    }
+
+    @Test
     fun aRecapSaysThatItsSetlistIsSavedOverThePlayerAndOverTheTabs() = runComposeUiTest {
         val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), 1_764_000_000_000, 200_000)))
         val app = graph()
@@ -632,6 +658,8 @@ class PlayerShellIosTest {
             onNode(save).performScrollTo().performClick()
             waitUntil("the message shows over $over", 10_000) { shown(saved, drawn = true) }
             assertTrue(shown(saved), "the message is said over $over")
+            assertFalse(shown(hasContentDescription("Library") and isSelectable()), "the tabs under the recap")
+            assertFalse(shown(hasContentDescription("Close the player")), "the player under the recap")
             onNode(saved).performSemanticsAction(SemanticsActions.Dismiss)
             waitUntil("the message goes over $over", 10_000) { !shown(saved, drawn = true) }
             runOnUiThread { nav().state.views.reversed().forEach(nav()::close) }
