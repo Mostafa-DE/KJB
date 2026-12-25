@@ -200,14 +200,14 @@ class WorkflowRulesTest {
         if (run.lines().none { "get-task-allow" in it && "!= true" in it }) add("entitlements check keeps get-task-allow")
         val logged = LOGGED_STEP.containsMatchIn(run)
         run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
-            .filterNot { (logged && it.startsWith("step ")) || (Regex(""">>?\s*"?\$\w+"?\s+2>&1""").containsMatchIn(it)) }
+            .filterNot { logged && it.startsWith("step ") }
             .forEach { add("signing tool not logged to a file: $it") }
         USES.findAll(job).map { it.groupValues[1].substringBefore("@") }.filter { it != "actions/download-artifact" }.forEach { add("an action besides download-artifact: $it") }
         if (Regex("""(?m)^\s+outputs:""").containsMatchIn(job)) add("has outputs")
         if (stepsOf(job).any { Regex("""(?m)^\s+(- )?(if|continue-on-error):""").containsMatchIn(it) }) add("a step on a condition, so maybe after a failure")
         if (Regex("""GITHUB_(STEP_SUMMARY|OUTPUT|ENV)|::(notice|warning|error|debug)""").containsMatchIn(run)) add("writes to the summary, an output or a note")
-        if (Regex("""\btee\b|\b(bash|set)\s+-\w*v|--verbose|(?m:(^|\s)-v+(\s|$))|--log-stream""").containsMatchIn(run)) add("tee, or a shell or a tool that prints more")
-        run.lines().map { it.trim() }.filter { LOG.containsMatchIn(it.replace(LOG_WRITTEN, "")) && !LOG_CODES.matches(it) }.forEach { add("names the log: $it") }
+        if (Regex("""\btee\b|\b(bash|sh|zsh|set)\s+-\w*v|\bverbose\b|(?m:(^|\s)-v+(\s|$))|--log-stream""").containsMatchIn(run)) add("tee, or a shell or a tool that prints more")
+        run.lines().map { it.trim() }.filter { LOG.containsMatchIn(it) && it !in LOG_WRITTEN + LOG_READ }.forEach { add("names the log: $it") }
         run.lines().map { it.trim() }.filter { Regex("""\b(curl|wget|nc|scp)\b""").containsMatchIn(it) }.forEach { add("sends something: $it") }
     }
 
@@ -231,6 +231,7 @@ class WorkflowRulesTest {
         "brew install".takeIf { Regex("""\bbrew\s+install\b""").containsMatchIn(code) },
         "pip install without --require-hashes".takeIf { code.lines().any { Regex("""\bpip3?"?\s+install\b""").containsMatchIn(it) && "--require-hashes" !in it } },
         "set -x".takeIf { Regex("""\bset\s+-[A-Za-z]*x|\bxtrace\b|\bbash\s+-[A-Za-z]*x""").containsMatchIn(code) },
+        "shell -v or -x".takeIf { Regex("""\bshell:.*(\s-[A-Za-z]*[vx]|\bverbose\b)""").containsMatchIn(code) },
         "CODE_SIGNING_ALLOWED=NO".takeIf { "CODE_SIGNING_ALLOWED=NO" in code },
     )
 
@@ -305,15 +306,14 @@ class WorkflowRulesTest {
         val CACHE = Regex("""actions/cache@|(?m)^\s+(- )?cache:""")
         val BUILDS = Regex("""actions/checkout@|gradlew|gradle/actions|xcodebuild\s+archive""")
         /** A signing tool run as a command, bare, by path or quoted, not inside a plist's `<string>` text. */
-        val TOOL = Regex("""(?:^|[\s;&|("'/])(app-store-connect|keychain|codesign)\b|xcodebuild\s+-exportArchive""")
+        val TOOL = Regex("""(?:^|[\s;&|("'/])(app-store-connect|keychain|codesign|security)\b|xcodebuild\s+-exportArchive""")
 
-        /** The sign job's wrapper: runs a command with both streams to a runner file and prints only pass or fail. */
-        val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>?\s*"\$\w+"\s*2>&1""")
+        /** The sign job's wrapper: runs a command with both streams to the log, prints pass or fail, and on a failure [LOG_READ]'s words. */
+        val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>\s*"\${'$'}log"\s*2>&1""")
 
-        /** The sign job's log or a tool's own; the two ways it is named to be written; Apple's code words searched out of it. */
-        val LOG = Regex("""\$\{?log\b|sign\.log|codemagic\S*\.log|Library/Logs""")
-        val LOG_WRITTEN = Regex("""^log="\${'$'}RUNNER_TEMP/sign\.log"$|>> "\${'$'}log" 2>&1""")
-        val LOG_CODES = Regex("""grep -oE (['"]).*\1 "\${'$'}log" \|( tr -d "'\\"" \|)? sort -u""")
+        /** A line that names the sign job's log or a tool's own, or sets the log or the code words; the two that write the log. */
+        val LOG = Regex("""\$\{?log\b|\blog\+?=|\bcodes\b|sign\.log|codemagic\S*\.log|Library/Logs""")
+        val LOG_WRITTEN = listOf("log=\"\$RUNNER_TEMP/sign.log\"", "if \"\$@\" >> \"\$log\" 2>&1; then")
 
         /** The lines that search Apple's code words out of the log, as ios.yml has them: a new word is a change in both. */
         val LOG_READ = listOf(
