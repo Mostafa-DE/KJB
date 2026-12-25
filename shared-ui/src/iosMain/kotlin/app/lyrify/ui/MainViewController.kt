@@ -144,7 +144,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                     // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
                                     // so each page looks each time it comes to the front, not once. Library also looks when it is pulled down.
                                     val shows = LocalLayerHeaded.current
-                                    LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                    LaunchedEffect(shows) { if (shows && !(scratchFault == 1 && shown.stack.isNotEmpty()) && !(scratchFault == 2 && shown.tab != DockTab.LIBRARY)) IosLibraryGraph.graph().repository.look() }
                                     val page = shown.stack.lastOrNull()
                                     if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
                                         DockTab.LIBRARY -> {
@@ -209,6 +209,9 @@ internal fun IosApp(dock: List<DockItemSetting>) {
         }
     }
 }
+
+/** 1: an opened page does not look. 2: only the Library tab looks. */
+internal var scratchFault = 0
 
 /** How long the ring of a pulled-down Library turns. */
 private const val LOOK_SHOWS_MS = 600L

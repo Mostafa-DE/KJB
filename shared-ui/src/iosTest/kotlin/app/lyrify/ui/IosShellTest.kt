@@ -151,6 +151,7 @@ class IosShellTest {
 
     @AfterTest
     fun close() {
+        scratchFault = 0
         openedInvite.value = null
         offline.close()
         own.close()
@@ -598,7 +599,18 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() {
+        scratchFault = 1
+        copiedInThenOpened()
+    }
+
+    @Test
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpenedFaultTwo() {
+        scratchFault = 2
+        copiedInThenOpened()
+    }
+
+    private fun copiedInThenOpened() = runComposeUiTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
