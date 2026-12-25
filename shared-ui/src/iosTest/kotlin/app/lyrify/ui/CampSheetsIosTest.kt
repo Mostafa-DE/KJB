@@ -12,7 +12,7 @@ import app.lyrify.library.SongRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The Camp's sheets on the iPhone (U2g): no app trash, so no Delete mine; its song files keep nothing yet. */
+/** The Camp's sheets on the iPhone (U2g): no app trash, so no Delete mine. */
 @OptIn(ExperimentalTestApi::class)
 class CampSheetsIosTest {
     @Test

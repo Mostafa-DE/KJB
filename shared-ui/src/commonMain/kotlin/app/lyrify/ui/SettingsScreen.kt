@@ -77,6 +77,7 @@ import app.lyrify.sharedui.set_huddle_ask_auto
 import app.lyrify.sharedui.set_huddle_ask_me
 import app.lyrify.sharedui.set_huddle_ask_off
 import app.lyrify.sharedui.set_huddle_ask_on
+import app.lyrify.sharedui.set_huddle_ask_on_iphone
 import app.lyrify.sharedui.set_huddle_ask_sheet
 import app.lyrify.sharedui.set_huddle_download_off
 import app.lyrify.sharedui.set_huddle_download_on
@@ -420,7 +421,7 @@ fun SettingsScreen(
             listOf(true, false),
             settings.huddle.askFirst,
             { if (it) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto },
-            { if (it) Res.string.set_huddle_ask_on else Res.string.set_huddle_ask_off },
+            { if (!it) Res.string.set_huddle_ask_off else if (features.wakesItself) Res.string.set_huddle_ask_on else Res.string.set_huddle_ask_on_iphone },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
         null -> Unit
