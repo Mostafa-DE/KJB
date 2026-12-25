@@ -12,7 +12,7 @@ class CodePointTest {
     private class Row(val codePoint: Int, val letterOrDigit: Boolean = false, val markOrFormat: Boolean = false, val lower: Int = codePoint)
 
     @Test
-    fun `every character both phones know has one answer on both`() {
+    fun `every character of Unicode 13 has one answer on both phones`() {
         val later = LATER.split(Regex("\\s+")).flatMapTo(HashSet()) { range -> range.split('-').map { it.toInt(16) }.let { it.first()..it.last() } }
         // Planes 4 to 13 have no characters, 15 and 16 are private use.
         val points = ((0..0x3347F) + (0xE0000..0xE01EF)).filter { it !in later }
@@ -23,7 +23,11 @@ class CodePointTest {
         val others = points.filter {
             isLetterOrDigitCodePoint(it) != (classOf(it) == CharClass.LETTER) || isMarkOrFormatCodePoint(it) != (classOf(it) == CharClass.MARK) || lowerCodePoint(it) != (UNICODE.lower[it] ?: it)
         }
-        fail("$digest. Other than KJB's table, where only digits and format characters should be: ${others.joinToString(" ") { it.toString(16) }}")
+        // KJB's table has no digits, format characters or spacing marks, so those are listed apart from what is wrong.
+        val (left, wrong) = others.partition { classOf(it) == CharClass.OTHER && lowerCodePoint(it) == (UNICODE.lower[it] ?: it) }
+        val (digits, marks) = left.partition(::isLetterOrDigitCodePoint)
+        fun List<Int>.hex() = joinToString(" ") { it.toString(16) }
+        fail("$digest. Other than KJB's table: ${wrong.hex()}. Not in it, digits only: ${digits.hex()}. Not in it, format characters and spacing marks only: ${marks.hex()}")
     }
 
     @Test
@@ -36,7 +40,7 @@ class CodePointTest {
         /** Unicode's own answers, the same in UnicodeData.txt 13.0, 15.0, 16.0, 17.0 and 18.0 for the characters asked. */
         const val DIGEST = 1048240315
 
-        /** Letters, digits, marks and format characters newer than Unicode 13 (DerivedAge.txt 18.0), which one phone may know and another not. */
+        /** Letters, digits, marks and format characters newer than Unicode 13 (DerivedAge.txt 18.0): left out even where both phones know them, as one phone may and another not. */
         const val LATER = """558 58b-58c 5c8-5c9 870-89f 8b5 8c8-8d2 b53-b54 c3c c5c-c5d cdc-cdd cf3 ece 170d 1715-171f 180f
             1ac1-1af0 1b4c 1c89-1c8a 1dfa 208f 209d-209f 2c2f 2c5f 9ffd-9fff a7c0-a7c1 a7cb-a7f4 ab6c-ab6d
             10570-105f3 10780-107bf 10940-10959 10d40-10d85 10ec2-10eff 10f70-10f85 11070-11075 110c2 1123f-11241
