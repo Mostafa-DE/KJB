@@ -217,6 +217,20 @@ class LicencesTest {
     }
 
     @Test
+    fun `the iPhone's list and NOTICE say the versions Firebase and its helpers are pinned to, and every pinned package is known`() {
+        val pinned = Regex(""""identity" : "([^"]+)"[^}]*"version" : "([^"]+)"""").findAll(File("../iosApp/Package.resolved").readText()).associate { it.groupValues[1] to it.groupValues[2] }
+        assertEquals(FIREBASE_LINKED.keys + FIREBASE_NOT_LINKED, pinned.keys)
+        val own = File(IPHONE_LIST).readText()
+        val notice = paragraphs(File(IPHONE_TEXTS, "NOTICE.txt").readText()).joinToString(" ")
+        assertTrue("firebase-ios-sdk", "firebase-ios-sdk ${pinned["firebase-ios-sdk"]}:" in own)
+        FIREBASE_LINKED.forEach { (identity, name) ->
+            val said = Regex("${Regex.escape("$name ${pinned[identity]}")}(?!\\.?\\d)")
+            assertTrue("$said in the NOTICE", said in notice)
+            if (name != "Firebase") assertTrue("$said in the list", said in own)
+        }
+    }
+
+    @Test
     fun `every static library inside the iPhone's libraries is a row's`() {
         assertEquals(IPHONE_STATIC.values.flatten().sorted(), File("../shared-ui/build/ios-static-libraries.txt").readLines())
         assertEquals(emptySet<String>(), IPHONE_STATIC.keys - IPHONE_SHIPS.keys)
@@ -413,6 +427,21 @@ class LicencesTest {
             "ONNX Runtime for sound analysis" to "ONNX Runtime",
             "Microsoft 1DS SDK for sound analysis" to "Microsoft 1DS C++ SDK",
             "Essentia sound models" to "Essentia's Discogs-EffNet",
+        )
+
+        /** The Swift packages FirebaseMessaging links, by their names in Package.resolved, as the page says them. */
+        val FIREBASE_LINKED: Map<String, String> = mapOf(
+            "firebase-ios-sdk" to "Firebase",
+            "googledatatransport" to "GoogleDataTransport",
+            "googleutilities" to "GoogleUtilities",
+            "nanopb" to "nanopb",
+            "promises" to "Promises",
+        )
+
+        /** Those pinned with them for Firebase's other products: none is in the iPhone's build (the archive of run 51713770332). */
+        val FIREBASE_NOT_LINKED: Set<String> = setOf(
+            "abseil-cpp-binary", "app-check", "google-ads-on-device-conversion-ios-sdk", "googleappmeasurement",
+            "grpc-binary", "gtm-session-fetcher", "interop-ios-for-google-sdks", "leveldb",
         )
 
         /** Firebase's version in the iPhone app's project. */
