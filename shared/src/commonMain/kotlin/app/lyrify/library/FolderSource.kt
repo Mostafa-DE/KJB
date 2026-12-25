@@ -28,6 +28,7 @@ import okio.FileSystem
 import okio.HashingSource
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import okio.use
 
 /** What a [TagReader] made of a song file. */
@@ -78,6 +79,9 @@ class NoRoomException : IOException("no room")
  */
 data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int? = 0, val lyrics: Int = 0)
 
+/** What a delete did: the songs gone from the phone for good, and how many it couldn't delete. */
+data class Deleted(val songs: List<SongRef>, val left: Int)
+
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
  * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
@@ -106,6 +110,8 @@ class FolderSource(
     private val originOf: (Path) -> String? = { null },
     /** Keeps with a file, through moves and new names, what it is given: its [Picked.origin] and its size. What it can't keep is no failure. */
     private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
+    /** What a delete that left a song did, without its name. */
+    private val log: (String) -> Unit = {},
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
@@ -178,6 +184,57 @@ class FolderSource(
             }
         } catch (e: IOException) {
             null
+        }
+    }
+
+    /**
+     * Deletes the files of [songs] for good; one whose file is gone already counts as deleted. Null, with none deleted, when
+     * one of them isn't the file that was listed any more: it has another size or date, or [fileOf] refuses it. One that
+     * can't be deleted stays and the others go. The `.lrc` beside a song goes with it only as KJB wrote it for that song
+     * ([lyricsMark]). Blocking.
+     */
+    fun delete(songs: List<Song>): Deleted? {
+        val listed = try {
+            songs.distinctBy { it.path }.map { song ->
+                val file = fileOf(song.ref)
+                val same = file?.let(files::metadata)?.let { it.size == song.sizeBytes && it.lastModifiedAtMillis == song.modifiedAt } ?: isGone(song.ref)
+                if (!same) {
+                    log("delete: none, as a song changed")
+                    return null
+                }
+                song.ref to file
+            }
+        } catch (e: IOException) {
+            log("delete: none, as a song can't be read (${e::class.simpleName})")
+            return null
+        }
+        val (gone, left) = listed.partition { (_, file) ->
+            try {
+                file?.let {
+                    files.delete(it, mustExist = false)
+                    deleteLyrics(it)
+                }
+                true
+            } catch (e: IOException) {
+                log("delete: a song stays (${e::class.simpleName})")
+                false
+            }
+        }
+        return Deleted(gone.map { it.first }, left.size)
+    }
+
+    /** Whether nothing in [root] has [ref]'s name any more, nor the name iCloud gives a file it took off the phone. */
+    private fun isGone(ref: SongRef): Boolean {
+        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return false)
+        return files.metadataOrNull(file) == null && !files.exists(checkNotNull(file.parent) / ".${file.name}.icloud")
+    }
+
+    private fun deleteLyrics(song: Path) {
+        val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
+        try {
+            if (originOf(lrc)?.let { it == lyricsMark(song, files.read(lrc) { readByteArray() }) } == true) files.delete(lrc)
+        } catch (_: IOException) {
+            // safe: it stays, as one KJB didn't write
         }
     }
 
@@ -403,6 +460,9 @@ class FolderSource(
 
         /** Whether [read] lists a file with this [ending], without its dot. */
         fun plays(ending: String): Boolean = ending.lowercase() in PLAYABLE
+
+        /** What [keepOrigin] keeps with the `.lrc` KJB writes beside [song]: it fits as long as the bytes and the song's name do. */
+        internal fun lyricsMark(song: Path, lrc: ByteArray): String = Buffer().writeUtf8(song.name).write(lrc).sha256().hex()
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(

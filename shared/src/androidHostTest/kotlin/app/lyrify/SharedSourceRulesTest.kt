@@ -217,7 +217,7 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `the iPhone's privacy manifest names these uses and no others and its two purpose strings say something`() {
+    fun `the iPhone's privacy manifest names these uses and no others`() {
         // Without the DTD its first lines name, which is on Apple's server.
         val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
@@ -230,11 +230,15 @@ class SharedSourceRulesTest {
             ),
             manifest,
         )
+    }
 
+    @Test
+    fun `the iPhone app has a text for the camera, the microphone and the Music app, and plays on in the background`() {
         val project = File("../iosApp/project.yml").readLines()
-        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription").forEach { key ->
-            assertTrue(key, project.single { it.trim().startsWith("$key:") }.substringAfter(':').substringBefore(" #").trim(' ', '"', '\'').isNotEmpty())
-        }
+        fun said(key: String) = project.singleOrNull { it.trim().startsWith("$key:") }.orEmpty().substringAfter(':').substringBefore(" #").trim(' ', '"', '\'')
+        // Without the Music app's text iOS ends KJB when it asks for its songs; Compose brings the other two (project.yml).
+        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSAppleMusicUsageDescription").forEach { key -> assertTrue(key, said(key).isNotEmpty()) }
+        assertEquals("UIBackgroundModes", "[audio]", said("UIBackgroundModes"))
     }
 
     @Test

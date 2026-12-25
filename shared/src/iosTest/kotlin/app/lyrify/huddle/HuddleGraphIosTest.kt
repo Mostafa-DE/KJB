@@ -15,6 +15,7 @@ import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
@@ -94,6 +95,11 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.create
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import platform.MediaPlayer.MPMediaItemPropertyArtist
+import platform.MediaPlayer.MPMediaItemPropertyArtwork
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
 import platform.Network.nw_interface_type_cellular
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_cancel
@@ -842,8 +848,7 @@ class HuddleGraphIosTest {
     @Test
     fun `a song Kit adds to the iPhone's Camp goes in when the iPhone plays it and one it can't is never fetched`() = runBlocking {
         val (file, sealed) = friendsFile(audio(300_000))
-        val player = FakePlayer({ sinceBootNanos() / 1_000_000 })
-        val made = camped(player, CampSettings(membersAdd = true)) { graph(http = SongServer(file.size, listOf(sealed)), sockets = null) }
+        val made = camped(settings = CampSettings(membersAdd = true)) { graph(http = SongServer(file.size, listOf(sealed)), sockets = null) }
         val campId = checkNotNull(made.camp.view.value.campId)
         val member = made.huddle.state.first().friends.first { it.id == "f-kit" }
         for (added in listOf(file.copy(hash = "h-opus", ext = "opus", fileId = "song-file-copper-moon"), file)) {
@@ -853,8 +858,11 @@ class HuddleGraphIosTest {
             made.files.received(member, card)
             made.camp.received(member, card)
         }
-        assertTrue(mainUntil(20.seconds) { player.playedNext.isNotEmpty() }, "${made.files.incoming.value}")
-        assertEquals(listOf(SongRef("kjb-docs:/Rook - Copper Moon mp3.mp3")), player.playedNext.toList())
+        // Changed on purpose: a host's Camp has its songs on its own timeline from its start, its player's queue is not asked.
+        val next = { made.camp.view.value.state?.next.orEmpty().map { it.hash } }
+        assertTrue(mainUntil(20.seconds) { next().isNotEmpty() }, "${made.files.incoming.value}")
+        assertEquals(listOf(file.hash), next())
+        assertEquals("kjb-docs:/Rook - Copper Moon mp3.mp3", made.files.incoming.value.getValue(file.fileId).saved)
         assertEquals(FileStage.FAILED, made.files.incoming.value.getValue("song-file-copper-moon").stage)
         assertEquals(1, calls.value.count { it == "files/download" }, "asked for once, for the one it plays")
     }
@@ -889,6 +897,9 @@ class HuddleGraphIosTest {
         assertEquals(SongRef("kjbfile://$FILE"), made.files.playable(card.file.hash))
         assertContentEquals(bytes, FileSystem.SYSTEM.read(checkNotNull(made.files.file("kjbfile://$FILE")).toPath()) { readByteArray() })
         assertTrue("kjbfile://$FILE" in made.files.arriving.value)
+        val cover = assertNotNull(SongPicture.of("kjbfile://$FILE"), "its cover is read from that file")
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(cover.file) { readByteArray() })
+        assertNull(cover.folder, "and from none beside it")
     }
 
     @Test
@@ -1253,6 +1264,7 @@ class HuddleGraphIosTest {
 
             override suspend fun save(state: BookState) = true
         }
+        // The songs here are of 8 s: "Skip short clips" would leave the library, and so the Camp, none.
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings(playback = PlaybackSettings(skipShortClips = false)))))
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
@@ -1264,16 +1276,20 @@ class HuddleGraphIosTest {
         }
     }
 
-    /** A graph that a Camp brought a song this phone's library lacks, and that song. */
-    private suspend fun brought(): Pair<IosHuddleGraph, SongRef> {
+    /** The Camp's own card of the song it [brought], which has its name. */
+    private suspend fun named(made: IosHuddleGraph) =
+        made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = made.files.incoming.value.getValue(FILE).file.copy(campId = "camp-1"))))
+
+    /** A graph that a Camp brought a song this phone's library lacks, and that song, its [card] here or still to come ([named]). */
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true): Pair<IosHuddleGraph, SongRef> {
         befriend()
-        val file = fixture("first-44-mono.mp3")
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
         val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
-        val card = made.files.incoming.value.getValue(FILE)
+        if (card) named(made)
+        val friends = made.files.incoming.value.getValue(FILE).file
         made.files.putIncoming(emptyList())
-        made.files.fetch(card.file, CampFetch.STREAM)
+        made.files.fetch(friends, CampFetch.STREAM)
         assertTrue(mainUntil(20.seconds) { made.files.playable(hash) != null }, "${made.files.incoming.value}")
         return made to checkNotNull(made.files.playable(hash))
     }
@@ -1321,6 +1337,46 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `the lock screen has the name and the cover of a song only the Camp brought from when Huddle came to after the Camp took it back`() = runBlocking {
+        val (made, song) = brought(fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3")
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output, attached = false)
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo
+        assertFalse(mainUntil(300.milliseconds) { shown() != null }, "shown with no Huddle: ${shown()}")
+        player.attach(made, flowOf(emptyList()))
+        assertTrue(mainUntil { shown()?.get(MPMediaItemPropertyArtwork) != null }, "no cover: ${shown()}")
+        val told = listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork).map { shown()?.get(it) }
+        assertEquals(listOf<Any?>("Paper Lantern", "Rook"), told.take(2))
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard: ${player.engine.loaded}")
+        made.files.ended()
+        assertTrue(mainUntil(20.seconds) { made.files.arriving.value.isEmpty() && made.files.file(song.path) == null }, "the Camp's copy goes: ${made.files.arriving.value}")
+        player.setPlayWhenReady(false)
+        assertEquals(told, listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork).map { shown()?.get(it) })
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a Camp's song whose name comes after it is on the lock screen by its name with nothing done to the player`() = runBlocking {
+        val (made, song) = brought(card = false)
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.let { listOf(it[MPMediaItemPropertyTitle], it[MPMediaItemPropertyArtist]) }
+        assertTrue(mainUntil { shown() == listOf<Any?>("", null) }, "with no name yet: ${shown()}")
+        named(made)
+        // As each step of a live Camp asks for its song.
+        assertEquals(song, made.files.playable(made.files.incoming.value.getValue(FILE).file.hash))
+        assertTrue(mainUntil { shown() == listOf<Any?>("Paper Lantern", "Rook") }, "${shown()}")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
     fun `a Camp of this phone's own queue tells its song and the player's Next moves it on for everyone`() = runBlocking {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val library = library()
@@ -1335,6 +1391,7 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { player.engine.loaded.size == 2 }, "not loaded")
         player.setPlayWhenReady(true)
         assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
+        assertTrue(mainUntil(each = { output.render() }) { made.playing.value }, "Huddle was not told")
 
         val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
@@ -1345,8 +1402,11 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
         var fastest = 0f
+        val shown = mutableSetOf<Double?>()
         fun look() {
-            if (made.camp.view.value.phase == CampPhase.HOSTING) fastest = maxOf(fastest, player.engine.speed)
+            if (made.camp.view.value.phase != CampPhase.HOSTING) return
+            fastest = maxOf(fastest, player.engine.speed)
+            shown += (MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.get(MPNowPlayingInfoPropertyDefaultPlaybackRate) as? NSNumber)?.doubleValue
         }
         player.next()
         assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
@@ -1356,6 +1416,8 @@ class HuddleGraphIosTest {
         val over = CoroutineScope(Dispatchers.Default).launch { made.camp.end() }
         assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
         assertTrue(fastest in 0.8f..1.2f, "at $fastest in the Camp")
+        assertEquals(setOf<Double?>(1.0), shown, "the lock screen's speed in the Camp, at $fastest")
+        assertTrue(mainUntil { (MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.get(MPNowPlayingInfoPropertyDefaultPlaybackRate) as? NSNumber)?.doubleValue == 1.5 }, "the lock screen's speed after the Camp")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
@@ -1509,7 +1571,9 @@ class HuddleGraphIosTest {
         val clocked = HttpPort { request ->
             if (request.url.endsWith("/clock")) {
                 clocks.update { it + 1 }
-                HttpAnswer.Answered(200, emptyMap(), """{"now":${1_800_000_000_000 + sinceBootNanos() / 1_000_000}}""".encodeToByteArray())
+                // With a fraction, as Huddle's own: whole ms contradict each other here, and each doubt asks for more, till the clock's room is spent.
+                val at = sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${1_800_000_000_000 + at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
             } else {
                 http.exchange(request)
             }

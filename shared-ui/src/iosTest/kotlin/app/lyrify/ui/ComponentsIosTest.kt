@@ -1,11 +1,17 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -15,6 +21,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -123,6 +130,33 @@ class ComponentsIosTest {
     }
 
     @Test
+    fun `a sheet pulled by its content goes by the finger's way and speed as on Android`() = runComposeUiTest {
+        var open by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) LyrifySheet(onDismiss = { open = false }) { BasicText("Notes", Modifier.height(400.dp)) }
+                }
+            }
+        }
+        // In dp. Past 56 dp Material closes at any speed over 0, a rounding remainder too: only the flick, 60 less the
+        // slop (10 on an iPhone), needs a true one.
+        val pulls = listOf(
+            Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
+            Triple("a quick flick of 60 dp", List(6) { 10 }, true),
+            Triple("a slow pull of 50 dp", List(50) { 1 }, false),
+            Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
+        )
+        val closed = pulls.associate { (pull, moves) ->
+            open = true
+            waitForIdle()
+            pullBy(onNodeWithText("Notes"), { topCenter + Offset(0f, 20.dp.toPx()) }, moves.map { it * density.density })
+            pull to !open
+        }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
+    }
+
+    @Test
     fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
         // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
         assertEquals(FriendColors[5], friendColor("f1"))
@@ -139,4 +173,21 @@ class ComponentsIosTest {
         onNodeWithText("From Wren").assertExists()
         onNodeWithText("NEW").assertExists()
     }
+}
+
+/**
+ * A finger down on [node] at [from], moved down by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
+ * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>) {
+    mainClock.autoAdvance = false
+    node.performTouchInput { down(from()) }
+    moves.forEach { move ->
+        node.performTouchInput { moveBy(Offset(0f, move)) }
+        waitForIdle()
+    }
+    node.performTouchInput { up() }
+    mainClock.autoAdvance = true
+    waitForIdle()
 }

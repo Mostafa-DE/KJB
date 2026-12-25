@@ -16,6 +16,7 @@ import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -51,6 +52,8 @@ import okio.FileSystem
 import okio.Path
 import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
+import platform.MediaPlayer.MPRemoteCommand
+import platform.MediaPlayer.MPRemoteCommandHandlerStatus
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 import platform.darwin.dispatch_async
@@ -92,6 +95,8 @@ class IosPlayerGraph(
     shareablePlays: PlayEvents = PlayEvents { IosHuddleGraph.played.trySend(it) },
     /** Told whether sound keeps KJB running ([SlotEngine.rendering]), on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
     tellPlaying: (Boolean) -> Unit = { IosHuddleGraph.sounding.value = it },
+    /** Has a button of the lock screen, a car or headphones heard, till what comes back is called ([NowPlaying]); a fake in tests, where nothing presses one. */
+    listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit = ::listenTo,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
@@ -106,7 +111,7 @@ class IosPlayerGraph(
     val liveCamp: StateFlow<String?> = camp.flatMapLatest { it?.liveCamp ?: flowOf(null) }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** A live Camp's speed, null outside one (CampPart.speed on Android). */
-    private val campSpeed = MutableStateFlow<Speed?>(null)
+    internal val campSpeed = MutableStateFlow<Speed?>(null)
 
     /**
      * The song playing, when a Camp or a friend brought it and the library has not read it: it plays on from the file it opened
@@ -174,7 +179,10 @@ class IosPlayerGraph(
         player = ::drive,
         rebuild = ::rebuild,
         // IosPhone logs iOS's code just before.
-        refused = { inCall -> log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}") },
+        refused = { inCall ->
+            log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}")
+            nowPlaying.refused()
+        },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
         front = front,
@@ -215,6 +223,8 @@ class IosPlayerGraph(
         scope.launch { parts.run() }
         scope.launch { extras.followLibrary(library) }
     }
+
+    private val nowPlaying: NowPlaying = NowPlaying(this, library, this.settings, campSpeed, { path -> SongPicture.of(path, fileOf(SongRef(path)), huddle.value?.fileOf(path)) }, scope, listen)
 
     /**
      * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, and
@@ -319,12 +329,15 @@ class IosPlayerGraph(
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     private fun drive(play: Boolean) {
         val stopped = !engine.running
+        val told = _transport.value.playing
         engine.setPlayWhenReady(play)
         // A pause before the first tick, or in a live Camp's hold, is no change of [playing].
         if (!play) {
             if (_transport.value.playing) {
                 say()
                 camp.value?.stir()
+            } else if (!told) {
+                nowPlaying.anew()
             }
             return savePlace()
         }
@@ -345,6 +358,9 @@ class IosPlayerGraph(
     fun rebuild() {
         engine.replace(newNodes(::fileAt))
         savePlace()
+        // A held start stops with no change of [playing].
+        say()
+        nowPlaying.again()
     }
 
     /** Its work stopped, the job over once all of it is: for tests, as the process's graph lives as long as KJB. */
@@ -353,6 +369,7 @@ class IosPlayerGraph(
         drive(false)
         parts.stopped()
         engine.release()
+        nowPlaying.close()
         return scope.coroutineContext.job.also { it.cancel() }
     }
 

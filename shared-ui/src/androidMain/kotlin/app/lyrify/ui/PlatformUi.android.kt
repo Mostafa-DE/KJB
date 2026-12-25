@@ -30,11 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -383,6 +387,8 @@ internal actual fun SheetWindowExit() {
     val view = LocalView.current
     SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
 }
+
+internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change)
 
 @Composable
 actual fun PlainDialogWindow(platformDim: Boolean) {

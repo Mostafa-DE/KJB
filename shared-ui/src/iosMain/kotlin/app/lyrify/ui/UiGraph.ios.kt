@@ -41,6 +41,7 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Deleted
 import app.lyrify.library.FolderSource
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
@@ -202,6 +203,8 @@ internal object IosUiGraph : UiGraph {
 
     /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
     override val songTools: SongTools? = null
+
+    override val deleteSongs: suspend (List<Song>) -> Deleted? = { IosLibraryGraph.graph().delete(it, IosPlayerGraph.graph.core, playlists) }
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
@@ -437,18 +440,4 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
         popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
         popover.permittedArrowDirections = 0u
     }
-}
-
-/** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
-internal object IosCovers : CoverPort {
-    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
-
-    @Composable
-    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
-
-    @Composable
-    override fun backdropReady(art: SongArt): Boolean = false
-
-    @Composable
-    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
 }

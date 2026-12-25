@@ -525,6 +525,126 @@ class FolderSourceTest {
         skipped.forEach { assertNull(source.fileOf(SongRef("kjb-docs:/$it")), it) }
     }
 
+    @Test
+    fun `a deleted song is gone from the folder and nothing beside it is`() {
+        listOf("Music/Tide Bell.mp3", "Music/Tide Bell.lrc", "Music/Auk - Kite.mp3", "Paper Lantern.mp3").forEach { write(it) }
+        val bell = songs().single { it.title == "Tide Bell" }
+        val lantern = songs().single { it.title == "Paper Lantern" }
+
+        assertEquals(Deleted(listOf(bell.ref, lantern.ref), left = 0), source.delete(listOf(bell, lantern, bell)))
+        assertEquals(setOf("Music/Tide Bell.lrc", "Music/Auk - Kite.mp3"), held(text = false).keys)
+        assertEquals(listOf("Auk - Kite"), songs().map { it.title })
+    }
+
+    @Test
+    fun `nothing is deleted when one of the songs is not the file in KJB's folder that was listed`() {
+        val outside = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "${root.name}-outside"
+        files.createDirectories(outside)
+        files.write(outside / "Tide Bell.mp3") { write(ByteArray(3)) }
+        files.createSymlink(root / "Linked", outside)
+        files.createSymlink(root / "Linked Bell.mp3", outside / "Tide Bell.mp3")
+        // The last is how iCloud leaves a song it took off the phone.
+        listOf("Auk - Kite.mp3", "Music/Low Sun.mp3", ".Tide Bell.mp3", "Application Support/Tide Bell.mp3", ".Glass Pier.mp3.icloud").forEach { write(it) }
+        val kite = songs().single { it.title == "Auk - Kite" }
+        try {
+            val before = held(text = false).keys
+            val folder = files.metadata(root / "Music").size ?: 0
+            fun date(path: String) = files.metadata(files.canonicalize(root / path)).lastModifiedAtMillis
+            for ((path, size) in listOf(
+                "Linked/Tide Bell.mp3" to 3L, "Linked Bell.mp3" to 3L, "../${outside.name}/Tide Bell.mp3" to 3L, ".Tide Bell.mp3" to 3L, "Application Support/Tide Bell.mp3" to 3L,
+                "Music" to folder, "Music/Low Sun.mp3" to 4L, "Glass Pier.mp3" to 3L,
+            )) {
+                assertNull(source.delete(listOf(kite, kite.copy(ref = SongRef("kjb-docs:/$path"), sizeBytes = size, modifiedAt = if (path == "Glass Pier.mp3") kite.modifiedAt else date(path)))), path)
+                assertEquals(before, held(text = false).keys, path)
+                assertTrue(files.exists(outside / "Tide Bell.mp3"), path)
+            }
+            assertNull(source.delete(listOf(kite.copy(ref = SongRef((root / "Auk - Kite.mp3").toString())))), "an Android path")
+            assertNull(source.delete(listOf(kite.copy(modifiedAt = checkNotNull(kite.modifiedAt) - 1))), "another file of the same size")
+            assertEquals(before, held(text = false).keys)
+        } finally {
+            files.deleteRecursively(outside)
+        }
+    }
+
+    @Test
+    fun `a song that can't be deleted stays and is counted and the others go`() {
+        listOf("Auk - Kite.mp3", "Low Sun.mp3", "Tide Bell.mp3").forEach { write(it) }
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun delete(path: Path, mustExist: Boolean) = if (path.name == "Low Sun.mp3") throw IOException("refused") else super.delete(path, mustExist)
+        }
+
+        val logged = mutableListOf<String>()
+        val source = FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, log = logged::add)
+        val listed = songs()
+
+        assertEquals(Deleted(listOf(SongRef("kjb-docs:/Auk - Kite.mp3"), SongRef("kjb-docs:/Tide Bell.mp3")), left = 1), source.delete(listed))
+        assertEquals(setOf("Low Sun.mp3"), held(text = false).keys)
+        write("Low Sun.mp3", bytes = 4)
+        assertNull(source.delete(listed))
+        // No song's name in the log.
+        assertEquals(listOf("delete: a song stays (IOException)", "delete: none, as a song changed"), logged)
+    }
+
+    @Test
+    fun `a song whose file is gone already counts as deleted and the others go`() {
+        listOf("Auk - Kite.mp3", "Low Sun.mp3", "Tide Bell.mp3").forEach { write(it) }
+        val listed = songs()
+        files.delete(root / "Auk - Kite.mp3")
+        val racing = object : ForwardingFileSystem(files) {
+            override fun delete(path: Path, mustExist: Boolean) {
+                // The Files app takes it first.
+                if (path.name == "Low Sun.mp3") files.delete(path)
+                super.delete(path, mustExist)
+            }
+        }
+        val source = FolderSource(racing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
+
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), source.delete(listed))
+        assertEquals(emptySet(), held(text = false).keys)
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), source.delete(listed), "a second tap before the library is read again")
+    }
+
+    @Test
+    fun `the lyrics KJB wrote go with their song and any others stay`() {
+        fun lyrics(name: String, writtenFor: String?, text: String = "words") {
+            files.write(root / name) { writeUtf8(text) }
+            writtenFor?.let { origins[root / name] = Buffer().writeUtf8(it).writeUtf8("words").sha256().hex() }
+        }
+        listOf("Tide Bell.mp3", "Auk - Kite.mp3", "Low Sun.mp3", "01.mp3", "01.flac", "Glass Pier.mp3", "Quiet Pier.mp3").forEach { write(it) }
+        lyrics("Tide Bell.lrc", writtenFor = "Tide Bell.mp3")
+        lyrics("Auk - Kite.lrc", writtenFor = null)
+        lyrics("Low Sun.lrc", writtenFor = "Low Sun.mp3", text = "other words since")
+        // The other song of that name keeps them.
+        lyrics("01.lrc", writtenFor = "01.mp3")
+        lyrics("Glass Pier.lrc", writtenFor = "Glass Pier.mp3")
+        lyrics("Quiet Pier.lrc", writtenFor = "Quiet Pier.mp3")
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun delete(path: Path, mustExist: Boolean) = if (path.name in setOf("Glass Pier.mp3", "Quiet Pier.lrc")) throw IOException("refused") else super.delete(path, mustExist)
+        }
+        val home = files.canonicalize(root)
+        val written = FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, originOf = { origins[root / it.relativeTo(home)] })
+
+        val deleted = assertNotNull(written.delete(songs().filter { it.ref.path != "kjb-docs:/01.mp3" }))
+
+        assertEquals(5 to 1, deleted.songs.size to deleted.left)
+        assertEquals(setOf("Auk - Kite.lrc", "Low Sun.lrc", "01.lrc", "01.mp3", "Glass Pier.lrc", "Glass Pier.mp3", "Quiet Pier.lrc"), held(text = false).keys)
+    }
+
+    @Test
+    fun `a deleted song that is imported again is simply added and finds the lyrics it had`() = runTest {
+        val bell = listOf(picked("Tide Bell.mp3", "bell"), picked("Tide Bell.lrc", "words"))
+        val kite = listOf(exported("Auk - Kite.m4a", "2 90000"))
+        source.importFiles(bell)
+        marked.importFiles(kite)
+
+        assertEquals(0, source.delete(songs())?.left)
+        assertEquals(mapOf("Tide Bell.lrc" to "words"), held())
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), source.importFiles(bell))
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Auk - Kite.m4a")), emptyList(), emptyList(), emptyList()), marked.importFiles(kite))
+        assertEquals(setOf("Tide Bell.lrc", "Tide Bell.mp3", "Auk - Kite.m4a"), held().keys)
+    }
+
     /** A file picked in the phone's folder [from]. */
     private fun picked(name: String, text: String = name, folders: List<String> = emptyList(), from: String = "Rips") =
         Picked(from, name, folders) { path -> files.write(path) { writeUtf8(text) } }

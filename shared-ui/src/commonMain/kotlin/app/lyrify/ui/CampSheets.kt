@@ -1387,8 +1387,8 @@ fun CampPickSheet(title: String, line: String?, picks: List<CampPick>, host: Str
 }
 
 /**
- * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash, none
- * with no [onDelete]) or Keep both; put away (Decide later), it asks again once the Camp ends.
+ * Another version of a Camp song (flow 7, item 105), once [host]'s copy is here: Delete mine (KJB's Move to trash or
+ * delete, none with no [onDelete]) or Keep both; put away (Decide later), it asks again once the Camp ends.
  */
 @Composable
 fun CampCopiesSheet(title: String, host: String, onDelete: (() -> Unit)?, onKeep: () -> Unit, onDismiss: () -> Unit) {
@@ -1444,7 +1444,11 @@ fun CampAnswerSheets(view: CampView) {
     // this phone is out of the Camp (spec 2.6).
     var trashing by remember { mutableStateOf<String?>(null) }
     var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
-    val trash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) rememberSongSheets().also { SongSheetsHost(it) { trashing?.let(camp::settled) } } else null
+    val trash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) rememberSongSheets().also {
+        // This one's, though another's Delete mine is tapped while it is deleted. One not deleted is asked about again.
+        val hash = trashing
+        SongSheetsHost(it, onLeft = { later = later - hash.orEmpty() }) { hash?.let(camp::settled) }
+    } else null
     val host = view.hostName.orEmpty()
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->

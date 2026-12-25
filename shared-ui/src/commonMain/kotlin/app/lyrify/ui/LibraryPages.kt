@@ -184,7 +184,9 @@ fun SongPageFrame(
             }
         }
     }
-    SongSheetsHost(sheets, ui) { selection = SongSelection() }
+    // What it was begun on: a song picked while a delete runs stays picked.
+    val begun = selection
+    SongSheetsHost(sheets, ui) { selection = SongSelection(selection.paths - begun.paths) }
     sheet(list)
 }
 

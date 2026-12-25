@@ -12,11 +12,11 @@ import app.lyrify.library.SongRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The Camp's sheets on the iPhone (U2g): no app trash, so no Delete mine. */
+/** The Camp's sheets on the iPhone (U2g). */
 @OptIn(ExperimentalTestApi::class)
 class CampSheetsIosTest {
     @Test
-    fun anotherVersionsSheetWithNoTrashOffersOnlyKeepBoth() = runComposeUiTest {
+    fun anotherVersionsSheetWithNoWayToDeleteOffersOnlyKeepBoth() = runComposeUiTest {
         var kept = 0
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {

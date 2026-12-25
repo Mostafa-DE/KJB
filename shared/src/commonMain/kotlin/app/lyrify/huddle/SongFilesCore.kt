@@ -350,7 +350,7 @@ private data class FileBook(
  *   answers NOT_NOW), or answers NOT_HERE.
  * - With "Download songs friends send me" off, a card's file is [FileStage.HELD] on the server till its end, or till
  *   [download]; one asked for with Get <name>'s copy comes at once. One this phone can't play ([FilePhone.plays]) is HELD either
- *   way, its sender told nothing, and a Camp's failed.
+ *   way, its sender told nothing, and a Camp's failed, without a window too.
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]). A temporary copy (fx14) comes whole as a
  *   kept one does, into the app's own folder, and goes on leave, end ([ended]) or the next [start]. On a phone whose player
@@ -706,11 +706,13 @@ class SongFiles(
         for (friend in takers) {
             // Their own token: a phone sets the same file again aside, and a new one takes another of its 9 places (c5). Asked for
             // by a phone on 4.4 once their card went, its token maybe acknowledged, a new one (council): that phone takes it and
-            // gives back the old one.
-            val token = sent.tokens[friend.id]?.takeIf { friend.id !in askers || friend.level < Messages.CAMP_LEVEL || sent.waiting.any { card -> card.friendId == friend.id } } ?: newId()
+            // gives back the old one. A Camp's send too: a member who left and joined again gave theirs back with the first copy, and
+            // the file would end with the others' acks while it comes to them.
+            val card = cards.first { it.friendId == friend.id }
+            val anew = card.campId != null || (friend.id in askers && friend.level >= Messages.CAMP_LEVEL)
+            val token = sent.tokens[friend.id]?.takeIf { !anew || sent.waiting.any { waiting -> waiting.friendId == friend.id } } ?: newId()
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
-                    val card = cards.first { it.friendId == friend.id }
                     // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council); a friend still asked's
                     // too, as their first (council).
                     if (card.campId != null) campOf.mergeAtomic(sent.fileId, camp) { a, b -> maxOf(a, b) }
@@ -1675,7 +1677,8 @@ class SongFiles(
      * Fetches a Camp song's [file] now: whole, saved into the kjb folder or kept as a temporary copy in the app's own folder
      * ([finish], fx14) the same way, or on a full disk only through a small window in memory, never saved. Without
      * [FilePhone.playsArriving] a window plays nothing: a temporary copy then, which finds no room ([receive]). One this phone
-     * can't play failed at once: nothing of it comes, and the Camp's member hears music of their own.
+     * can't play ([FilePhone.plays]) opens no window either and failed at once: nothing of it comes, and the Camp's member
+     * hears music of their own.
      */
     override fun fetch(file: SongFile, how: CampFetch) {
         if (file.host !in hosts || file.key == null || file.token == null) return

@@ -48,16 +48,37 @@ final class PlayerStartTest: XCTestCase {
         shoot("U3h Queues")
     }
 
+    // Through the process's own player, library and playlists (IosUiGraph.deleteSongs).
+    func testTheSongPlayingDeletedFromThePlayersMenuIsGoneFromThePhoneAndItsQueue() throws {
+        let app = try launched(with: [:])
+        openPlayer(app)
+        more(app)
+        let row = app.buttons["Delete from phone"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the menu's last row\n\(app.debugDescription)")
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(app.staticTexts["Delete “Harbour Glass”?"].waitForExistence(timeout: 30), "the question names the song\n\(app.debugDescription)")
+        shoot("C6 the question")
+        let file = try container().appendingPathComponent("Documents/Harbour Glass.wav")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "nothing goes before the yes")
+        // The row of the menu under it may still be in the tree: the dialog's is the last.
+        let yes = app.buttons.matching(identifier: "Delete from phone")
+        yes.element(boundBy: yes.count - 1).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Song deleted"].waitForExistence(timeout: 30), "it says so\n\(app.debugDescription)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the file is gone")
+        XCTAssertTrue(app.buttons["Close the player"].waitForNonExistence(timeout: 30), "its queue had no other song, so the player closes")
+        XCTAssertFalse(bar(app).exists, "and nothing is left in the Now bar")
+        shoot("C6 deleted")
+    }
+
     func testThePlayerShowsTheSongsOwnSpeedStoredBeforeTheLaunch() throws {
         let app = try launched(with: ["song-state.json": #"{"schemaVersion":1,"usual":{"speed":1.0},"songs":[{"path":"\#(song)","speed":{"speed":1.25}}]}"#])
         openPlayer(app)
         XCTAssertTrue(speed("1.25×", app).waitForExistence(timeout: 30), "the extras' speed of the song")
         shoot("U3h a song's speed")
         // Apple's own button, which no Kotlin test places. Not tapped: iOS's picker is another process's, and the simulator has nothing to play on.
-        // Library's own "More options" is still in the tree behind the player, so this one goes by its place: the other end of the chevron's row.
         let close = app.buttons["Close the player"]
-        let chevron = close.frame
-        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - chevron.midX, dy: chevron.midY)).tap()
+        more(app)
         let playOn = app.buttons["Play on"]
         XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button\n\(app.debugDescription)")
         XCTAssertGreaterThanOrEqual(playOn.frame.height, 44, "the whole tile")
@@ -115,6 +136,14 @@ final class PlayerStartTest: XCTestCase {
     private func openPlayer(_ app: XCUIApplication) {
         XCTAssertTrue(bar(app).waitForExistence(timeout: 60), "the Now bar shows the stored queue's song")
         bar(app).tap()
+    }
+
+    /// Opens the player's menu. Library's own "More options" is still in the tree behind the player, so this one goes by its place: the other end of the chevron's row.
+    private func more(_ app: XCUIApplication) {
+        let close = app.buttons["Close the player"]
+        XCTAssertTrue(close.waitForExistence(timeout: 30))
+        let chevron = close.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - chevron.midX, dy: chevron.midY)).tap()
     }
 
     private func speed(_ text: String, _ app: XCUIApplication) -> XCUIElement {

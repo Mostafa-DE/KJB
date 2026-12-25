@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
@@ -19,6 +21,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampCopy
@@ -174,7 +177,7 @@ class CampIosTest {
     }
 
     @Test
-    fun yourOtherVersionOfACampsSongIsAskedAboutWithNoDeleteAndKeepBothSettlesIt() = runComposeUiTest {
+    fun yourOtherVersionOfACampsSongIsAskedAboutWithDeleteMineAndKeepBothSettlesIt() = runComposeUiTest {
         val scope = MainScope()
         // The host's copy, saved as the iPhone's song files save it.
         val files = object : CampFiles by offline.camp.files {
@@ -187,14 +190,13 @@ class CampIosTest {
         try {
             made.putView(CampView(CampPhase.LISTENING, campId = "c-1", hostId = "f-wren", hostName = "Wren", duplicates = mapOf("h-tide" to SongRef("kjb-docs:/Music/Tide Line.mp3"))))
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY)), LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
                     LyrifyTheme { CampHost() }
                 }
             }
             waitForIdle()
             onNodeWithText("You have another version").assertExists()
-            // No trash on the iPhone (design.md section 7, 40).
-            onNodeWithText("Delete mine").assertDoesNotExist()
+            onNodeWithText("Delete mine").assertExists()
             onNodeWithText("Keep both").performClick()
             waitForIdle()
             assertEquals(emptyMap(), made.view.value.duplicates)

@@ -9,6 +9,7 @@ import app.lyrify.dupes.ContentKeys
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.keepOrigin
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.Conversion
@@ -179,10 +180,14 @@ internal class IosPhoneFiles(
     // Without any from the friend the song has none: the iPhone looks no lyrics up. A `.lrc` already there is the person's own.
     override suspend fun lyrics(path: String, song: CardSong, lyrics: CardLyrics?): Unit = withContext(Dispatchers.IO) {
         val text = lyrics?.let { LrcFormat.convert(it.lrc, song.durationMs) as? Conversion.Ready }?.text ?: return@withContext
-        val sidecar = songAt(path)?.let { LrcFormat.sidecarPath(it.toString()) }?.toPath() ?: return@withContext
+        val audio = songAt(path) ?: return@withContext
+        val sidecar = LrcFormat.sidecarPath(audio.toString())?.toPath() ?: return@withContext
         val hidden = checkNotNull(sidecar.parent) / ".${sidecar.name}.part"
         try {
-            writeSynced(files, hidden, LrcFormat.encode(text))
+            val bytes = LrcFormat.encode(text)
+            writeSynced(files, hidden, bytes)
+            // So it goes when its song is deleted.
+            keepOrigin(hidden, FolderSource.lyricsMark(audio, bytes))
             if (!moveWithoutReplacing(hidden, sidecar)) phoneLog("song file: its lyrics not written (some there)")
         } catch (e: IOException) {
             phoneLog("song file: its lyrics not written (${e::class.simpleName})")
