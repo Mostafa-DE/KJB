@@ -511,6 +511,8 @@ tasks.withType<Test>().configureEach {
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
     inputs.dir(rootProject.file("shared/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir(rootProject.file("shared-ui/src")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedUiSources")
+    // FileChaptersParityTest reads the device tests' books.
+    inputs.dir("src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
     // LicencesTest reads the libraries the iPhone app is linked with, and its packages; AccessTest reads project.yml too.
     dependsOn(":shared-ui:iosLibraries")
     inputs.file(rootProject.file("shared-ui/build/ios-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
