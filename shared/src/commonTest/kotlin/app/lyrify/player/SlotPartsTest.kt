@@ -131,6 +131,9 @@ class SlotPartsTest {
 
     private val album = QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass")
 
+    /** In the order given from any song: an album's queue wraps round from the song tapped, so none of its songs is last. */
+    private val list = QueueSource(SourceKind.SONGS, "songs", "")
+
     @Test
     fun eachSongPlaysAtItsOwnSpeedAndTheScreensHearOfIt() = runTest {
         val rig = Rig(this, songs, SongState(speeds = mapOf(songs[1].path to Speed(1.5f), songs[2].path to Speed(0.5f, keepPitch = false))))
@@ -190,7 +193,7 @@ class SlotPartsTest {
     @Test
     fun theQueuesEndWaitsAtTheFirstSongsStartAndEndsATimerBySongs() = runTest {
         val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
-        rig.play(album, index = 2)
+        rig.play(list, index = 2)
         rig.extras.sleep.value = sleepAfter(5)
         rig.rendered(176_000)
         rig.toTheEnd()
@@ -199,9 +202,23 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aTimerBySongsCountsASongPlayedToItsEndNeverAJumpToAnother() = runTest {
+        val rig = Rig(this, songs)
+        rig.play(album)
+        rig.extras.sleep.value = sleepAfter(5)
+        rig.rendered(176_000)
+        rig.toTheEnd()
+        assertEquals<SleepTimer?>(SleepTimer.BySongs(songs = 5, left = 4), rig.extras.sleep.value)
+        rig.engine.seek(0, 0)
+        runCurrent()
+        assertEquals(0, rig.engine.index)
+        assertEquals<SleepTimer?>(SleepTimer.BySongs(songs = 5, left = 4), rig.extras.sleep.value)
+    }
+
+    @Test
     fun aTimerBySongsEndsWhenTheSongPlayingLeavesTheQueueWithNoneAfterIt() = runTest {
         val rig = Rig(this, songs)
-        rig.play(album, index = 2)
+        rig.play(list, index = 2)
         rig.extras.sleep.value = sleepAfter(5)
         runCurrent()
         rig.remove()

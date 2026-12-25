@@ -9,6 +9,7 @@ import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
+import app.lyrify.cutMatches
 import app.lyrify.isLatin
 import app.lyrify.isLetterCodePoint
 import app.lyrify.newCollator
@@ -373,6 +374,12 @@ fun songOrder(sort: SortSongs, settings: LibrarySettings, reversed: Boolean = fa
 /** Whether [this] key needs each song's plays ([sortSongs]' plays). */
 val SortSongs.needsPlays: Boolean get() = this == SortSongs.PLAY_COUNT || this == SortSongs.LAST_PLAYED
 
+/** The same for Albums' keys ([sortAlbums]). */
+val SortAlbums.needsPlays: Boolean get() = this == SortAlbums.PLAY_COUNT || this == SortAlbums.LAST_PLAYED
+
+/** The same for Artists' keys ([sortArtists]). */
+val SortArtists.needsPlays: Boolean get() = this == SortArtists.PLAY_COUNT || this == SortArtists.LAST_PLAYED
+
 /**
  * [albums] by title (then artist), by artist (then title), the newest year, the latest song added, the most plays of its
  * songs, the latest played or the longest first, each then by title; [reversed] the other way, albums without a value
@@ -570,6 +577,6 @@ private fun headingRank(letter: String): Int = when {
 }
 
 /** [name] from its first letter or digit. */
-private fun fromFirstLetter(name: String): String = name.replace(LEADING_NON_ALPHANUMERIC, "")
+private fun fromFirstLetter(name: String): String = name.cutMatches(LEADING_NON_ALPHANUMERIC)
 
 private val LEADING_NON_ALPHANUMERIC = Regex("""^[^\p{L}\p{N}]+""")

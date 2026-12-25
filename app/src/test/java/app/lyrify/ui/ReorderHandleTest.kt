@@ -756,8 +756,8 @@ class ReorderHandleTest {
             },
             "D8 a bookmark's jump asks first, and Just for me plays its song alone from the mark" to {
                 state(null, null)
-                asks(listOf(old[1])) { jumpTo(activity, old[1], 30_000) }
-                compose.runOnUiThread { jumpTo(activity, old[1], 30_000) }
+                asks(listOf(old[1])) { connection.jumpTo(old[1], 30_000) }
+                compose.runOnUiThread { connection.jumpTo(old[1], 30_000) }
                 settle()
                 compose.runOnUiThread { connection.picked(play = true) }
                 settle()
@@ -1165,7 +1165,7 @@ class ReorderHandleTest {
             },
             "a bookmark's jump asks first" to {
                 state(listening, null)
-                jumpTo(activity, old[1], 30_000)
+                connection.jumpTo(old[1], 30_000)
                 settle()
                 val pick = checkNotNull(connection.campPick.value) { "no Camp sheet" }
                 connection.picked(play = false)
@@ -1207,7 +1207,7 @@ class ReorderHandleTest {
                 songSheets.show(OpenSheet.Menu(old[0]))
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.lib_add_to), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("lib_add_to"), useUnmergedTree = true).assertExists()
                     absent(words(R.string.lib_play_next))
                 } finally {
                     songSheets.close()
@@ -1392,9 +1392,9 @@ class ReorderHandleTest {
         val moves = mutableListOf<List<SongRef>>()
         compose.setContent { Shell { Rows(listOf(lantern, bell, water), moves) } }
 
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_down))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_down"))
         compose.waitForIdle()
-        row("Tide Bell").performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_move_up))
+        row("Tide Bell").performCustomAccessibilityActionWithLabel(sharedWords("lib_move_up"))
         compose.waitForIdle()
 
         assertEquals(listOf(listOf(lantern, water, bell), listOf(lantern, bell, water)).map { list -> list.map { it.ref } }, moves)

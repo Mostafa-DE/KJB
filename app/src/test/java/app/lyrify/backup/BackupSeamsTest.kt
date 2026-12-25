@@ -26,6 +26,7 @@ import app.lyrify.library.PlaylistsRepository
 import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.playlistsStore
+import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.library.search.RecentSearchesStore
 import app.lyrify.player.PlaceFile
 import app.lyrify.player.QueueBook
@@ -380,7 +381,7 @@ class BackupSeamsTest {
     @Test
     fun `recent searches from a corrupt file leave a note and start over on disk, so Start fresh sticks`() = runBlocking {
         val file = File(folder.root, "recent-searches.json").apply { writeText("not searches") }
-        val note = StartedOver(folder.root, RecentSearchesStore.NOTE)
+        val note = StartedOver(folder.root, RecentSearchesFile.NOTE)
         val store = RecentSearchesStore(file)
 
         assertEquals(emptyList<String>(), store.load())

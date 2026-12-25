@@ -32,10 +32,13 @@ import platform.AVFoundation.AVMetadataCommonKeyArtist
 import platform.AVFoundation.AVMetadataCommonKeyArtwork
 import platform.AVFoundation.AVMetadataCommonKeyTitle
 import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMetadataKeySpaceID3
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.commonKey
 import platform.AVFoundation.dataValue
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
 import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
@@ -101,7 +104,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
  * Song tags as AVFoundation gives them (design 6.4 has what it gives for each format), by the names Android's own readers
  * take (its MetaDataUtils, MP3Extractor and MPEG4Extractor, and MediaProvider's scan). On purpose it gives two things more: a year
  * from an ID3v2.4 TDRC or a FLAC's DATE, which Android lists without one, and the name of a genre's number ("(17)", an M4A's
- * gnre), which Android lists as it stands. [open] makes a file's asset.
+ * gnre), which Android lists as it stands. [open] makes a file's asset and [load] loads it.
  */
 internal class AvTagReader(
     /** Starts loading an asset's tags and length, and tells when that has ended. */
@@ -114,7 +117,7 @@ internal class AvTagReader(
         // Of a name given twice Android takes a Vorbis comment's last, and the first of the others.
         val items = asset.metadata.filterIsInstance<AVMetadataItem>().let { if (song.mimeType == "audio/flac") it.asReversed() else it }
         fun text(found: (AVMetadataItem) -> Boolean): String? = items.firstNotNullOfOrNull { item -> item.takeIf(found)?.stringValue()?.trim()?.takeIf(String::isNotEmpty) }
-        fun text(identifiers: Set<String>): String? = text { it.identifier?.uppercase() in identifiers }
+        fun text(identifiers: Set<String>): String? = text { name(it.identifier, it.keySpace(), it.key())?.uppercase() in identifiers }
         /** The 16-bit number at [at] in an M4A's own bytes. */
         fun number(m4a: String, at: Int): Int? =
             items.firstOrNull { it.identifier?.uppercase() == m4a }?.dataValue()?.takeIf { it.length.toInt() >= at + 2 }?.bytes?.readBytes(at + 2)?.let { (it[at].toUByte().toInt() shl 8) + it[at + 1].toUByte().toInt() }
@@ -136,7 +139,7 @@ internal class AvTagReader(
         ))
     }
 
-    /** The first picture in the file at [path], a FLAC's front cover before its others; null for none, or a file that can't be read. Blocking. */
+    /** The first picture in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = autoreleasepool {
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
@@ -154,6 +157,9 @@ internal class AvTagReader(
             else -> TagsRead.Hung.also { asset.cancelLoading() }
         }
     }
+
+    /** An item's name: its [identifier], or for an ID3v2.2 frame, which has none, its [key], three letters. An item of another [keySpace] without one has no name. */
+    internal fun name(identifier: String?, keySpace: String?, key: Any?): String? = identifier ?: if (keySpace == AVMetadataKeySpaceID3) "ID3/$key" else null
 
     private companion object {
         val KEYS = listOf("metadata", "duration")

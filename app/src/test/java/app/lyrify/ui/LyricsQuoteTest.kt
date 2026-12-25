@@ -27,6 +27,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -35,6 +36,7 @@ import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -116,11 +118,11 @@ class LyricsQuoteTest {
 
     /** Whether the panel shows [kind]'s lyrics: its first line as lines or as text to select, or its state's words. */
     private fun shows(kind: Kind): Boolean {
-        val shown = firstLines[kind] ?: words(
+        val shown = firstLines[kind] ?: sharedWords(
             when (kind) {
-                Kind.FINDING -> R.string.player_finding_lyrics
-                Kind.NONE -> R.string.player_no_lyrics
-                else -> R.string.book_no_lyrics
+                Kind.FINDING -> "player_finding_lyrics"
+                Kind.NONE -> "player_no_lyrics"
+                else -> "book_no_lyrics"
             },
         )
         return compose.onAllNodesWithText(shown).fetchSemanticsNodes().isNotEmpty() || textWith(shown) != null
@@ -189,6 +191,26 @@ class LyricsQuoteTest {
     }
 
     @Test
+    fun quoteInFullLyricsShowsAndroidsCardUntilItIsClosed() {
+        val line = firstLines.getValue(Kind.SYNCED)
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) { object : UiGraph by app { override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(ui(Kind.SYNCED)) } } }
+            CompositionLocalProvider(LocalNavigator provides remember { Navigator(NavState.start(DockTab.LIBRARY)) }, LocalLedger provides rememberUpdatedState(LedgerState()), LocalToasts provides toasts, LocalUiGraph provides graph) {
+                LyrifyTheme { FullLyricsView() }
+            }
+        }
+        compose.waitUntil(5_000) { shows(Kind.SYNCED) }
+        quote(Kind.SYNCED)
+        compose.onNodeWithText(words(R.string.lyrics_quote)).assertExists()
+        compose.onNodeWithText(line).assertExists()
+        compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onNodeWithText(words(R.string.lyrics_quote)).assertDoesNotExist()
+    }
+
+    @Test
     fun closingQuotesCardOnTheSameSongTakesAHeldSyncedLineBackToTheLinesThatFollowTheSong() {
         // Grok review of fx12: the card closing is what ends the held line's text, now the card is the panel's.
         setPanel(ui(Kind.SYNCED))
@@ -206,9 +228,9 @@ class LyricsQuoteTest {
     @Test
     fun bothLyricsViewsKeepQuotesCardAboveTheirKindsOfLyrics() {
         // The player's lyrics panel and full screen lyrics: one card each, outside `when (lyrics)`.
-        for ((file, start) in listOf("PlayerScreen.kt" to "internal fun LyricsPanel(", "LyricsViews.kt" to "fun FullLyricsView(")) {
-            val body = File("src/main/java/app/lyrify/ui/$file").readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("quote.value?.let { QuoteSheet(it) { quote.value = null } }"))
+        for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt" to "fun LyricsPanel(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/FullLyrics.kt" to "fun FullLyricsView(")) {
+            val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
+            assertTrue(file, Regex("""quote\.value\?\.let \{ (graph\.)?QuoteSheet\(it\) \{ quote\.value = null } }""") in body)
             assertTrue(file, body.indexOf("val quote = remember { mutableStateOf<Quote?>(null) }") in 0 until body.indexOf("when ("))
         }
         assertTrue("the text no longer keeps its own card", "QuoteSheet(" !in File("src/main/java/app/lyrify/ui/LyricsSelection.kt").readText().substringAfter("internal fun SelectableLyrics(").substringBefore("\n}\n"))

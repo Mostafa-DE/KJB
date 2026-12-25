@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -211,6 +212,8 @@ internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = this
 
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() = Unit
+
 /**
  * The back swipe CMP reports on the iPhone, handed to [PredictiveBack]'s collector as Android's PredictiveBackHandler
  * hands it: a flow per swipe of its moves, which ends when it completes and fails with a cancellation when it is given
@@ -288,3 +291,6 @@ internal actual fun SheetWindowExit() = Unit
 actual fun PlainDialogWindow(platformDim: Boolean) = Unit
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)
+
+@Composable
+internal actual fun ReportDrawn() = Unit

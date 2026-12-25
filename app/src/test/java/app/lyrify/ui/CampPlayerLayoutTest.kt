@@ -467,12 +467,12 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { Box(Modifier.width(312.dp)) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { ended++ }) } } }
         val activity = compose.activity
         // fx5 (items 5, 6): no "Camp" (the header's gear opens Camp settings); End first, on the side away from Next and skip.
-        val order = listOf(sharedWords("camp_end"), sharedWords("player_queue"), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), activity.getString(R.string.player_more))
+        val order = listOf(sharedWords("camp_end"), sharedWords("player_queue"), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), sharedWords("player_more"))
         val lefts = order.map { words -> compose.onNode(hasText(words) or hasContentDescription(words)).getBoundsInRoot().left }
         assertEquals(lefts.sorted(), lefts)
         compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
-        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.onNodeWithContentDescription(sharedWords("camp_end")).performClick()
         compose.runOnIdle {
             assertEquals(own, more?.path)
@@ -488,7 +488,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).assertExists()
         // Their own copy: as the host's.
-        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.runOnIdle { assertEquals(own, more?.path) }
         // The host's copy still arriving: both wait, and say why, TalkBack too.
         more = null
@@ -1132,7 +1132,7 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, onChapters = {}) } } }
         val activity = compose.activity
         // fx5 (item 8): no Share or Send beside the title.
-        compose.onNodeWithContentDescription(activity.getString(R.string.share)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("share")).assertDoesNotExist()
         compose.onNodeWithContentDescription(activity.getString(R.string.huddle_send)).assertDoesNotExist()
         val title = compose.onNodeWithText(song.title).getBoundsInRoot()
         assertEquals(312f, (title.right - title.left).value, 1f)
@@ -2798,7 +2798,7 @@ class CampPlayerLayoutTest {
         // The owner's 4.2 r7: End, Queue, Add song and More had words under them, the heart none, so it sat higher.
         assertTrue(compose.onAllNodes(hasAnyAncestor(hasTestTag(CAMP)) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         val row = compose.onNodeWithTag(CAMP).getBoundsInRoot()
-        val buttons = (listOf(sharedWords("camp_end"), sharedWords("player_queue")) + listOf(R.string.lib_favourite_song, R.string.camp_add_song, R.string.player_more).map(activity::getString)).map { words ->
+        val buttons = (listOf(sharedWords("camp_end"), sharedWords("player_queue")) + listOf(R.string.lib_favourite_song, R.string.camp_add_song).map(activity::getString) + sharedWords("player_more")).map { words ->
             compose.onNode(hasAnyAncestor(hasTestTag(CAMP)) and hasContentDescription(words)).getBoundsInRoot()
         }
         val normalRow = compose.onNodeWithTag(NORMAL).getBoundsInRoot()
@@ -3088,7 +3088,7 @@ class CampPlayerLayoutTest {
         try {
             compose.runOnUiThread { extras.change { it.copy(usual = Speed(1.25f), part = AbPart(own, 10_000, 20_000)) } }
             compose.setContent { Shell(1f) { ExtrasChips(ui, extras, camp, onSpeed = {}, onSleep = {}, onStopPart = {}) } }
-            val speed = compose.activity.getString(R.string.speed_value, speedNumber(1.25f))
+            val speed = sharedWords("speed_value", speedNumber(1.25f))
             val part = sharedWords("part_chip")
             compose.onNodeWithText(speed).assertExists()
             compose.onNodeWithText(part).assertExists()
@@ -3455,7 +3455,7 @@ class CampPlayerLayoutTest {
         compose.waitUntil(5_000) { camp.view.value.suggestions.isEmpty() }
         compose.onNodeWithText(suggests).assertDoesNotExist()
         camp(hosting.copy(suggestions = listOf(bell)))
-        compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction()).performClick()
+        compose.onNode(hasText(sharedWords("lib_add")) and hasClickAction()).performClick()
         compose.waitUntil(5_000) { toasts.current?.toast?.text == sharedWords("camp_suggest_added", "Brass Bell") }
         assertEquals(emptyList<CampSuggestion>(), camp.view.value.suggestions)
     }
@@ -4294,7 +4294,7 @@ class CampPlayerLayoutTest {
         val tide = CampSuggestion("sg-2", "f-kit", "Kit", CampSong(CardSong("Tide Bell", "Rook Ellery", null, 190_000), "h-tide"))
         compose.setContent { Shell(1f) { CampBars() } }
         camp(hosting.copy(suggestions = listOf(bell, tide)))
-        val add = compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction())
+        val add = compose.onNode(hasText(sharedWords("lib_add")) and hasClickAction())
         // Both taps before the next frame: a touch moves the test clock on, a click action does not.
         val click = add.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {
@@ -4932,10 +4932,10 @@ class CampPlayerLayoutTest {
 
     @Test
     fun deleteMineOnAndroidAsksTheAppsMoveToTrash() {
-        // AndroidUiGraph's slot: SongSheetsHost.kt's own sheets, till U4c moves them.
+        // AndroidUiGraph's slot: SongSheetsHost.kt, which shows shared-ui's sheets (U4c).
         anotherVersion({ it }) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
-            val title = compose.activity.resources.getQuantityString(R.plurals.dupes_trash_title, 1, 1)
+            val title = sharedPlural("dupes_trash_title", 1, "1")
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
         }

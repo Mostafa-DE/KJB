@@ -252,6 +252,9 @@ sealed interface Page {
 
 enum class BuiltInList { FAVOURITES, MOST_PLAYED, RECENTLY_PLAYED, RECENTLY_ADDED, NOT_PLAYED }
 
+/** The built-in lists there are only where plays are kept ([UiFeatures.playCounts]). */
+internal val LISTS_BY_PLAYS: Set<BuiltInList> = setOf(BuiltInList.MOST_PLAYED, BuiltInList.RECENTLY_PLAYED, BuiltInList.NOT_PLAYED)
+
 enum class TopKind { SONGS, ARTISTS, ALBUMS, GENRES }
 
 /** What More like this starts from ([Page.MoreLike]): a song by its path, an album by its key, an artist by name. */
@@ -266,7 +269,7 @@ sealed interface FullScreen {
     @Serializable @SerialName("player")
     data object Player : FullScreen
 
-    /** Full lyrics, from the player (LyricsViews.kt, P3). */
+    /** Full lyrics, from the player (FullLyrics.kt, P3). */
     @Serializable @SerialName("fullLyrics")
     data object FullLyrics : FullScreen
 

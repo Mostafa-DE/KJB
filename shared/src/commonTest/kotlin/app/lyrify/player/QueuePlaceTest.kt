@@ -261,7 +261,11 @@ class QueuePlaceTest {
         // A library that could not be read takes nothing away.
         read.value = LibraryState.Unreadable
         runCurrent()
-        assertEquals(2, core.book.value.queues.single().items.size)
+        // Read again: were the unreadable one taken as empty, no song would be left to move.
+        val again = song("Music/Archive/Low Water 3.mp3", id = 3)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, again), Settings()))
+        core.book.first { book -> book.queues.single().items.let { it.size < 2 || it.last().song.path == again.path } }
+        assertEquals(listOf(moved.path, again.path), core.book.value.queues.single().items.map { it.song.path })
     }
 
     @Test

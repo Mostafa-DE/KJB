@@ -6,9 +6,9 @@ import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import androidx.test.platform.app.InstrumentationRegistry
-import app.lyrify.R
 import app.lyrify.settings.SettingsSection
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -20,21 +20,19 @@ class SettingsSearchDeviceTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private val context = InstrumentationRegistry.getInstrumentation().targetContext
-
     @Test
     fun theWordsListTheRowsTheyFindWithTheirSectionAndATapGoesThere() {
         val went = mutableListOf<SettingItem>()
         compose.setContent { SettingsResults("crossfade", SettingItem.entries, PaddingValues()) { went += it } }
-        compose.onNodeWithText(context.getString(R.string.settings_playback)).assertIsDisplayed()
-        compose.onNodeWithText(context.getString(R.string.set_crossfade)).assertIsDisplayed().performClick()
+        compose.onNodeWithText(runBlocking { getString(SettingsSection.PLAYBACK.title) }).assertIsDisplayed()
+        compose.onNodeWithText(runBlocking { getString(SettingItem.CROSSFADE.title) }).assertIsDisplayed().performClick()
         compose.runOnIdle { assertEquals(listOf(SettingItem.CROSSFADE), went) }
     }
 
     @Test
     fun aRowThePhoneDoesNotShowIsNeverFound() {
-        compose.setContent { SettingsResults(context.getString(R.string.set_autostart), SettingItem.entries - SettingItem.AUTOSTART, PaddingValues()) {} }
-        compose.onNodeWithText(context.getString(R.string.set_search_none)).assertIsDisplayed()
+        compose.setContent { SettingsResults(runBlocking { getString(SettingItem.AUTOSTART.title) }, SettingItem.entries - SettingItem.AUTOSTART, PaddingValues()) {} }
+        compose.onNodeWithText("No setting matches").assertIsDisplayed()
     }
 
     @Test
@@ -44,7 +42,7 @@ class SettingsSearchDeviceTest {
             val sections = SettingsSections({ true }, FoundSetting(SettingItem.HEADSET) { done = true }) { _, _ -> }
             SettingsSectionCard(SettingsSection.PLAYBACK, sections) { SwitchRow(SettingItem.HEADSET, null, checked = false) {} }
         }
-        compose.onNodeWithText(context.getString(R.string.set_headset)).assertIsDisplayed()
+        compose.onNodeWithText(runBlocking { getString(SettingItem.HEADSET.title) }).assertIsDisplayed()
         compose.waitUntil(timeoutMillis = 5_000) { done }
     }
 }

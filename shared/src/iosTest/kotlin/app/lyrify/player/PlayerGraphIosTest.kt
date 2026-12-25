@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
@@ -47,6 +48,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -59,6 +61,7 @@ class PlayerGraphIosTest {
     private var songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
     private var output = OfflineOutput()
     private var following = false
+    private val liveCamp = MutableStateFlow<String?>(null)
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
     private val settings = MutableStateFlow(Settings())
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
@@ -136,6 +139,7 @@ class PlayerGraphIosTest {
                 }
             },
             { following },
+            liveCamp,
             newPhone = { told ->
                 expired = told
                 FakePhone()
@@ -227,25 +231,105 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a place told before its sound is out is told again once it is`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        player.seekTo(4_000)
+        assertEquals(4_000L, player.transport.value.positionMs)
+        var stopped = false
+        until("told where the sound is") {
+            stopped = stopped || !player.transport.value.playing
+            player.transport.value.positionMs > 4_000
+        }
+        player.next()
+        assertEquals(0L, player.transport.value.positionMs)
+        until("told where the next song's sound is") {
+            stopped = stopped || !player.transport.value.playing
+            player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 }
+        }
+        assertEquals(false, stopped, "told a stop before the sound")
+    }
+
+    @Test
+    fun `a Play before the tick that would tell a stopped engine gives the place it goes on from`() {
+        val player = playingPast(2_000)
+        output.engine.stop()
+        player.setPlayWhenReady(true)
+        val at = player.engine.positionMs
+        assertTrue(at > 2_000, "from $at ms")
+        assertEquals(true to at, player.transport.value.let { it.playing to it.positionMs })
+        until("told where the sound is") { player.transport.value.positionMs > at }
+    }
+
+    @Test
+    fun `Next and Previous move on in a live Camp's queue`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        liveCamp.value = "camp-1"
+        player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        player.next()
+        assertEquals(1, player.engine.index)
+        player.previous()
+        assertEquals(0, player.engine.index)
+    }
+
+    @Test
+    fun `each library read gives the saved queues and the kept places a moved song's new path and a new player reads them`() {
+        songs = listOf(song("Music/first-48-mono.wav", id = 1))
+        val player = player()
+        until("the queues and places read") { player.core.ready.value && player.extras.ready.value }
+        player.core.edit { book -> book.newQueue("Car", songs.map { it.ref }, QueueSource(SourceKind.PICKED, "picked", ""), 1)!!.book to Unit }
+        player.extras.change { it.withPlace(songs[0].ref, 1_500) }
+        songs = listOf(song("Music/Archive/first-48-mono.wav", id = 1))
+        library.value = LibraryState.Ready(Library.of(songs, Settings()))
+        until("the queue follows") { player.core.book.value.queues.single().items.single().song.path == songs[0].path }
+        val places = mapOf(songs[0].path to 1_500L)
+        until("the place follows") { player.extras.state.value.places == places }
+        val file = folder / "datastore" / "song-state.json"
+        until("the place stored") { FileSystem.SYSTEM.exists(file) && "Archive" in FileSystem.SYSTEM.read(file) { readUtf8() } }
+        closed()
+        val next = player()
+        until("read again") { next.extras.ready.value }
+        assertEquals(places, next.extras.state.value.places)
+    }
+
+    @Test
     fun `a queue started over another is loaded before its Play sounds`() {
         songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { player.playing.value }
-        player.core.switch { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
-        player.setPlayWhenReady(true)
-        assertEquals(player.uids(), player.engine.loaded)
+        // Main.immediate, begun on the main thread outside any coroutine, runs this in an event loop: what the switch wakes there
+        // (the graph's own load) waits till this ends. Not so after a delay in here, when a dispatch would run the rest.
+        val loaded = mutableListOf<List<Long>>()
+        CoroutineScope(Dispatchers.Main.immediate).launch {
+            loaded.add(player.engine.loaded)
+            player.core.switch { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
+            loaded.add(player.engine.loaded)
+            player.setPlayWhenReady(true)
+            loaded.add(player.engine.loaded)
+        }
+        assertEquals(loaded[0], loaded[1], "loaded before its Play")
+        assertEquals(player.uids(), loaded[2])
     }
 
     @Test
     fun `a book has no Next and no Previous`() {
         val player = player()
         until("the queues read") { player.core.ready.value }
-        player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.BOOK, "book", "Quiet Orchard"), 1) }
+        songs = List(3) { song("Audiobooks/Quiet Orchard/$it/first-48-mono.wav") }
+        library.value = LibraryState.Ready(Library.of(songs, Settings()))
+        player.core.switch { it.play(songs.map { song -> song.ref }, 1, QueueSource(SourceKind.BOOK, "book", "Quiet Orchard"), 1) }
         until("loaded") { player.engine.loaded.size == songs.size }
         player.next()
-        assertEquals(0, player.engine.index)
+        assertEquals(1, player.engine.index)
+        player.previous()
+        assertEquals(1, player.engine.index)
     }
 
     @Test
@@ -553,8 +637,30 @@ class PlayerGraphIosTest {
         pump(1_200.milliseconds)
         looks.clear()
         pump(2.seconds)
-        val ticks = looks.zipWithNext().count { (one, next) -> next - one > 20.milliseconds } + 1
-        assertTrue(ticks in 3..10, "$ticks ticks in 2 s")
+        assertTrue(betweenTicks() > 200.milliseconds, "a tick each ${betweenTicks()}")
+    }
+
+    /** The waits between ticks, the shortest first; what is a few ms apart is one tick's. A slow Mac only makes them longer. */
+    private fun waits(): List<Duration> = looks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
+
+    private fun betweenTicks(): Duration = assertNotNull(waits().let { it.getOrNull(it.size / 2) }, "no ticks")
+
+    @Test
+    fun `a Play that gives no sound yet is ticked fast for its first second and then four times a second`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        // Nothing is rendered from here on.
+        player.setPlayWhenReady(true)
+        looks.clear()
+        // The first second is counted in ticks, 20 of them however slow the Mac; the shortest of ten waits is the least late.
+        assertTrue(mainUntil(turns = 0) { waits().size >= 10 }, "ticked ${waits().size} times")
+        assertTrue(waits().first() < 200.milliseconds, "a tick each ${waits()} at first")
+        mainUntil(within = 2.seconds, turns = 0) { false }
+        looks.clear()
+        mainUntil(within = 2.seconds, turns = 0) { false }
+        assertTrue(betweenTicks() > 200.milliseconds, "a tick each ${betweenTicks()} later")
     }
 
     @Test

@@ -6,7 +6,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.translate
 import androidx.compose.ui.unit.Density
-import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
 import app.lyrify.data.LedgerState
 import app.lyrify.library.Library
@@ -31,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -133,12 +133,13 @@ class SongRowsTest {
         assertEquals(entries, inOrderOnce(entries, ListSort.OWN, LibrarySettings(), plays = null) { it.second })
         assertEquals(listOf(kite, water, lantern, bell), inOrderOnce(entries, ListSort(SortSongs.TITLE), LibrarySettings(), plays = null) { it.second }!!.map { it.second })
         // The Songs tab and every page sort off the main thread, and only once the plays they need are read.
-        val custom = File("src/main/java/app/lyrify/ui/CustomOrder.kt").readText()
+        val custom = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CustomOrder.kt").readText()
         assertTrue(custom.contains("withContext(Dispatchers.Default) { inOrderOnce("))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        assertTrue("rememberInOrder(" in collections)
-        assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
-        val library = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText()
+        listOf(File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText(), File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()).forEach { collections ->
+            assertTrue("rememberInOrder(" in collections)
+            assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
+        }
+        val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.substringAfter("private fun SongsTab(").substringBefore("\n}\n").contains("val known = plays ?: return@produceState"))
     }
 
@@ -166,8 +167,9 @@ class SongRowsTest {
         // The words: labels of three words or fewer.
         val strings = File("src/main/res/values/strings_library.xml").readText()
         assertTrue("""<string name="lib_sort_custom">Custom order</string>""" in strings)
-        assertTrue("""<string name="lib_move_up">Move up</string>""" in strings)
-        assertTrue("""<string name="lib_move_down">Move down</string>""" in strings)
+        val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library.xml").readText()
+        assertTrue("""<string name="lib_move_up">Move up</string>""" in shared)
+        assertTrue("""<string name="lib_move_down">Move down</string>""" in shared)
     }
 
     @Test
@@ -252,9 +254,12 @@ class SongRowsTest {
 
     @Test
     fun `TalkBack offers Move up and Move down, never past either end, and stores the move at once`() {
-        assertEquals(listOf(RowMove(R.string.lib_move_down, 1)), rowMoves(0, 3))
-        assertEquals(listOf(RowMove(R.string.lib_move_up, 0), RowMove(R.string.lib_move_down, 2)), rowMoves(1, 3))
-        assertEquals(listOf(RowMove(R.string.lib_move_up, 1)), rowMoves(2, 3))
+        val strings = sharedResources<StringResource>("getAllStringResources")
+        val up = strings.getValue("lib_move_up")
+        val down = strings.getValue("lib_move_down")
+        assertEquals(listOf(RowMove(down, 1)), rowMoves(0, 3))
+        assertEquals(listOf(RowMove(up, 0), RowMove(down, 2)), rowMoves(1, 3))
+        assertEquals(listOf(RowMove(up, 1)), rowMoves(2, 3))
         assertEquals(emptyList<RowMove>(), rowMoves(0, 1))
 
         val stored = mutableListOf<List<Int>>()
@@ -267,8 +272,7 @@ class SongRowsTest {
         // The owner's 4.2 report (fx15): a long press and move reordered while scrolling, so the handle moved to the row's
         // start and lifts its row at once (item 67's hold before a drag is gone). Unit tests run in the module's folder;
         // the files that draw a grip are read whole, wherever their gestures sit (ReorderHandleTest drags them).
-        // A grip drawn: :app's drawable, or :shared-ui's glyph of it.
-        val grip = Regex("""painterResource\(R\.drawable\.ic_drag_indicator\)|painterOf\(glyph\(Glyph\.DRAG_INDICATOR\)\)""")
+        val grip = Regex("""painterOf\(glyph\(Glyph\.DRAG_INDICATOR\)\)""")
         val handles = (listOf("src/main/java") + SHARED_SOURCE_ROOTS).flatMap { root -> File(root).walkTopDown().filter { it.isFile && it.extension == "kt" } }
             .map { it.name to it.readText() }.filter { (_, source) -> grip in source }.toList()
 

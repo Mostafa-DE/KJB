@@ -151,21 +151,30 @@ enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVER
 
 /**
  * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Covers & tags when
- * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]).
+ * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]). [addTo], [send] and [edit]: what
+ * this phone's KJB has ([UiFeatures]).
  */
-fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
+fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true, addTo: Boolean = true, send: Boolean = true, edit: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
     when (row) {
         CollectionRow.PLAY_NEXT -> playNext
+        CollectionRow.ADD_TO -> addTo
+        CollectionRow.SEND -> send
         CollectionRow.GO_TO_ARTIST -> artistPage
         CollectionRow.COVERS_TAGS -> coversTags
+        CollectionRow.EDIT_ALBUM -> edit
         CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH -> false
         else -> true
     }
 }
 
-/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]). */
-fun artistRows(playNext: Boolean = true): List<CollectionRow> =
-    listOfNotNull(CollectionRow.PLAY_NEXT.takeIf { playNext }, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH)
+/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]); [addTo] and [edit] as [albumRows]'. */
+fun artistRows(playNext: Boolean = true, addTo: Boolean = true, edit: Boolean = true): List<CollectionRow> = listOfNotNull(
+    CollectionRow.PLAY_NEXT.takeIf { playNext },
+    CollectionRow.ADD_TO.takeIf { addTo },
+    CollectionRow.SHUFFLE,
+    CollectionRow.RENAME_ARTIST.takeIf { edit },
+    CollectionRow.MERGE_WITH.takeIf { edit },
+)
 
 /** What the rows of an album's or an artist's "⋯" do, each on the page's collection. */
 interface CollectionActions {
@@ -330,19 +339,25 @@ class SongActions(
     fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Outcome? =
         playback.newQueue(name, songs, source)?.let { Outcome(Said.AddedTo(name, songs.distinctBy { song -> song.path }.size), it.asUndo()) }
 
-    /** The heart for [songs]: all of them favourites already, they all stop being one; else the others become one. */
+    /**
+     * The heart for [songs]: all of them favourites already in [now], they all stop being one; else the others become
+     * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: no read, no Undo.
+     */
     suspend fun favourite(songs: List<SongRef>, now: List<SongRef>): Outcome {
         val known = now.mapTo(HashSet()) { it.path }
         val adding = songs.any { it.path !in known }
         val change = (if (adding) songs.filterNot { it.path in known } else songs).distinctBy { it.path }
+        val stored = playlists.stored()?.favouriteSongs?.mapTo(HashSet()) { it.path }
         if (!favourites.setSongs(change, adding)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(adding)) { favourites.setSongs(change, !adding) }
+        val changed = if (stored == null) emptyList() else change.filter { (it.path in stored) != adding }
+        return Outcome(Said.Favourites(adding), suspend { favourites.setSongs(changed, !adding) }.takeIf { changed.isNotEmpty() })
     }
 
     /** The heart on a collection page. */
     suspend fun favourite(collection: FavouriteCollection, on: Boolean): Outcome {
+        val was = playlists.stored()?.favouriteCollections?.contains(collection)
         if (!favourites.setCollection(collection, on)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(on)) { favourites.setCollection(collection, !on) }
+        return Outcome(Said.Favourites(on), suspend { favourites.setCollection(collection, !on) }.takeIf { was == !on })
     }
 
     /**

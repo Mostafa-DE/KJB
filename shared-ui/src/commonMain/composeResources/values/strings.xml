@@ -73,4 +73,38 @@
     <string name="sort_recent">Recent first</string>
     <string name="sort_title">Title A to Z</string>
     <string name="sort_artist">Artist A to Z</string>
+    <!-- The song picker -->
+    <string name="songs_title">Songs</string>
+    <string name="search_hint">Search songs or artists</string>
+    <string name="search_clear">Clear search</string>
+    <string name="sort_cd">Sort</string>
+    <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
+    <string name="filter_count">%1$s, %2$s songs</string>
+    <!-- The count comes formatted ("1,345"). -->
+    <plurals name="songs_count">
+        <item quantity="one">%1$s song</item>
+        <item quantity="other">%1$s songs</item>
+    </plurals>
+    <string name="songs_clear_filters">Clear</string>
+    <string name="header_week">This week</string>
+    <string name="header_earlier">Earlier</string>
+    <string name="check_no_artist">No artist</string>
+    <string name="songs_empty_title">No songs yet</string>
+    <string name="songs_empty">Play a song in any music app.</string>
+    <!-- The iPhone: no other app's songs are heard, KJB's are in its folder -->
+    <string name="songs_empty_folder">Add songs to the KJB folder in the Files app.</string>
+    <string name="songs_clear_all">Clear search and filters</string>
+    <string name="tones_back">Back</string>
+    <string name="tones_choose_song">Choose song</string>
+    <string name="setup_notifications_title">See what's playing</string>
+    <string name="setup_files_title">Save lyrics files</string>
+    <string name="setup_battery_title">Keep running</string>
+    <string name="settings_files">All files access</string>
+    <string name="settings_battery">Battery use</string>
+    <string name="settings_about">About</string>
+    <string name="settings_title">Settings</string>
+    <string name="version_label">Version %1$s</string>
+    <string name="tools_covers">Covers &amp; tags</string>
+    <string name="check_title">Check these</string>
+    <string name="ai_title">AI lyrics</string>
 </resources>

@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -605,10 +604,6 @@ internal fun TopRowView(rank: Int, title: String, line: String, plays: Int, cove
 private fun lineOf(name: String?, time: String): String = name?.trim()?.takeIf(String::isNotEmpty)?.let { stringResource(R.string.stats_row_line, it, time) } ?: time
 
 // What the library's screens show of plays (L1 places these)
-
-/** Song info's plays lines: [plays] "Played 23 times" or "Not played yet", [lastPlayed] as [lastPlayedText] says it. */
-@Immutable
-data class PlaysInfo(val plays: String, val lastPlayed: String)
 
 /** [song]'s plays as Song info shows them, again whenever a play is written; null while they load. */
 @Composable

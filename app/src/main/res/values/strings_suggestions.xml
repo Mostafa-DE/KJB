@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Suggestions (v4): Autoplay, Smart shuffle, For you, More like this, Why this?, Settings and Suggestions health. -->
-    <string name="settings_suggestions">Suggestions</string>
 
     <!-- The mark on a suggested song, and its reason in grey under it (suggestions/Picks.kt's Reason). -->
     <plurals name="suggest_reason_picked">
@@ -45,7 +44,6 @@
 
     <!-- The player and Up next. -->
     <string name="suggest_autoplay">Autoplay</string>
-    <string name="suggest_from_autoplay">Autoplay · after %1$s</string>
     <string name="suggest_autoplay_took_over">%1$s has ended. Autoplay keeps going with songs like it.</string>
     <string name="suggest_turn_off">Turn off</string>
     <string name="suggest_ends_here">%1$s ends here</string>
@@ -56,9 +54,7 @@
 
     <!-- On every suggestion. -->
     <string name="suggest_not_now">Not now</string>
-    <string name="suggest_not_now_line">Not suggested again for 30 days</string>
     <string name="suggest_never">Never suggest this</string>
-    <string name="suggest_never_line">It still plays when you pick it yourself</string>
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_keep_mood">Keep this mood</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
@@ -69,7 +65,6 @@
     <string name="suggest_mood_first">More like the first song</string>
     <string name="suggest_mood_change">Change it up</string>
     <string name="suggest_why">Why this?</string>
-    <string name="suggest_why_line">The reasons, and your mix right now</string>
     <string name="suggest_snoozed">Not suggested until %1$s</string>
     <string name="suggest_nevered">Never suggested again</string>
     <string name="suggest_not_saved">That could not be saved. Try again.</string>
@@ -165,22 +160,15 @@
     <string name="set_autoplay_detail">When your queue ends</string>
     <string name="set_smart_shuffle">Smart shuffle</string>
     <string name="set_smart_shuffle_detail">Tap Shuffle twice in the player</string>
-    <string name="set_adventure">How adventurous</string>
     <string name="set_adventure_detail">Where your mix starts</string>
-    <string name="set_reasons">Show reasons</string>
     <string name="set_reasons_detail">A line under each suggestion</string>
-    <string name="set_weekly">Weekly mix</string>
     <string name="set_weekly_detail">A new mix of 30 songs each week</string>
-    <string name="set_weekly_day">Mix day</string>
-    <string name="set_weekly_notify">Tell me when it\'s ready</string>
     <string name="set_weekly_notify_detail">One quiet notification on the mix day</string>
-    <string name="set_sound_pause">Pause sound analysis</string>
     <plurals name="set_sound_progress">
         <item quantity="one">Sound analysis: %1$s of %2$s song. Runs while your phone charges.</item>
         <item quantity="other">Sound analysis: %1$s of %2$s songs. Runs while your phone charges.</item>
     </plurals>
     <string name="set_sound_counting">Sound analysis: counting your songs</string>
-    <string name="set_never">Songs you said never to suggest</string>
     <plurals name="set_never_value">
         <item quantity="one">%d song</item>
         <item quantity="other">%d songs</item>

@@ -7,6 +7,7 @@ import app.lyrify.phoneLog
 import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -32,7 +33,7 @@ object IosBooks {
     /** The process's store; [folder] is read only when it is made. */
     fun store(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): BookStore = synchronized(lock) {
         val (store, _) = made ?: folder().let { kjb ->
-            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> phoneLog("books work failed: ${e::class.simpleName}") })
             val files = OkioBookFiles(FileSystem.SYSTEM, kjb / "datastore" / "books.json", kjb, scope + Dispatchers.IO, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog)
             BookStore(files, scope, phoneLog) to scope
         }.also { made = it }

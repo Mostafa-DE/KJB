@@ -6,6 +6,7 @@ import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
 import app.lyrify.books.asBook
 import app.lyrify.books.resumeIntoBook
+import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
 import app.lyrify.huddle.CampView
 import app.lyrify.library.Library
@@ -36,6 +37,7 @@ import app.lyrify.player.onLiveCamp
 import app.lyrify.player.pickedSource
 import app.lyrify.player.playerUi
 import app.lyrify.player.seekTarget
+import app.lyrify.player.toSpot
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -111,8 +113,11 @@ abstract class OwnPlayerPort(
 
     protected abstract fun pause()
 
-    /** A source as the app names it, of [songs] songs. */
+    /** A source as the app names it, of [songs] songs. Asked only once [wordsRead] is over, and not when it failed. */
     protected abstract fun sourceName(source: QueueSource, songs: Int): String
+
+    /** The read of the words [sourceName] needs; null where they are always there. */
+    protected open val wordsRead: Job? get() = null
 
     /** The library's own song of a file another app opened (its cache copy at [path]), null for none. */
     protected abstract suspend fun copyOf(path: String, library: Library): Song?
@@ -174,9 +179,21 @@ abstract class OwnPlayerPort(
         play()
     }
 
-    override fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
+    override fun jumpTo(song: SongRef, positionMs: Long) {
+        val library = library.value
+        val music = library?.bookOf(song.path) == null
+        if (music && ui.value?.path() == song.path) {
+            seekTo(positionMs)
+            return play()
+        }
+        if (music && campCopy(camp(), core.book.value.current, playing = true)) {
+            return orCamp(picked(), { listOf(song) }) {
+                extras().jumpingTo = song.path
+                playFrom(listOf(song), 0, positionMs, picked())
+            }
+        }
         extras().jumpingTo = song.path
-        playFrom(listOf(song), 0, positionMs, picked())
+        if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
     override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {
@@ -219,10 +236,19 @@ abstract class OwnPlayerPort(
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->
         val from = source ?: picked()
-        // The source's own name as the name keeps the queue named after its source, as Rename can change later.
-        val own = name.trim().takeUnless { it == sourceName(from, songs.distinctBy { song -> song.path }.size) }
-        book.newQueue(own, songs, from, core.now())?.let { made ->
+        val given = name.trim()
+        // The source's own name as the name keeps the queue named after its source, as Rename can change later. Words that could
+        // not be read name no source.
+        val asItsSource = { wordsRead?.isCancelled != true && given == sourceName(from, songs.distinctBy { song -> song.path }.size) }
+        val reading = wordsRead?.takeUnless { it.isCompleted }
+        book.newQueue(given.takeIf { reading != null || !asItsSource() }, songs, from, core.now())?.let { made ->
             val id = made.book.saved.first()
+            if (reading != null) {
+                scope.launch {
+                    reading.join()
+                    if (asItsSource()) core.upkeep { now -> now.copy(queues = now.queues.map { if (it.id == id && it.name == given) it.copy(name = null) else it }) }
+                }
+            }
             made.book to Undo { core.change { it.delete(id) } }
         }
     }
