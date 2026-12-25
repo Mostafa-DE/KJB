@@ -22,7 +22,7 @@ warning, so a green run does not prove it), and the build job printed its lowest
 The sign job runs only when the repository variable `IOS_SIGNING` is `on`, so the steps below come first; without
 that gate, GitHub would make an unprotected `testflight` environment on the first run.
 
-1. Protect `main`, `ios/spike` and `ios/*`, and the `ios-*` tags.
+1. Protect `main` and `ios/spike`, and the `ios-*` tags.
 2. Make the `testflight` environment: the owner as required reviewer, deployment branches `main` and `ios/spike` and
    tags `ios-*`, then its secrets: `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_PRIVATE_KEY`, `IOS_CERT_PRIVATE_KEY` and
    `FIREBASE_IOS_CONFIG`.

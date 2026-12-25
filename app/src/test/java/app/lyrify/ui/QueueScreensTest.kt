@@ -4,7 +4,6 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
-import app.lyrify.player.QueueTarget
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
@@ -117,16 +116,6 @@ class QueueScreensTest {
         assertTrue(hint, "waiting to play" in hint)
         assertTrue(hint, hint.length <= 60)
         assertNull(named(player, "queue_recent") ?: named(shared, "queue_recent"))
-    }
-
-    @Test
-    fun `the Queues row counts every queue, and says nothing when there are none`() {
-        assertNull(queuesCount(emptyList()))
-        val playing = QueueTarget("q1", "Album · Harbour Glass · 21:30", 12, playing = true)
-        val recent = QueueTarget("q2", "Songs · 20:05", 300, playing = false)
-        assertEquals(1, queuesCount(listOf(playing)))
-        assertEquals(2, queuesCount(listOf(playing, recent)))
-        assertNotNull(named(library, "lib_queues_count"))
     }
 
     @Test

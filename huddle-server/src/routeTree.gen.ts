@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as HealthRouteImport } from './routes/health'
 import { Route as IRouteImport } from './routes/i'
+import { Route as DotwellKnownAppleAppSiteAssociationRouteImport } from './routes/[.]well-known/apple-app-site-association'
 import { Route as DotwellKnownAssetlinksDotjsonRouteImport } from './routes/[.]well-known/assetlinks[.]json'
 import { Route as ApiSplatRouteImport } from './routes/api/$'
 import { Route as ApiV1ClockRouteImport } from './routes/api/v1/clock'
@@ -47,6 +48,12 @@ const IRoute = IRouteImport.update({
   path: '/i',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DotwellKnownAppleAppSiteAssociationRoute =
+  DotwellKnownAppleAppSiteAssociationRouteImport.update({
+    id: '/.well-known/apple-app-site-association',
+    path: '/.well-known/apple-app-site-association',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const DotwellKnownAssetlinksDotjsonRoute =
   DotwellKnownAssetlinksDotjsonRouteImport.update({
     id: '/.well-known/assetlinks.json',
@@ -148,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/health': typeof HealthRoute
   '/i': typeof IRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
@@ -172,6 +180,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/health': typeof HealthRoute
   '/i': typeof IRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
@@ -197,6 +206,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/health': typeof HealthRoute
   '/i': typeof IRoute
+  '/.well-known/apple-app-site-association': typeof DotwellKnownAppleAppSiteAssociationRoute
   '/.well-known/assetlinks.json': typeof DotwellKnownAssetlinksDotjsonRoute
   '/api/$': typeof ApiSplatRoute
   '/api/v1/clock': typeof ApiV1ClockRoute
@@ -223,6 +233,7 @@ export interface FileRouteTypes {
     | '/'
     | '/health'
     | '/i'
+    | '/.well-known/apple-app-site-association'
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
@@ -247,6 +258,7 @@ export interface FileRouteTypes {
     | '/'
     | '/health'
     | '/i'
+    | '/.well-known/apple-app-site-association'
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
@@ -271,6 +283,7 @@ export interface FileRouteTypes {
     | '/'
     | '/health'
     | '/i'
+    | '/.well-known/apple-app-site-association'
     | '/.well-known/assetlinks.json'
     | '/api/$'
     | '/api/v1/clock'
@@ -296,6 +309,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   HealthRoute: typeof HealthRoute
   IRoute: typeof IRoute
+  DotwellKnownAppleAppSiteAssociationRoute: typeof DotwellKnownAppleAppSiteAssociationRoute
   DotwellKnownAssetlinksDotjsonRoute: typeof DotwellKnownAssetlinksDotjsonRoute
   ApiSplatRoute: typeof ApiSplatRoute
   ApiV1ClockRoute: typeof ApiV1ClockRoute
@@ -338,6 +352,13 @@ declare module '@tanstack/react-router' {
       path: '/i'
       fullPath: '/i'
       preLoaderRoute: typeof IRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/.well-known/apple-app-site-association': {
+      id: '/.well-known/apple-app-site-association'
+      path: '/.well-known/apple-app-site-association'
+      fullPath: '/.well-known/apple-app-site-association'
+      preLoaderRoute: typeof DotwellKnownAppleAppSiteAssociationRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/.well-known/assetlinks.json': {
@@ -480,6 +501,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   HealthRoute: HealthRoute,
   IRoute: IRoute,
+  DotwellKnownAppleAppSiteAssociationRoute:
+    DotwellKnownAppleAppSiteAssociationRoute,
   DotwellKnownAssetlinksDotjsonRoute: DotwellKnownAssetlinksDotjsonRoute,
   ApiSplatRoute: ApiSplatRoute,
   ApiV1ClockRoute: ApiV1ClockRoute,

@@ -122,6 +122,12 @@ class MusicBrainzTest {
         assertNull(yearOf("unknown"))
     }
 
+    @Test
+    fun `a year is read only from digits that make a number`() {
+        assertNull(yearOf("199\uD835\uDFD6-04-17"))
+        assertEquals("Arabic digits", 1998, yearOf("\u0661\u0669\u0669\u0668"))
+    }
+
     // Recorded answers (names made up)
 
     @Test

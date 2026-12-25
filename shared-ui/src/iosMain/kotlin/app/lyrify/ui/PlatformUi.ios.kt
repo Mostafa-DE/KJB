@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontVariation
@@ -38,7 +39,6 @@ import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.Messages
-import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -167,10 +167,6 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
     Image(remember(picture) { BitmapPainter(picture) }, contentDescription = null, modifier = Modifier.size(size))
 }
 
-/** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
-@HiddenFromObjC
-actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
-
 @HiddenFromObjC
 actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNotNullOfOrNull { (it as? String)?.takeIf(String::isNotBlank) }
 
@@ -180,10 +176,6 @@ actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNo
 actual fun rememberNoticeAsk(): () -> Unit = {
     UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
 }
-
-/** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
-@Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
 
 /** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
@@ -210,6 +202,8 @@ internal actual fun graphemeCut(text: String, max: Int): String {
 internal actual fun nameScript(letter: String): NameScript = nameScriptOf(letter)
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = this
+
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() = Unit
 
 /**
  * The back swipe CMP reports on the iPhone, handed to [PredictiveBack]'s collector as Android's PredictiveBackHandler
@@ -288,3 +282,6 @@ internal actual fun SheetWindowExit() = Unit
 actual fun PlainDialogWindow(platformDim: Boolean) = Unit
 
 internal actual fun confirmDialogProperties(): DialogProperties = DialogProperties(usePlatformDefaultWidth = false, usePlatformInsets = false, scrimColor = Color.Transparent)
+
+@Composable
+internal actual fun ReportDrawn() = Unit

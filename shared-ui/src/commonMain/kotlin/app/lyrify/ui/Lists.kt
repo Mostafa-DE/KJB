@@ -139,11 +139,12 @@ fun rememberLibraryUi(): LibraryUi? {
     val settings by remember(graph) { graph.settings.settings }.collectAsStateWithLifecycle(null)
     val playlists by remember(graph) { graph.playlists.state }.collectAsStateWithLifecycle(PlaylistsState())
     val ledger = LocalLedger.current
-    val read = settings ?: return null
+    val stored = settings ?: return null
+    val read = remember(graph, stored) { stored.copy(library = stored.library.shownWith(graph.features)) }
     return remember(state, read, playlists, ledger) { LibraryUi(state, read, playlists, ledger) }
 }
 
-/** The settings now; the defaults while they are read (Insights, Huddle, Suggestions' screens and sheets). */
+/** The settings now; the defaults while they are read (Insights, Huddle, Suggestions' screens and sheets, full lyrics and "Aa"). */
 @Composable
 fun rememberSettings(): Settings {
     val graph = LocalUiGraph.current
@@ -188,7 +189,7 @@ data class LibraryHead(val opensOn: LibraryTab, val recap: YearMonth?, val frien
  * A row that opens something (a folder, an artist, a playlist, a queue): its tile, title, line and a chevron. One
  * TalkBack stop. With [favourite] a second tap soon after the one that opened it makes that a favourite
  * ([doubleTapFavourite]). A song's row (a friend's play) ends its line with the song's length, [lengthMs]. An empty
- * [sub] keeps the line's room and says nothing (a count still read).
+ * [sub] keeps the line's room and says nothing (a count still read). No button without [onClick].
  */
 @Composable
 fun NavRow(
@@ -201,7 +202,7 @@ fun NavRow(
     favourite: FavouriteTarget? = null,
     lead: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val words = description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
     Row(
@@ -212,7 +213,7 @@ fun NavRow(
             .padding(horizontal = 8.dp)
             .clip(RoundedCornerShape(16.dp))
             .doubleTapFavourite(favourite)
-            .clickable(role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = words }
             .heightIn(min = 64.dp)
             .padding(horizontal = 8.dp, vertical = 8.dp),
@@ -248,10 +249,10 @@ fun Tile(
 }
 
 /**
- * Every list's header: the count, Shuffle and Play, then Add all on collection pages ([onAddAll]) and the sort chip
- * ([sort], the order shown), with [besideSort] before it (Most played's Insights button). On a narrow screen the chip
- * drops its word first, then Shuffle, then Play, then the chip goes ([headerFit]), so nothing overlaps or scrolls
- * sideways; [besideSort] always stays.
+ * Every list's header: the count, Shuffle and Play, then Add all on collection pages ([onAddAll], on a phone with song
+ * sheets) and the sort chip ([sort], the order shown), with [besideSort] before it (Most played's Insights button). On a
+ * narrow screen the chip drops its word first, then Shuffle, then Play, then the chip goes ([headerFit]), so nothing
+ * overlaps or scrolls sideways; [besideSort] always stays.
  */
 @Composable
 fun ListHeader(
@@ -267,6 +268,7 @@ fun ListHeader(
     besideSort: @Composable () -> Unit = {},
 ) {
     val any = songs > 0
+    val adds = LocalUiGraph.current.features.songSheets
     SubcomposeLayout(Modifier.fillMaxWidth().padding(horizontal = gutter).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun measure(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).map { it.measure(loose) }
@@ -279,7 +281,7 @@ fun ListHeader(
             measure("shuffle $label") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), any, primary = false, label = label, onShuffle) }
         }
         // Nothing to add from an empty list: no "Add all 0 songs".
-        val add = onAddAll?.takeIf { any }?.let { onClick -> measure("add") { AddAllButton(songs, onClick) } }.orEmpty()
+        val add = onAddAll?.takeIf { any && adds }?.let { onClick -> measure("add") { AddAllButton(songs, onClick) } }.orEmpty()
         val chips = sort?.let { order -> listOf(true, false).associateWith { label -> measure("sort $label") { SortChip(order, label, onSort) } } }
         val beside = measure("beside sort", besideSort)
         fun width(parts: List<androidx.compose.ui.layout.Placeable>) = parts.sumOf { it.width }

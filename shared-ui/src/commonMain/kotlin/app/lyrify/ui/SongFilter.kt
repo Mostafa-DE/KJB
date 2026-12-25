@@ -7,6 +7,7 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.nameLetter
 import app.lyrify.library.nameOrder
 import app.lyrify.lyrics.TrackNames
@@ -23,7 +24,7 @@ import kotlinx.datetime.minus
 import org.jetbrains.compose.resources.StringResource
 import kotlin.time.Clock
 
-/** The Songs tab's order: newest first by day, or by title or artist with a section per first letter. */
+/** The song picker's order: newest first by day, or by title or artist with a section per first letter. */
 enum class SongSort(val label: StringResource) {
     RECENT(Res.string.sort_recent),
     TITLE(Res.string.sort_title),
@@ -31,7 +32,7 @@ enum class SongSort(val label: StringResource) {
 }
 
 /**
- * What the Songs tab shows: [text] in the title or the artist, then a [group] (null: all songs) and within it a [status]
+ * What the song picker shows: [text] in the title or the artist, then a [group] (null: all songs) and within it a [status]
  * (null: the whole group), in [sort] order.
  */
 data class SongQuery(val text: String = "", val group: SongGroup? = null, val status: LyricsStatus? = null, val sort: SongSort = SongSort.RECENT) {
@@ -48,7 +49,7 @@ data class SongQuery(val text: String = "", val group: SongGroup? = null, val st
             sort = SongSort.entries.firstOrNull { it.name == saved[3] } ?: SongSort.RECENT,
         )
 
-        /** Kept across configuration changes and process death, so the Now and AI tabs can open Songs already filtered. */
+        /** Kept across configuration changes and process death. */
         val Saver: Saver<SongQuery, Any> = listSaver<SongQuery, String>(save = { save(it) }, restore = { restore(it) })
     }
 }
@@ -70,7 +71,7 @@ sealed interface Section {
 data class SongSection(val section: Section, val songs: List<LedgerEntry>)
 
 /**
- * The Songs tab for a query: [sections] of the songs it shows, [total] songs matching the search, [shown] of them after
+ * The song picker for a query: [sections] of the songs it shows, [total] songs matching the search, [shown] of them after
  * the group and status; [groupCounts] and [statusCounts] for the search alone (the counts on the status bar and chips);
  * [statuses], the status chips (empty when they do not show).
  */
@@ -128,6 +129,19 @@ fun groupCounts(counts: Map<LyricsStatus, Int>): Map<SongGroup, Int> = SongGroup
 fun ledgerWithoutBooks(ledger: LedgerState, library: Library?): LedgerState {
     val songs = ledger.entries.filterKeys { !isBookPart(it, library) }
     return if (songs.size == ledger.entries.size) ledger else ledger.copy(entries = songs)
+}
+
+/**
+ * The library's songs as the song picker lists them on a phone with no ledger of its own ([UiFeatures.otherPlayers]
+ * off): the newest added first. Their status is not known, so the picker shows none. Unreadable until the library is read.
+ */
+internal fun librarySongs(library: LibraryState): LedgerState = when (library) {
+    is LibraryState.Ready -> LedgerState(
+        entries = library.library.songs.associate { song ->
+            song.path to LedgerEntry(song.path, song.title, song.artist, song.album, song.durationMs, LyricsStatus.NOT_FOUND, updatedAt = song.addedAt ?: 0)
+        },
+    )
+    LibraryState.Loading, LibraryState.Unreadable -> LedgerState(readable = false)
 }
 
 /** The songs of the "Check these" screen: those waiting for the user to pick lyrics, with something to pick, newest first. */

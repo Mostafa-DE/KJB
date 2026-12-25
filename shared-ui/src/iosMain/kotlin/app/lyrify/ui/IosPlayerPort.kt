@@ -4,7 +4,7 @@ import app.lyrify.books.BookStore
 import app.lyrify.huddle.CampView
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.NoPlaylists
+import app.lyrify.library.IosPlaylists
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.player.IosPlayerGraph
@@ -47,7 +47,7 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. No
- * Camp till I2d wires it, no files other apps opened till I5, and no playlists till I4i. Main thread only.
+ * Camp till I2d wires it, and no files other apps opened till I5. Main thread only.
  */
 internal class IosPlayerPort(
     private val player: IosPlayerGraph,
@@ -91,7 +91,7 @@ internal class IosPlayerPort(
 
     override fun extras(): PlayerExtras = player.extras
 
-    override fun playlists(): PlaylistStore = NoPlaylists
+    override fun playlists(): PlaylistStore = IosPlaylists.store()
 }
 
 /**

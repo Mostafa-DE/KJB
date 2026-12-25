@@ -6,8 +6,11 @@ import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -20,13 +23,16 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
-import app.lyrify.data.LedgerState
+import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -34,29 +40,43 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Folder
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
-import app.lyrify.library.NoPlaylists
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.NoLyricsSearch
+import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.nav_downloads
+import app.lyrify.stats.NoInteractions
+import app.lyrify.stats.NoPlays
 import java.io.File
+import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -64,6 +84,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.YearMonth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -386,6 +407,20 @@ class ChromeTest {
     }
 
     @Test
+    fun `a collection's head glows with the backdrop's small cover, at its version in this process`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            compose.setContent { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
     fun `a friend's song glows behind their card from the app's covers, asked as the backdrop at its version`() {
         val old = appCovers
         val covers = FakeCovers()
@@ -474,6 +509,15 @@ class ChromeTest {
     }
 
     @Test
+    fun `the iPhone's photo picker tells the sheet it reads a photo, through the reads PhotosIosTest tests`() {
+        // A test binary has no window to open the picker over, so its one line of wiring is read here.
+        val picker = File("src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").readText().substringAfter("internal actual fun rememberPhotoPicker(").substringBefore("\n}\n")
+        assertTrue(picker, "val read = rememberPhotoReads(px, onReading, onPicked)" in picker && "PhotoPick(read)" in picker)
+        val sheet = File("src/commonMain/kotlin/app/lyrify/ui/HuddleProfile.kt").readText()
+        assertTrue("{ px, onReading, onPicked -> rememberPhotoPicker(px, onReading, onPicked) }" in sheet)
+    }
+
+    @Test
     fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
         val graph = FakeGraph()
         var read: UiGraph? = null
@@ -520,6 +564,50 @@ class ChromeTest {
             assertEquals("$stores", if (stores) listOf(SongRef("/music/Kit.mp3")) else emptyList(), graph.hearts.value)
             runCatching { compose.waitUntil { heart?.first == stores } }
             assertEquals("$stores", stores, heart?.first)
+        }
+    }
+
+    @Test
+    fun `a heart that shows off after a failed read offers no Undo on a song that is a favourite already`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(true, false).forEach { readAtTheTap ->
+            val kept = FakeGraph(readable = readAtTheTap).also { it.hearts.value = listOf(kit) }
+            var reads = 0
+            val graph = object : UiGraph by kept {
+                override val favourites = object : FavouritesPort by kept.favourites {
+                    // The player's own read failed and waits for its next try.
+                    override val songs: Flow<List<SongRef>> = flow { if (reads++ == 0 || !readAtTheTap) emit(emptyList()).also { awaitCancellation() } else emitAll(kept.hearts) }
+                }
+            }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.runOnIdle {
+                assertEquals("$readAtTheTap", false, heart?.first)
+                heart?.second?.invoke()
+            }
+            compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
+            assertEquals("$readAtTheTap", Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
+            assertTrue("$readAtTheTap", kit in kept.hearts.value)
+        }
+    }
+
+    @Test
+    fun `Undo turns a song's heart back, one taken off also when nothing could be read right before`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(false to true, true to true, true to false).forEach { (was, readable) ->
+            val case = "a favourite $was, read $readable"
+            val graph = FakeGraph(readable = readable).also { if (was) it.hearts.value = listOf(kit) }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.waitUntil(case, 5_000) { heart?.first == was }
+            compose.runOnIdle { heart?.second?.invoke() }
+            compose.waitUntil(case, 5_000) { toasts.current != null }
+            assertEquals(case, Toast(if (was) "Removed from Favourites" else "Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo"), toasts.current?.toast)
+            assertEquals(case, !was, kit in graph.hearts.value)
+            compose.runOnIdle { toasts.current?.dismiss(acted = true) }
+            compose.waitUntil(case, 5_000) { toasts.current == null && (kit in graph.hearts.value) == was }
         }
     }
 
@@ -620,17 +708,17 @@ class ChromeTest {
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
     }
 
-    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
-    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither; with [readable] false playlists.json can't be read. */
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, songSheets = false, suggestions = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
         )
-
-        override suspend fun addFavourite(target: FavouriteTarget) = Unit
 
         override val settings = object : SettingsStore {
             override val settings: Flow<Settings> = now
@@ -638,7 +726,15 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists = NoPlaylists
+        override val playlists = Proxy.newProxyInstance(PlaylistStore::class.java.classLoader, arrayOf(PlaylistStore::class.java)) { _, method, _ ->
+            if (method.name == "stored") PlaylistsState(favouriteSongs = hearts.value).takeIf { readable } else error("ChromeTest shows no playlists")
+        } as PlaylistStore
+        override val plays = NoPlays
+        override val playsWritten = MutableStateFlow(0)
+        override val recentSearches: RecentSearches get() = error("ChromeTest searches nothing")
+        override val lyricsSearch = NoLyricsSearch
+        override fun refreshLyrics() = error("ChromeTest searches nothing")
+        override val interactions = NoInteractions
         override val favourites = object : FavouritesPort by NoFavourites {
             override val songs: Flow<List<SongRef>> = hearts
 
@@ -656,6 +752,7 @@ class ChromeTest {
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
+        override suspend fun noticesUndecided(): Boolean = false
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
         override val books: BookStore get() = error("ChromeTest reads no books")
@@ -665,13 +762,55 @@ class ChromeTest {
         override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
 
         @Composable
-        override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = error("ChromeTest picks no song")
+        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
+
+        @Composable
+        override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")
+
+        @Composable
+        override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = error("ChromeTest shows no names")
+
+        @Composable
+        override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("ChromeTest shows no artist")
+
+        override fun openAlbumCoversTags(song: Song, nav: Navigator) = error("ChromeTest shows no album")
+
+        @Composable
+        override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = error("ChromeTest shows no folder")
 
         @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
 
         @Composable
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SelectableLyrics(
+            lines: List<String>,
+            style: TextStyle,
+            align: TextAlign,
+            gap: Dp,
+            padding: PaddingValues,
+            ui: PlayerUi,
+            entry: LedgerEntry?,
+            quote: MutableState<Quote?>,
+            enabled: Boolean,
+            fade: Boolean,
+            held: HeldLine?,
+            onDone: (() -> Unit)?,
+        ) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
 
         @Composable
         override fun rememberReason(song: Song, after: Song?): String? = error("ChromeTest suggests nothing")
@@ -683,11 +822,35 @@ class ChromeTest {
         override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
 
         @Composable
-        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
+        override fun AutoplayMessage(ui: PlayerUi?) = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
+        @Composable
+        override fun rememberRecapDue(settings: Settings): State<RecapDue?> = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun BuiltForYouShelf(ui: LibraryUi) = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberWeeklyLine(library: Library, settings: SuggestionSettings): String = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
+
+        override fun readChapters(book: Book) = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
+
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+
+        override fun songOpened(path: String) = error("ChromeTest opens no song")
+
+        override fun playOn(): Boolean = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {
@@ -701,6 +864,9 @@ class ChromeTest {
 
         @Composable
         override fun backdropReady(art: SongArt): Boolean = false
+
+        @Composable
+        override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = error("ChromeTest plays nothing")
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

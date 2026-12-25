@@ -5,16 +5,27 @@ import android.content.ComponentName
 import android.content.Context
 import android.os.Looper
 import android.provider.Settings as SystemSettings
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
@@ -37,6 +48,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowEnvironment
 import java.io.File
 
@@ -132,6 +144,65 @@ class AccessTest {
         val android = File("src/main/java/app/lyrify/ui/MainActivity.kt").readText().substringAfter("OnboardingScreen(").substringBefore("\n        )")
         assertTrue(android, "appName = stringResource(R.string.app_name)," in android)
         assertTrue("appName = \"KJB\"," in File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText())
+    }
+
+    @Test
+    fun `the iPhone's Welcome says what leaves it, Huddle too and no update check, and Ready where its music goes`() {
+        // U1g (u-plan.md U2b carry): design.md S-4 on Ready; Welcome's privacy line without github.com. Changed on purpose
+        // (U2h-c council r2): with Android's Huddle sentence, as Huddle and its photos are on there; (r3) without Covers &
+        // tags, which is off there.
+        var grants by mutableStateOf(false)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides ToastState()) {
+                key(grants) { OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = grants, appName = "KJB", {}, {}, {}, onLeave = {}, {}) }
+            }
+        }
+        val privacy = compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        for (part in listOf("LRCLIB", "MusicBrainz", "ListenBrainz", "Huddle sends what you share with friends through its server, sealed so only their phones can read it.")) assertTrue("$part: $privacy", part in privacy)
+        for (part in listOf("github.com", "Covers & tags", "Cover Art Archive")) assertFalse("$part: $privacy", part in privacy)
+        compose.onNodeWithText("Get started").performClick()
+        val folder = "Put your music in KJB's folder: open the Files app, tap Browse, pick your phone under Locations, then KJB. Or add songs from Files or your Music app."
+        val scanning = "KJB is scanning your music now. Take a short tour, or start listening."
+        val more = "You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them."
+        compose.onNodeWithText(folder).assertExists()
+        for (text in listOf(scanning, more)) compose.onNodeWithText(text).assertDoesNotExist()
+        // The Files app shows that folder only with both keys in the app's Info.plist, which XcodeGen writes from project.yml:
+        // this reads what it is told to write, not the built app's.
+        val plist = File("../iosApp/project.yml").readText().substringAfter("      path: Info.plist\n").substringBefore("\n    settings:")
+        for (key in listOf("UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace")) assertTrue(key, "\n        $key: true" in plist)
+
+        // Android's own stay as they were.
+        grants = true
+        compose.waitForIdle()
+        compose.onNode(hasText("github.com every hour", substring = true)).assertExists()
+        for (button in listOf("Get started", "Continue", "Not now")) {
+            compose.onNodeWithText(button).performClick()
+            compose.waitForIdle()
+        }
+        for (text in listOf(scanning, more)) compose.onNodeWithText(text).assertExists()
+        compose.onNodeWithText(folder).assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(sdk = [35])
+    fun `the iPhone's Ready draws its folder on the brand's colour, not on the grey of a grant that is off`() {
+        var brand = 0
+        var grey = 0
+        compose.setContent {
+            LyrifyTheme {
+                brand = LocalBrandColors.current.highlightContainer.toArgb()
+                grey = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+                CompositionLocalProvider(LocalToasts provides ToastState()) {
+                    OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = false, appName = "KJB", {}, {}, {}, onLeave = {}, {})
+                }
+            }
+        }
+        compose.onNodeWithText("Get started").performClick()
+        compose.onNodeWithTag(SETUP_READY_TAG).assertExists()
+        val pixels = compose.onRoot().captureToImage().toPixelMap()
+        val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y].toArgb() } }.toSet()
+        assertEquals("the brand's, the grey", true to false, (brand in drawn) to (grey in drawn))
     }
 
     @Test
@@ -233,7 +304,7 @@ class AccessTest {
 
     // The copy as it ships, for the tour and the AI's asks that stay in :app
 
-    private val file = File("src/main/res/values/strings_onboarding.xml").readText()
+    private val file = File("src/main/res/values/strings_onboarding.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_onboarding.xml").readText()
 
     private fun string(name: String, text: String = file): String =
         checkNotNull(Regex("""<string name="$name">(.*?)</string>""").find(text)) { "no string $name" }.groupValues[1].replace("\\'", "'")

@@ -74,14 +74,23 @@ internal class ReadAgain {
     /** The store was read or written. */
     fun worked() = works.update { it + 1 }
 
-    /** [data], with what [failed] gives in its place while it cannot be read, asked once per collection. */
+    /**
+     * [data], with what [failed] gives in its place until it can be read, asked once for reads that fail in a row. A read
+     * that fails after one that worked changes nothing for who collects: what they have stays.
+     */
     fun <T> reading(data: Flow<T>, failed: (IOException) -> T): Flow<T> = flow {
         var seen = works.value
+        var given = false
+        var failures = 0
         emitAll(
-            data.onEach { worked() }.retryWhen { e, failures ->
+            data.onEach {
+                given = true
+                failures = 0
+                worked()
+            }.retryWhen { e, _ ->
                 val failure = e.asIOException() ?: return@retryWhen false
-                if (failures == 0L) emit(failed(failure))
-                val wait = (FIRST_WAIT_MS shl failures.coerceAtMost(5).toInt()).coerceAtMost(MAX_WAIT_MS)
+                if (failures == 0) failed(failure).let { if (!given) emit(it) }
+                val wait = (FIRST_WAIT_MS shl failures++.coerceAtMost(5)).coerceAtMost(MAX_WAIT_MS)
                 withTimeoutOrNull(wait) { works.first { it != seen } }
                 seen = works.value
                 true

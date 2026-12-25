@@ -883,6 +883,13 @@ interface CoverPort {
     /** Whether [art]'s small cover ([CoverAt.BACKDROP]) is in memory now, so the player's glow shows it at once ([Backdrop]). */
     @Composable
     fun backdropReady(art: SongArt): Boolean
+
+    /**
+     * Reads [covers] into memory one at a time, in their order, as the player ([playerPx]), the Now bar ([barPx]) and the
+     * glow will ask for them, so a skip draws its cover in its first frame ([rememberOwnNow]).
+     */
+    @Composable
+    fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int)
 }
 
 /**

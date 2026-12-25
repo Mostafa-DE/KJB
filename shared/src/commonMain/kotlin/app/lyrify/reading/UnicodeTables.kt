@@ -5,6 +5,13 @@ package app.lyrify.reading
 /** The text of unicode-16.0.0.txt (reader-design-r12a.md 3.2), in parts under 60 KB: one constant over 64 KB will not compile. */
 internal val UNICODE_16_0_0: List<String> = listOf(UNICODE_0)
 
+/** The spacing marks (Mc) newer than Unicode 13.0.0, Android 11's: the table below has Mn and Me only. */
+internal val LATER_SPACING_MARKS: List<IntRange> = listOf(
+    0xCF3..0xCF3, 0x1715..0x1715, 0x113B8..0x113BA, 0x113C2..0x113C2, 0x113C5..0x113C5,
+    0x113C7..0x113CA, 0x113CC..0x113CD, 0x113CF..0x113CF, 0x11F03..0x11F03, 0x11F34..0x11F35,
+    0x11F3E..0x11F3F, 0x11F41..0x11F41, 0x1612A..0x1612C,
+)
+
 private const val UNICODE_0: String = """R
 21 2f P
 3a 40 P

@@ -39,6 +39,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
@@ -195,6 +197,16 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
     Glyph.FOLDER_OFF -> R.drawable.ic_folder_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
+    Glyph.MERGE -> R.drawable.ic_merge
+    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
+    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
+    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
+    Glyph.FOLDER_FILL -> R.drawable.ic_folder_fill
+    Glyph.SCHEDULE -> R.drawable.ic_schedule
+    Glyph.TIMER_OFF -> R.drawable.ic_timer_off
+    Glyph.CATEGORY -> R.drawable.ic_category
+    Glyph.CALENDAR_MONTH -> R.drawable.ic_calendar_month
+    Glyph.FLAG -> R.drawable.ic_flag
     Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
     Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
     Glyph.EXPLORE -> R.drawable.ic_explore
@@ -210,24 +222,41 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.REPLAY_15 -> R.drawable.ic_replay_15
     Glyph.REPLAY_30 -> R.drawable.ic_replay_30
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
-    Glyph.MERGE -> R.drawable.ic_merge
-    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
-    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
-    Glyph.DESCRIPTION -> R.drawable.ic_description
-    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
-    Glyph.RESUME -> R.drawable.ic_resume
+    Glyph.DESCRIPTION -> R.drawable.ic_description
     Glyph.BLOCK -> R.drawable.ic_block
     Glyph.BOOKMARK -> R.drawable.ic_bookmark
     Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
-    Glyph.CATEGORY -> R.drawable.ic_category
     Glyph.CONTENT_CUT -> R.drawable.ic_content_cut
     Glyph.EQUALIZER -> R.drawable.ic_equalizer
     Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
-    Glyph.SCHEDULE -> R.drawable.ic_schedule
     Glyph.SELL -> R.drawable.ic_sell
     Glyph.SPEAKER -> R.drawable.ic_speaker
+    Glyph.REMOVE -> R.drawable.ic_remove
+    Glyph.RESUME -> R.drawable.ic_resume
+    Glyph.AUTO_AWESOME -> R.drawable.ic_auto_awesome
+    Glyph.BACKUP -> R.drawable.ic_backup
+    Glyph.BATTERY_FULL -> R.drawable.ic_battery_full
+    Glyph.CONTRAST -> R.drawable.ic_contrast
+    Glyph.DARK_MODE -> R.drawable.ic_dark_mode
+    Glyph.MOVIE -> R.drawable.ic_movie
+    Glyph.NOTIFICATIONS -> R.drawable.ic_notifications
+    Glyph.REFRESH -> R.drawable.ic_refresh
+    Glyph.SETTINGS_BACKUP_RESTORE -> R.drawable.ic_settings_backup_restore
+    Glyph.SYSTEM_UPDATE -> R.drawable.ic_system_update
+    Glyph.TAB -> R.drawable.ic_tab
+    Glyph.TRAVEL_EXPLORE -> R.drawable.ic_travel_explore
+    Glyph.VOLUME_UP -> R.drawable.ic_volume_up
+    Glyph.WIDGETS -> R.drawable.ic_widgets
+    Glyph.WIFI -> R.drawable.ic_wifi
+    Glyph.ARROW_DOWNWARD -> R.drawable.ic_arrow_downward
+    Glyph.ARROW_UPWARD -> R.drawable.ic_arrow_upward
+    Glyph.EMOJI_EVENTS -> R.drawable.ic_emoji_events
+    Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
+    Glyph.TOUCH_APP -> R.drawable.ic_touch_app
+    Glyph.EDIT_NOTE -> R.drawable.ic_edit_note
+    Glyph.OPEN_IN_FULL -> R.drawable.ic_open_in_full
 }
 
 @Composable
@@ -278,7 +307,7 @@ fun notificationsAllowed(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -341,6 +370,10 @@ actual fun rememberTouchExploring(): Boolean {
 }
 
 internal actual fun Modifier.systemGestureExclusion(): Modifier = excludeSystemGesture()
+
+internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() {
+    testTagsAsResourceId = true
+}
 
 @Composable
 internal actual fun SheetWindowExit() {
@@ -413,3 +446,6 @@ actual val REACTION_ART: List<Int> = listOf(
     R.drawable.reaction_pig_face, R.raw.reaction_pig, R.raw.reaction_angry, R.raw.reaction_guitar, R.raw.reaction_dance, R.raw.reaction_cry, R.raw.reaction_tear, R.raw.reaction_drum,
     R.raw.reaction_mindblown, R.raw.reaction_hearthands, R.raw.reaction_sleepy, R.raw.reaction_cool,
 )
+
+@Composable
+internal actual fun ReportDrawn() = androidx.activity.compose.ReportDrawn()

@@ -9,6 +9,8 @@ type InviteLandingProps = {
   /** The text after `#` in the invite link; undefined until the browser has read it. */
   code: string | undefined
   host: string
+  /** The browser's own name for itself; undefined until the browser has read it. */
+  userAgent: string | undefined
 }
 
 function CopyButton({ text }: { text: string }) {
@@ -26,7 +28,9 @@ function CopyButton({ text }: { text: string }) {
   )
 }
 
-export function InviteLanding({ code, host }: InviteLandingProps) {
+export function InviteLanding({ code, host, userAgent = "" }: InviteLandingProps) {
+  // Neither the APK nor Chrome's link to KJB does anything there.
+  const iphone = /iPhone|iPod/.test(userAgent)
   const valid = code !== undefined && INVITE_CODE.test(code)
   // Chrome hands this to KJB as https://<host>/i#<code>; without KJB it opens the download page instead.
   const openInKjb =
@@ -48,27 +52,41 @@ export function InviteLanding({ code, host }: InviteLandingProps) {
         </p>
       )}
 
-      {valid && (
+      {iphone && valid && (
         <section>
-          <h2>Have KJB already?</h2>
-          <a className="button primary" href={openInKjb}>
-            Open in KJB
-          </a>
+          <h2>On your iPhone</h2>
+          <p>
+            Open this link in Messages or Safari to join in KJB. In WhatsApp, tap Copy code and paste it in KJB. No KJB
+            yet? Ask your friend for a TestFlight invite.
+          </p>
         </section>
       )}
 
-      <section>
-        <h2>New to KJB?</h2>
-        {valid && (
-          <ol>
-            <li>Download KJB and open the file to install it. Your phone may ask you to allow installs first.</li>
-            <li>Come back to this page and tap Open in KJB.</li>
-          </ol>
-        )}
-        <a className="button" href={KJB_RELEASES_URL}>
-          Download KJB
-        </a>
-      </section>
+      {!iphone && (
+        <>
+          {valid && (
+            <section>
+              <h2>Have KJB already?</h2>
+              <a className="button primary" href={openInKjb}>
+                Open in KJB
+              </a>
+            </section>
+          )}
+
+          <section>
+            <h2>New to KJB?</h2>
+            {valid && (
+              <ol>
+                <li>Download KJB and open the file to install it. Your phone may ask you to allow installs first.</li>
+                <li>Come back to this page and tap Open in KJB.</li>
+              </ol>
+            )}
+            <a className="button" href={KJB_RELEASES_URL}>
+              Download KJB
+            </a>
+          </section>
+        </>
+      )}
 
       {valid && (
         <section>
@@ -83,12 +101,16 @@ export function InviteLanding({ code, host }: InviteLandingProps) {
 }
 
 function InvitePage() {
-  const [invite, setInvite] = useState<{ code: string; host: string }>()
+  const [invite, setInvite] = useState<Required<InviteLandingProps>>()
   useEffect(() => {
     // The code is in the fragment, which the browser never sends to the server: read it here.
-    setInvite({ code: window.location.hash.slice(1), host: window.location.host })
+    setInvite({
+      code: window.location.hash.slice(1),
+      host: window.location.host,
+      userAgent: navigator.userAgent,
+    })
   }, [])
-  return <InviteLanding code={invite?.code} host={invite?.host ?? ""} />
+  return <InviteLanding code={invite?.code} host={invite?.host ?? ""} userAgent={invite?.userAgent} />
 }
 
 export const Route = createFileRoute("/i")({

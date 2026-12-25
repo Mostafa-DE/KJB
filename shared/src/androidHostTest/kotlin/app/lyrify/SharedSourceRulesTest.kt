@@ -7,7 +7,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
+import org.w3c.dom.Element
 import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
 
 /**
  * The rules for the source sets of :shared the iPhone runs too, common and Apple's (lyrify-bench handoff/ios/design.md 3.1,
@@ -21,7 +23,8 @@ import java.io.File
  * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
  * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. Only the
  * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The sets are listed from the
- * folders on disk, so a new one is read too.
+ * folders on disk, so a new one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names
+ * exactly the uses written down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -165,6 +168,27 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `the iPhone's privacy manifest names these uses and no others and its two purpose strings say something`() {
+        // Without the DTD its first lines name, which is on Apple's server.
+        val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+        val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
+        // Whole, so a list of tracking domains would show too.
+        val uses = mapOf("FileTimestamp" to listOf("C617.1", "3B52.1", "DDA9.1"), "DiskSpace" to listOf("E174.1"), "UserDefaults" to listOf("CA92.1"))
+        assertEquals(
+            mapOf(
+                "NSPrivacyTracking" to false,
+                "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
+            ),
+            manifest,
+        )
+
+        val project = File("../iosApp/project.yml").readLines()
+        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription").forEach { key ->
+            assertTrue(key, project.single { it.trim().startsWith("$key:") }.substringAfter(':').substringBefore(" #").trim(' ', '"', '\'').isNotEmpty())
+        }
+    }
+
+    @Test
     fun `a pattern that names a kind of character or a word's edge is asked through regexText in the file that writes it`() {
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> askedAsItIs(source.readText()).map { "${source.name}: $it" } } - OWN_WORDS
         assertEquals("ask these through regexText or String.cutMatches (Platform.kt)", emptyList<String>(), found)
@@ -201,6 +225,16 @@ class SharedSourceRulesTest {
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "iosArm64Main.kt"), iosSources(folder.root, "Main").map { it.name })
         assertThrows(AssertionError::class.java) { iosSources(folder.root.resolve("missing")) }
     }
+
+    /** A property list's [value]: a map, a list, a string or a Boolean. */
+    private fun plist(value: Element): Any = when (value.tagName) {
+        "dict" -> value.parts().chunked(2).associate { (key, of) -> key.textContent to plist(of) }
+        "array" -> value.parts().map(::plist)
+        "true", "false" -> value.tagName == "true"
+        else -> value.textContent
+    }
+
+    private fun Element.parts(): List<Element> = (0 until childNodes.length).map(childNodes::item).filterIsInstance<Element>()
 
     /** The Kotlin files of [src]'s source sets the iPhone compiles, main and test ones, or those whose names end in [kind]. */
     private fun iosSources(src: File, kind: String = ""): List<File> {

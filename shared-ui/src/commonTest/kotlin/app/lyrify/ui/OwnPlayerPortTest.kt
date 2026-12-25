@@ -9,7 +9,6 @@ import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
-import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -111,7 +110,7 @@ class OwnPlayerPortTest {
         override fun sourceName(source: QueueSource, songs: Int): String = "Album · ${source.name}"
         override suspend fun copyOf(path: String, library: Library): Song? = null
         override fun extras(): PlayerExtras = extras
-        override fun playlists(): PlaylistStore = NoPlaylists
+        override fun playlists(): PlaylistStore = error("OwnPlayerPortTest saves no playlist")
     }
 
     private val camp = MutableStateFlow(CampView())
@@ -260,7 +259,7 @@ class OwnPlayerPortTest {
     @Test
     fun aBookmarksJumpPlaysTheSongAloneFromTheMarkNotFromItsKeptPlace() = runTest {
         val port = port()
-        port.markAlone(tide.ref, 61_000)
+        port.jumpTo(tide.ref, 61_000)
         assertEquals(tide.path, port.extras.jumpingTo)
         assertEquals(tide.ref to 61_000L, port.ui.value?.let { it.item.song to it.positionMs })
         assertEquals(listOf("play"), port.asked)

@@ -43,7 +43,7 @@ fun interface TagReader {
  * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
  * Support folder at the top; the walk never enters them. A song's tags are read once, and again when its path, size or date
  * changes (the date to the millisecond, as Okio gives it). Tags that can't be read are tried [TRIES] times while KJB runs,
- * often both at launch, as iOS says then too that KJB comes to the front, and [stamp] is null until then. A song has
+ * the second at the next look, and [stamp] is null until then. A song has
  * [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't hold the library back
  * for minutes; one that only had the short time isn't given up, as it may be slow and no more.
  */

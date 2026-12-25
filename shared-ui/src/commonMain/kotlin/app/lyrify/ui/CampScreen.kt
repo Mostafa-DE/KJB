@@ -37,6 +37,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -98,6 +99,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.campSeek
 import app.lyrify.player.playNextTo
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
@@ -644,7 +646,8 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     val camp = rememberCamp()
     val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
-    val huddle = rememberHuddleState() ?: HuddleState()
+    val loaded = rememberHuddleState()
+    val huddle = loaded ?: HuddleState()
     // Read at every draw, not only with no clock, so the pill follows the clock between sends.
     val now = rememberNow().value
     val line by camp.lines.collectAsStateWithLifecycle()
@@ -662,15 +665,22 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     // Never back to 1: a bubble gone and a new one in the same frame would get the old one's finished timer.
     var notes by remember { mutableIntStateOf(0) }
     val known = remember(view.campId) { HashMap<String, CampFace>() }
-    LaunchedEffect(view.state?.members, view.hostId, huddle) {
+    // Set once Huddle's state and the settings were read, a stand-in for an unreadable one too: until then a moment waits,
+    // or it would be judged by a phone with no friends and no code of its own, and with Clean words off.
+    var read by remember { mutableStateOf(false) }
+    LaunchedEffect(view.state?.members, view.hostId, loaded, settings != null) {
         (listOfNotNull(huddle.friends.firstOrNull { it.id == view.hostId }?.self, huddle.self) + view.state?.members.orEmpty().mapNotNull { it.self }).forEach { self ->
             campReactor(view, huddle, self)?.let { known[self] = it }
         }
+        if (loaded != null && settings != null) read = true
     }
     val byes = BYE_WORDS.map { stringResource(it) }
     val noteOf by rememberUpdatedState<suspend (CampMoment) -> CampNote?> { moment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, byes) }
     LaunchedEffect(camp) {
-        camp.moments.collect { moment -> noteOf(moment)?.let { note = IndexedValue(++notes, it) } }
+        camp.moments.collect { moment ->
+            snapshotFlow { read }.first { it }
+            noteOf(moment)?.let { note = IndexedValue(++notes, it) }
+        }
     }
     CampBand(
         title = if (hosting) stringResource(Res.string.camp_yours) else stringResource(Res.string.camp_with, host),
@@ -1397,8 +1407,9 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
- * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are read
- * before it opens: it opens on this phone's own order. Nothing for a Camp that does not react ([campReacts]).
+ * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
+ * rule read before it opens: it opens on this phone's own order. Open before the settings are read, it has the default
+ * order and the clean lines until they are. Nothing for a Camp that does not react ([campReacts]).
  */
 @Composable
 fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boolean, onMore: (Boolean) -> Unit, onClose: () -> Unit, modifier: Modifier) {
@@ -1418,7 +1429,8 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
     var asked by rememberSaveable(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     var asking by remember(playing?.hash, playing?.c, playing?.cn) { mutableStateOf(false) }
     if (!open || !campReacts(view, huddle)) return
-    val clean = settings?.camp?.cleanWords == true
+    // Clean until the settings are read.
+    val clean = settings?.camp?.cleanWords != false
     // Rows of seven cells, 44 by 48 dp (the owner's mockup), in the same columns: the first row's six and More, the other
     // twelve six to a row under them, More's place left empty. Narrower only where the cover is too narrow for seven, so
     // each row always fits: 36 dp on the narrowest, still wider than the 32 dp emoji.

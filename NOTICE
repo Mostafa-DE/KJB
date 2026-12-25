@@ -72,6 +72,8 @@ Third-party software and assets built into the app (player, screens and storage)
   and atomicfu 0.33.0 (https://github.com/JetBrains/kotlin, https://github.com/Kotlin), Apache License 2.0, Copyright
   JetBrains s.r.o.
   Their NOTICE files are below.
+- ThreeTen backport (https://github.com/ThreeTen/threetenbp), which kotlin.time and kotlinx-datetime are based on, BSD
+  3-Clause License, Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.
 - JetBrains Java annotations 23.0.0 (https://github.com/JetBrains/java-annotations), Apache License 2.0, Copyright
   JetBrains s.r.o.
 - JSpecify 1.0.0 (https://github.com/jspecify/jspecify), Apache License 2.0, Copyright The JSpecify Authors.
