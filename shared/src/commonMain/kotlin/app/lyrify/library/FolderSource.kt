@@ -55,6 +55,12 @@ class Picked(
     val name: String,
     /** The folders to keep it in; none for a file picked by itself. */
     val folders: List<String> = emptyList(),
+    /**
+     * What tells it from every other song of the app it comes from, kept with its file here: such an app may write other
+     * bytes each time it gives the same song. It counts while the file has the size it came in with. Null for a file
+     * picked as it is, which is known by its audio.
+     */
+    val origin: String? = null,
     /** Writes the file to a path where nothing is yet, or throws an [IOException]. */
     val copyTo: suspend (Path) -> Unit,
 ) {
@@ -96,6 +102,10 @@ class FolderSource(
      * so it's for a folder no one else writes to: the iPhone has its own (moveWithoutReplacing).
      */
     private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
+    /** What [keepOrigin] kept with a file; null without it. */
+    private val originOf: (Path) -> String? = { null },
+    /** Keeps with a file, through moves and new names, what it is given: its [Picked.origin] and its size. What it can't keep is no failure. */
+    private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
@@ -186,10 +196,12 @@ class FolderSource(
     /**
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
-     * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
-     * a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at the end, how
-     * many are done, of how many, and what came of them: all there is to tell once it's cancelled.
+     * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; one whose
+     * [Picked.origin] a file here has is there already under any name, and isn't copied at all, unless that file's size has
+     * changed since: another app may have cut the song in its place. A .lrc picked by itself keeps its name, so it finds its
+     * song. After the first song there is no room for, only songs here by their [Picked.origin] are still told of. Songs are put
+     * in one import at a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at
+     * the end, how many are done, of how many, and what came of them: all there is to tell once it's cancelled.
      */
     suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
@@ -206,12 +218,32 @@ class FolderSource(
             val types = files.groupBy { it.type }.values
             List(types.maxOf { it.size }) { at -> song to types.mapNotNull { it.getOrNull(at) } }
         }
+        fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/") { normalize(it, NormalForm.NFC) })
+        val context = currentCoroutineContext()
+        val origins = if (wanted.all { it.origin == null }) {
+            emptyMap()
+        } else {
+            try {
+                scan(beforeFolder = context::ensureActive).mapNotNull { (path, file) ->
+                    context.ensureActive()
+                    originOf(path)?.takeIf { it.endsWith(" ${file.size}") }?.let { it.substringBeforeLast(' ') to path }
+                }.toMap()
+            } catch (_: IOException) {
+                emptyMap() // safe: each song is looked for by its audio then
+            }
+        }
         groups.forEachIndexed { done, (song, group) ->
-            if (noRoom > 0) {
+            val kept = group.firstNotNullOfOrNull { it.origin }?.let(origins::get)?.takeIf(files::exists)
+            if (kept == null && noRoom > 0) {
                 noRoom++
                 return@forEachIndexed
             }
             onSong(done, groups.size, soFar())
+            if (kept != null) {
+                currentCoroutineContext().ensureActive()
+                there += ref(kept)
+                return@forEachIndexed
+            }
             val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
@@ -224,7 +256,10 @@ class FolderSource(
                     try {
                         file.copyTo(parts.getValue(file))
                         // With nothing in it, it's no song.
-                        if (file.type != LYRICS && files.metadata(parts.getValue(file)).size == 0L) throw IOException("${file.name} is empty")
+                        val size = files.metadata(parts.getValue(file)).size
+                        if (file.type != LYRICS && size == 0L) throw IOException("${file.name} is empty")
+                        // Before it's in [root], as KJB may be ended right after. One that can't be kept leaves the file without it.
+                        file.origin?.let { keepOrigin(parts.getValue(file), "$it $size") }
                     } catch (e: IOException) {
                         if (e is NoRoomException) throw e
                         failed += file.name
@@ -234,7 +269,6 @@ class FolderSource(
                     }
                 }
                 val (words, music) = left.partition { it.type == LYRICS }
-                fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
                 fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
                 /** What has [name] and [file]'s type here. */
                 fun here(name: String, file: Picked): List<Path> = spellings(file.type).map { folder / "$name.$it" }.filter(files::exists)
@@ -322,18 +356,21 @@ class FolderSource(
     private fun skipped(relative: Path): Boolean = relative.segments.any { it.startsWith('.') } || relative.segments.first().equals(APP_DATA, ignoreCase = true)
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
-    private fun scan(): List<Pair<Path, FileMetadata>> {
-        fun walk(folder: Path): List<Pair<Path, FileMetadata>> = files.list(folder)
-            .filterNot { skipped(it.relativeTo(root)) }
-            .flatMap { path ->
-                val file = files.metadataOrNull(path)
-                when {
-                    file == null -> emptyList()
-                    file.isDirectory -> walk(path)
-                    file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
-                    else -> emptyList()
+    private fun scan(beforeFolder: () -> Unit = {}): List<Pair<Path, FileMetadata>> {
+        fun walk(folder: Path): List<Pair<Path, FileMetadata>> {
+            beforeFolder()
+            return files.list(folder)
+                .filterNot { skipped(it.relativeTo(root)) }
+                .flatMap { path ->
+                    val file = files.metadataOrNull(path)
+                    when {
+                        file == null -> emptyList()
+                        file.isDirectory -> walk(path)
+                        file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
+                        else -> emptyList()
+                    }
                 }
-            }
+        }
         return walk(root).sortedBy { it.first }
     }
 
