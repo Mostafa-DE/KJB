@@ -625,6 +625,8 @@ class SongFiles(
         sentFiles.value.any { sent -> sent.hash == hash && sent.owner != null && !sent.done && uploadedAt[sent.fileId]?.let { clock() - it < STALL_END_MS } == true }
 
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
+        // Its card alone is no answer to a friend's ask for its copy, nor of use to a Camp: neither gets one.
+        if (!CutFormats.reads(path) && (campId != null || askers.isNotEmpty())) return SendAnswer.NOT_READ
         // The Camp this send is for, as [fetch]'s.
         val camp = camps.load()
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))

@@ -813,7 +813,12 @@ class PeekSheetTest {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
         val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
-        compose.setContent { Shell { HuddleSheetsHost(sheet, remember { mutableStateOf(ledger) }, onPlayer = {}, onPage = {}) { sheet = it } } }
+        // The phone's own library is empty here, and once it is read the song picked would not be in it.
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings()))) } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(ledger) }, onPlayer = {}, onPage = {}) { sheet = it }
+            }
+        }
         runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
         compose.onNodeWithText("Made-up Tide").performClick()
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
@@ -913,6 +918,27 @@ class PeekSheetTest {
         val row = "Send the song file too (${Formatter.formatShortFileSize(compose.activity, big.sizeBytes)})"
         runCatching { compose.waitUntil(5_000) { count(row) > 0 } }
         assertEquals(row, 1, count(row))
+    }
+
+    @Test
+    fun sendToOffersNoFileOfAFormatThatNeverGoes() {
+        val old = wren.copy(id = "f-auk", name = "Auk", level = 1)
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren, old)) } }
+        var song by mutableStateOf(tide)
+        compose.setContent { Shell { SendToFriendSheet(listOf(song), CardKind.SONG, null, onDismiss = {}) } }
+        val toAuk = sharedWords("huddle_send_to", "Auk")
+        // The switch, and the word that Auk's KJB takes no file.
+        fun offered() = compose.onAllNodes(hasText("Send the song file too", substring = true)).fetchSemanticsNodes().size to compose.onAllNodes(hasContentDescription("$toAuk, ${sharedWords("camp_invite_old")}")).fetchSemanticsNodes().size
+        fun drawn(title: String, offer: Pair<Int, Int>) {
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(title, substring = true)).fetchSemanticsNodes().isNotEmpty() && offered() == offer } }
+            assertEquals(title, offer, offered())
+        }
+        drawn(tide.title, 1 to 1)
+        for (ext in listOf("aif", "aiff", "m4b")) {
+            song = song("Music/Made up/Made-up $ext.$ext")
+            drawn("Made-up $ext", 0 to 0)
+            assertEquals(ext, 1, compose.onAllNodes(hasContentDescription(toAuk)).fetchSemanticsNodes().size)
+        }
     }
 
     @Test

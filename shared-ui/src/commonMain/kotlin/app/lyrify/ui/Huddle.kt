@@ -114,7 +114,7 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
 
 /**
  * Whether a song sent to [friend] goes without its file though one was to go ([sendsFile]: Send the song file too on, for
- * one song not too big): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
+ * one song not too big, of a format that goes): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
  */
 fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.FILE_LEVEL
 
