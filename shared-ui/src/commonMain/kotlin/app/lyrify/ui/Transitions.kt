@@ -434,6 +434,12 @@ val LocalContainer = compositionLocalOf<Container?> { null }
  */
 val LocalLayerHeaded = compositionLocalOf { true }
 
+/** Where a layer lies: a page or a view [COVERED] by a view, on [TOP], or in a [WINDOW] of its own over them all. */
+enum class LayerPlace { COVERED, TOP, WINDOW }
+
+/** Where the layer around this lies: no message shows in a covered one ([ToastSlot]). */
+val LocalLayerPlace = compositionLocalOf { LayerPlace.TOP }
+
 private const val CONTAINER_SURFACE = "player surface"
 private const val CONTAINER_COVER = "player cover"
 
@@ -820,8 +826,11 @@ private const val PAGE_SHIFT_SHARE = 10
 
 // The views
 
-/** The views drawn: those [drawn] before, in their places (a closing one stays until it has left), then those newly [shown] on top. */
-fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn + shown.filterNot { it in drawn }
+/**
+ * The views drawn, each once: those [drawn] before, in their places (a closing one stays until it has left), then those
+ * newly [shown] on top, also when Android or Back brings one back twice (the player asked for again under the lyrics).
+ */
+fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = (drawn + shown).distinct()
 
 /** The views drawn that are leaving: drawn, and no longer shown. */
 fun leavingViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn.filterNot { it in shown }

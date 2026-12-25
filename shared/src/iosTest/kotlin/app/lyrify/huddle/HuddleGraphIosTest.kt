@@ -637,9 +637,11 @@ class HuddleGraphIosTest {
         assertNotNull(withTimeoutOrNull(10_000) { made.huddle.state.first { it.outbox.isEmpty() } }, "not told")
 
         assertTrue(made.huddle.remove(rook.id))
-        assertTrue(mainUntil { firebase.deletes == 2 && firebase.address == null }, "not deleted: ${firebase.steps}")
+        // Once more, with nothing left to delete, when they went just as KJB looked at its friends again.
+        assertTrue(mainUntil { firebase.deletes >= 2 && firebase.address == null }, "not deleted: ${firebase.steps}")
         val asked = firebase.steps.count { it == "token" }
         assertFalse(mainUntil(1.seconds) { firebase.steps.count { it == "token" } > asked }, "asked for one with no friend")
+        assertTrue(firebase.deletes <= 3, "deleted on and on: ${firebase.steps}")
         assertNull(made.huddle.state.first().push)
 
         assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
@@ -653,14 +655,15 @@ class HuddleGraphIosTest {
         startHuddle(firebase)
         assertTrue(made.huddle.setName("Wren"))
         assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
-        assertTrue(mainUntil { firebase.deletes == 1 })
+        assertTrue(mainUntil { firebase.deletes >= 1 }, "not asked ${firebase.steps}")
         assertFalse(mainUntil(500.milliseconds) { "token" in firebase.steps }, "asked before the delete was done")
+        val failed = firebase.deletes
         firebase.fails = null
         // The answer to the asking gets lost: Firebase's own telling of the address made brings it.
         firebase.answers = false
         post(UIApplicationWillEnterForegroundNotification)
         made.addressed("wren-1")
-        assertEquals(2, firebase.deletes)
+        assertEquals(failed + 1, firebase.deletes)
     }
 
     @Test
@@ -1196,7 +1199,8 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { tasks == listOf("asked") && answer.subscriptionCount.value > 0 }, "$tasks")
         expire()
         player.setPlayWhenReady(true)
-        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "no sound")
+        // Both: the engine runs before the song is heard, and Kit is told of a play that was.
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value && player.playing.value }, "not heard")
         assertEquals(listOf("asked", "given back"), tasks, "asked for while it plays")
 
         player.setPlayWhenReady(false)

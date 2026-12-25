@@ -315,7 +315,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     // dock destination or a page, or under a full-screen view (the player, Companion Now), a ledger write (one per song a
     // sweep looks up) sorts nothing, and the list it had stays until one catch-up sort as it shows again, none when
     // nothing changed meanwhile (the same inputs, told apart by identity: comparing a ledger by its entries would cost
-    // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
+    // the main thread on every write while Library shows). Its focus and Back follow the page layer as before, and the
+    // shell keeps it from TalkBack under a full-screen view.
     // The ledger is read only under a "Show" filter, here and not by the tab, and a write filters the library's sort
     // kept from before ([songsTab]): it sorts nothing, and leaves the list as it was unless its songs changed (area
     // council u4). That sort is made before any write is read, so a sweep's writes never restart it, and kept by what
