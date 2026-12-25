@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -526,14 +527,30 @@ class ChromeTest {
     @Test
     fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
         val toasts = ToastState()
-        val shell = Any()
-        val sheet = Any()
+        val shell = mutableStateOf(LayerPlace.TOP)
+        val recap = mutableStateOf(LayerPlace.TOP)
         toasts.register(shell)
         assertTrue(toasts.showsIn(shell))
-        toasts.register(sheet)
+        toasts.register(recap)
         assertFalse(toasts.showsIn(shell))
+        assertTrue(toasts.showsIn(recap))
+        // The player under it, brought back by Android, comes last.
+        val player = mutableStateOf(LayerPlace.COVERED)
+        toasts.register(player)
+        assertEquals("a view covers the newest", listOf(false, true, false), listOf(shell, recap, player).map(toasts::showsIn))
+        val sheet = mutableStateOf(LayerPlace.WINDOW)
+        toasts.register(sheet)
         assertTrue(toasts.showsIn(sheet))
+        val view = mutableStateOf(LayerPlace.TOP)
+        toasts.register(view)
+        assertEquals("a view opens under the sheet", listOf(false, false, false, true, false), listOf(shell, recap, player, sheet, view).map(toasts::showsIn))
+        toasts.unregister(view)
         toasts.unregister(sheet)
+        assertTrue(toasts.showsIn(recap))
+        toasts.unregister(recap)
+        player.value = LayerPlace.TOP
+        assertTrue("the view over the player closed", toasts.showsIn(player))
+        toasts.unregister(player)
         assertTrue(toasts.showsIn(shell))
         toasts.unregister(shell)
         assertFalse(toasts.showsIn(shell))

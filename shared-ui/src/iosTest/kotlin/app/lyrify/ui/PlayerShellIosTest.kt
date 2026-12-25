@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -26,19 +28,28 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.huddle.CampLog
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.RecapSong
 import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -48,6 +59,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerCore
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SongsTabSource
@@ -201,6 +213,26 @@ class PlayerShellIosTest {
             }
             since.elapsedNow() > 300.milliseconds
         }
+    }
+
+    private val playerView = hasContentDescription("Close the player")
+    private val lyricsView = hasContentDescription("Back to the player")
+
+    /** How many of [what] are drawn, said to VoiceOver or not. */
+    private fun ComposeUiTest.drawn(what: SemanticsMatcher): Int = onAllNodes(what, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    private fun ComposeUiTest.said(what: SemanticsMatcher): Boolean = onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+
+    /** Whether the player and the full lyrics are said. */
+    private fun ComposeUiTest.viewsSaid(): List<Boolean> = listOf(playerView, lyricsView).map { said(it) }
+
+    /** Waits until the [player] and the full [lyrics] are drawn, said or not, or have left, and then until the screen is still. */
+    private fun ComposeUiTest.waitForViews(player: Boolean, lyrics: Boolean) {
+        waitUntil("the player is ${if (player) "drawn" else "gone"}, the full lyrics are ${if (lyrics) "drawn" else "gone"}", 10_000) {
+            (drawn(playerView) > 0) == player && (drawn(lyricsView) > 0) == lyrics
+        }
+        settle()
+        waitForIdle()
     }
 
     /** All that takes a tap or a hold (true) on the screen, by its node, with what it says. */
@@ -536,6 +568,165 @@ class PlayerShellIosTest {
             tap(hasContentDescription("Back") and onScreen)
         }
         waitFor(links)
+    }
+
+    @Test
+    fun whatThePlayerLiesOverSaysNothingToVoiceOverAndIsBackAsItCloses() = runComposeUiTest {
+        val edge = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(edge) }
+        }
+        val graph = graph()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) { IosApp() }
+        }
+        val row = hasContentDescription("Bell Buoy, Rook Tern", substring = true)
+        val tab = hasContentDescription("Library") and isSelectable()
+        val bar = hasContentDescription("Open the player, Tide Line", substring = true)
+        /** Whether Library's song, its tab on the bar and the Now bar are said, then the player and the full lyrics. */
+        fun allSaid() = listOf(row, tab, bar).map { said(it) } + viewsSaid()
+        val library = listOf(true, true, true, false, false)
+        val player = listOf(false, false, false, true, false)
+        val lyrics = listOf(false, false, false, false, true)
+        fun halfASwipe() = runOnUiThread {
+            edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
+            edge.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
+        }
+        fun place(view: SemanticsMatcher) = onNode(view).fetchSemanticsNode().boundsInRoot
+        /** Once the views of [expected] are drawn, the player under the full lyrics too, what is said is asked once. */
+        fun settled(expected: List<Boolean>, what: String) {
+            waitForViews(player = expected != library, lyrics = expected == lyrics)
+            assertEquals(expected, allSaid(), what)
+        }
+        waitFor(row)
+        runOnUiThread { this@PlayerShellIosTest.player.play(music.map { it.ref }, 0, SongsTabSource) }
+        waitFor(bar)
+        settled(library, "Library")
+        onNode(bar).performClick()
+        settled(player, "the player")
+        assertEquals(1, onAllNodes(hasContentDescription("More options")).fetchSemanticsNodes().size, "the player's own and no other")
+        val still = place(playerView)
+        halfASwipe()
+        waitUntil("the swipe moves the player", 10_000) { place(playerView) != still }
+        settled(player, "under a back swipe")
+        val moved = place(playerView)
+        runOnUiThread { edge.backCancelled() }
+        waitUntil("the player goes back", 10_000) { place(playerView) != moved }
+        settled(player, "after a back swipe given up")
+
+        runOnUiThread { nav().show(FullScreen.FullLyrics) }
+        settled(lyrics, "the full lyrics")
+        val lyricsStill = place(lyricsView)
+        halfASwipe()
+        waitUntil("the swipe moves the full lyrics", 10_000) { place(lyricsView) != lyricsStill }
+        settled(lyrics, "the full lyrics under a back swipe")
+        runOnUiThread { edge.backCompleted() }
+        settled(player, "back on the player")
+
+        // A page opened from the player: a swipe back shows the player under it.
+        runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
+        waitForViews(player = false, lyrics = false)
+        halfASwipe()
+        waitForViews(player = true, lyrics = false)
+        assertFalse(said(playerView), "the player a back swipe shows under the page")
+        runOnUiThread { edge.backCompleted() }
+        settled(player, "back on the player from the page")
+
+        halfASwipe()
+        runOnUiThread { edge.backCompleted() }
+        settled(library, "after a back swipe")
+        onNode(bar).performClick()
+        settled(player, "the player again")
+        mainClock.autoAdvance = false
+        onNode(playerView).performClick()
+        repeat(2) { mainClock.advanceTimeByFrame() }
+        assertEquals(listOf(true, true, true, true, false), allSaid(), "while the player still leaves")
+        mainClock.autoAdvance = true
+        settled(library, "closed")
+    }
+
+    @Test
+    fun theFullLyricsAreStillSaidAsThePlayerUnderThemIsAskedForAgain() = runComposeUiTest {
+        show(graph())
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        openThePlayerUnderTheLyricsAgain()
+        assertEquals(listOf(false, true), viewsSaid(), "the player asked for again")
+        runOnUiThread { nav().back() }
+        assertEquals(listOf(FullScreen.Player, FullScreen.FullLyrics), nav().state.views)
+        waitForViews(player = true, lyrics = true)
+        assertEquals(listOf(false, true), viewsSaid(), "the full lyrics again")
+    }
+
+    /** The player, the full lyrics over it, and the player again, as a friend's song answered there asks: it keeps its place. */
+    private fun ComposeUiTest.openThePlayerUnderTheLyricsAgain() {
+        runOnUiThread { nav().show(FullScreen.Player) }
+        waitForViews(player = true, lyrics = false)
+        runOnUiThread { nav().show(FullScreen.FullLyrics) }
+        waitForViews(player = true, lyrics = true)
+        assertEquals(listOf(false, true), viewsSaid(), "the full lyrics over the player")
+        runOnUiThread { nav().show(FullScreen.Player) }
+        assertEquals(listOf(FullScreen.Player, FullScreen.FullLyrics, FullScreen.Player), nav().state.views)
+        waitForViews(player = true, lyrics = true)
+    }
+
+    @Test
+    fun thePlayerAskedForAgainUnderTheFullLyricsIsOneAndSaysNothingAsKjbComesBack() = runComposeUiTest {
+        val app = graph()
+        var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
+        setContent {
+            registry?.let { saved ->
+                CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalToasts provides rememberToastState(null), LocalUiGraph provides app) { IosApp() }
+            }
+        }
+        waitFor(hasContentDescription("Library") and isSelectable())
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        openThePlayerUnderTheLyricsAgain()
+        val views = nav().state.views
+        // The shell's own saved state, given to a new shell.
+        val kept = runOnUiThread { checkNotNull(registry).performSave() }
+        runOnUiThread { registry = null }
+        waitForViews(player = false, lyrics = false)
+        runOnUiThread { registry = SaveableStateRegistry(kept) { true } }
+        waitForViews(player = true, lyrics = true)
+        assertEquals(views, nav().state.views)
+        assertEquals(1 to listOf(false, true), drawn(playerView) to viewsSaid(), "the views back")
+        runOnUiThread { nav().close(FullScreen.FullLyrics) }
+        waitForViews(player = true, lyrics = false)
+        assertEquals(1 to listOf(true, false), drawn(playerView) to viewsSaid(), "the full lyrics closed")
+    }
+
+    @Test
+    fun aRecapSaysThatItsSetlistIsSavedOverThePlayerAndOverTheTabs() = runComposeUiTest {
+        val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), 1_764_000_000_000, 200_000)))
+        val app = graph()
+        show(object : UiGraph by app {
+            override val campLog = object : CampLog by app.campLog {
+                override suspend fun recapOf(campId: String): CampRecap? = recap
+            }
+            override val player = object : PlayerUiPort by app.player {
+                override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(name)
+            }
+        })
+        val save = hasText("Save the setlist 🎸")
+        val saved = hasText("Saved as a playlist", substring = true)
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        for (over in listOf(listOf(FullScreen.Player), emptyList())) {
+            runOnUiThread { (over + FullScreen.CampRecap("c-1")).forEach(nav()::show) }
+            waitFor(save)
+            waitForViews(player = over.isNotEmpty(), lyrics = false)
+            onNode(save).performScrollTo().performClick()
+            waitUntil("the message shows over $over", 10_000) { drawn(saved) > 0 }
+            waitForIdle()
+            assertTrue(said(saved), "the message is said over $over")
+            assertFalse(said(hasContentDescription("Library") and isSelectable()), "the tabs under the recap")
+            assertFalse(said(playerView), "the player under the recap")
+            onNode(saved).performSemanticsAction(SemanticsActions.Dismiss)
+            waitUntil("the message goes over $over", 10_000) { drawn(saved) == 0 }
+            runOnUiThread { nav().state.views.reversed().forEach(nav()::close) }
+            waitUntil("the recap has left $over", 10_000) { drawn(save) == 0 }
+            waitForViews(player = false, lyrics = false)
+            waitFor(hasContentDescription("Library") and isSelectable())
+        }
     }
 
     @Test

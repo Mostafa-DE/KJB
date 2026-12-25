@@ -468,7 +468,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                     .size(36.dp, 4.dp)
                     .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
             )
-            content()
+            CompositionLocalProvider(LocalLayerPlace provides LayerPlace.WINDOW) { content() }
         }
     }
 }

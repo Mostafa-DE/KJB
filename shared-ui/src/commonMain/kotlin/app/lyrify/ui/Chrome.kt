@@ -63,10 +63,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -566,16 +568,17 @@ data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null
  * so what its Undo needs (a backup, a record) is never let go sooner than had it stayed. Under one that holds its place a
  * newer one waits, the newest of them, and is shown once that has gone; the message such a one finds on screen waits the
  * same way, and comes back for its whole time, though what its Undo needs is kept for sure only for the time it had at
- * first. [show] waits until its message has gone and says whether its action was tapped. A message
- * floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the open sheet's or full
- * screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager], stretches each message's
- * time to the phone's accessibility timeout.
+ * first. [show] waits until its message has gone and says whether its action was tapped. A message floats at the newest
+ * [ToastSlot] of an open sheet's or full screen's window, else at the newest one no view covers (the shell's above the Now
+ * bar and the dock), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager], stretches each
+ * message's time to the phone's accessibility timeout.
  */
 @Stable
 class ToastState private constructor(private val live: Boolean, private val a11y: AccessibilityManager?) {
     constructor(a11y: AccessibilityManager? = null) : this(live = true, a11y)
 
-    private val slots = mutableStateListOf<Any>()
+    /** The newest last, each with where its layer lies. */
+    private val slots = mutableStateListOf<State<LayerPlace>>()
 
     /** How a message left the screen. */
     internal enum class End {
@@ -655,16 +658,20 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         current?.dismiss()
     }
 
-    internal fun register(slot: Any) {
+    internal fun register(slot: State<LayerPlace>) {
         slots += slot
     }
 
-    internal fun unregister(slot: Any) {
+    internal fun unregister(slot: State<LayerPlace>) {
         slots -= slot
     }
 
-    /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
-    internal fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
+    /**
+     * Whether [slot] shows the message: the newest in a window does, else the newest on top. The newest of all may be under
+     * them: the player's slot comes once its queues are read, and a Scaffold's (Settings') as it is laid out.
+     */
+    internal fun showsIn(slot: State<LayerPlace>): Boolean =
+        (slots.lastOrNull { it.value == LayerPlace.WINDOW } ?: slots.lastOrNull { it.value == LayerPlace.TOP }) === slot
 
     @HiddenFromObjC
     companion object {
@@ -749,9 +756,10 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * Where the app's message floats in this window. The slot takes no space: the message, a compact pill as wide as its
  * words, is drawn centred over the content, up from the slot ([ToastFloat.UP], its bottom edge the bottom of [padding]
  * above it) or down from it (the top of [padding] below it), and nothing under it moves. Each slot registers while it is
- * composed and only the newest shows the message, so one raised under an open sheet appears in the sheet. Put the slot
- * after the content it floats over, so it draws on top. A newer message replaces the one shown at once, unless that one
- * [Toast.holds] its place: the old one fades, the new one rises in (the prototype's toastIn).
+ * composed and one alone shows the message, by where its layer lies ([LocalLayerPlace]): one raised under an open sheet
+ * appears in the sheet, and never under a view. Put the slot after the content it floats over, so it draws on top. A newer
+ * message replaces the one shown at once, unless that one [Toast.holds] its place: the old one fades, the new one rises in
+ * (the prototype's toastIn).
  */
 @Composable
 fun ToastSlot(
@@ -760,12 +768,12 @@ fun ToastSlot(
     float: ToastFloat = ToastFloat.UP,
     state: ToastState = LocalToasts.current,
 ) {
-    val key = remember { Any() }
+    val slot = rememberUpdatedState(LocalLayerPlace.current)
     DisposableEffect(state) {
-        state.register(key)
-        onDispose { state.unregister(key) }
+        state.register(slot)
+        onDispose { state.unregister(slot) }
     }
-    val shown = state.current?.takeIf { state.showsIn(key) }
+    val shown = state.current?.takeIf { state.showsIn(slot) }
     val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
     val rise = with(density) { TOAST_RISE.roundToPx() }

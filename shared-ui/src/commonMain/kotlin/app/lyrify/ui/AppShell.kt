@@ -348,7 +348,8 @@ fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
  * of the Now bar and goes back into it when the bar is on screen ([barOnScreen]), every other view rises. A view that
  * closes stays drawn until it has left ([drawnViews]); the layer under a view dims; a back swipe shrinks the top one.
  * [preview]: the views a back swipe from a page goes back to, drawn under that page at once, without arriving.
- * [barTop]: where the Now bar sits, the end of the player's way into it.
+ * [barTop]: where the Now bar sits, the end of the player's way into it. A view under another, or under a page, says nothing
+ * to VoiceOver and TalkBack; the shell sees to the pages under a view.
  */
 @Composable
 @HiddenFromObjC
@@ -396,7 +397,9 @@ fun SharedTransitionScope.ViewLayers(
                     Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also { it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) } }
                 }
                 val container = end.takeIf { grows }
-                Box(Modifier.fillMaxSize()) {
+                // The one on top is the last drawn: a view under another that is asked for again keeps its place.
+                val covered = view in wanted && view != all.lastOrNull { it in shown }
+                Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     // The layer under this one dims as it arrives, and lights up again under a back swipe and as the
                     // player closes into the bar.
                     Box(
@@ -429,7 +432,7 @@ fun SharedTransitionScope.ViewLayers(
                         // way back into the bar.
                         val content = if (growing) Modifier.animateEnterExit(containerContentEnter(), ExitTransition.None).graphicsLayer { alpha = closeContentAlpha(end.along()) } else Modifier
                         Box(content) {
-                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState) { content(view) }
+                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState, LocalLayerPlace provides if (covered) LayerPlace.COVERED else LayerPlace.TOP) { content(view) }
                         }
                     }
                 }
