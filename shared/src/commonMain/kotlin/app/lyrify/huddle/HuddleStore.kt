@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -647,6 +648,10 @@ internal class OkioHuddleFiles(
     override val state: Flow<HuddleState> = reads.reading(store.data.onEach { readable = true }) { e ->
         log("huddle unreadable: ${e::class.simpleName}")
         HuddleState()
+    }
+
+    override suspend fun untilRead() {
+        state.first { readable }
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =

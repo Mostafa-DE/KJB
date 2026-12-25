@@ -855,8 +855,16 @@ class HuddleGraphIosTest {
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > dropped.value } }, "the Camp holds the live link")
         val (links, drops) = opened.value to dropped.value
 
-        made.camp.resumed()
-        assertTrue(dropped.value > drops)
+        // Again if need be: one that comes while a freeze of the Mac's own is still being settled drops nothing.
+        assertNotNull(
+            withTimeoutOrNull(20_000) {
+                while (dropped.value == drops) {
+                    made.camp.resumed()
+                    delay(100)
+                }
+            },
+            "the one it had is dropped",
+        )
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > links } }, "a new one opens")
     }
 

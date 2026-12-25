@@ -487,7 +487,7 @@ class SongFiles(
     /** The files a Camp's [fetch] waits for: a job's run of one goes on without its [FileTurn], so it holds up no Camp. */
     private val wanted = MutableStateFlow<List<String>>(emptyList())
 
-    /** The files the player opened ([source]), a Camp's that is over too: a run of one waits for no place either. */
+    /** The files the player opened ([source]) and not saved yet, a Camp's that is over too: a run of one waits for no place either. */
     private val opened = MutableStateFlow<Set<String>>(emptySet())
 
     /** One send per song's audio at a time (u6): a second waits, then finds the first's file in the book and is granted it. */
@@ -1277,6 +1277,7 @@ class SongFiles(
         }
         // Outside the landing, as [ended]: an ack with no answer holds up no landing or Save meanwhile.
         giveBack(listOfNotNull(dropped))
+        opened.update { it - entry.fileId }
         // A reader still open keeps the part till it lets go; any new one reads the saved song.
         arrivals.remove(entry.fileId)?.delete()
         // None came with it: the usual lookup, outside the landing as it may take a while.
@@ -1969,7 +1970,7 @@ class SongFiles(
 
     /** The song file [fileId] as the player reads it: arriving, or saved; null for none. */
     fun source(fileId: String): RecordSource? {
-        opened.update { it + fileId }
+        if (_incoming.value[fileId]?.stage != FileStage.SAVED) opened.update { it + fileId }
         streams[fileId]?.let { return it.second }
         arrivals[fileId]?.let { arrival ->
             // One whose run stopped (a stalled upload, c5) goes on as the Camp reads it, not at its job's backoff (council).
