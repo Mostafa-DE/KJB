@@ -310,12 +310,18 @@ class PhoneStates(
         if (!front) silent()
     }
 
-    /** Reads the output into [route]; alone it is for a change nobody chose. */
-    fun routed(): OutputKey = phone.output.also { _route.value = it }
+    /** Reads the output into [route] and tells the Camp of another one; alone it is for a change nobody chose, or that KJB was not told of. */
+    fun routed(): OutputKey = phone.output.also { now ->
+        if (now == _route.value) return@also
+        _route.value = now
+        camp?.rerouted()
+    }
 
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
-        output = routed()
+        output = phone.output
+        _route.value = output
+        // Also of the same one: a headset's calls and its music sound differently late.
         camp?.rerouted()
         if (lost && loading?.isActive == true) {
             loading?.cancel()
@@ -355,7 +361,7 @@ class PhoneStates(
         // A seek or another song started it, or the Camp's hold in front will.
         if (engine.running || holds && front) return endTask()
         // Fallen back to the speaker, and no notice told why.
-        if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
+        if (output.kind != OutputKind.SPEAKER && routed().kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         // It waits for the Camp's next song.
         if (!holds && !engine.stalled && !engine.campHolding) return if (front) Unit else leave()
         if (holds) return if (tries > 0) hold() else leave()

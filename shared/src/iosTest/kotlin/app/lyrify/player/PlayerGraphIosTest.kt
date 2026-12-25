@@ -1228,12 +1228,13 @@ class PlayerGraphIosTest {
             until("playing") { player.playing.value }
             route = OutputKey.SPEAKER
             post(AVAudioSessionRouteChangeNotification, *listOfNotNull(reason?.let { AVAudioSessionRouteChangeReasonKey to it }).toTypedArray())
+            // By the notice itself, not by the wait after the configuration change.
+            until("on the speaker for reason $reason") { player.output.value == OutputKey.SPEAKER }
             output.engine.stop()
             post(AVAudioEngineConfigurationChangeNotification)
             until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
             assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
             if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
-            assertEquals(OutputKey.SPEAKER, player.output.value, "reason $reason")
         }
     }
 

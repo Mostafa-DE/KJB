@@ -560,7 +560,7 @@ class CampLogTest {
 
     private fun TestScope.watched(log: JdbcHuddleLog = log()): Watched {
         val watched = Watched(MutableStateFlow(CampView()), MutableSharedFlow(extraBufferCapacity = 8), MutableStateFlow(you), log)
-        watchCamp(watched.views, watched.reactions, watched.huddle, log, backgroundScope) { T0 + testScheduler.currentTime }
+        watchCamp(watched.views, watched.reactions, watched.huddle, log, backgroundScope, resumeGapMs = null) { T0 + testScheduler.currentTime }
         runCurrent()
         return watched
     }
@@ -713,7 +713,7 @@ class CampLogTest {
         val log = log()
         val killed = Watched(MutableStateFlow(CampView()), MutableSharedFlow(extraBufferCapacity = 8), MutableStateFlow(you), log)
         val app = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-        watchCamp(killed.views, killed.reactions, killed.huddle, log, app) { T0 + testScheduler.currentTime }
+        watchCamp(killed.views, killed.reactions, killed.huddle, log, app, resumeGapMs = null) { T0 + testScheduler.currentTime }
         runCurrent()
         killed.views.value = listening()
         runCurrent()
