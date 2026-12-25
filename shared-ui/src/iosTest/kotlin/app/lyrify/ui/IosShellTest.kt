@@ -616,9 +616,15 @@ class IosShellTest {
     @Test
     fun theHuddlePageNamesApplesPushBesideGooglesAndNoBackupFile() = runComposeUiTest {
         val graph = OfflineGraph(state = HuddleState(name = "Auk"))
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
         try {
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+                CompositionLocalProvider(
+                    LocalToasts provides rememberToastState(null),
+                    LocalUiGraph provides graph,
+                    LocalNavigator provides nav,
+                    LocalLedger provides rememberUpdatedState(LedgerState()),
+                ) {
                     LyrifyTheme { HuddlePage(onBack = {}) }
                 }
             }
