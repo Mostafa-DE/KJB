@@ -213,8 +213,8 @@ class PhoneStates(
     }
 
     /**
-     * The queue was emptied, and no Camp's follower puts another on, or a call outlived this host's Camp: the call's end plays
-     * nothing put on since. A Play's wait for its songs stays.
+     * The queue was emptied, and no Camp's follower puts another on, or this host's Camp went as KJB goes to sleep, in a call
+     * or silent: a call's end plays nothing put on since. A Play's wait for its songs stays.
      */
     fun emptied() {
         resumes = false
@@ -492,6 +492,8 @@ class PhoneStates(
             interruptionEnded(end)
             if (!front) return
         } else if (!front) {
+            // A Play meanwhile whose start is tried again: the task is its own till then.
+            if (engine.playWhenReady && settling?.isActive == true) return
             asleep()
         }
         endTask()
