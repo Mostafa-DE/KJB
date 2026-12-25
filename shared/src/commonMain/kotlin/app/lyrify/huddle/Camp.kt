@@ -1505,7 +1505,7 @@ interface CampFiles {
  *   host's own queue while it follows it, else the timeline moved on ([rebased]). The newest one that got no answer goes to
  *   that member again soon ([RESEND_MS], rt1).
  * - A member joins ([join]): a JOIN, 16 clock samples [SAMPLE_GAP_MS] apart (then rounds of 3, further apart as the
- *   clock holds steady, [sampleClock]), and [CampPhase.LISTENING] once a state and the clock are here; the JOIN goes again
+ *   clock holds steady, [sampleClock]; a few single ones before them when the 16 settled no clock, [tick]), and [CampPhase.LISTENING] once a state and the clock are here; the JOIN goes again
  *   while no state came (rt1), and nothing in [JOIN_WAIT_MS] goes back to the invite.
  * - Every Pause is personal ([paused]): the member steps out, the host is away; Play rejoins live ([played]). "Pause for
  *   everyone" ([pauseForEveryone]) stops the timeline at its place and "Resume for everyone" starts it there.
@@ -1603,6 +1603,10 @@ class Camp(
     /** The clock's samples as at a join ([sampleClock]), and fresh ones under way ([resample]). */
     private var sampling: Job? = null
     private var resampling: Job? = null
+
+    /** The [sampling] whose first [JOIN_SAMPLES] are over; how many of [JOIN_SAMPLES_MORE] this join took. Under [lock]. */
+    private var sampled: Job? = null
+    private var samplesMore = 0
 
     /** Clock samples: [CLOCK_ROOM], one more each [CLOCK_ROOM_MS] on the clock since boot, as the server's window runs (ck1). Under [lock]. */
     private val clockRoom = Tokens(CLOCK_ROOM, CLOCK_ROOM_MS)
@@ -2214,6 +2218,7 @@ class Camp(
             joinedAt = nowMs()
             joinWait = if (invite.join == CampJoin.ASK) ASK_JOIN_MS else JOIN_WAIT_MS
             joinsAgain = 0
+            samplesMore = 0
             lastHeard = joinedAt
             lastHeardBoot = bootMs()
             startedAt = invite.startedAt
@@ -4975,8 +4980,11 @@ class Camp(
                         joinAgain = Message.CampSignal("", 0, v.campId, CampSignalType.JOIN)
                         log("camp: join asked again")
                     }
-                    // The host's state is here, but the join's own samples were lost with the network: fresh ones, not the join given up.
-                    v.state != null && !clock.settled && now - joinedAt >= JOIN_SAMPLES * SAMPLE_GAP_MS && resampling?.isActive != true -> resample()
+                    // The host's state is here, but the join's own samples were lost with the network: a few more, one a tick.
+                    v.state != null && !clock.settled && sampled === sampling && samplesMore < JOIN_SAMPLES_MORE && resampling?.isActive != true -> {
+                        samplesMore++
+                        resample(1)
+                    }
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
@@ -5167,6 +5175,7 @@ class Camp(
             sample()
             delay(SAMPLE_GAP_MS)
         }
+        lock.withLock { sampled = currentCoroutineContext().job }
         var everyMs = SAMPLES_EVERY_MS
         while (true) {
             delay(everyMs)
@@ -5182,14 +5191,15 @@ class Camp(
     }
 
     /**
-     * A few fresh clock samples, at once, as the Camp plays again after Pause for everyone (a phone paused a while may have
-     * moved to another network, or slept), or as one sample is doubted ([sample]). Under [lock], while live.
+     * Fresh clock samples, at once: a few as the Camp plays again after Pause for everyone (a phone paused a while may have
+     * moved to another network, or slept), or as one sample is doubted ([sample]); one at a time for a join whose first
+     * [JOIN_SAMPLES] settled no clock ([tick]). Under [lock], while live.
      */
-    private fun resample() {
+    private fun resample(times: Int = LATER_SAMPLES) {
         if (live == null) return
         resampling?.cancel()
         resampling = scope.launch {
-            repeat(LATER_SAMPLES) {
+            repeat(times) {
                 sample()
                 delay(SAMPLE_GAP_MS)
             }
@@ -5469,8 +5479,11 @@ class Camp(
          * [SAMPLES_EVERY_MS] on, up to [SAMPLES_EVERY_MAX_MS] apart once steady (a phone's clock drifts at most 12 ms off
          * the server's in that, under [SETTLED_MS]). At most [CLOCK_ROOM], one more each [CLOCK_ROOM_MS]: 100 in any 10
          * minutes, however often the network changes, under the server's 120 a socket (huddle-server API.md).
+         * A join with its state here and no settled clock after its 16 takes [JOIN_SAMPLES_MORE] more, one each [TICK_MS]:
+         * the 21 of a join given up leave 19 of the room, the next join's 16 and the 3 that settle a clock.
          */
         private const val JOIN_SAMPLES = 16
+        private const val JOIN_SAMPLES_MORE = 5
         private const val LATER_SAMPLES = 3
         private const val SAMPLE_GAP_MS: Long = 125
         private const val SAMPLES_EVERY_MS: Long = 30_000
