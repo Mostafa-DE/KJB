@@ -15,7 +15,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -334,12 +333,12 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { _, _ -> }
 
-    /** No way out to offer: KJB's own folder needs no access the user gives. */
+    /** No way out to offer: KJB's own folder needs no access the user gives. It scrolls, so Library can be pulled down here too. */
     @Composable
     override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
         if (state != LibraryState.Unreadable) return
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState(EmptyArt.Icon(glyph(Glyph.FOLDER_OFF)), stringResource(Res.string.lib_unreadable_title))
+        Box(modifier) {
+            CenteredState(PaddingValues()) { EmptyState(EmptyArt.Icon(glyph(Glyph.FOLDER_OFF)), stringResource(Res.string.lib_unreadable_title)) }
         }
     }
 

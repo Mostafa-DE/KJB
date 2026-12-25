@@ -12,6 +12,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.contentDescription
@@ -41,6 +42,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -584,6 +586,36 @@ class IosShellTest {
         onNodeWithText("From your Music app").assertExists()
     }
 
+    /**
+     * Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as here,
+     * are tried again at the first of them, and that is a change as well.
+     */
+    private fun ComposeUiTest.waitForTheLastLook() {
+        val library = IosLibraryGraph.graph().repository.state
+        var last = library.value
+        var since = TimeSource.Monotonic.markNow()
+        waitUntil(timeoutMillis = 60_000) {
+            if (library.value !== last) {
+                last = library.value
+                since = TimeSource.Monotonic.markNow()
+            }
+            since.elapsedNow() > 5.seconds
+        }
+    }
+
+    private fun ComposeUiTest.copyIn(name: String) {
+        waitForTheLastLook()
+        FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+    }
+
+    private fun ComposeUiTest.pullDown(from: SemanticsMatcher) {
+        onNode(from).performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
+    }
+
     @Test
     fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
@@ -596,21 +628,6 @@ class IosShellTest {
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as
-        // here, are tried again at the first of them, and that is a change as well.
-        fun copyIn(name: String) {
-            val library = IosLibraryGraph.graph().repository.state
-            var last = library.value
-            var since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 60_000) {
-                if (library.value !== last) {
-                    last = library.value
-                    since = TimeSource.Monotonic.markNow()
-                }
-                since.elapsedNow() > 5.seconds
-            }
-            FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
-        }
         copyIn("Tide")
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
@@ -621,6 +638,55 @@ class IosShellTest {
         copyIn("Lamp")
         onNode(added).performClick()
         waitFor(hasContentDescription("Lamp, No artist", substring = true) and onScreen)
+    }
+
+    @Test
+    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest(testTimeout = 4.minutes) {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        waitFor(hasText("No songs yet"))
+        copyIn("Tide")
+        pullDown(hasText("No songs yet"))
+        val tide = hasContentDescription("Tide, No artist", substring = true) and onScreen
+        waitFor(tide)
+        // From a song's row too.
+        copyIn("Glass")
+        pullDown(tide)
+        waitFor(hasContentDescription("Glass, No artist", substring = true) and onScreen)
+        // And from Albums' grid.
+        onNode(hasText("Albums") and isSelectable() and onScreen).performClick()
+        waitFor(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        copyIn("Lamp")
+        pullDown(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        waitFor(hasContentDescription("Unknown album, 3 songs") and onScreen)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest(testTimeout = 2.minutes) {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        chmod(own.songs.toString(), 0u)
+        try {
+            own.start()
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            waitFor(hasText("Can't read your songs"))
+            waitForTheLastLook()
+        } finally {
+            chmod(own.songs.toString(), 0x1C0u) // 0700
+        }
+        pullDown(hasText("Can't read your songs"))
+        waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
 
     @Test
