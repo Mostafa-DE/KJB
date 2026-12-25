@@ -2,6 +2,8 @@
 
 package app.lyrify.library
 
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.phoneLog
@@ -20,6 +22,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -64,7 +67,13 @@ import kotlin.time.Duration.Companion.seconds
  * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
+class IosLibraryGraph internal constructor(
+    folder: Path,
+    tags: TagReader,
+    settings: Flow<Settings>,
+    marks: Flow<BookMarks> = flowOf(BookMarks()),
+    nextLook: Duration = NEXT_LOOK,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -77,7 +86,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
         },
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(source, settings, scope, marks = marks, log = phoneLog)
 
     init {
         scope.launch { repository.keepLooking(nextLook) }
@@ -95,7 +104,7 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings, IosBooks.store().marks).also { made = it }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */

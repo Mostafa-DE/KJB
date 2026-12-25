@@ -29,6 +29,7 @@ import app.lyrify.player.Transport
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
@@ -105,7 +106,8 @@ class OwnPlayerPortTest {
             asked += "seek $positionMs"
         }
 
-        override fun sourceName(source: QueueSource, songs: Int): String = source.name
+        public override var wordsRead: Job? = null
+        override fun sourceName(source: QueueSource, songs: Int): String = "Album · ${source.name}"
         override suspend fun copyOf(path: String, library: Library): Song? = null
         override fun extras(): PlayerExtras = extras
         override fun playlists(): PlaylistStore = error("OwnPlayerPortTest saves no playlist")
@@ -220,13 +222,38 @@ class OwnPlayerPortTest {
     fun aNewQueueNamedAsItsSourceIsKeepsNoNameAndItsUndoTakesItBack() = runTest {
         val port = port()
         port.play(listOf(bell.ref), 0, SongsTabSource)
-        port.newQueue(" Harbour Glass ", music.map { it.ref }, album)
+        port.newQueue(" Album · Harbour Glass ", music.map { it.ref }, album)
         val made = port.book.value.queues.single { it.id in port.book.value.saved }
         assertEquals(null to album.name, made.name to made.source.name)
         val undo = port.newQueue("Wren's night", listOf(tide.ref), album)
         assertTrue(port.queues.value.any { it.name == "Wren's night" })
         undo!!.undo()
         assertFalse(port.queues.value.any { it.name == "Wren's night" })
+    }
+
+    @Test
+    fun aNewQueueMadeBeforeTheWordsAreReadLosesOnlyItsSourcesOwnNameOnceTheyAre() = runTest {
+        val port = port()
+        val words = Job()
+        port.wordsRead = words
+        port.newQueue("Album · Harbour Glass", music.map { it.ref }, album)
+        port.newQueue("Harbour Glass", listOf(bell.ref), album)
+        port.newQueue("Album · Harbour Glass", listOf(ember.ref), SongsTabSource)
+        port.newQueue("Album · Harbour Glass", listOf(tide.ref), album)
+        port.rename(port.book.value.saved.first(), "Rook's boat")
+        words.complete()
+        assertEquals(listOf(null, "Harbour Glass", "Album · Harbour Glass", "Rook's boat"), port.book.value.saved.reversed().map { id -> port.book.value.queue(id)!!.name })
+    }
+
+    @Test
+    fun aNewQueueKeepsTheNameGivenWhenTheWordsCouldNotBeRead() = runTest {
+        val port = port()
+        val words = Job()
+        port.wordsRead = words
+        port.newQueue("Album · Harbour Glass", music.map { it.ref }, album)
+        words.completeExceptionally(IllegalStateException("no words"))
+        port.newQueue("Album · Harbour Glass", listOf(tide.ref), album)
+        assertEquals(List(2) { "Album · Harbour Glass" }, port.book.value.saved.map { id -> port.book.value.queue(id)!!.name })
     }
 
     @Test

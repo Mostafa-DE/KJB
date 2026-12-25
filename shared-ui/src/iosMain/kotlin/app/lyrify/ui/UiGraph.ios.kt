@@ -51,6 +51,7 @@ import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -105,8 +106,9 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
     )
 
     override val settings: SettingsStore
@@ -311,6 +313,10 @@ internal object IosUiGraph : UiGraph {
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
         error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
 
+    /** None yet: the iPhone's Share is the song's file alone. */
+    @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone: ask only while UiFeatures.lyricsLookup is on.")
@@ -319,13 +325,26 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = Unit
 
+    /** Never asked, as [rememberWhyThis]. */
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
     override fun playOn(): Boolean = false
 
     /** Never asked till U4i: Insights is off on the iPhone. */
@@ -437,4 +456,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun backdropReady(art: SongArt): Boolean = false
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
 }

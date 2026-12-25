@@ -113,8 +113,11 @@ abstract class OwnPlayerPort(
 
     protected abstract fun pause()
 
-    /** A source as the app names it, of [songs] songs. */
+    /** A source as the app names it, of [songs] songs. Asked only once [wordsRead] is over, and not when it failed. */
     protected abstract fun sourceName(source: QueueSource, songs: Int): String
+
+    /** The read of the words [sourceName] needs; null where they are always there. */
+    protected open val wordsRead: Job? get() = null
 
     /** The library's own song of a file another app opened (its cache copy at [path]), null for none. */
     protected abstract suspend fun copyOf(path: String, library: Library): Song?
@@ -233,10 +236,19 @@ abstract class OwnPlayerPort(
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->
         val from = source ?: picked()
-        // The source's own name as the name keeps the queue named after its source, as Rename can change later.
-        val own = name.trim().takeUnless { it == sourceName(from, songs.distinctBy { song -> song.path }.size) }
-        book.newQueue(own, songs, from, core.now())?.let { made ->
+        val given = name.trim()
+        // The source's own name as the name keeps the queue named after its source, as Rename can change later. Words that could
+        // not be read name no source.
+        val asItsSource = { wordsRead?.isCancelled != true && given == sourceName(from, songs.distinctBy { song -> song.path }.size) }
+        val reading = wordsRead?.takeUnless { it.isCompleted }
+        book.newQueue(given.takeIf { reading != null || !asItsSource() }, songs, from, core.now())?.let { made ->
             val id = made.book.saved.first()
+            if (reading != null) {
+                scope.launch {
+                    reading.join()
+                    if (asItsSource()) core.upkeep { now -> now.copy(queues = now.queues.map { if (it.id == id && it.name == given) it.copy(name = null) else it }) }
+                }
+            }
             made.book to Undo { core.change { it.delete(id) } }
         }
     }
