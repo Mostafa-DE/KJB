@@ -72,6 +72,12 @@ class CampScreenTest {
         assertNull(campGetting(member(state = state(autoSend = false)).copy(filling = true), lantern, "h-lantern", emptyMap(), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.FAILED), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.EXPIRED), emptyMap()))
+        // Another friend's card of the same song, left on the server or coming too, says nothing of the Camp's own file.
+        for (stage in listOf(FileStage.HELD, FileStage.WAITING, FileStage.RECEIVING)) {
+            val card = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), stage))
+            assertNull("the Camp's own failed, a friend's is $stage", campGetting(filling, lantern, "h-lantern", card + entry(FileStage.FAILED), emptyMap()))
+            assertEquals("the Camp's own comes, a friend's is $stage", CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", card + entry(FileStage.RECEIVING, got = 31), emptyMap()))
+        }
         assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
@@ -478,10 +484,10 @@ class CampScreenTest {
         val justMe = sheets.substringAfter("} else if (chosen == CampPick.JUST_ME) {").substringBefore("\n                } else {").replace(Regex("\\s+"), " ")
         assertEquals(1, justMe.split("connection.ownCopy()").size - 1)
         assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) } } else { connection.ownCopy() } }"))
-        // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
+        // Delete mine settles its own song only, once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("fun CampAnswerSheets(")
-        assertTrue(answers.contains("SongSheetsHost(it) { trashing?.let(camp::settled) }"))
+        assertTrue(answers.contains("val hash = trashing\n        SongSheetsHost(it, onLeft = { later = later - hash.orEmpty() }) { hash?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }

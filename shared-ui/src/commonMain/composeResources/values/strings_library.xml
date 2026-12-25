@@ -139,6 +139,31 @@
     <string name="lib_remove_from_playlist">Remove from playlist</string>
     <string name="lib_move_to_trash">Move to trash</string>
     <string name="lib_trash_text">They leave your music app, its playlists and queues. You can restore them in Tools, Trash for about 30 days.</string>
+    <!-- The same where the phone has no trash: the songs are deleted for good. -->
+    <string name="lib_song_delete">Delete from phone</string>
+    <!-- 1: how many; 2: the title of the one. -->
+    <plurals name="lib_song_delete_title">
+        <item quantity="one">Delete “%2$s”?</item>
+        <item quantity="other">Delete %1$s songs?</item>
+    </plurals>
+    <plurals name="lib_song_delete_text">
+        <item quantity="one">It's deleted from your phone and leaves your playlists and queues. You can't bring it back.</item>
+        <item quantity="other">They're deleted from your phone and leave your playlists and queues. You can't bring them back.</item>
+    </plurals>
+    <plurals name="lib_song_deleted">
+        <item quantity="one">Song deleted</item>
+        <item quantity="other">%1$s songs deleted</item>
+    </plurals>
+    <!-- 1: the songs deleted; 2, which it counts by: those that weren't. -->
+    <plurals name="lib_song_deleted_some">
+        <item quantity="one">%1$s deleted. %2$s couldn't be deleted and is still on your phone.</item>
+        <item quantity="other">%1$s deleted. %2$s couldn't be deleted and are still on your phone.</item>
+    </plurals>
+    <plurals name="lib_song_deleted_none">
+        <item quantity="one">Couldn't delete the song. Try again.</item>
+        <item quantity="other">Couldn't delete the %1$s songs. Try again.</item>
+    </plurals>
+    <string name="lib_trash_changed">This song changed. Try again.</string>
     <string name="lib_info_title">Title</string>
     <string name="lib_info_artist">Artist</string>
     <string name="lib_info_album">Album</string>

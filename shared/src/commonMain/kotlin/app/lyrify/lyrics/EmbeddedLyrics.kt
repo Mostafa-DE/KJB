@@ -660,7 +660,7 @@ object EmbeddedLyrics {
     private const val FLAC_PICTURE: Int = 6
 
     /** The most a cover may hold, as OpenedFiles' MAX_COVER_BYTES on Android. */
-    private const val MAX_PICTURE_BYTES: Int = 8 * 1024 * 1024
+    internal const val MAX_PICTURE_BYTES: Int = 8 * 1024 * 1024
 
     /** A picture's kinds, by ID3v2's APIC, which FLAC's pictures follow. */
     private const val FRONT_COVER: Int = 3

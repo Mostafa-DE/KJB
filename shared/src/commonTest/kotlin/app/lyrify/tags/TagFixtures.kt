@@ -1,6 +1,7 @@
 package app.lyrify.tags
 
 import okio.Buffer
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 
 /**
@@ -9,6 +10,9 @@ import kotlin.random.Random
  * JVM. Not playable; the device tests use real encoded fixtures.
  */
 object TagFixtures {
+    /** A PNG of one pixel. */
+    val PNG: ByteArray = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
     /** MPEG-1 Layer III, 128 kbps, 44.1 kHz, no padding: a 417-byte frame. */
     private val MP3_FRAME_HEADER = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
     const val MP3_FRAME_BYTES: Int = 417
@@ -60,18 +64,18 @@ object TagFixtures {
     fun chunk(name: String, body: ByteArray, little: Boolean): ByteArray = Buffer().writeUtf8(name)
         .run { if (little) writeIntLe(body.size) else writeInt(body.size) }.write(body).write(ByteArray(body.size % 2)).readByteArray()
 
-    /** A 16-bit stereo WAV with a [title] before its sound and one after it. */
-    fun wav(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), rate: Int = 44_100): ByteArray {
-        val format = Buffer().writeShortLe(1).writeShortLe(2).writeIntLe(rate).writeIntLe(rate * 4).writeShortLe(4).writeShortLe(16).readByteArray()
+    /** A stereo WAV of [bits] with a [title] before its sound and [id3] after it. */
+    fun wav(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), rate: Int = 44_100, bits: Int = 16, id3: ByteArray = id3v2(title.encodeToByteArray())): ByteArray {
+        val format = Buffer().writeShortLe(1).writeShortLe(2).writeIntLe(rate).writeIntLe(rate * bits / 4).writeShortLe(bits / 4).writeShortLe(bits).readByteArray()
         return chunk("RIFF", "WAVE".encodeToByteArray() + chunk("fmt ", format, true) + chunk("LIST", "INFOINAM$title".encodeToByteArray(), true) +
-            chunk("data", audio, true) + chunk("id3 ", id3v2(title.encodeToByteArray()), true), true)
+            chunk("data", audio, true) + chunk("id3 ", id3, true), true)
     }
 
-    /** A 16-bit stereo AIFF, or AIFC by its [form], with a [title] before its sound and one after it. */
-    fun aiff(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), form: String = "AIFF", rate: Int = 44_100): ByteArray {
-        val format = Buffer().writeShort(2).writeInt(audio.size / 4).writeShort(16).writeShort(0x400E).writeShort(rate).write(ByteArray(6)).readByteArray()
+    /** A stereo AIFF of [bits], or AIFC by its [form], with a [title] before its sound and [id3] after it. */
+    fun aiff(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), form: String = "AIFF", rate: Int = 44_100, bits: Int = 16, id3: ByteArray = id3v2(title.encodeToByteArray())): ByteArray {
+        val format = Buffer().writeShort(2).writeInt(audio.size / (bits / 4)).writeShort(bits).writeShort(0x400E).writeShort(rate).write(ByteArray(6)).readByteArray()
         return chunk("FORM", form.encodeToByteArray() + chunk("COMM", format, false) + chunk("NAME", title.encodeToByteArray(), false) +
-            chunk("SSND", ByteArray(8) + audio, false) + chunk("ID3 ", id3v2(title.encodeToByteArray()), false), false)
+            chunk("SSND", ByteArray(8) + audio, false) + chunk("ID3 ", id3, false), false)
     }
 
     /** Raw AAC: made-up sound after an ADTS frame's first bytes, with a [title] before it and one after it. */

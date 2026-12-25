@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.books.looksLikeBook
 import app.lyrify.books.readsChaptersFor
+import app.lyrify.library.Deleted
 import app.lyrify.library.Song
 import app.lyrify.player.PlayerUi
 import app.lyrify.sharedui.Res
@@ -83,7 +84,14 @@ import app.lyrify.sharedui.lib_remove_from_playlist
 import app.lyrify.sharedui.lib_remove_from_queue
 import app.lyrify.sharedui.lib_selected
 import app.lyrify.sharedui.lib_shuffle
+import app.lyrify.sharedui.lib_song_delete
+import app.lyrify.sharedui.lib_song_delete_text
+import app.lyrify.sharedui.lib_song_delete_title
+import app.lyrify.sharedui.lib_song_deleted
+import app.lyrify.sharedui.lib_song_deleted_none
+import app.lyrify.sharedui.lib_song_deleted_some
 import app.lyrify.sharedui.lib_song_info
+import app.lyrify.sharedui.lib_trash_changed
 import app.lyrify.sharedui.lib_trash_text
 import app.lyrify.sharedui.lib_unknown_album
 import app.lyrify.sharedui.part_stop
@@ -115,6 +123,8 @@ import app.lyrify.sharedui.tools_covers
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -256,7 +266,7 @@ fun SongMenuSheet(
                         SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
                         SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
                         SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
-                        SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
+                        SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(if (LocalUiGraph.current.deleteSongs == null) Res.string.lib_move_to_trash else Res.string.lib_song_delete), danger = true) { onRow(row) }
                         else -> Unit
                     }
                 }
@@ -464,22 +474,38 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Uni
             onInfo?.let { ActionRow(glyph(Glyph.INFO), stringResource(Res.string.lib_song_info), onClick = it) }
             onEditTags?.let { ActionRow(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = it) }
             onHide?.let { ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = it) }
-            onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true, onClick = it) }
+            onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(if (LocalUiGraph.current.deleteSongs == null) Res.string.lib_move_to_trash else Res.string.lib_song_delete), danger = true, onClick = it) }
         }
     }
 }
 
-/** KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. */
+/**
+ * KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. On a
+ * phone without a trash "Delete 2 songs?", or one song by its [title] ([UiGraph.deleteSongs]).
+ */
 @Composable
-fun SongTrashDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+fun SongTrashDialog(count: Int, onCancel: () -> Unit, title: String = "", onConfirm: () -> Unit) {
+    val forGood = LocalUiGraph.current.deleteSongs != null
     ConfirmDialog(
-        title = pluralStringResource(Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
-        text = stringResource(Res.string.lib_trash_text),
-        confirm = stringResource(Res.string.dupes_trash_confirm),
+        title = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_title, count, plainNumber(count.toLong()), title) else pluralStringResource(Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
+        text = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_text, count) else stringResource(Res.string.lib_trash_text),
+        confirm = stringResource(if (forGood) Res.string.lib_song_delete else Res.string.dupes_trash_confirm),
         dismiss = stringResource(Res.string.remove_cancel),
         onConfirm = onConfirm,
         onDismiss = onCancel,
     )
+}
+
+/** Says what a delete did ([UiGraph.deleteSongs]); null is a song that changed, so none was deleted. */
+suspend fun ToastState.say(deleted: Deleted?) {
+    val gone = deleted?.songs?.size ?: 0
+    val text = when {
+        deleted == null -> getString(Res.string.lib_trash_changed)
+        deleted.left == 0 -> getPluralString(Res.plurals.lib_song_deleted, gone, plainNumber(gone.toLong()))
+        gone == 0 -> getPluralString(Res.plurals.lib_song_deleted_none, deleted.left, plainNumber(deleted.left.toLong()))
+        else -> getPluralString(Res.plurals.lib_song_deleted_some, deleted.left, plainNumber(gone.toLong()), plainNumber(deleted.left.toLong()))
+    }
+    show(if (deleted?.left == 0) Toast(text, glyph(Glyph.DELETE)) else Toast(text, glyph(Glyph.ERROR), Tone.ERROR))
 }
 
 private const val BITS_PER_BYTE: Long = 8

@@ -24,6 +24,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -124,6 +125,12 @@ interface UiGraph {
 
     /** What only the app of this phone does with a song; null where it does none of it (the iPhone), so no row of it is drawn ([offers]). */
     val songTools: SongTools?
+
+    /**
+     * Deletes songs from the phone for good, where it has no trash to move them to ([SongTools.rememberMoveToTrash]); null
+     * where it has one. Its answer is null when a song changed since it was listed: then none is deleted.
+     */
+    val deleteSongs: (suspend (List<Song>) -> Deleted?)?
 
     /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
     @Composable
@@ -506,8 +513,11 @@ interface SongTools {
     fun openSongCoversTags(song: Song, nav: Navigator)
 }
 
-/** Whether a song's sheets and the player's "⋯" have [row]: its feature is on and, for a row the app's own tools answer, they are here ([UiGraph.songTools]). */
-fun UiGraph.offers(row: SheetRow): Boolean = features.offers(row) && when (row) {
+/**
+ * Whether a song's sheets and the player's "⋯" have [row]: its feature is on and, for a row the app's own tools answer, they
+ * are here ([UiGraph.songTools]). Without a trash, Move to trash's row deletes ([UiGraph.deleteSongs]).
+ */
+fun UiGraph.offers(row: SheetRow): Boolean = if (row == SheetRow.MOVE_TO_TRASH && deleteSongs != null) features.songSheets else features.offers(row) && when (row) {
     SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
     SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.FAVOURITE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD,
     SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER,
