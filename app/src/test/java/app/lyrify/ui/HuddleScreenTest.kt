@@ -544,7 +544,6 @@ class HuddleScreenTest {
             "huddle_privacy_files" to listOf("huddle_file_send"),
             "huddle_privacy_copy" to listOf("set_huddle_ask", "set_huddle_ask_auto"),
             "huddle_privacy_camp_files" to listOf("camp_auto_send"),
-            "huddle_privacy_camp_files_iphone" to listOf("camp_auto_send"),
         )) for (row in rows) assertTrue("$text names $row", words.getValue(row).substringBefore(" (") in words.getValue(text))
     }
 
@@ -832,14 +831,11 @@ class HuddleScreenTest {
             "_camp_songs" to listOf("the songs that play and come next, who added each and whether it is one of their favourites", "dedicated with a note", "reactions, phrases, goodbyes", "the Camp's rules, like who may control it and how friends join. The host also gets", "the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step"),
             "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
             "_camp_files" to listOf("A Camp sends song files by itself", "A song's synced lyrics go with it, sealed, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made them."),
-            "_camp_files_iphone" to listOf("A song's synced lyrics go with it, sealed, if the KJB that gets it can read them."),
             "_camp_requests" to listOf("through its host"),
             "_invite" to listOf("An invite link holds", "Anyone who has the link can read that", "Once you have read a friend's answer, the server keeps only a fingerprint of it until the invite expires"),
         )
         assertEquals(says.keys, privacy.keys)
         for ((text, words) in says) for (said in words) assertTrue("huddle_privacy$text: $said", said in privacy.getValue(text))
-        // The iPhone never knows who made them (PhoneFiles.ios.kt): the mark is the one difference.
-        assertEquals(privacy.getValue("_camp_files").replace(", marked if your phone knows that KJB's AI made them", ""), privacy.getValue("_camp_files_iphone"))
         val api = File("../huddle-server/API.md").readText()
         val sees = api.substring(api.indexOf("## What the server can see"))
         for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
