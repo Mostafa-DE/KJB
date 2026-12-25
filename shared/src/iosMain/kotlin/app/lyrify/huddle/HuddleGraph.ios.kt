@@ -93,12 +93,12 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches; Android's SharedPlays comes with the
- * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
- * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
- * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
- * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
- * [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * ([graph]), made as KJB launches; Android's SharedPlays comes with the item that brings plays. Its files are in [folder]
+ * (I2c-D3): plays.db with the started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, and
+ * the song files' book and parts (I2d) in a folder of their own that iCloud backups leave out, as Android keeps keys out of
+ * its backups. The folder carries the mark: a file's would go with DataStore's next write, which puts a new file in its place.
+ * Songs received are saved into [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's
+ * header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
@@ -256,7 +256,7 @@ class IosHuddleGraph(
         order = { files.sendOrder(camp.view.value.state) }
         openCamp = { camp.openCampId() }
         huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
