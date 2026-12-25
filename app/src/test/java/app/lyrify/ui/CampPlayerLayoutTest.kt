@@ -64,6 +64,7 @@ import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
@@ -582,7 +583,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun eachCampWaitSaysTodaysWords() {
-        // U2d0b-2: campWaitWords gives a CampWait and campWaitText its words, each the words :app's strings said; the last two are for a player with nothing loaded.
+        // U2d0b-2: campWaitWords gives a CampWait and campWaitText its words: those :app's strings said, and camp_not_sending, which is shared only.
         var words = emptyMap<CampWait, String>()
         compose.setContent { Shell(1f) { words = CampWait.entries.associateWith { campWaitText(it, "Kit") } } }
         compose.runOnIdle {
@@ -5116,6 +5117,12 @@ class CampPlayerLayoutTest {
                 }
 
                 override suspend fun sync(): Boolean = false
+
+                // Camp.control reads it before anything else, and it is on the stack as it does; others read it at any time.
+                override suspend fun huddle(): HuddleState {
+                    if (Throwable().stackTrace.any { it.className == Camp::class.java.name && it.methodName == "control" }) controls.incrementAndGet()
+                    return real.huddle()
+                }
             })
             camp.attach(player)
             try {
@@ -5149,6 +5156,9 @@ class CampPlayerLayoutTest {
     }
 
     private fun turns(camp: Camp) = CampTurns(CampFollower { System.nanoTime() }, camp.files, { _, _, _, _ -> null }, wanted = true)
+
+    /** The controls the app's Camp began for a member in [inACampWithKit], sent or not. */
+    private val controls = AtomicInteger()
 
     /** What the player was asked in [joinedWithNothingLoaded]. */
     private val asked = CopyOnWriteArrayList<String>()
@@ -5418,7 +5428,14 @@ class CampPlayerLayoutTest {
         queues(songsPlaying)
         incoming(emptyMap())
         compose.onNode(hasText(TITLE) and inPlayer).assertExists()
-        compose.onNode(hasText(sharedWords("camp_filling")) and inPlayer, useUnmergedTree = true).assertExists()
+        val fills = { for (words in listOf("camp_filling", "camp_sync_filling")) compose.onNode(hasText(sharedWords(words)) and inPlayer, useUnmergedTree = true).assertExists() }
+        fills()
+        // A friend's card of the Camp's song that waits for a tap doesn't come by itself.
+        for (stage in listOf(FileStage.HELD, FileStage.OTHER_COPY)) {
+            incoming(mapOf("file-9" to IncomingFile("file-9", "f-rook", lantern, file, stage, at = System.currentTimeMillis())))
+            fills()
+        }
+        incoming(emptyMap())
         // And that song is removed from this phone.
         queues(QueueBook())
         follows()
@@ -5466,8 +5483,8 @@ class CampPlayerLayoutTest {
             button(activity.getString(R.string.player_play)).assertIsNotEnabled()
         }
         camps("a member who may control")
-        // A seek moves nobody: there is no song's place to seek from. Each control goes to Kit after the one before it, so
-        // a seek would be there by the second Previous, tapped once the first is.
+        // A seek moves nobody: there is no song's place to seek from. Started before the taps on Previous, it would be a
+        // third control begun, however long it takes to go.
         compose.runOnIdle { checkNotNull(steer)(CampAction.SEEK, 60_000) }
         fun asks() = sentTo(campKit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.CONTROL }.map { it.action }
         for (taps in 1..2) {
@@ -5477,7 +5494,8 @@ class CampPlayerLayoutTest {
                 asks().count { it == CampAction.PREVIOUS } == taps
             }
         }
-        assertEquals("a seek with no song", listOf<CampAction?>(CampAction.PREVIOUS, CampAction.PREVIOUS), asks())
+        assertEquals("a seek with no song", 2, controls.get())
+        assertEquals("what Kit is asked", listOf<CampAction?>(CampAction.PREVIOUS, CampAction.PREVIOUS), asks())
         compose.waitForIdle()
         // Kit leaves, and passes the mic.
         runBlocking { withTimeout(30.seconds) { camp.received(campKit, Message.CampSignal("m-hand", System.currentTimeMillis(), CAMP_ID, CampSignalType.HAND_OVER)) } }
