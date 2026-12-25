@@ -754,6 +754,9 @@ class ExtrasDriverTest {
             now = long.copy(song = movedFile.ref)
             run.start(now)
             goes()
+            // Read once more, with another song.
+            library.value = LibraryState.Ready(Library.of(listOf(movedFile, song("Music/Rips/Paper Kite.mp3", id = 104)), Settings()))
+            runCurrent()
             read(run, disk)
             assertEquals("before $before", 300_000L, run.port.positionMs)
             assertEquals("before $before", mapOf(movedFile.path to 300_000L), disk.stored.places)
