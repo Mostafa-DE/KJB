@@ -2651,12 +2651,14 @@ class HuddleGraphIosTest {
     /** KJB behind the front, playing as Kit knows, the player's part told by hand: its song and when it began. */
     private suspend fun playingBehind(answer: MutableStateFlow<HttpAnswer?>): Pair<SongRef, Long> {
         val (library, song) = lantern()
-        launch(started = true, http = kits(answer), library = library)
+        val made = launch(started = true, http = kits(answer), library = library)
         val began = Clock.System.now().toEpochMilliseconds()
         IosHuddleGraph.sounding.value = true
         plays(1, song, began, 0)
         assertTrue(mainUntil { nows.size == 1 }, "Kit heard ${told.value}")
         post(UIApplicationDidEnterBackgroundNotification)
+        // The live link dials again up to a second after it failed: one let go meanwhile is under way too, and has iOS's time.
+        assertTrue(mainUntil { made.socket?.held?.value == false && made.link.value == null && made.underWay.value == 0 }, "the live link is not let go")
         return song to began
     }
 
