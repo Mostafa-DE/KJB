@@ -1,10 +1,13 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -68,6 +72,25 @@ class ComponentsIosTest {
         waitForIdle()
         assertFalse(open)
         onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a quick pull down on a sheet's content closes it well short of half its height`() = runComposeUiTest {
+        var open by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) LyrifySheet(onDismiss = { open = false }) { BasicText("Notes", Modifier.height(400.dp)) }
+                }
+            }
+        }
+        onNodeWithText("Notes").performTouchInput {
+            down(topCenter + Offset(0f, 20.dp.toPx()))
+            repeat(10) { moveBy(Offset(0f, 12.dp.toPx())) }
+            up()
+        }
+        waitForIdle()
+        assertFalse(open)
     }
 
     @Test
