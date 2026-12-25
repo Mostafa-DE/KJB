@@ -111,109 +111,115 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            val features = LocalUiGraph.current.features
-            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-            val items = remember(dock, features) { dockItems(dock, features::offers) }
-            val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
-            val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
-            val swipe = remember { BackSwipe() }
-            val holder = rememberSaveableStateHolder()
-            val reduced = LocalReducedMotion.current
-            val density = LocalDensity.current
-            var bottom by remember { mutableStateOf(0.dp) }
-            val barTop = remember { Kept(Float.NaN) }
-            val ledger = remember { mutableStateOf(LedgerState()) }
-            val doubleTaps = rememberDoubleTaps()
-            var addMusic by rememberSaveable { mutableStateOf(false) }
-            val settings = rememberSettings()
-            val own = rememberOwnNow()
-            val bar = nowBarShows(own.now, other = null, otherPlaying = false)
-            val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
-            val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
-            val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
-            LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
-            PagesBack(nav, pages, swipe, reduced)
-            CompositionLocalProvider(
-                LocalNavigator provides nav,
-                LocalLedger provides ledger,
-                LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
-                LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
-                LocalDoubleTaps provides doubleTaps,
-                LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
-            ) {
-                SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
-                    // Under the views, but over the views a back swipe from a page goes back to, as on Android.
-                    val overViews = swipe.taking is BackTaking.Pages
-                    Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
-                        CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
-                            PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
-                                holder.SaveableStateProvider(shown.key) {
-                                    // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
-                                    // so each page looks each time it comes to the front, not once.
-                                    val shows = LocalLayerHeaded.current
-                                    LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
-                                    val page = shown.stack.lastOrNull()
-                                    if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
-                                        DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
-                                        DockTab.PLAYLISTS -> PlaylistsPage()
-                                        DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
-                                        DockTab.SEARCH -> SearchPage()
-                                        DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                        else -> MainTopBar(shown.tab, under = false, backdrop = null)
-                                    }
-                                }
+            IosShell(dock)
+        }
+    }
+}
+
+/** The shell, from onboarding on: its tabs, pages and views, with the bar and the sheets over them. */
+@Composable
+private fun IosShell(dock: List<DockItemSetting>) {
+    val features = LocalUiGraph.current.features
+    val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
+    val items = remember(dock, features) { dockItems(dock, features::offers) }
+    val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
+    val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+    val swipe = remember { BackSwipe() }
+    val holder = rememberSaveableStateHolder()
+    val reduced = LocalReducedMotion.current
+    val density = LocalDensity.current
+    var bottom by remember { mutableStateOf(0.dp) }
+    val barTop = remember { Kept(Float.NaN) }
+    val ledger = remember { mutableStateOf(LedgerState()) }
+    val doubleTaps = rememberDoubleTaps()
+    var addMusic by rememberSaveable { mutableStateOf(false) }
+    val settings = rememberSettings()
+    val own = rememberOwnNow()
+    val bar = nowBarShows(own.now, other = null, otherPlaying = false)
+    val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+    val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
+    val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
+    LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
+    PagesBack(nav, pages, swipe, reduced)
+    CompositionLocalProvider(
+        LocalNavigator provides nav,
+        LocalLedger provides ledger,
+        LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
+        LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+        LocalDoubleTaps provides doubleTaps,
+        LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
+    ) {
+        SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
+            // Under the views, but over the views a back swipe from a page goes back to, as on Android.
+            val overViews = swipe.taking is BackTaking.Pages
+            Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
+                CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+                    PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
+                        holder.SaveableStateProvider(shown.key) {
+                            // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
+                            // so each page looks each time it comes to the front, not once.
+                            val shows = LocalLayerHeaded.current
+                            LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                            val page = shown.stack.lastOrNull()
+                            if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
+                                DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                DockTab.PLAYLISTS -> PlaylistsPage()
+                                DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
+                                DockTab.SEARCH -> SearchPage()
+                                DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                else -> MainTopBar(shown.tab, under = false, backdrop = null)
                             }
                         }
-                        BottomChrome(
-                            modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
-                            barTop = barTop,
-                            slot = slot,
-                            still = chromeStill,
-                            hidden = false,
-                            selection = nav.selectionBar,
-                            bar = {
-                                Column {
-                                    CampBars()
-                                    NowBar(
-                                        shows = bar,
-                                        ledger = ledger.value,
-                                        other = null,
-                                        onOpen = { nav.show(FullScreen.Player) },
-                                        onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
-                                        progress = { own.progress },
-                                        friend = { NowBarFriend(it.title, it.artist) },
-                                        tour = Modifier,
-                                    )
-                                }
-                            },
-                            // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
-                            dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }) },
-                        )
                     }
-                    if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
-                    ViewsBack(nav, swipe, reduced)
-                    ViewLayers(nav.state.views, preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen, swipe, reduced, barTop) { view ->
-                        when (view) {
-                            FullScreen.Player -> PlayerView(settings)
-                            FullScreen.FullLyrics -> FullLyricsView()
-                            is FullScreen.CampRecap -> CampRecapView(view)
-                            // Nothing on the iPhone opens another view yet.
-                            else -> Unit
-                        }
-                    }
-                    HeartPops(doubleTaps, Modifier.zIndex(HEARTS_Z))
                 }
-                AddMusic(addMusic) { addMusic = false }
-                HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = { nav.show(FullScreen.Player) }, ledger = ledger.value)
-                CampHost()
+                BottomChrome(
+                    modifier = Modifier.align(Alignment.BottomCenter).onSizeChanged { bottom = with(density) { it.height.toDp() } },
+                    barTop = barTop,
+                    slot = slot,
+                    still = chromeStill,
+                    hidden = false,
+                    selection = nav.selectionBar,
+                    bar = {
+                        Column {
+                            CampBars()
+                            NowBar(
+                                shows = bar,
+                                ledger = ledger.value,
+                                other = null,
+                                onOpen = { nav.show(FullScreen.Player) },
+                                onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
+                                progress = { own.progress },
+                                friend = { NowBarFriend(it.title, it.artist) },
+                                tour = Modifier,
+                            )
+                        }
+                    },
+                    // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
+                    dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }) },
+                )
             }
-            // A page that left its stack forgets its saved state.
-            var kept by remember { mutableStateOf(nav.state) }
-            LaunchedEffect(nav.state.stacks) {
-                (pageKeys(kept) - pageKeys(nav.state)).forEach(holder::removeState)
-                kept = nav.state
+            if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
+            ViewsBack(nav, swipe, reduced)
+            ViewLayers(nav.state.views, preview = (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen, swipe, reduced, barTop) { view ->
+                when (view) {
+                    FullScreen.Player -> PlayerView(settings)
+                    FullScreen.FullLyrics -> FullLyricsView()
+                    is FullScreen.CampRecap -> CampRecapView(view)
+                    // Nothing on the iPhone opens another view yet.
+                    else -> Unit
+                }
             }
+            HeartPops(doubleTaps, Modifier.zIndex(HEARTS_Z))
         }
+        AddMusic(addMusic) { addMusic = false }
+        HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = { nav.show(FullScreen.Player) }, ledger = ledger.value)
+        CampHost()
+    }
+    // A page that left its stack forgets its saved state.
+    var kept by remember { mutableStateOf(nav.state) }
+    LaunchedEffect(nav.state.stacks) {
+        (pageKeys(kept) - pageKeys(nav.state)).forEach(holder::removeState)
+        kept = nav.state
     }
 }
 
