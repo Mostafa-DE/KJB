@@ -14,10 +14,9 @@ import androidx.media3.session.SessionToken
 import app.lyrify.LOG_TAG
 import app.lyrify.R
 import app.lyrify.books.BookNow
-import app.lyrify.books.BookState
 import app.lyrify.books.BookStore
-import app.lyrify.books.asBook
 import app.lyrify.books.resumeIntoBook
+import app.lyrify.books.switchAsBook
 import app.lyrify.books.toChapter
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
@@ -117,8 +116,8 @@ fun sourceLabel(context: Context, source: QueueSource, songs: Int): String {
  * the queue pages; transport through a MediaController to [PlaybackService] (which starts the service, and keeps it in
  * the foreground while it plays); queue changes straight into the model ([PlayerCore]), which the service applies.
  * Implements the lists' [PlaybackCommands], the Add to sheet's queues included; a book's file started from a list or a
- * queue plays its book ([asBook], by the [repository]'s library and [books], `books.json`). Connected while a screen is
- * shown ([attach], [detach]), or on demand for a command. Main thread only.
+ * queue plays its book ([switchAsBook], by the [repository]'s library and [bookStore], `books.json`). Connected while a
+ * screen is shown ([attach], [detach]), or on demand for a command. Main thread only.
  */
 @OptIn(UnstableApi::class)
 class PlayerConnection(
@@ -129,7 +128,6 @@ class PlayerConnection(
     /** `books.json`: where a book started from a list or a queue plays from, and an Opened file queue's place kept. */
     private val bookStore: BookStore,
 ) : PlayerUiPort {
-    private val books: StateFlow<BookState> get() = bookStore.state
     private val transport = MutableStateFlow(Transport())
     private var controller: MediaController? = null
     private var connecting: ListenableFuture<MediaController>? = null
@@ -362,12 +360,7 @@ class PlayerConnection(
         if (campAsks(HuddleGraph.camp(context).view.value, source)) _campPick.value = CampPicked(songs(), 0, source, own) else own()
     }
 
-    /**
-     * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.
-     * The user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
-     */
-    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
-        core.switch(move) { book -> book.asBook(change(book), library(), books.value, core.now()) }
+    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean = core.switchAsBook({ library() }, bookStore, move, change)
 
     /** The library as read now, not as [library] last passed it on: a book started right after the read is known. */
     private fun library(): Library? = (repository.state.value as? LibraryState.Ready)?.library

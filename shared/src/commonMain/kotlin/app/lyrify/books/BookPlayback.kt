@@ -5,6 +5,8 @@ package app.lyrify.books
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Move
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -117,6 +119,14 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
     if (playingBook(queue, library)?.book?.id == start.book.id) return switched
     return playBook(start, now)
 }
+
+/**
+ * A list's tap, a queue's song or Play from start, in the app or the car ([change]), or the book's own queue when the song
+ * it starts is a book's file ([asBook], by the [library] as it is then and [books]): a book always plays as a book. The
+ * user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
+ */
+fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
+    switch(move) { it.asBook(change(it), library(), books.state.value, now()) }
 
 /**
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
