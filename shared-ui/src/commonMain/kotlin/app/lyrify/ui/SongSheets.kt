@@ -150,8 +150,7 @@ fun SongMenuSheet(
 ) {
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         song?.let { SongSheetHeader(it, title, artists, onArtist, onAlbum, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) }
-        val parts = rows.groupBy { it.part }
-        (parts - SheetPart.TRASH).forEach { (part, inPart) ->
+        rows.groupBy { it.part }.forEach { (part, inPart) ->
             key(part) {
                 when (part) {
                     SheetPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -179,6 +178,22 @@ fun SongMenuSheet(
                                 }
                                 SheetRow.FAVOURITE -> FavouriteRow(song != null && ui?.isFavourite(song) == true) { onRow(row) }
                                 else -> Unit
+                            }
+                        }
+                    }
+                    // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
+                    SheetPart.TRASH -> {
+                        bookmarks?.invoke()
+                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+                        Column {
+                            inPart.forEach { row ->
+                                when (row) {
+                                    SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
+                                    SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
+                                    SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
+                                    SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
+                                    else -> Unit
+                                }
                             }
                         }
                     }
@@ -218,7 +233,7 @@ fun SongMenuSheet(
                                         SheetRow.LYRICS -> MenuTile(glyph(Glyph.LYRICS), stringResource(Res.string.lib_lyrics), onClick = { onRow(row) }, supporting = song?.let { ui?.status(it) }?.let { stringResource(it.style.label) })
                                         SheetRow.TONE -> MenuTile(glyph(Glyph.RING_VOLUME), stringResource(Res.string.player_menu_tone), onClick = { onRow(row) })
                                         SheetRow.CUT -> MenuTile(glyph(Glyph.CONTENT_CUT), stringResource(Res.string.cut_row), onClick = { onRow(row) })
-                                        // "Song info and tags" where Song info has Edit tags at its foot and it has no tile of its own (the player's).
+                                        // "Song info and tags" where Edit tags has no tile of its own (the player's): Song info has it at its foot.
                                         SheetRow.SONG_INFO -> MenuTile(glyph(Glyph.INFO), stringResource(if (SheetRow.EDIT_TAGS in rows || !LocalUiGraph.current.features.tagEditing) Res.string.lib_song_info else Res.string.player_menu_info), onClick = { onRow(row) })
                                         SheetRow.EDIT_TAGS -> MenuTile(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = { onRow(row) })
                                         SheetRow.COVERS_TAGS -> MenuTile(glyph(Glyph.ALBUM), stringResource(Res.string.tools_covers), onClick = { onRow(row) })
@@ -242,22 +257,6 @@ fun SongMenuSheet(
                                 }
                             }
                         }
-                    }
-                }
-            }
-        }
-        bookmarks?.invoke()
-        // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
-        parts[SheetPart.TRASH]?.let { inPart ->
-            HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            Column {
-                inPart.forEach { row ->
-                    when (row) {
-                        SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
-                        SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
-                        SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
-                        SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
-                        else -> Unit
                     }
                 }
             }
