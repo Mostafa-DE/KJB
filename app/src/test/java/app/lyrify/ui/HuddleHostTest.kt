@@ -1152,8 +1152,8 @@ class HuddleHostTest {
 
     @Test
     fun anAlbumsOrPlaylistsCardWithNoneOfItsSongsHereLeavesNoRoomForPlay() {
-        // U3h council r3 nit 3: where Send back doesn't show either, from a friend on the iPhone, and on Android a card you
-        // sent or a past friend's. With a song of it here, Play has its 52 dp place and the 24 dp round it.
+        // Where Send back doesn't show either: from a friend on the iPhone, and on Android a card you sent or a past
+        // friend's. With a song of it here, Play shows, in its 52 dp place and the 24 dp round it.
         var plays by mutableStateOf(false)
         var sends by mutableStateOf(false)
         var id by mutableStateOf("c-album")

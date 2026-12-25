@@ -401,7 +401,7 @@ class HuddleGraphIosTest {
         val making = work.launch {
             IosHuddleGraph.graph({ folder.also { underWay.value = true; runBlocking { made.first { it } } } }, plist::get, { offline }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, paths = { {} }) { false }
         }
-        try {
+        val told = runCatching {
             assertTrue(mainUntil { underWay.value }, "not being made")
             val telling = work.launch { IosHuddleGraph.sounding.value = false }
             assertTrue(mainUntil { telling.isCompleted }, "it waits for the graph")
@@ -409,12 +409,13 @@ class HuddleGraphIosTest {
             assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
             IosHuddleGraph.sounding.value = true
             assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
-        } finally {
-            made.value = true
-            work.cancel()
-            // The main queue goes on meanwhile: a graph half made may still need it.
-            mainUntil(20.seconds) { work.coroutineContext.job.isCompleted }
         }
+        made.value = true
+        work.cancel()
+        // The main queue goes on meanwhile: a graph half made may still need it.
+        val ended = mainUntil(20.seconds) { work.coroutineContext.job.isCompleted }
+        told.getOrThrow()
+        assertTrue(ended, "the graph's making goes on after its cancel")
     }
 
     @Test
