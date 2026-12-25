@@ -157,9 +157,10 @@ private fun SortMenu(expanded: Boolean, selected: SongSort, onDismiss: () -> Uni
  */
 @Composable
 private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQuery) -> Unit, onPick: (LedgerEntry) -> Unit) {
-    // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready.
+    // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready, and none is made of
+    // songs not read yet: it would show as "No matches" once they are.
     val list by produceState<SongList?>(null, ledger, query) {
-        value = withContext(Dispatchers.Default) { songList(ledger, query) }
+        value = if (ledger.readable) withContext(Dispatchers.Default) { songList(ledger, query) } else null
     }
     val listState = rememberLazyListState()
     // A new filter or order starts at the top; a rotation keeps the place.
