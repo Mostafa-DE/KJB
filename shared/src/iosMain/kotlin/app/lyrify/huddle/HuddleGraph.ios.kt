@@ -4,13 +4,11 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
-import app.lyrify.library.COVER_PIXELS_MAX
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Song
 import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
-import app.lyrify.library.scaledIn
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
 import app.lyrify.settings.IosSettings
@@ -60,7 +58,6 @@ import okio.ForwardingFileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.Sink
-import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSApplicationSupportDirectory
@@ -107,7 +104,6 @@ import platform.posix.clock_gettime_nsec_np
 import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.math.min
 import kotlin.native.HiddenFromObjC
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -326,11 +322,8 @@ class IosHuddleGraph(
      * it can't be read or drawn now: [Huddle.listening] asks again. None for a song played from a Camp's file, as on Android.
      */
     internal fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
-        if (path.startsWith("$SONG_FILE_SCHEME://")) return CoverFound.NoArt
-        return when (val found = SongPicture.of(path, library.source.fileOf(SongRef(path)), null)?.let(picture)) {
-            is CoverFound.Own -> friendsCover(found.cover)
-            else -> found
-        }
+        val of = SongPicture.of(path, library.source.fileOf(SongRef(path)), null) ?: return null
+        return (picture(of.copy(folder = null)) as? CoverFound.Own)?.let { friendsCover(it.cover) } ?: CoverFound.NoArt
     }
 
     /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
@@ -751,26 +744,21 @@ fun pushToken(token: String?) {
  * be drawn.
  */
 internal fun friendsCover(own: ByteArray): CoverFound<ByteArray>? = autoreleasepool {
-    var over = false
-    val scaled = scaledIn(own, turned = true) { shorter, longer ->
-        over = shorter.toLong() * longer > COVER_PIXELS_MAX
-        // Rounded up: the shorter side has all the square needs.
-        if (over) null else ((longer.toLong() * min(shorter, Messages.COVER_PX) + shorter - 1) / shorter).toInt()
-    } ?: return@autoreleasepool if (over) CoverFound.NoArt else null
-    val cover = UIImage.imageWithCGImage(scaled)
-    CGImageRelease(scaled)
+    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
     val (width, height) = cover.size.useContents { width to height }
     val side = minOf(width, height, Messages.COVER_PX.toDouble())
+    val times = side / minOf(width, height)
+    // Never the whole cover decoded: some are of 100 megapixels.
+    val small = cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times)) ?: return@autoreleasepool null
     val format = UIGraphicsImageRendererFormat().apply {
         scale = 1.0
         opaque = true
         preferredRange = UIGraphicsImageRendererFormatRangeStandard
     }
-    val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { cover.drawInRect(CGRectMake((side - width) / 2, (side - height) / 2, width, height)) }
+    val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { small.drawInRect(CGRectMake((side - width * times) / 2, (side - height * times) / 2, width * times, height * times)) }
     Messages.COVER_QUALITIES.firstNotNullOfOrNull { quality ->
-        val jpeg = UIImageJPEGRepresentation(square, quality / 100.0) ?: return@autoreleasepool null
-        jpeg.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
-    }?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
+        UIImageJPEGRepresentation(square, quality / 100.0)?.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
+    }?.let { CoverFound.Own(it) }
 }
 
 /** A UI test's network: every request goes nowhere. */
