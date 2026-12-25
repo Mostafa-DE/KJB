@@ -296,9 +296,10 @@ class PlayerGraphIosTest {
                 told.update { it + plays }
             },
             listen = { button, does ->
-                if (button in pressed) twice += button
-                pressed[button] = does
-                { pressed -= button }
+                { pressed.remove(button); Unit }.also {
+                    if (button in pressed) twice += button
+                    pressed[button] = does
+                }
             },
         ).also {
             player = it
