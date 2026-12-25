@@ -942,6 +942,8 @@ class PlayerGraphIosTest {
 
             override fun front(on: Boolean) = Unit
 
+            override fun rerouted() = Unit
+
             override fun start() = true
 
             override fun stop() = Unit
