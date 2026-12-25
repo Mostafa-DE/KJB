@@ -4633,6 +4633,8 @@ class SongFilesTest {
                 }
                 files.fetch(one.copy(token = "t-camp1"), CampFetch.TEMPORARY)
                 files.fetch(two.copy(token = "t-camp2"), CampFetch.TEMPORARY)
+                // Both cards the Camp's before it ends: a fetch still to write its row then writes none, and has no token to give back.
+                assertNotNull("the Camp took both cards", withTimeoutOrNull(10_000) { files.incoming.first { rows -> listOf(one, two).all { rows[it.fileId]?.card != null } } })
                 withTimeoutOrNull(10_000) { stopped.await() }
                 // Get it on the second during the Camp: that card's own download from now on.
                 files.download(two.fileId)
