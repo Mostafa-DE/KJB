@@ -976,7 +976,7 @@ class HuddleTest {
         val read = CompletableDeferred<Unit>()
         val storage = object : HuddleStorage by wrenState {
             override val state = flow {
-                if (!read.isCompleted) emit(HuddleState())
+                if (!read.isCompleted) emit(HuddleState(standIn = true))
                 read.await()
                 emitAll(wrenState.state)
             }

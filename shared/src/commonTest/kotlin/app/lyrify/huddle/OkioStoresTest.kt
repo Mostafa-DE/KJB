@@ -186,7 +186,7 @@ class OkioStoresTest {
         val phone = Locked()
         val store = store(fileSystem = phone)
         val waits = launch(Dispatchers.Default) { store.untilRead() }
-        assertEquals(HuddleState(), store.state.first())
+        assertEquals(HuddleState(standIn = true), store.state.first())
         assertNull(withTimeoutOrNull(300) { waits.join() }, "still locked")
         phone.locked = false
         withTimeout(10_000) { waits.join() }

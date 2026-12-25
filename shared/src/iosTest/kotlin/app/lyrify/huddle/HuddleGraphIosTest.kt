@@ -55,6 +55,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
@@ -136,7 +140,7 @@ class HuddleGraphIosTest {
         retryMs: Long = 60_000,
         home: Path = folder,
         library: IosLibraryGraph = library(home),
-        sockets: SocketPort = KtorSockets(),
+        sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), host, "kjb.test", "4.6.0", http, sockets, retryMs, unlocked = unlocked).also { graphs += it }
 
@@ -182,7 +186,7 @@ class HuddleGraphIosTest {
 
     /**
      * Huddle's server and its bucket for one song file of [size] bytes: each part PUT waits till [let] has let it through,
-     * and [sealed] is what a download gives. [inbox] is handed out to the first read. A new file is the next of [files], then
+     * and [sealed] is what a download gives. Its `clock` always says the same time. [inbox] is handed out to the first read. A new file is the next of [files], then
      * the last again.
      */
     private inner class SongServer(private val size: Long, private val sealed: List<ByteArray> = emptyList(), private var inbox: String? = null, let: Int = Int.MAX_VALUE, files: List<String> = listOf(FILE)) : HttpPort {
@@ -233,6 +237,7 @@ class HuddleGraphIosTest {
                     answer(201, """{"file":"$file","parts":$parts,"expiresAt":4000000000000,"urls":[${(0 until parts).joinToString(",") { "\"https://bucket.test/$file/$it\"" }}]}""")
                 }
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
+                name == "clock" -> answer(200, """{"now":1800000000000}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
                 name == "messages/send" -> when {
                     unanswered.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer.Unsent
@@ -822,48 +827,53 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a Camp's songs go up three at a time beside three others again once KJB was killed`() = runBlocking {
-        befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
+    fun `a Camp's songs go up beside three others again once KJB was killed`() = runBlocking {
+        befriend()
         val library = library()
-        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell")
-        val server = SongServer(300_000, let = 0, files = (1..7).map { FILE.dropLast(1) + it })
-        // No network: they wait in the book, the Camp's four last.
+        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road")
+        val server = SongServer(300_000, let = 0, files = (1..6).map { FILE.dropLast(1) + it })
+        // No network: they wait in the book, the Camp's two last.
         val killed = graph(http = server, library = library)
-        for (song in songs.take(3)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
-        for (song in songs.drop(3)) assertTrue(killed.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
+        for (song in songs.take(4)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
+        for (song in songs.drop(4)) assertTrue(killed.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
         killed.close()
 
         val made = graph(http = server, library = library)
         made.network.value = FileNetwork.WIFI
         made.front.value = true
-        assertTrue(mainUntil(20.seconds) { server.begun.value >= 6 }, "${server.begun.value} began")
-        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 6 }, "the Camp's fourth waits for one of its three places")
+        // Three in all when the Camp's have no places of their own, two when Kit's do not go at all.
+        assertTrue(mainUntil(20.seconds) { server.begun.value >= 5 }, "${server.begun.value} began")
+        // A slow Mac can only let a wrong one pass here: SongFileJobsTest holds the bound.
+        assertFalse(mainUntil(2.seconds) { server.begun.value > 5 }, "Kit's fourth waits for one of the three")
     }
 
     @Test
     fun `the songs a Camp needs go up in the order it plays them`() = runBlocking {
-        befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
+        // Kit's songs go up without an answer first; the Camp is Auk's, as Kit's KJB is too old for one.
+        befriend(friends = listOf(kit, kit.copy(id = "f-auk", name = "Auk", outBox = "out-auk", inBox = "in-auk", joinId = "join-auk", self = "s-auk", level = Messages.LEVEL)))
         val library = library()
         val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell", "Winter Field")
         val ids = (1..8).map { FILE.dropLast(1) + it }
         val server = SongServer(300_000, let = 0, files = ids)
-        val made = graph(http = server, library = library)
+        val made = graph(http = server, library = library, sockets = null)
         made.network.value = FileNetwork.WIFI
         made.front.value = true
         // The three places taken by others, then the Camp's own three: its last two wait.
         for (song in songs.take(3)) assertEquals(SendAnswer.SENT, made.files.send(song, listOf("f-kit"), note = null))
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 3 }, "${server.sent.value}")
-        for (song in songs.drop(3)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
+        for (song in songs.subList(3, 6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 6 }, "${server.sent.value}")
         assertEquals(ids.take(6).toSet(), server.sent.value.toSet())
+        for (song in songs.drop(6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
 
-        val hashes = Regex("\"hash\":\"([^\"]+)\"").findAll(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).map { it.groupValues[1] }.distinct().toList()
-        assertEquals(8, hashes.size, "$hashes")
+        val sent = Json.parseToJsonElement(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).jsonObject.getValue("sent").jsonArray
+        val last = sent.single { it.jsonObject.getValue("fileId").jsonPrimitive.content == ids[7] }.jsonObject.getValue("hash").jsonPrimitive.content
         val boot = { sinceBootNanos() / 1_000_000 }
-        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
-        assertTrue(made.camp.start(listOf("f-kit"), CampSettings()))
-        // Time for the two to stand in line for the Camp's places, which nothing tells of.
-        delay(1_000)
+        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), last, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
+        assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
+        // Time for the two to stand in line, which nothing tells of: too little would fail a right order below. Begun they would
+        // show here, as parts begin on the main queue.
+        assertFalse(mainUntil(10.seconds) { server.sent.value.size > 6 }, "the Camp's last two wait for one of its three places")
         // The three others' go, and one of the Camp's.
         server.let.value = 4
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 7 }, "${server.sent.value}")
@@ -957,7 +967,7 @@ class HuddleGraphIosTest {
         library.repository.refresh()
         val songs = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.size == 2 } as LibraryState.Ready }.library.songs.map { it.copy(durationMs = 8_100) }.sortedByDescending { it.path }
         val server = SongServer(1)
-        val made = graph(http = HttpPort { request -> if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else server.exchange(request) }, library = library)
+        val made = graph(http = server, library = library)
         val output = OfflineOutput()
         val player = player(made, songs, output)
         player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
@@ -1062,11 +1072,7 @@ class HuddleGraphIosTest {
                 override fun cancel() = dropped.update { it + 1 }
             }
         }
-        val http = SongServer(1)
-        val clocked = HttpPort { request ->
-            if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else http.exchange(request)
-        }
-        val made = camped { graph(http = clocked, sockets = sockets) }
+        val made = camped { graph(http = SongServer(1), sockets = sockets) }
         // More than one, should this Mac itself stand still for long enough to be a freeze.
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > dropped.value } }, "the Camp holds the live link")
         val (links, drops) = opened.value to dropped.value
