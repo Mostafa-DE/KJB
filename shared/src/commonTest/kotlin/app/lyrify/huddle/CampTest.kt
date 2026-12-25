@@ -3979,10 +3979,12 @@ class CampTest {
     @Test
     fun `a song comes again after leaving and joining a Camp also when the host never heard of the leave`() = runTest {
         for (heard in listOf(true, false)) {
-            val net = camped(members = listOf("kit", "auk"))
+            val net = camped(members = listOf("kit", "auk")) { it.cards("wren") }
             val kit = net["kit"]
             val sent = { net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() } }
             assertEquals(listOf("f-kit", "f-auk"), sent())
+            wait(Huddle.UNDO_MS)
+            assertEquals(1, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the first card taken")
             kit.files.here["h-lantern"] = SongRef("$SONG_FILE_SCHEME://file-lantern")
 
             kit.link.online = heard
@@ -3997,13 +3999,38 @@ class CampTest {
             assertEquals(CampPhase.LISTENING, kit.view.phase)
             assertEquals(2, net.signals(CampSignalType.NEED, to = "wren").count { it.from == "kit" }, "asked anew")
             assertEquals(listOf("f-kit", "f-auk", "f-kit"), sent(), "the leave heard: $heard")
+            wait(Huddle.UNDO_MS)
+            assertEquals(2, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the second card taken, the leave heard: $heard")
             net["wren"].camp.end()
             runCurrent()
         }
     }
 
     @Test
-    fun `a member back from a pause or a while with no network is sent no song twice`() = runTest {
+    fun `a song comes again after leaving and joining a Camp when the host heard neither`() = runTest {
+        val net = camped(members = listOf("kit", "auk")) { it.cards("wren") }
+        val kit = net["kit"]
+        wait(Huddle.UNDO_MS)
+        assertEquals(1, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the first card taken")
+        kit.link.online = false
+        assertTrue(kit.camp.leave())
+        wait(1_000)
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.JOINING, kit.view.phase, "their JOIN was lost")
+        kit.link.online = true
+        // The host still lists them: its state puts them in before their JOIN goes again.
+        net["wren"].camp.changed(player = false)
+        wait(10_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "the host's state put them in")
+        assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "kit" }, "the host heard their first JOIN alone")
+        assertEquals(listOf("f-kit", "f-auk", "f-kit"), net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() }, "asked for again and sent again")
+        wait(Huddle.UNDO_MS)
+        assertEquals(2, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the second card taken")
+    }
+
+    @Test
+    fun `a member back from a pause or a while with no network asks for no song twice and one who left and joined asks again`() = runTest {
         val net = camped(members = listOf("kit", "auk"))
         val kit = net["kit"]
         kit.camp.paused()
@@ -4015,7 +4042,17 @@ class CampTest {
         kit.link.online = true
         wait(20_000)
         assertEquals(CampPhase.LISTENING, kit.view.phase)
-        assertEquals(1, net["wren"].files.sent.count { it.first == lanternCopy && it.second == listOf("f-kit") })
+        val asked = { net.signals(CampSignalType.NEED, to = "wren").count { it.from == "kit" && (it.message as Message.CampSignal).hash == "h-lantern" } }
+        val sent = { net["wren"].files.sent.count { it.first == lanternCopy && it.second == listOf("f-kit") } }
+        val joins = { net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "kit" } }
+        assertEquals(1, joins(), "a pause and a lost connection are no new join")
+        assertEquals(1 to 1, asked() to sent(), "asked once and sent once")
+
+        assertTrue(kit.camp.leave())
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(2, joins(), "joined again")
+        assertEquals(2 to 2, asked() to sent(), "the song still missing: asked again and sent again")
     }
 
     @Test
