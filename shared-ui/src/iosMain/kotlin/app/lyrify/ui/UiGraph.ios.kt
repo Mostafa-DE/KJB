@@ -270,6 +270,7 @@ internal object IosUiGraph : UiGraph {
         held: HeldLine?,
         onDone: (() -> Unit)?,
     ) {
+        check(held == null) { "No words to select on the iPhone: hold a line only while UiFeatures.selectLyrics is on." }
         // Another song's lyrics start at their top.
         key(lines) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(gap), userScrollEnabled = enabled) {

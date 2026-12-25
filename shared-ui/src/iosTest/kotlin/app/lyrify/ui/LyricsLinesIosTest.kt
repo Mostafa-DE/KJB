@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -12,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -36,6 +38,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -135,15 +138,18 @@ class LyricsLinesIosTest {
     }
 
     @Test
-    fun plainLyricsShowEveryLineInTheSizeAndAlignmentChosen() = runComposeUiTest(testTimeout = 60.seconds) {
+    fun plainLyricsAreInTheSizeAndAlignmentChosenAndTheirOwnWeightAndColour() = runComposeUiTest(testTimeout = 60.seconds) {
         own.start(SettingsJson.encode(Settings(lyrics = LyricsSettings(textSize = LyricsSize.XL, textAlign = LyricsAlign.CENTRE))))
         val sung = listOf("Paper lanterns rise", "Over the harbour glass")
-        show { Still(sung) }
-        val drawn = { sung.map { words -> layoutOf(words).layoutInput.style.let { it.fontSize to it.textAlign } } }
-        val chosen = List(2) { PanelStill.fontSize * 1.36f to TextAlign.Center }
+        var ink = Color.Unspecified
+        show {
+            ink = MaterialTheme.colorScheme.onSurface
+            Still(sung)
+        }
+        val drawn = { sung.map { layoutOf(it).layoutInput.style } }
         // The settings are read off the main thread.
-        runCatching { waitUntil(timeoutMillis = 5_000) { drawn() == chosen } }
-        assertEquals(chosen, drawn())
+        waitUntil("both lines in the size and alignment chosen", timeoutMillis = 5_000) { drawn().all { it.fontSize == PanelStill.fontSize * 1.36f && it.textAlign == TextAlign.Center } }
+        assertEquals(List(2) { FontWeight.Normal to ink }, drawn().map { it.fontWeight to it.color })
     }
 
     @Test
@@ -156,7 +162,7 @@ class LyricsLinesIosTest {
         onNodeWithText("Lantern line 59").assertExists()
         words = lines.map { "Harbour " + it.text }
         waitForIdle()
-        onNodeWithText("Harbour Lantern line 0").assertExists()
+        onNodeWithText("Harbour Lantern line 0").assertIsDisplayed()
     }
 
     @Test
