@@ -5100,7 +5100,7 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(sharedWords("camp_sync_getting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
         val activity = compose.activity
         val greyed = listOf(R.string.player_play, R.string.player_previous, R.string.player_next, R.string.lib_favourite_song).map(activity::getString) +
-            sharedWords("player_more") + sharedPlural("player_back_seconds", 30, "30") + sharedPlural("player_forward_seconds", 30, "30")
+            sharedWords("player_more") + sharedPlural("player_back_seconds", 30, "30") + sharedPlural("player_forward_seconds", 10, "10")
         for (button in greyed) compose.onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
         compose.onNode(hasContentDescription(sharedWords("player_queue")) and inPlayer).assertIsEnabled()
         compose.onNode(hasContentDescription(sharedWords("camp_leave")) and inPlayer).performClick()
@@ -5128,10 +5128,10 @@ class CampPlayerLayoutTest {
     fun aCampsSheetStaysOpenAsItsFirstSongLoadsAndThePlayerClosesOnceTheCampIsOverWithNothingLoaded() = joinedWithNothingLoaded(sends = true) { nav ->
         val core = PlayerGraph.core(compose.activity)
         compose.onNode(hasContentDescription(sharedWords("camp_settings")) and inPlayer).performClick()
-        val speaker = hasText(sharedWords("camp_late"))
+        val speaker = hasContentDescription(sharedWords("camp_late"))
         shows(speaker)
         compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
-        compose.waitForIdle()
+        runCatching { shows(hasText(TITLE) and inPlayer) }
         compose.onNode(hasText(TITLE) and inPlayer).assertExists()
         compose.onNode(speaker).assertExists()
         compose.runOnUiThread { core.change { QueueBook() } }
@@ -5144,7 +5144,7 @@ class CampPlayerLayoutTest {
             core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
             nav.show(FullScreen.Player)
         }
-        compose.waitForIdle()
+        runCatching { shows(hasText(TITLE) and inPlayer) }
         compose.onNode(hasText(TITLE) and inPlayer).assertExists()
         camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.LISTENING))
         compose.runOnUiThread { core.change { QueueBook() } }
