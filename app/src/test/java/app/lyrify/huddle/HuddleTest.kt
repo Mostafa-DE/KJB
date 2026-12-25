@@ -3961,7 +3961,7 @@ class HuddleTest {
             reads++
             emit(LibraryState.Loading)
             delay(1_000)
-            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, podcast), Settings(), BookMarks(mapOf(marked.path to true)))))
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, podcast), Settings(), BookMarks(songs = setOf(marked.path)))))
         }
         val favourites = flowOf(listOf(music.ref))
         val (wren, _) = phone("Wren")

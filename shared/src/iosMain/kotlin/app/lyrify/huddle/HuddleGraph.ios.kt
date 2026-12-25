@@ -98,7 +98,6 @@ import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.UIKit.UIGraphicsImageRendererFormatRangeStandard
 import platform.UIKit.UIImage
 import platform.UIKit.UIImageJPEGRepresentation
-import platform.UIKit.imageByPreparingThumbnailOfSize
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
