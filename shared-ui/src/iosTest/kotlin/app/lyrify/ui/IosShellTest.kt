@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -566,11 +567,17 @@ class IosShellTest {
 
     @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
-        // The server a joined Camp needs: its clock, and a yes to each message.
+        // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
+        // each other when an answer takes far less than one), and a yes to each message.
+        val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
             { request ->
                 when {
-                    request.url.endsWith("/clock") -> HttpAnswer.Answered(200, emptyMap(), "{\"now\":${now()}}".encodeToByteArray())
+                    request.url.endsWith("/clock") -> {
+                        clockAsked.update { it + now() }
+                        val at = Clock.System.now()
+                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                    }
                     request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                     else -> HttpAnswer.Unsent
                 }
@@ -591,6 +598,15 @@ class IosShellTest {
             override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
         }
         val dock = hasContentDescription("Library") and isSelectable()
+        // A Camp listens once it has a state and three clock samples that agree, asked 125 ms apart: few or late ones here
+        // are a slow Mac, many in time are samples that do not agree.
+        fun waitToListen() = try {
+            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+        } catch (_: ComposeTimeoutException) {
+            val view = camp.view.value
+            val asked = clockAsked.value
+            fail("still ${view.phase}, a state there: ${view.state != null}, a clock sample kept: ${camp.serverNow() != null}, the clock asked ${asked.size} times, ms after the first: ${asked.map { it - asked.first() }}, now ${now() - (asked.firstOrNull() ?: now())}")
+        }
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
@@ -603,12 +619,12 @@ class IosShellTest {
                 assertTrue(camp.join(CAMP))
                 camp.received(wren, state)
             }
-            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+            waitToListen()
             onNodeWithText("Camp with Wren is playing").assertDoesNotExist()
             runBlocking { assertTrue(camp.stepOut(StepOut.OWN)) }
             waitFor(hasText("Camp with Wren is playing"))
             onNodeWithText("Rejoin").performClick()
-            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+            waitToListen()
             waitForIdle()
             onNodeWithText("Camp with Wren is playing").assertDoesNotExist()
 
