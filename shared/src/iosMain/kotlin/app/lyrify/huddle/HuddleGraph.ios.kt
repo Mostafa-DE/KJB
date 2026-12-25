@@ -435,8 +435,8 @@ class IosHuddleGraph(
     }
 
     /**
-     * What is [underWay] is finished in the background (F-22), as KJB leaves the front or the music stops: iOS gives the
-     * time for it till the last is done, or till its time is up, once each time. Main queue only.
+     * What is [underWay] is finished in the background (F-22), as KJB leaves the front, the music stops or a pause is told
+     * ([shared]): iOS gives the time for it till the last is done, or till its time is up, once each time. Main queue only.
      */
     private fun finishParts() {
         if (front.value || playing.value || underWay.value == 0) {

@@ -146,6 +146,9 @@ class HuddleGraphIosTest {
     /** Dispatchers.IO is held ([holdIo]). */
     private val held = MutableStateFlow(false)
 
+    /** Dispatchers.IO had a thread left while [held]. */
+    private val threadLeft = MutableStateFlow(false)
+
     /** The player's phone: no other sound, and its own background time given back told in [calls]. */
     private inner class PlayersPhone : Phone {
         override val output = OutputKey(OutputKind.WIRED)
@@ -315,6 +318,7 @@ class HuddleGraphIosTest {
         IosHuddleGraph.sounding.value = false
         while (IosHuddleGraph.played.tryReceive().isSuccess) Unit
         FileSystem.SYSTEM.deleteRecursively(folder)
+        assertFalse(threadLeft.value, "Dispatchers.IO has more than $IO_THREADS threads: KJB's work was not held, so this test showed nothing")
     }
 
     @Test
@@ -1007,20 +1011,16 @@ class HuddleGraphIosTest {
         return made
     }
 
-    /** Every thread of Dispatchers.IO busy till [held] is let go, as on a phone with much to read and write. */
+    /**
+     * Dispatchers.IO busy till [held] is let go, as on a phone with much to read and write. It has one queue, first come first
+     * served: what KJB gives it from here on waits behind these, whatever its threads still do.
+     */
     @OptIn(ExperimentalForeignApi::class)
     private fun holdIo() {
         held.value = true
-        val busy = MutableStateFlow(0)
-        repeat(IO_THREADS) {
-            scope.launch(Dispatchers.IO) {
-                busy.update { it + 1 }
-                while (held.value) usleep(1_000u)
-            }
-        }
-        assertTrue(mainUntil { busy.value == IO_THREADS }, "${busy.value} threads held")
-        val another = scope.launch(Dispatchers.IO) {}
-        assertFalse(mainUntil(200.milliseconds) { another.isCompleted }, "Dispatchers.IO still has a thread")
+        repeat(IO_THREADS) { scope.launch(Dispatchers.IO) { while (held.value) usleep(1_000u) } }
+        // Ahead of KJB's work: while this one waits, so does that. Looked at in [close].
+        scope.launch(Dispatchers.IO) { if (held.value) threadLeft.value = true }
     }
 
     @Test
@@ -1032,8 +1032,10 @@ class HuddleGraphIosTest {
         answer.value = null
         holdIo()
         player.setPlayWhenReady(false)
+        // Looked at before the main queue's next turn, as the sound ends with the pause.
+        assertTrue(mainUntil { !IosHuddleGraph.sounding.value }, "it still sounds")
+        assertEquals(listOf("asked"), tasks, "as its sound ended")
         assertTrue(mainUntil { PLAYER_DONE in calls.value }, "the player keeps its own time")
-        assertEquals(listOf("asked"), tasks, "as the player gave its own time back")
         held.value = false
         assertFalse(mainUntil(1.seconds) { tasks.size > 1 }, "given back before Kit was told")
         answer.value = SENT
