@@ -444,7 +444,7 @@ class SongMenuSheetTest {
         override fun onCreate(): Boolean = true
 
         override fun query(uri: Uri, projection: Array<out String>?, selection: String?, selectionArgs: Array<out String>?, sortOrder: String?): Cursor =
-            MatrixCursor(projection).also { rows -> selectionArgs.orEmpty().forEach { path -> ids[path]?.let { rows.addRow(arrayOf(it, path, "audio/mpeg")) } } }
+            MatrixCursor(projection).also { rows -> selectionArgs.orEmpty().forEach { path -> ids[path]?.let { rows.addRow(arrayOf<Any>(it, path, "audio/mpeg")) } } }
 
         override fun getType(uri: Uri): String? = null
 
