@@ -577,10 +577,19 @@ class IosShellTest {
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own next look (3 s after a change), which would find the song too.
+        // Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as
+        // here, are tried again at the first of them, and that is a change as well.
         fun copyIn(name: String) {
-            val since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
+            val library = IosLibraryGraph.graph().repository.state
+            var last = library.value
+            var since = TimeSource.Monotonic.markNow()
+            waitUntil(timeoutMillis = 20_000) {
+                if (library.value !== last) {
+                    last = library.value
+                    since = TimeSource.Monotonic.markNow()
+                }
+                since.elapsedNow() > 5.seconds
+            }
             FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
         }
         copyIn("Tide")
