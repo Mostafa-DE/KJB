@@ -171,6 +171,18 @@ class SwiftTokensTest {
     }
 
     @Test
+    fun `an address told before a delete counts no more once that is done however late it is looked at`() = runTest {
+        checkedIn = true
+        val told = tokens.telling()
+        assertEquals(true, told(HuddleState(push = "wren-0")), "in place of the one kept")
+        assertEquals(true, tokens.deleteToken())
+        assertEquals(false, told(HuddleState()), "the one deleted")
+        assertEquals("wren-1", tokens.token())
+        assertEquals(false, told(HuddleState(push = "wren-1")), "the one deleted, over the new one")
+        assertEquals(true, tokens.telling()(HuddleState(push = "wren-1")), "Firebase's next")
+    }
+
+    @Test
     fun `a new iPhone's first friends are told its address and once one goes the others are told a new one also while KJB starts`() = runTest {
         token = { "wren-${asked.count { it == "delete" }}" }
         fun friend(name: String) = Friend("f-$name", name, "out-$name", "in-$name", HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)), "join-$name", addedAt = 1)
