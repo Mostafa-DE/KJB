@@ -100,6 +100,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration
+import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -1496,23 +1497,59 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `the Camp is never plugged in so a friend's Camp invite reaches Huddle and leaves the Camp idle`() = serve(standInHuddle()) { port ->
-        val auk = graph(http = local(port))
-        val wren = graph(http = local(port), home = folder / "wren")
+    fun `a friend's Camp reaches this phone's Camp through Huddle and its now names it and the history keeps it once it ended`() = serve(standInHuddle()) { port ->
+        // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
+        val clocked = HttpPort { request ->
+            if (request.url.endsWith("/clock")) {
+                val at = Clock.System.now()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+            } else {
+                local(port).exchange(request)
+            }
+        }
+        val auk = graph(http = clocked, sockets = null)
+        val wren = graph(http = local(port), home = folder / "wren", sockets = null)
         assertTrue(auk.huddle.setName("Auk"))
         assertTrue(wren.huddle.setName("Wren"))
         val link = (auk.huddle.invite(null) as Invited.Link).text
         val joined = wren.huddle.accept(checkNotNull(wren.huddle.parse(link))) as Accepted.Joined
         assertTrue(auk.huddle.sync())
-        val friend = auk.huddle.state.first().friends.single()
-        val heard = mutableListOf<Message>()
-        auk.huddle.plug { from, message -> if (from.id == friend.id) heard += message }
+        val self = checkNotNull(auk.huddle.state.first().self)
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        suspend fun fromWren(make: (id: String, at: Long) -> Message) {
+            assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id, make = make))
+            assertTrue(auk.huddle.sync())
+        }
 
-        assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id) { id, at -> Message.CampSignal(id, at, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tide, startedAt = at) })
-        assertTrue(auk.huddle.sync())
-        assertEquals(listOf(CampSignalType.INVITE to "Y2FtcC1vbmUtMTIzNDU2Nw"), heard.map { (it as Message.CampSignal).type to it.campId }, "the stand-in's invite reached Auk's Huddle")
-        assertEquals(CampView(), auk.camp.view.value)
+        fromWren { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = tide, startedAt = at, join = CampJoin.FREE) }
+        assertEquals(listOf(campId), auk.camp.view.value.invites.map { it.campId })
+        assertTrue(auk.camp.join(campId))
+        var state: Message.CampState? = null
+        fromWren { id, at ->
+            Message.CampState(id, at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = tide, hash = "h-tide", members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = self)), join = CampJoin.FREE).also { state = it }
+        }
+        assertNotNull(withTimeoutOrNull(20_000) { auk.camp.view.first { it.phase == CampPhase.LISTENING } }, "${auk.camp.view.value}")
+
+        auk.huddle.listening(NowState.PLAYING, 0, Clock.System.now().toEpochMilliseconds()) { tide to false }
+        assertNotNull(
+            withTimeoutOrNull(20_000) {
+                while (wren.huddle.state.first().live[joined.friend.id]?.openCamp != campId) {
+                    wren.huddle.sync()
+                    delay(200)
+                }
+            },
+            "Wren sees which Camp Auk is in: ${wren.huddle.state.first().live}",
+        )
+
+        fromWren { id, at -> checkNotNull(state).copy(id = id, at = at, seq = 2, ended = true) }
+        assertNotNull(
+            withTimeoutOrNull(20_000) {
+                while (auk.history.recapOf(campId)?.endedAt == null) delay(200)
+            },
+            "the Camp in the history: ${auk.history.recapOf(campId)}",
+        )
+        assertEquals(listOf(tide), auk.history.recapOf(campId)?.songs?.map { it.song })
     }
 
     @Test

@@ -93,7 +93,7 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays comes with the
+ * ([graph]), made as KJB launches; Android's SharedPlays comes with the
  * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
  * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
  * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
@@ -144,6 +144,10 @@ class IosHuddleGraph(
 
     private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log)
 
+    /** The Camp friends may join, named in each now: none till [camp] is made below. */
+    @Volatile
+    private var openCamp: () -> String? = { null }
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         client,
@@ -155,6 +159,7 @@ class IosHuddleGraph(
         history,
         log,
         socket,
+        openCamp = { openCamp() },
         photos = photos,
         // One claiming over 1024 px a side opens here, yet :shared-ui's NowCover.picture draws none, so its face keeps its letter.
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
@@ -232,8 +237,7 @@ class IosHuddleGraph(
 
     /**
      * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
-     * Not plugged into Huddle: it hears no invite till U2h-b plugs it in. [scope] is a SupervisorJob, so work that fails there
-     * ends nothing of the Camp.
+     * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
      */
     val camp = Camp(
         campLink(huddle),
@@ -250,6 +254,9 @@ class IosHuddleGraph(
 
     init {
         order = { files.sendOrder(camp.view.value.state) }
+        openCamp = { camp.openCampId() }
+        huddle.plug(camp)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
