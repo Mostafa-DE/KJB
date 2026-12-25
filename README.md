@@ -163,8 +163,8 @@ gets covers from the Cover Art Archive and archive.org.
   model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple gives your
   phone for wake-ups.
 - When a friend taps Get your copy on a song, KJB asks you first, unless you set Settings > Huddle > Song requests from
-  friends to Send automatically. If you don't have the song, or your phone can't send it, it tells them so by itself. It
-  also tells a friend who sends you a song file whether you already have the song.
+  friends to Send automatically. If you don't have the song, your phone tells them so by itself. It also tells a friend
+  who sends you a song file whether you already have the song.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.
