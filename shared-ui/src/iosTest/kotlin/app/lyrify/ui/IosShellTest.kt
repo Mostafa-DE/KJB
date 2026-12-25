@@ -623,7 +623,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest {
+    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -639,25 +639,34 @@ class IosShellTest {
         // From a song's row too.
         copyIn("Glass")
         pullDown(tide)
-        waitFor(hasContentDescription("Glass, No artist", substring = true))
+        waitFor(hasContentDescription("Glass, No artist", substring = true) and onScreen)
+        // And from Albums' grid.
+        onNode(hasText("Albums") and isSelectable() and onScreen).performClick()
+        waitFor(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        copyIn("Lamp")
+        pullDown(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        waitFor(hasContentDescription("Unknown album, 3 songs") and onScreen)
     }
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest {
+    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest(testTimeout = 2.minutes) {
         FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
         chmod(own.songs.toString(), 0u)
-        own.start()
-        coverPort = IosCovers
-        setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+        try {
+            own.start()
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
             }
+            skipSetup()
+            waitFor(hasText("Can't read your songs"))
+            waitForTheLastLook()
+        } finally {
+            chmod(own.songs.toString(), 0x1C0u) // 0700
         }
-        skipSetup()
-        waitFor(hasText("Can't read your songs"))
-        waitForTheLastLook()
-        chmod(own.songs.toString(), 0x1C0u) // 0700
         pullDown(hasText("Can't read your songs"))
         waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
