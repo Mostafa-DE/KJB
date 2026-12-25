@@ -53,7 +53,9 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
@@ -80,6 +82,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -118,6 +121,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsStore
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -126,6 +130,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -2553,7 +2558,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         var social by mutableStateOf(false)
         compose.setContent {
-            Shell(1f) {
+            Shell(1f, reading(flowOf(Settings()))) {
                 var more by remember { mutableStateOf(true) }
                 Box(Modifier.size(312.dp, 640.dp)) { CampReactionPicker(hosting, social, open = true, more, { more = it }, {}, Modifier) }
             }
@@ -2622,7 +2627,7 @@ class CampPlayerLayoutTest {
         // 4.5 (design 5.1): the picker never runs past its foot; its rows scroll inside it, the phrases across too.
         val activity = compose.activity
         compose.setContent {
-            Shell(2f) {
+            Shell(2f, reading(flowOf(Settings()))) {
                 Box(Modifier.size(360.dp, 600.dp)) { CampPickerLayer(hosting, social = true, open = true, {}, top = 100, foot = 700) }
             }
         }
@@ -2665,6 +2670,24 @@ class CampPlayerLayoutTest {
         } finally {
             clean(false)
         }
+    }
+
+    @Test
+    fun aPickerOpenBeforeCleanWordsIsReadOffersNoSwearLine() {
+        val read = MutableSharedFlow<Settings>(replay = 1)
+        val loud = listOf("camp_cue_shit", "camp_cue_fuck", "camp_cue_fyeah", "camp_cue_holy", "camp_cue_damn").map { sharedWords(it) }
+        compose.setContent {
+            Shell(1f, reading(read)) {
+                Box(Modifier.size(360.dp, 640.dp)) { CampReactionPicker(hosting, social = true, open = true, more = false, {}, {}, Modifier) }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("camp_cue_riff")).assertExists()
+        loud.forEach { compose.onNodeWithText(it).assertDoesNotExist() }
+        listOf("camp_cue_whoa", "camp_cue_hellyeah", "camp_cue_noway").forEach { compose.onNodeWithText(sharedWords(it)).assertExists() }
+        assertTrue(read.tryEmit(Settings(camp = CampSettings(cleanWords = false))))
+        compose.waitForIdle()
+        loud.forEach { compose.onNodeWithText(it).assertExists() }
     }
 
     @Test
@@ -4107,6 +4130,80 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
         Thread.sleep(3_500)
         compose.runOnIdle { assertEquals(emptyList<FullScreen>(), nav.state.views) }
+    }
+
+    /** The app with its settings read only as [read] tells them. */
+    private fun reading(read: Flow<Settings>): (UiGraph) -> UiGraph = { app -> object : UiGraph by app { override val settings = object : SettingsStore by app.settings { override val settings = read } } }
+
+    /**
+     * The app's Camp header, hosting, Huddle's state on it only as [read] tells it, the settings read at once. [test] gets
+     * each note the header sets, as it is set: a bubble's words are in no semantics, and of two at once only the last shows.
+     */
+    private fun headerReading(read: Flow<HuddleState>, graph: (UiGraph) -> UiGraph = reading(flowOf(Settings())), test: (List<CampNote>) -> Unit) = inTheAppsCamp {
+        val huddle = HuddleGraph.huddle(compose.activity)
+        val state = Huddle::class.java.getDeclaredField("state").apply { isAccessible = true }
+        val real = state.get(huddle)
+        state.set(huddle, read)
+        val notes = mutableListOf<CampNote>()
+        val watching = Snapshot.registerGlobalWriteObserver { set -> (((set as? State<*>)?.value as? IndexedValue<*>)?.value as? CampNote)?.let { notes += it } }
+        try {
+            camp(hosting)
+            compose.setContent { Shell(1f, graph) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.waitForIdle()
+            test(notes)
+        } finally {
+            watching.dispose()
+            state.set(huddle, real)
+        }
+    }
+
+    @Test
+    fun momentsThatComeBeforeHuddleIsReadAreSaidOnceItIsInTheirOrderEachOnce() {
+        // Judged before, the phrase and the dedication to Wren are from and to nobody this phone knows: no bubble at all.
+        val read = MutableSharedFlow<HuddleState>(replay = 1)
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        headerReading(read) { notes ->
+            said(CampMoment.Said("camp-1", "s-wren", "riff"))
+            said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
+            compose.waitForIdle()
+            assertEquals(0, bubbles())
+            assertTrue(read.tryEmit(HuddleState(name = "Wren", self = "s-wren")))
+            // The last said is the one that stays.
+            compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_dedicates_you", "Auk")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNode(hasText(sharedWords("camp_thanks")) and hasClickAction()).assertExists()
+            compose.mainClock.advanceTimeBy(10_000)
+            compose.waitForIdle()
+            assertEquals(0, bubbles())
+            assertEquals(listOf(sharedWords("camp_cue_riff"), sharedWords("camp_dedicates_you", "Auk")), notes.map { it.words })
+        }
+    }
+
+    @Test
+    fun aRudePhraseThatComesBeforeCleanWordsIsReadWaitsForIt() {
+        val read = MutableSharedFlow<Settings>(replay = 1)
+        fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
+        headerReading(flowOf(HuddleState(name = "Wren", self = "s-wren")), reading(read)) { notes ->
+            said(CampMoment.Said("camp-1", "s-auk", "shit"))
+            compose.waitForIdle()
+            assertEquals(0, bubbles())
+            assertTrue(read.tryEmit(Settings(camp = CampSettings(cleanWords = true))))
+            compose.waitUntil(5_000) { bubbles() == 1 }
+            assertEquals(listOf(sharedWords("camp_cue_whoa")), notes.map { it.words })
+        }
+    }
+
+    @Test
+    fun aMomentIsSaidWhenHuddlesFileCannotBeReadToo() {
+        // The state is then an empty stand-in, equal to the one the header draws before it reads any; here it comes after
+        // the settings, so nothing but its coming can start the wait's end.
+        val read = MutableSharedFlow<HuddleState>(replay = 1)
+        headerReading(read) {
+            said(CampMoment.Joined("camp-1", "s-auk"))
+            compose.waitForIdle()
+            assertEquals(0, compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertTrue(read.tryEmit(HuddleState()))
+            compose.waitUntil(5_000) { compose.onAllNodes(hasContentDescription("Auk's in 🤘"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        }
     }
 
     @Test
