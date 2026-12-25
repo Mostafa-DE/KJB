@@ -672,7 +672,7 @@ class IosHuddleGraph(
             }
         }
         scope.launch {
-            // Each change, not only a new answer: the last part may end before this has seen KJB leave the front.
+            // Each change, not only a new answer: the last part may end, or begin and end, before this has seen KJB leave the front.
             combine(front, playing, underWay) { _, _, _ -> }.collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
         }
         var last: nw_path_t = null

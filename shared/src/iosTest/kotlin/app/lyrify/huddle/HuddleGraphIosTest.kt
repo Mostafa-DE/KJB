@@ -255,6 +255,9 @@ class HuddleGraphIosTest {
     /** Dispatchers.IO is held ([holdIo]). */
     private val held = MutableStateFlow(false)
 
+    /** The threads of Dispatchers.IO that [holdIo] has. */
+    private val holding = MutableStateFlow(0)
+
     /** Dispatchers.IO had a thread left while [held]. */
     private val threadLeft = MutableStateFlow(false)
 
@@ -2600,7 +2603,12 @@ class HuddleGraphIosTest {
     @OptIn(ExperimentalForeignApi::class)
     private fun holdIo() {
         held.value = true
-        repeat(IO_THREADS) { scope.launch(Dispatchers.IO) { while (held.value) usleep(1_000u) } }
+        repeat(IO_THREADS) {
+            scope.launch(Dispatchers.IO) {
+                holding.update { it + 1 }
+                while (held.value) usleep(1_000u)
+            }
+        }
         // Ahead of KJB's work: while this one waits, so does that. Looked at in [close].
         scope.launch(Dispatchers.IO) { if (held.value) threadLeft.value = true }
     }
@@ -2693,11 +2701,17 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { made.front.value && made.socket?.held?.value == true && made.underWay.subscriptionCount.value > 0 }, "nothing watches yet")
         mainTurn()
         holdIo()
-        made.underWay.value = 1
-        post(UIApplicationDidEnterBackgroundNotification)
-        assertEquals(listOf("asked"), tasks)
-        made.underWay.value = 0
-        held.value = false
+        try {
+            // With a thread left the watch would see the part, and this test show nothing.
+            withTimeoutOrNull(20.seconds) { holding.first { it == IO_THREADS } }
+            assertEquals(IO_THREADS, holding.value, "threads of Dispatchers.IO held")
+            made.underWay.value = 1
+            post(UIApplicationDidEnterBackgroundNotification)
+            assertEquals(listOf("asked"), tasks)
+            made.underWay.value = 0
+        } finally {
+            held.value = false
+        }
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "the watch saw no part, so iOS's time is kept: $tasks")
     }
 
