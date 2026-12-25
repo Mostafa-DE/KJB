@@ -153,9 +153,11 @@ class ComponentsIosTest {
         work(false)
         val rest = top()
         onNodeWithContentDescription("Close sheet").performClick()
-        mainClock.advanceTimeBy(50)
-        // Still moving, so its next frame tells the sheet.
+        var frames = 0
+        while (top() <= rest && frames++ < 10) mainClock.advanceTimeByFrame()
+        // Just off its place and in sight: still moving, so its next frame tells the sheet.
         assertTrue(top() > rest)
+        onNodeWithText("Notes").assertIsDisplayed()
         busy = true
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
@@ -180,7 +182,10 @@ class ComponentsIosTest {
             }
         }
         // A click takes a frame itself, and could end on a card in sight.
-        untilInSight { onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick) }
+        untilInSight {
+            assertEquals(0, away)
+            onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        }
         mainClock.advanceTimeBy(700)
         assertEquals(0, away)
         onNodeWithText("Notes").assertIsDisplayed()
@@ -283,15 +288,16 @@ internal fun ComposeUiTest.untilInSight(act: () -> Unit) {
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), held: () -> Unit = {}) {
     mainClock.autoAdvance = false
-    node.performTouchInput { down(from()) }
     try {
+        node.performTouchInput { down(from()) }
         moves.forEach { move ->
             node.performTouchInput { moveBy(way * move) }
             waitForIdle()
         }
         held()
-    } finally {
+        // Not in the finally: with the sheet already gone it would throw over what failed first.
         node.performTouchInput { up() }
+    } finally {
         mainClock.autoAdvance = true
     }
     waitForIdle()

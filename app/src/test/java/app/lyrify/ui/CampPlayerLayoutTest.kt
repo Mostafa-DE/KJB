@@ -5109,9 +5109,9 @@ class CampPlayerLayoutTest {
                 shadowOf(Looper.getMainLooper()).idle()
                 compose.onAllNodesWithText(next).fetchSemanticsNodes().isNotEmpty()
             }
-            // Tapped at every frame until the next card's top edge, 9 dp over its handle, is on the screen.
+            // Tapped at every frame until the next card's top edge, 9 dp over its handle, is on the screen, or a tap answered it.
             var taps = 0
-            while (taps < 60 && compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot().top - 9.dp >= compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom) {
+            while (taps < 60 && compose.onAllNodesWithText(next).fetchSemanticsNodes().isNotEmpty() && compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot().top - 9.dp >= compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom) {
                 compose.dismissSheet("scrim", next)
                 compose.mainClock.advanceTimeByFrame()
                 taps++

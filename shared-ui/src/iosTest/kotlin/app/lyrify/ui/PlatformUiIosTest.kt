@@ -217,7 +217,10 @@ class PlatformUiIosTest {
                 LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
             }
         }
-        untilInSight { back.backCompleted() }
+        untilInSight {
+            assertEquals(0, away)
+            back.backCompleted()
+        }
         mainClock.advanceTimeBy(700)
         assertEquals(0, away)
         onNodeWithText("Notes").assertIsDisplayed()
