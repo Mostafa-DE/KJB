@@ -5053,18 +5053,27 @@ class CampPlayerLayoutTest {
 
     /**
      * For each way to put a sheet away: whether [next] shows once [first] is put away, and whether nothing is left over the
-     * app once [next] is too. [ask] asks both.
+     * app once [next] is too. [ask] asks both; [after] is the Camp between two ways.
      */
-    private fun asksInARow(first: String, next: String, ask: () -> Unit): Map<String, Pair<Boolean, Boolean>> = SHEET_WAYS.associateWith { way ->
+    private fun asksInARow(first: String, next: String, after: CampView = CampView(), ask: () -> Unit): Map<String, Pair<Boolean, Boolean>> = SHEET_WAYS.associateWith { way ->
         ask()
         compose.waitUntil(10_000) { compose.sheetShows(first) }
-        compose.putSheetAway(way, first)
+        answerAsk(way, first)
         val shown = compose.sheetShows(next)
-        compose.putSheetAway(way, next)
+        answerAsk(way, next)
         (shown to !ShadowDialog.getLatestDialog().isShowing).also {
-            camp(CampView())
+            camp(after)
             compose.mainClock.advanceTimeBy(1_000)
         }
+    }
+
+    /** The ask that says [text] put away [way]. A knock's answer reads the friends on another thread first: one that came late took the next way's ask. */
+    private fun answerAsk(way: String, text: String) {
+        val view = HuddleGraph.camp(compose.activity).view
+        val knocks = if (compose.sheetShows(text)) view.value.knocks.size else 0
+        compose.putSheetAway(way, text)
+        compose.waitUntil(10_000) { knocks == 0 || view.value.knocks.size < knocks }
+        compose.waitForIdle()
     }
 
     private val eachInTurn = SHEET_WAYS.associateWith { true to true }
@@ -5084,7 +5093,8 @@ class CampPlayerLayoutTest {
                 "asks to invite" to asksInARow(sharedWords("camp_wants_invite", "Auk", "Moss"), sharedWords("camp_wants_invite", "Kit", "Rook")) {
                     camp(hosting.copy(brings = listOf(CampBring("f-auk", "Auk", "f-moss", "Moss"), CampBring("f-kit", "Kit", "f-rook", "Rook"))))
                 },
-                "friend requests" to asksInARow(sharedWords("camp_wants_friends", "Rook"), sharedWords("camp_wants_friends", "Moss")) {
+                // In one Camp throughout: leaving it drops its friend requests on the Camp's own thread, late enough to take the next way's.
+                "friend requests" to asksInARow(sharedWords("camp_wants_friends", "Rook"), sharedWords("camp_wants_friends", "Moss"), after = member.copy(state = strangers, keep = true)) {
                     camp(member.copy(state = strangers, keep = true, meets = listOf(CampMeet("s-rook", "Rook", "code-1"), CampMeet("s-moss", "Moss", "code-2"))))
                 },
             )
