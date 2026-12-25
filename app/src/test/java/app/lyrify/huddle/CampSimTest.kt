@@ -125,6 +125,7 @@ class CampSimTest {
     /** Every phone's Camp song files: each one ready, none sent or fetched. */
     private val files = object : CampFiles {
         override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
+        override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = true
         override fun uploading(hash: String): Boolean = false
         override fun room(size: Long): Boolean = true
         override fun fetch(file: SongFile, how: CampFetch) = Unit

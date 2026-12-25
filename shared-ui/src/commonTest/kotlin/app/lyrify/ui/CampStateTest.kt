@@ -151,6 +151,8 @@ class CampStateTest {
         val files = object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
 
+            override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = false
+
             override fun uploading(hash: String): Boolean = false
 
             override fun room(size: Long): Boolean = true

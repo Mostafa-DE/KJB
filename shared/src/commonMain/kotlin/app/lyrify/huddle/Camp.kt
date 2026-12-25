@@ -49,6 +49,7 @@ import kotlin.coroutines.AbstractCoroutineContextElement
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToLong
+import kotlin.random.Random
 
 // The shared timeline (spec Amendment 2)
 
@@ -1492,6 +1493,12 @@ interface CampFiles {
     /** Sends [song]'s file to [friendIds] for the Camp [campId]: a host's answer to a NEED, a member's to its addition. */
     suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean
 
+    /**
+     * [friendId] asked for [song] again in one stay, its [send] done: its card goes once more, with the file and the token
+     * they hold. The song is uploaded a second time for it only when the server soon lets that file go, or did.
+     */
+    suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean
+
     /** Whether this phone's upload of the song of [hash] is under way: from its file's make till done, but not once a stall end went by with no part gone up. */
     fun uploading(hash: String): Boolean
 
@@ -1544,9 +1551,10 @@ interface CampFiles {
  *   (STEPPED_OUT, which a KJB 4.2.0 reads), never taking them out, and each one getting the song playing
  *   ([CampMember.getting], cm1). A member that never said HERE (KJB 4.2.0, or a host thought older) is never away for
  *   being quiet.
- * - A song a member lacks is asked for once (NEED) when it plays or is next, if the host sends songs; a Camp song's file
- *   comes through [files], kept, or as a temporary copy when the host or the member keeps none (fx14), or streamed when the
- *   disk is full.
+ * - A song a member lacks is asked for (NEED) when it plays or is next, if the host sends songs, again while no card of it
+ *   comes ([NEEDS_MAX] times at most, each host), a repeat as the same card, its file uploaded anew only when the server
+ *   soon lets it go ([CampFiles.cardAgain]); a Camp song's file comes through [files], kept, or as a temporary copy when
+ *   the host or the member keeps none (fx14), or streamed when the disk is full.
  * - Reactions (4.3, rx1, [react]): each floats on its own phone at once; a member's go to the host, at level 3 only
  *   ([Message.CampReact]), and the host's states carry everyone's to the members at level 3, never to one on 4.2. Never
  *   kept: shown only on a Camp screen open then ([reactions]).
@@ -1893,17 +1901,31 @@ class Camp(
     private val seekLeadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(seekPreparesMs)
     private var rejoinedAt = Long.MIN_VALUE / 2
 
-    /** Hashes looked for (and asked for when missing), by a member. */
-    private val looked = HashSet<String>()
+    /** Hashes looked for by a member, each with its asks when missing ([Asked]). Under [lock]. */
+    private val looked = HashMap<String, Asked>()
+
+    /** How often this member asked its host for a song (NEED), when it last asked any ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
+    private class Asked(val times: Int = 0, val at: Long? = null, val settled: Boolean = false)
+
+    /** The mark of this phone's stay in its Camp, as its NEEDs say it: its hosts only look whether two are the same. A change of host keeps it. */
+    private var stay = 0L
 
     /**
-     * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
-     * to its end. [end] waits for those only after its ended states and ENDs went, or with none sent as its gate holds, at most
-     * [FILE_STOP_MS], so it returns once a started send is safe, its upload queued, or the cap wins, and no member waits for a
-     * file. Its card, held by Huddle.send at least UNDO_MS, may come after that member's ended state: the member drops it, its
-     * Camp not live ([received]).
+     * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started, or waiting to go
+     * once more; one started runs to its end. [end] waits for those only after its ended states and ENDs went, or with none
+     * sent as its gate holds, at most [FILE_STOP_MS], so it returns once a started send is safe, its upload queued, or the cap
+     * wins, and no member waits for a file. Its card, held by Huddle.send at least UNDO_MS, may come after that member's ended
+     * state: the member drops it, its Camp not live ([received]).
      */
     private val fileSends = ArrayList<Job>()
+
+    /** A member's NEED: who, the song's hash and the [stay] they ask in. */
+    private data class SongAsk(val friendId: String, val hash: String, val stay: Long)
+
+    /** The send under way for each ask, the asks made again meanwhile, and those whose file went ([sendFile]). Under [lock]. */
+    private val askSends = HashMap<SongAsk, Job>()
+    private val askedAgain = HashSet<SongAsk>()
+    private val went = HashSet<SongAsk>()
 
     /** A member's own additions by hash; songs added that the host waits for. */
     private val mine = HashMap<String, SongRef>()
@@ -3523,6 +3545,7 @@ class Camp(
     }
 
     override suspend fun received(friend: Friend, message: Message) {
+        if (message is Message.Share) cardCame(friend, message.card)
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
@@ -3652,6 +3675,8 @@ class Camp(
             if (v.hostId != friend.id) {
                 waitingT = null
                 rollBack()
+                // This host was asked for none: the asks start at none, the last one's time kept, as the old host's card may still come.
+                looked.keys.toList().forEach { hash -> looked[hash]?.takeIf { !it.settled }?.let { looked[hash] = Asked(at = it.at) } }
             }
             answered(state.k?.takeIf { k -> state.rev != null && waitingT?.let { k.t >= it } == true })
             // A host on its own queue answers none: a tap made under it chains on nothing (18.27 item 6).
@@ -4119,6 +4144,7 @@ class Camp(
                             _moments.tryEmit(CampMoment.Left(signal.campId!!, friend.self, signal.bye))
                         }
                         suggestAnswers.remove(friend.id)
+                        askedAgain.removeAll { it.friendId == friend.id }
                         skipping = skipping.filterNot { it.friendId == friend.id }
                         _view.update { it.copy(suggestions = it.suggestions.filterNot { suggestion -> suggestion.friendId == friend.id }, skipAsks = skipsShown(levels), brings = it.brings.filterNot { bring -> bring.byId == friend.id }) }
                     }
@@ -4235,7 +4261,7 @@ class Camp(
                 val dedicates = lock.withLock { songs.firstNotNullOfOrNull { it.dedication }?.let { mayDedicate(friend.self, it.to, host) } == true }
                 added(friend, songs.take(Messages.CAMP_ADD_MAX).map { it.copy(by = friend.self, dedication = it.dedication?.takeIf { dedicates }) }, friend.shownName)
             }
-            CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return, signal.campId ?: return)
+            CampSignalType.NEED -> if (rules.autoSend) sendFile(friend.id, signal.hash ?: return, signal.campId ?: return, signal.startedAt)
             // On the Timeline every tap folds, let in or not, the gate read at the fold (18.11); a host on its own queue hears only
             // the ones it lets in, and a Next's or a Previous's place is for a Timeline host: its player goes from its own.
             CampSignalType.CONTROL -> if (!_view.value.ownQueue || campControls(_view.value.state, friend.self)) {
@@ -4568,31 +4594,59 @@ class Camp(
 
     /**
      * A member lacks the song of [hash]: the host sends its file each time they ask, on its own ([fileSends]), so the
-     * member's states never wait for it. They ask once a stay ([looked]), so one who asks again left and joined, their copy
-     * gone, and the host may have heard neither. None once the Camp's End is stamped or [campId] is not this host's Camp,
-     * and one not started by then never is ([sendState], [stop]).
+     * member's states never wait for it. Asked again in the same [stay], the same card goes ([CampFiles.cardAgain]), or the
+     * file if it did not go before; for all asks made while a send is under way once, [NEED_AGAIN_MS] after it. In another
+     * stay their copy is gone, and the host may have heard neither their leave nor their join: sent anew, as to a KJB that
+     * names no stay and asks once in each. None once the Camp's End is stamped or [campId] is not this host's Camp, and one
+     * not started by then never is ([sendState], [stop]).
      */
-    private suspend fun sendFile(friendId: String, hash: String, campId: String) {
+    private suspend fun sendFile(friendId: String, hash: String, campId: String, stay: Long?) {
         lock.withLock {
             val v = _view.value
             if (v.phase != CampPhase.HOSTING || v.campId != campId) return
             val state = v.state?.takeIf { !it.ended } ?: return
             val song = (listOfNotNull(state.song?.let { CampSong(it, state.hash ?: return) }) + state.next).firstOrNull { it.hash == hash } ?: return
+            val ask = stay?.let { SongAsk(friendId, hash, it) }
+            if (ask != null && askSends[ask]?.isActive == true) {
+                askedAgain += ask
+                return
+            }
+            val again = ask in went
             fileSends.removeAll { it.isCompleted }
             fileSends += scope.launch {
-                val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same ?: return@launch
-                // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
-                // (b2 council r5, K1).
-                if (!lock.withLock { isActive }) return@launch
-                withContext(NonCancellable) { files.send(copy, listOf(friendId), campId) }
-            }
+                var more = false
+                try {
+                    val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same
+                    // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
+                    // (b2 council r5, K1).
+                    if (!lock.withLock { isActive }) return@launch
+                    val asked = withContext(NonCancellable) {
+                        val gone = copy != null && if (again) files.cardAgain(copy, friendId, campId) else files.send(copy, listOf(friendId), campId)
+                        ask != null && lock.withLock {
+                            if (gone) went += ask
+                            ask in askedAgain
+                        }
+                    }
+                    // Sent or not: a card can be lost on its way too, the member's asks all made by then.
+                    if (asked) delay(NEED_AGAIN_MS)
+                } finally {
+                    if (ask != null) withContext(NonCancellable) {
+                        lock.withLock {
+                            askSends.remove(ask)
+                            more = askedAgain.remove(ask) && handing == null && rules.autoSend && joined.any { it.friendId == friendId }
+                        }
+                    }
+                }
+                if (more) sendFile(friendId, hash, campId, stay)
+            }.also { if (ask != null) askSends[ask] = it }
         }
     }
 
     /**
      * The song playing on the timeline now and the next one, looked for on this phone once each: the same audio is this
      * phone's copy; one it has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host
-     * (NEED), or the user told the host sends none.
+     * (NEED), or the user told the host sends none. An ask or the host's send can be lost: asked again each [NEED_AGAIN_MS]
+     * while it is one of the two and no card of it came ([cardCame]), [NEEDS_MAX] times each host.
      */
     private suspend fun resolve() {
         val player = player ?: return
@@ -4601,26 +4655,68 @@ class Camp(
         if (v.phase !in MEMBER && !(v.phase == CampPhase.HOSTING && !v.ownQueue)) return
         val wanted = listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }, state.next.firstOrNull())
         for (song in wanted) {
-            if (song.hash in _view.value.copies || !lock.withLock { looked.add(song.hash) }) continue
-            val copy = player.copy(song.song, song.hash)
-            // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
-            if (copy == null) {
-                lock.withLock { looked.remove(song.hash) }
-                continue
+            if (song.hash in _view.value.copies) continue
+            // Settled while this phone's own songs are read: no other look asks meanwhile.
+            val looking = Asked(settled = true)
+            val before = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = looking } }
+            if (before == null) {
+                var copy: CampCopy? = null
+                try {
+                    copy = player.copy(song.song, song.hash)
+                } finally {
+                    // The library not read yet, or the look cut short: no answer, found or not; looked for again at the next look
+                    // (each second, [tick]).
+                    if (copy == null) withContext(NonCancellable) { lock.withLock { if (looked[song.hash] === looking) looked.remove(song.hash) } }
+                }
+                if (copy == null) continue
+                if (copy.same != null) {
+                    _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
+                    continue
+                }
+                _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
+                // Not here: to be asked for, unless its card came meanwhile.
+                lock.withLock { if (looked[song.hash] === looking) looked[song.hash] = Asked() }
             }
-            if (copy.same != null) {
-                _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
-                continue
-            }
-            _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
-            if (files.playableNow(song.hash) != null) continue
             val host = v.hostId ?: continue
-            if (state.autoSend) {
-                link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash) }
-            } else {
-                _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
+            if (!state.autoSend) {
+                if (before == null && files.playableNow(song.hash) == null) _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
+                continue
             }
+            if (lock.withLock { due(v, song.hash) } == null) continue
+            val here = files.playableNow(song.hash) != null
+            // Looked at anew: its card may have come meanwhile, another look asked, or this phone left the Camp.
+            val since = lock.withLock {
+                val asked = due(v, song.hash) ?: return@withLock null
+                looked[song.hash] = if (here) Asked(settled = true) else Asked(asked.times + 1, nowMs())
+                stay.takeIf { !here }
+            } ?: continue
+            link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash, startedAt = since) }
         }
+    }
+
+    /**
+     * The song of [hash] as its host is to be asked for it now, null when not, or no more in [v]'s Camp with [v]'s host. None
+     * goes while back from a freeze (F-26): its card, or the Camp's end, can be in what the gate's sync has yet to read.
+     * Under [lock].
+     */
+    private fun due(v: CampView, hash: String): Asked? = looked[hash]?.takeIf {
+        gate == null && !it.settled && it.times < NEEDS_MAX && (it.at == null || nowMs() - it.at >= NEED_AGAIN_MS) &&
+            _view.value.let { now -> now.phase in MEMBER && now.campId == v.campId && now.hostId == v.hostId }
+    }
+
+    /**
+     * A card for a song this member lacks: no more asks, its file comes from here on ([CampFiles.fetch]), from the host or
+     * one before it. One without a file, from the host alone: a song whose ending KJB doesn't send comes as its card, each
+     * time it is asked for, with the library's length where the state has the player's.
+     */
+    private suspend fun cardCame(friend: Friend, card: Card) {
+        val v = _view.value
+        if (card.file == null && friend.id != v.hostId) return
+        val state = v.state ?: return
+        val file = card.file
+        val hashes = if (file != null) listOf(file.hash).filter { file.campId == v.campId }
+        else (listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }) + state.next).filter { it.song == card.songs.singleOrNull()?.copy(durationMs = it.song.durationMs) }.map { it.hash }
+        lock.withLock { hashes.forEach { if (it in looked) looked[it] = Asked(settled = true) } }
     }
 
     /**
@@ -5376,6 +5472,11 @@ class Camp(
         askedFor = null
         tookOver = false
         looked.clear()
+        // No clock's time: one says the same again once the phone was started anew, or right after a leave.
+        stay = Random.nextLong()
+        askSends.clear()
+        askedAgain.clear()
+        went.clear()
         mine.clear()
         adds.clear()
         unreadAdds.clear()
@@ -5505,6 +5606,10 @@ class Camp(
          * a re-ask may cross it; that only means a second MEET, which `met()` shows once (K8).
          */
         const val KEPT_WAIT_MS: Long = 120_000
+
+        /** A member asks the host for a missing song again after this long while no card of it came, [NEEDS_MAX] times each host. */
+        const val NEED_AGAIN_MS: Long = 15_000
+        private const val NEEDS_MAX = 3
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000

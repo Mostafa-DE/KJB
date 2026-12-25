@@ -301,7 +301,8 @@ sealed interface Message {
      * [song] and [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
      * it (4.3), or instead several [songs] at once in their order, each with its hash and favourite, up to
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
-     * a NEED's [hash]; a CONTROL's [action] and [positionMs];
+     * a NEED's [hash], and from 4.7 as [startedAt] the mark of the member's stay, no time, so its host knows an ask made
+     * again from one after a leave and a join (a KJB before passes over it); a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song], and a WANT's [fileId] when it
      * answers a card on request (u6); a HAVE's [fileId] alone; a HERE's [hash], the song
      * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
@@ -751,7 +752,7 @@ object Messages {
                         val songs = (signal[NEXT_KEY] as? JsonArray)?.mapNotNull { campSongOf(it)?.copy(by = null, id = null) }?.take(CAMP_ADD_MAX)?.ifEmpty { null } ?: return null
                         Message.CampSignal(id, at, campId, type, songs = firstDedication(songs))
                     }
-                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
+                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, startedAt = signal.long(STARTED_KEY))
                     CampSignalType.CONTROL -> Message.CampSignal(
                         id, at, campId, type,
                         action = CampAction.entries.firstOrNull { it.name.lowercase() == signal.text(ACTION_KEY) } ?: return null,
