@@ -30,7 +30,7 @@ Third-party software built into the app (screens, storage and network)
 - Kotlin/Native 2.4.21's library and runtime (https://github.com/JetBrains/kotlin), Apache License 2.0, Copyright
   JetBrains s.r.o., with parts of Apache Harmony (Copyright The Apache Software Foundation), GWT (Copyright 2007-08
   Google Inc.) and Guava (Copyright 2011 The Guava Authors), Apache License 2.0; Boost's hash functions (Copyright
-  2005-2014 Daniel James) and utfcpp (Copyright 2006 Nemanja Trifunovic), Boost Software License 1.0; Dmitry Vyukov's
+  2005-2014 Daniel James), Boost Software License 1.0; Dmitry Vyukov's
   bounded queue, BSD 2-Clause License; and, in Harmony's regular expressions, Unicode's data (Copyright 1991-2005
   Unicode, Inc.), under Unicode's Terms of Use.
 - Okio 3.18.2 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc.
@@ -132,11 +132,6 @@ Copyright 2016-2025 JetBrains s.r.o and contributors
    Copyright 2017-2023 JetBrains s.r.o and respective authors and developers
 
    Skiko
-
-   This project contains code adapted from "The Android Open Source Project" licensed under the Apache License, Version
-   2.0 (the "License"):
-
-   https://android.googlesource.com/platform/frameworks/base
 
    Apache Harmony, inside Kotlin's native library
 
