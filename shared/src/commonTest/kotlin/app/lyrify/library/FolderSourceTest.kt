@@ -482,12 +482,16 @@ class FolderSourceTest {
     @Test
     fun `a ref to a file the scan skips finds none`() {
         val kept = listOf("Application Supports/Tide Bell.mp3", "Music/Application Support/Tide Bell.mp3")
-        val skipped = listOf(".Tide Bell.mp3", "Music/.Tide Bell.mp3", ".Trash/Tide Bell.mp3", "Application Support/KJB/Tide Bell.mp3", "application support/Tide Bell.mp3")
+        val skipped = listOf(".Tide Bell.mp3", "Music/.Tide Bell.mp3", ".Trash/Tide Bell.mp3", "Application Support/KJB/Tide Bell.mp3")
         (kept + skipped).forEach { write(it) }
 
         assertEquals(kept.map { "kjb-docs:/$it" }, songs().map { it.path })
         kept.forEach { assertNotNull(source.fileOf(SongRef("kjb-docs:/$it")), it) }
         skipped.forEach { assertNull(source.fileOf(SongRef("kjb-docs:/$it")), it) }
+
+        files.deleteRecursively(root / "Application Support")
+        write("application support/Tide Bell.mp3")
+        assertNull(source.fileOf(SongRef("kjb-docs:/application support/Tide Bell.mp3")))
     }
 
     /** A file picked in the phone's folder [from]. */
