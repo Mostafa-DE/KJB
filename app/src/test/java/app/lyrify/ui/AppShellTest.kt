@@ -1186,10 +1186,12 @@ class AppShellTest {
         val restoration = StateRestorationTester(compose)
         showShellPlaying(setContent = restoration::setContent)
         val player = hasContentDescription("Close the player")
+        val lyrics = hasContentDescription("Back to the player")
+        fun drawn(what: SemanticsMatcher) = compose.onAllNodes(what, useUnmergedTree = true).fetchSemanticsNodes().size
         /** How many players are drawn, and whether the player and the lyrics are said. */
         fun views(): Pair<Int, List<Boolean>> {
             compose.waitForIdle()
-            return compose.onAllNodes(player, useUnmergedTree = true).fetchSemanticsNodes().size to listOf(said(player), said(hasContentDescription("Back to the player")))
+            return drawn(player) to listOf(said(player), said(lyrics))
         }
         val asked = listOf(FullScreen.Player, FullScreen.FullLyrics, FullScreen.Player)
         asked.forEach { view ->
@@ -1198,16 +1200,17 @@ class AppShellTest {
         }
         assertEquals("the player asked for again", 1 to listOf(false, true), views())
         goAndComeBack(restoration)
+        compose.waitUntil("the player and the lyrics are drawn again", 10_000) { drawn(player) > 0 && drawn(lyrics) > 0 }
         assertEquals("the views back", 1 to listOf(false, true), views())
         assertEquals(asked, checkNotNull(newestNavigator).state.views)
         compose.runOnUiThread { checkNotNull(newestNavigator).close(FullScreen.FullLyrics) }
         assertEquals("the lyrics closed", 1 to listOf(true, false), views())
     }
 
-    /** Whether the message [text] is in the window that shows [what]. */
-    private fun messageBeside(text: String, what: SemanticsMatcher): Boolean {
+    /** Whether the message [text] is said, in the window that shows [what]. */
+    private fun saidBeside(text: String, what: SemanticsMatcher): Boolean {
         compose.waitForIdle()
-        return compose.onNode(hasText(text)).fetchSemanticsNode().root === compose.onNode(what).fetchSemanticsNode().root
+        return said(hasText(text)) && compose.onNode(hasText(text)).fetchSemanticsNode().root === compose.onNode(what).fetchSemanticsNode().root
     }
 
     @Test
@@ -1221,11 +1224,11 @@ class AppShellTest {
         compose.waitUntil("the sheet shows", 10_000) { said(sheet) }
         val scope = MainScope()
         scope.launch { toasts.show("Kit ended the Camp") }
-        assertTrue("the message is in the sheet", messageBeside("Kit ended the Camp", sheet))
+        assertTrue("the message is said in the sheet", saidBeside("Kit ended the Camp", sheet))
         compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
         compose.waitForIdle()
         assertTrue("the player shows under the sheet", said(hasContentDescription("Close the player")))
-        assertTrue("the message stays in the sheet", messageBeside("Kit ended the Camp", sheet))
+        assertTrue("the message is still said in the sheet", saidBeside("Kit ended the Camp", sheet))
         scope.cancel()
     }
 
@@ -1254,11 +1257,11 @@ class AppShellTest {
         }
         val scope = MainScope()
         scope.launch { toasts.show("Kit ended the Camp") }
-        assertTrue("the message is in the window", messageBeside("Kit ended the Camp", hasText("The songs")))
+        assertTrue("the message is said in the window", saidBeside("Kit ended the Camp", hasText("The songs")))
         compose.runOnUiThread { views = views + FullScreen.FullLyrics }
         compose.waitForIdle()
         assertTrue("the lyrics show under the window", said(hasText("The lyrics")))
-        assertTrue("the message stays in the window", messageBeside("Kit ended the Camp", hasText("The songs")))
+        assertTrue("the message is still said in the window", saidBeside("Kit ended the Camp", hasText("The songs")))
         scope.cancel()
     }
 

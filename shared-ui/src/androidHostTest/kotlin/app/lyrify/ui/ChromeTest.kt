@@ -300,7 +300,7 @@ class ChromeTest {
         assertTrue(toasts.showsIn(sheet))
         val view = mutableStateOf(LayerPlace.TOP)
         toasts.register(view)
-        assertEquals("a view opens under the sheet", listOf(true, false), listOf(sheet, view).map(toasts::showsIn))
+        assertEquals("a view opens under the sheet", listOf(false, false, false, true, false), listOf(shell, recap, player, sheet, view).map(toasts::showsIn))
         toasts.unregister(view)
         toasts.unregister(sheet)
         assertTrue(toasts.showsIn(recap))
