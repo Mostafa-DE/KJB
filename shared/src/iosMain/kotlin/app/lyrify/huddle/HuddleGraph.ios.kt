@@ -4,11 +4,13 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
-import app.lyrify.library.AvTagReader
+import app.lyrify.library.COVER_PIXELS_MAX
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
+import app.lyrify.library.scaledIn
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
 import app.lyrify.settings.IosSettings
@@ -58,6 +60,7 @@ import okio.ForwardingFileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.Sink
+import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSApplicationSupportDirectory
@@ -104,6 +107,7 @@ import platform.posix.clock_gettime_nsec_np
 import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.min
 import kotlin.native.HiddenFromObjC
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -141,6 +145,7 @@ class IosHuddleGraph(
     internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
     /** The player's plays without a book's, in its order: the process's are [played]. */
     private val events: ReceiveChannel<PlayEvent> = Channel(),
+    private val picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -316,13 +321,13 @@ class IosHuddleGraph(
     }
 
     /**
-     * The cover the song at [path] has in its own file, as friends get it: as Android's HuddleGraph.plays makes it, square
-     * from its middle, at the best of [Messages.COVER_QUALITIES] within [Messages.COVER_MAX_BYTES]. Null when its file is not
-     * there now.
+     * The library's cover of the song at [path], its own or its folder's, as friends get it: as Android's HuddleGraph.plays
+     * makes it, square from its middle, at the best of [Messages.COVER_QUALITIES] within [Messages.COVER_MAX_BYTES]. Null when
+     * it can't be read now: [Huddle.listening] asks again.
      */
     private fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
-        val file = library.source.fileOf(SongRef(path)) ?: return null
-        return AvTagReader().artwork(file)?.let(::friendsCover)?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
+        val found = SongPicture.of(path, library.source.fileOf(SongRef(path)), null)?.let(picture) ?: return null
+        return (found as? CoverFound.Own)?.let { friendsCover(it.cover) }?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
     }
 
     /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
@@ -594,6 +599,7 @@ class IosHuddleGraph(
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
+            picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
@@ -617,6 +623,7 @@ class IosHuddleGraph(
                     paths = paths,
                     playing = sounding,
                     events = played,
+                    picture = picture,
                 )
             }.also { graph ->
                 made = graph
@@ -735,20 +742,22 @@ fun pushToken(token: String?) {
     if (token != null) IosHuddleGraph.graph().told(token)
 }
 
-/** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
+/** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide and never enlarged, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
 internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
-    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
+    val scaled = scaledIn(own, turned = true) { shorter, longer ->
+        // Rounded up: the shorter side has all the square needs.
+        if (shorter.toLong() * longer > COVER_PIXELS_MAX) null else ((longer.toLong() * min(shorter, Messages.COVER_PX) + shorter - 1) / shorter).toInt()
+    } ?: return@autoreleasepool null
+    val cover = UIImage.imageWithCGImage(scaled)
+    CGImageRelease(scaled)
     val (width, height) = cover.size.useContents { width to height }
     val side = minOf(width, height, Messages.COVER_PX.toDouble())
-    val times = side / minOf(width, height)
-    // Never the whole cover decoded: some are of 100 megapixels.
-    val small = cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times)) ?: return@autoreleasepool null
     val format = UIGraphicsImageRendererFormat().apply {
         scale = 1.0
         opaque = true
         preferredRange = UIGraphicsImageRendererFormatRangeStandard
     }
-    val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { small.drawInRect(CGRectMake((side - width * times) / 2, (side - height * times) / 2, width * times, height * times)) }
+    val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { cover.drawInRect(CGRectMake((side - width) / 2, (side - height) / 2, width, height)) }
     Messages.COVER_QUALITIES.firstNotNullOfOrNull { quality ->
         UIImageJPEGRepresentation(square, quality / 100.0)?.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
     }
