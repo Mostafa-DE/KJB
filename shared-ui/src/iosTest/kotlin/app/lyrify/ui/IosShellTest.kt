@@ -942,6 +942,7 @@ class IosShellTest {
             onNodeWithText("Camp", substring = true).assertDoesNotExist()
             onNodeWithText("its file goes too", substring = true).assertDoesNotExist()
             onNodeWithText("in Settings", substring = true).assertDoesNotExist()
+            onNodeWithText("backup", substring = true, ignoreCase = true).assertDoesNotExist()
         } finally {
             graph.close()
         }

@@ -216,7 +216,7 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `the iPhone's privacy manifest names these uses and no others and its two purpose strings say something`() {
+    fun `the iPhone's privacy manifest names what the server keeps and these uses and no others and its two purpose strings say something`() {
         // Without the DTD its first lines name, which is on Apple's server.
         val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
@@ -225,6 +225,14 @@ class SharedSourceRulesTest {
         assertEquals(
             mapOf(
                 "NSPrivacyTracking" to false,
+                "NSPrivacyCollectedDataTypes" to listOf("EmailsOrTextMessages", "DeviceID").map { type ->
+                    mapOf(
+                        "NSPrivacyCollectedDataType" to "NSPrivacyCollectedDataType$type",
+                        "NSPrivacyCollectedDataTypeLinked" to false,
+                        "NSPrivacyCollectedDataTypeTracking" to false,
+                        "NSPrivacyCollectedDataTypePurposes" to listOf("NSPrivacyCollectedDataTypePurposeAppFunctionality"),
+                    )
+                },
                 "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
             ),
             manifest,
