@@ -761,16 +761,21 @@ class PlayerExtrasRowTest {
             }, main)
         }) {
             val books = BooksGraph.store(compose.activity)
+            val core = PlayerGraph.core(compose.activity)
             compose.waitUntil(30_000) {
                 shadowOf(Looper.getMainLooper()).idle()
-                books.ready.value
+                books.ready.value && core.ready.value
             }
-            compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) } }
+            compose.runOnUiThread {
+                // One player for all tests: not the queue the one before left.
+                core.change { QueueBook() }
+                books.change { it.withPlace(book, BookPlace(0, 5_000), now = 2) }
+            }
             choose(book, books)
             readNow { books.readable }
             assertEquals(chosen, books.state.value.placeOf(book))
             // The player too, where a queue plays.
-            PlayerGraph.core(compose.activity).book.value.current?.let { assertEquals(chosen, BookPlace(it.index, it.positionMs)) }
+            core.book.value.current?.let { assertEquals(chosen, BookPlace(it.index, it.positionMs)) }
         }
     }
 
@@ -855,7 +860,10 @@ class PlayerExtrasRowTest {
     fun aBookMarkedFinishedAndHeardAgainBeforeItsPlaceIsReadStaysThere() = chosenBeforeTheRead(BookPlace(0, 20_000)) { book, books ->
         onItsCard(book, R.string.book_mark_finished)
         // Played again from its start, as the book driver keeps it.
-        compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 20_000), now = 3) } }
+        compose.runOnUiThread {
+            PlayerGraph.core(compose.activity).change { QueueBook().play(book.parts.map { it.ref }, 0, bookSource(book), now = 1).book.place(0, 20_000) }
+            books.change { it.withPlace(book, BookPlace(0, 20_000), now = 3) }
+        }
     }
 
     private companion object {
