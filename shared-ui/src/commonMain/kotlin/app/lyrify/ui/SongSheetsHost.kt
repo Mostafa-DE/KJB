@@ -104,7 +104,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         when (step) {
             is OpenSheet.Menu -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
-                val lyrics = rememberLyricsShare(song.path, ui.ledger.entries[song.path])
+                val lyrics = graph.rememberLyricsShare(song.path, ui.ledger.entries[song.path])
                 val cut = CutFormats.reads(song.path) && library.bookOf(song.path) == null
                 val artists = library.artistsOf(song).map { it.name }
                 val album = albumPageOf(song, library)
