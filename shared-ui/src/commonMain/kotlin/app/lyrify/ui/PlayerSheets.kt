@@ -616,16 +616,13 @@ fun ExtrasToasts() {
     val extras = remember(graph) { graph.extras }
     LaunchedEffect(extras, toasts) {
         extras.said.collect { said ->
-            launch {
-                when (said) {
-                    is ExtrasSaid.Resumed -> {
-                        val again = toasts.show(Toast(getString(Res.string.place_resumed, clock(said.positionMs)), glyph(Glyph.RESUME), action = getString(Res.string.place_start_over)))
-                        if (again) startOver(graph, said.path)
-                    }
-                    ExtrasSaid.SleepEnded -> toasts.show(Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE)))
-                    ExtrasSaid.Refused -> toasts.show(Toast(getString(Res.string.play_refused), glyph(Glyph.INFO), holds = true))
-                }
+            // Its words are read here, in turn: what was said last is shown last.
+            val toast = when (said) {
+                is ExtrasSaid.Resumed -> Toast(getString(Res.string.place_resumed, clock(said.positionMs)), glyph(Glyph.RESUME), action = getString(Res.string.place_start_over))
+                ExtrasSaid.SleepEnded -> Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE))
+                ExtrasSaid.Refused -> Toast(getString(Res.string.play_refused), glyph(Glyph.INFO), holds = true)
             }
+            launch { if (toasts.show(toast) && said is ExtrasSaid.Resumed) startOver(graph, said.path) }
         }
     }
 }

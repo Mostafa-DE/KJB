@@ -122,6 +122,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -562,7 +563,8 @@ data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null
  * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on
  * screen at once, as Android's Snackbar does: the replaced one's caller hears "no action" (its Undo goes away, its change
  * stays done), but a message with an action only at its own time ([toastMillis]), so what its Undo needs (a backup, a
- * record) is never let go sooner than had it stayed. [show] waits until its message has gone and says whether its action
+ * record) is never let go sooner than had it stayed. Only over one that [Toast.holds] its place a newer one waits, the
+ * newest of them, and is shown once that has gone. [show] waits until its message has gone and says whether its action
  * was tapped. A message floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the
  * open sheet's or full screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager],
  * stretches each message's time to the phone's accessibility timeout.
@@ -589,6 +591,9 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     class Shown internal constructor(val toast: Toast, internal val millis: Long) {
         internal val result = CompletableDeferred<End>()
 
+        /** Its time runs: on screen, or replaced while it waited. */
+        internal val begun = Job()
+
         fun dismiss(acted: Boolean = false) {
             result.complete(if (acted) End.ACTED else End.DISMISSED)
         }
@@ -597,22 +602,38 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     var current: Shown? by mutableStateOf(null)
         private set
 
+    /** The message that waits for one that [Toast.holds] its place. */
+    private var waiting: Shown? = null
+
     suspend fun show(toast: Toast): Boolean {
         if (!live || ended) return false
         val shown = Shown(toast, toastMillis(toast, a11y))
-        // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
-        current?.result?.complete(End.REPLACED)
-        current = shown
+        if (current?.toast?.holds == true && !toast.holds) {
+            waiting?.run {
+                result.complete(End.REPLACED)
+                begun.complete()
+            }
+            waiting = shown
+        } else {
+            // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
+            current?.result?.complete(End.REPLACED)
+            current = shown
+            shown.begun.complete()
+        }
         return try {
             coroutineScope {
-                // Its own time, from now: replaced, a message with an action ends for its caller no sooner.
-                val due = if (toast.action != null) launch { delay(shown.millis) } else null
+                // Its own time: replaced, a message with an action ends for its caller no sooner.
+                val due = if (toast.action != null) launch { shown.begun.join(); delay(shown.millis) } else null
                 val end = shown.result.await()
                 if (end == End.REPLACED) due?.join() else due?.cancel()
                 end == End.ACTED
             }
         } finally {
-            if (current === shown) current = null
+            if (waiting === shown) waiting = null
+            if (current === shown) {
+                current = waiting?.also { it.begun.complete() }
+                waiting = null
+            }
         }
     }
 
@@ -622,10 +643,11 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     var ended = false
         private set
 
-    /** The screen has gone: the message on screen ends as dismissed, and any message after drops at once. */
+    /** The screen has gone: the message on screen and the one that waits end as dismissed, and any message after drops at once. */
     internal fun end() {
         ended = true
         current?.dismiss()
+        waiting?.dismiss()
     }
 
     internal fun register(slot: Any) {
