@@ -98,11 +98,9 @@ class QuickTimeChaptersTest {
     @Test
     fun `a title longer than its sample keeps what the sample holds and a long title is read only so far`() {
         val clipped = u16(200) + "Short".encodeToByteArray()
-        val long = text("Lantern ".repeat(2_000).encodeToByteArray())
-        val read = read(book(listOf(clipped, long))).map { it.title.orEmpty() }
-        assertEquals("Short", read[0])
-        assertTrue(read[1].length in 100..2_000)
-        assertTrue(read[1].startsWith("Lantern Lantern"))
+        val titles = listOf(1_024, 1_025, 16_000).map { text("a".repeat(it).encodeToByteArray()) }
+        val whole = "a".repeat(1_024)
+        assertEquals(listOf("Short", whole, whole, whole), read(book(listOf(clipped) + titles)).map { it.title })
     }
 
     @Test

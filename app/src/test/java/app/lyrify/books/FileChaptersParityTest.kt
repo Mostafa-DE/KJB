@@ -3,11 +3,14 @@
 package app.lyrify.books
 
 import androidx.annotation.OptIn
+import androidx.media3.common.DataReader
 import androidx.media3.common.Metadata
 import androidx.media3.common.util.Log
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.container.Mp4Box
+import androidx.media3.extractor.DefaultExtractorInput
+import androidx.media3.extractor.FlacMetadataReader
 import androidx.media3.extractor.metadata.id3.Id3Decoder
 import androidx.media3.extractor.mp4.BoxParser
 import app.lyrify.lyrics.LyricsTagFixtures
@@ -22,7 +25,7 @@ import java.nio.ByteBuffer
 
 /**
  * The iPhone's chapter reader ([FileChapters]) against Media3's own readers, which Android keeps, on the device tests' books
- * with a Nero list and with ID3 chapters, and on ID3 titles it skips.
+ * with a Nero list and with ID3 chapters, on ID3 titles it skips, and on a FLAC's comments.
  */
 class FileChaptersParityTest {
     // As LevellingTagsTest: Media3's byte reader asks Build.FINGERPRINT, null on the JVM, whether to check its bounds.
@@ -31,6 +34,16 @@ class FileChaptersParityTest {
 
     @After
     fun defaultReads() = ParsableByteArray.setShouldEnforceLimitOnLegacyMethods(null)
+
+    private fun read(bytes: ByteArray): List<Chapter>? {
+        val file = File.createTempFile("kjb-chapters", null)
+        try {
+            file.writeBytes(bytes)
+            return runBlocking { FileChapters().read(file.path, 12_000) }
+        } finally {
+            file.delete()
+        }
+    }
 
     private fun assertSame(name: String, media3: (ByteArray) -> Metadata) {
         val file = File("src/androidTest/assets/books", name)
@@ -61,13 +74,21 @@ class FileChaptersParityTest {
         }
         val chapters = chaptersOf(entries, 12_000)
         assertEquals(listOf("Lantern 0", "Lantern 1", null), chapters.map { it.title })
-        val file = File.createTempFile("kjb-chapters", ".mp3")
-        try {
-            file.writeBytes(tag)
-            assertEquals(chapters, runBlocking { FileChapters().read(file.path, 12_000) })
-        } finally {
-            file.delete()
-        }
+        assertEquals(chapters, read(tag))
+    }
+
+    @Test
+    fun `a FLAC's chapters are the ones Media3 reads from its comments`() {
+        val book = LyricsTagFixtures.flac("TITLE" to "Lantern Keeper", "CHAPTER002" to "00:00:04.000", "chapter002name" to "Lantern Two", "CHAPTER001" to "00:00:00.000", "CHAPTER001NAME" to "Café = Lantern")
+        val stream = book.inputStream()
+        val input = DefaultExtractorInput(DataReader { into, offset, length -> stream.read(into, offset, length) }, 0, book.size.toLong())
+        FlacMetadataReader.readStreamMarker(input)
+        val held = FlacMetadataReader.FlacStreamMetadataHolder(null)
+        while (!FlacMetadataReader.readMetadataBlock(input, held, false)) Unit
+        val found = checkNotNull(held.flacStreamMetadata?.getMetadataCopyWithAppendedEntriesFrom(null))
+        val chapters = chaptersOf((0 until found.length()).map(found::get), 12_000)
+        assertEquals(listOf("Café = Lantern", "Lantern Two"), chapters.map { it.title })
+        assertEquals(chapters, read(book))
     }
 
     @Test
