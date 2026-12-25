@@ -249,7 +249,7 @@ sealed interface CopyState {
      * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. Not while an ask
      * waits for their answer, which comes back now, Not now too (fx13).
      */
-    val offered: Boolean get() = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+    fun offered(plays: (String) -> Boolean): Boolean = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
 }
 
 /**

@@ -430,7 +430,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     },
                                     status,
                                     // What a tap does: their phone's copy.
-                                    stringResource(Res.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
+                                    stringResource(Res.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered(graph::plays) == true },
                                 ).joinToString(", "),
                                 lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
                                 trailing = {
@@ -441,13 +441,13 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     }
                                 },
                                 // Without the player only one not here does something: their phone's copy.
-                                onClick = if (!graph.features.player && (match != Match.Missing || copy?.offered != true)) null else ({
+                                onClick = if (!graph.features.player && (match != Match.Missing || copy?.offered(graph::plays) != true)) null else ({
                                     when (match) {
                                         is Match.Found -> playIt(graph.player, match.song, play, name, player)
                                         is Match.Maybe -> asking = play to match.song
                                         // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                         // its line says so.
-                                        Match.Missing -> if (copy?.offered == true && !getting) {
+                                        Match.Missing -> if (copy?.offered(graph::plays) == true && !getting) {
                                             getting = true
                                             scope.launch {
                                                 if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)

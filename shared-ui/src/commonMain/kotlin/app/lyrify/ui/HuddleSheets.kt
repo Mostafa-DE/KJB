@@ -569,7 +569,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     said = said[at],
                     status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, from, wifiOnly) },
                     onAsk = { asking = at },
-                    getIt = if (copy?.offered == true) {
+                    getIt = if (copy?.offered(graph::plays) == true) {
                         {
                             if (!getting) {
                                 getting = true

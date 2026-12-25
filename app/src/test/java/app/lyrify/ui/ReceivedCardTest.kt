@@ -123,8 +123,8 @@ class ReceivedCardTest {
     }
 
     @Test
-    fun aSongStillOnTheServerThatThisPhoneCannotPlaySaysSoAndIsNotOffered() {
-        // Council r3, nit 1: Download fetched the whole file, and only then said that it can't play.
+    fun aSongThatHasNotComeAndThatThisPhoneCannotPlaySaysSoAndIsNotOffered() {
+        // Council r3, nit 1: Download fetched the whole file, and only then said that it can't play. Nor is one that did not come asked for again.
         val waiting = file.copy(expiresAt = System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L - 60_000)
         val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
         var held by mutableStateOf(IncomingFile(waiting.fileId, "f-wren", lantern, waiting, FileStage.HELD))
@@ -148,6 +148,9 @@ class ReceivedCardTest {
         val offered = mapOf(
             FileStage.HELD to listOf("Available to download for 3 days", sharedWords("huddle_download")),
             FileStage.OTHER_COPY to listOf(sharedWords("huddle_file_other_copy"), sharedWords("huddle_get_it")),
+            FileStage.FAILED to listOf(sharedWords("huddle_file_failed"), sharedWords("huddle_get_failed")),
+            FileStage.NO_ROOM to listOf(sharedWords("huddle_file_no_room"), sharedWords("huddle_get_no_room")),
+            FileStage.EXPIRED to listOf(sharedWords("huddle_file_expired"), sharedWords("huddle_file_ask_again", "Wren")),
         )
         for ((stage, words) in offered) for ((phone, ext, plays) in listOf(Triple(true, "opus", false), Triple(true, "mp3", true), Triple(false, "opus", true))) {
             iphone = phone
