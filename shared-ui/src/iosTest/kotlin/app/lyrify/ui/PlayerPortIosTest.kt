@@ -108,7 +108,7 @@ class PlayerPortIosTest {
         val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
         fun now() = Clock.System.now().toEpochMilliseconds()
         // Wren sent the Camp's song before: its file is here, and the library has not read it yet.
-        val saved = IncomingFile("song-file-tideline-000", friend.id, tide, SongFile("h-tide", "mp3", "song-file-tideline-000", "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = "kjb-docs:/Tide Line.mp3")
+        val saved = IncomingFile("song-file-tideline-000", friend.id, tide, SongFile("h-tide", "mp3", "song-file-tideline-000", "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = "kjb-docs:/Tide Line.mp3", at = now())
         FileSystem.SYSTEM.createDirectories(huddle)
         FileSystem.SYSTEM.write(huddle / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Auk", friends = listOf(friend), self = "s-auk"))) }
         FileSystem.SYSTEM.write(huddle / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
