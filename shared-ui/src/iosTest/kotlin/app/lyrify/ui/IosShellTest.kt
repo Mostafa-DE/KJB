@@ -1531,6 +1531,7 @@ class IosShellTest {
         // U2h-a council r1 G: each of iOS's answers, and none at all.
         val answers = listOf(UNAuthorizationStatusNotDetermined, UNAuthorizationStatusDenied, UNAuthorizationStatusAuthorized, UNAuthorizationStatusProvisional, UNAuthorizationStatusEphemeral, null)
         assertEquals(listOf(true, false, false, false, false, false), answers.map(::undecided))
+        assertEquals(listOf(false, true, false, false, false, false), answers.map(::refused), "Settings says so only after a no")
     }
 
     @Test
@@ -1694,6 +1695,8 @@ internal class OfflineGraph(
 
     // As iOS answers until its question is.
     override suspend fun noticesUndecided() = true.also { noticeLooks++ }
+
+    override suspend fun noticesRefused() = false
 
     @Composable
     override fun rememberNoticeAsk(): () -> Unit = { noticeAsks++ }

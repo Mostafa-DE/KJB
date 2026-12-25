@@ -101,4 +101,8 @@
     <string name="backup_lost_title">Some of your data could not be read</string>
     <string name="started_over_line">KJB kept a copy and started over.</string>
     <string name="backup_start_fresh">Start fresh</string>
+    <!-- The iPhone's Settings, in the same place, while its own settings keep KJB from notifying. -->
+    <string name="notices_off_title">Notifications are off</string>
+    <string name="notices_off_line">Friends can't reach you while KJB is closed.</string>
+    <string name="notices_turn_on">Turn on</string>
 </resources>

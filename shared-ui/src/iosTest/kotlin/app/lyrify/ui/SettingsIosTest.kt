@@ -8,6 +8,10 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lyrify.books.IosBooks
 import app.lyrify.data.IosStartedOver
 import app.lyrify.data.StartedOver
@@ -31,7 +35,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
 
-/** Settings as the iPhone draws it: what it says of a file KJB could not read (u-plan.md A18). */
+/** Settings as the iPhone draws it: what it says of a file KJB could not read (u-plan.md A18), and of notifications that are off. */
 @OptIn(ExperimentalTestApi::class)
 class SettingsIosTest {
     private val own = OwnSettings()
@@ -145,6 +149,36 @@ class SettingsIosTest {
         assertEquals(files.keys.associateWith { listOf(it) }, kept, "the notes kept with each store not to be read")
     }
 
+    @Test
+    fun notificationsRefusedAreToldOfUntilKjbComesBackWithThemAllowed() = runComposeUiTest {
+        refused = true
+        lateinit var front: LifecycleRegistry
+        val owner = object : LifecycleOwner {
+            override val lifecycle: Lifecycle get() = front
+        }
+        front = LifecycleRegistry.createUnsafe(owner).apply { currentState = Lifecycle.State.RESUMED }
+        settings(owner)
+        waitFor(hasText("Notifications are off", substring = true))
+        onNodeWithText("Friends can't reach you while KJB is closed.", substring = true).assertExists()
+        assertFalse(told(), "a file not read")
+        onNode(hasText("Turn on") and hasClickAction()).performClick()
+        waitForIdle()
+        assertEquals(1, turnedOn)
+        // Out to the phone's settings, and back.
+        runOnIdle { front.currentState = Lifecycle.State.CREATED }
+        refused = false
+        runOnIdle { front.currentState = Lifecycle.State.RESUMED }
+        waitUntil("the row stays", 10_000) { !silent() }
+    }
+
+    @Test
+    fun notificationsAllowedAreNotToldOf() = runComposeUiTest {
+        settings()
+        waitUntil("Settings never asked", 10_000) { looks > 0 }
+        waitForIdle()
+        assertFalse(silent())
+    }
+
     /** The note of [store], where it leaves it. */
     private fun note(store: String) = StartedOver(FileSystem.SYSTEM, if (store == "huddle") folder / "huddle" else folder, store)
 
@@ -171,13 +205,28 @@ class SettingsIosTest {
     }
 
     private fun ComposeUiTest.openSettings() {
-        setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph, LocalNavigator provides Navigator(NavState.start(DockTab.TOOLS))) {
-                LyrifyTheme { IosSettingsScreen(Settings(), null) }
-            }
-        }
+        settings()
         waitUntil("no notice", 10_000) { told() }
     }
+
+    /** iOS's own answer ends a process with no app bundle, as the tests' is. */
+    private var refused = false
+    private var looks = 0
+    private var turnedOn = 0
+    private val graph = object : UiGraph by IosUiGraph {
+        override suspend fun noticesRefused() = refused.also { looks++ }
+    }
+
+    private fun ComposeUiTest.settings(owner: LifecycleOwner? = null) = setContent {
+        CompositionLocalProvider(
+            LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.TOOLS)),
+            LocalLifecycleOwner provides (owner ?: LocalLifecycleOwner.current),
+        ) {
+            LyrifyTheme { IosSettingsScreen(Settings(), null, onTurnOn = { turnedOn++ }) }
+        }
+    }
+
+    private fun ComposeUiTest.silent() = onAllNodes(hasText("Notifications are off", substring = true)).fetchSemanticsNodes().isNotEmpty()
 
     private fun ComposeUiTest.told() = onAllNodes(hasText("Some of your data could not be read")).fetchSemanticsNodes().isNotEmpty()
 

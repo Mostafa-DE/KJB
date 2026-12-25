@@ -352,8 +352,8 @@ private const val NAMES_SHOWN = 5
 /** Longer than a sheet takes to slide away. */
 private const val READ_MS = 500L
 
-/** KJB's own page in the phone's settings, which has the Music app's switch. */
-private fun openSettings() {
+/** KJB's own page in the phone's settings, which has the Music app's switch and its notifications'. */
+internal fun openSettings() {
     UIApplication.sharedApplication.openURL(checkNotNull(NSURL.URLWithString(UIApplicationOpenSettingsURLString)), emptyMap<Any?, Any?>(), null)
 }
 

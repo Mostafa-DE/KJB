@@ -303,6 +303,9 @@ interface UiGraph {
      */
     suspend fun noticesUndecided(): Boolean
 
+    /** Whether the phone's settings keep KJB from notifying, which the iPhone's Settings say; Android does not ask. */
+    suspend fun noticesRefused(): Boolean
+
     /** Asks the phone, once called, to let KJB notify ([HuddleHost]'s first friend) when it does not yet; nothing when it does. */
     @Composable
     fun rememberNoticeAsk(): () -> Unit

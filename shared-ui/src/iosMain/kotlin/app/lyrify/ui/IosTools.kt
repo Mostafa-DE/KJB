@@ -31,7 +31,7 @@ import platform.Foundation.NSBundle
  * its note of one ([IosStartedOver]), until Start fresh. What's new is not in release 1 (u-plan.md A19).
  */
 @Composable
-internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
+internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, onTurnOn: () -> Unit = ::openSettings) {
     val nav = LocalNavigator.current
     val tour = LocalTour.current
     val scope = rememberCoroutineScope()

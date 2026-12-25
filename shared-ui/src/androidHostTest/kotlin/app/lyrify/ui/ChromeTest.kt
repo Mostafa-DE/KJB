@@ -759,6 +759,7 @@ class ChromeTest {
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
+        override suspend fun noticesRefused(): Boolean = false
 
         @Composable
         override fun rememberNoticeAsk(): () -> Unit = error("ChromeTest asks to notify of nothing")
