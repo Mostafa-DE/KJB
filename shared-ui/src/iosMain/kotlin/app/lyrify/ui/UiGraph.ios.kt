@@ -107,6 +107,7 @@ import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
+import platform.UserNotifications.UNAuthorizationStatusDenied
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.darwin.dispatch_get_main_queue
@@ -384,7 +385,7 @@ private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
 
 /** Whether KJB may not notify, as the person told iOS ([status] as for [undecided]). */
-internal fun refused(status: UNAuthorizationStatus?): Boolean = false
+internal fun refused(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusDenied
 
 /** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
 internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {

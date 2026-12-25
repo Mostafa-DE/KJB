@@ -15,12 +15,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.lyrify.data.IosStartedOver
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.backup_lost_title
 import app.lyrify.sharedui.backup_start_fresh
+import app.lyrify.sharedui.notices_off_line
+import app.lyrify.sharedui.notices_off_title
+import app.lyrify.sharedui.notices_turn_on
 import app.lyrify.sharedui.started_over_line
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
@@ -28,7 +32,8 @@ import platform.Foundation.NSBundle
 
 /**
  * [SettingsScreen] on the iPhone, with no section of its own. First it says that a file could not be read, while a store has
- * its note of one ([IosStartedOver]), until Start fresh. What's new is not in release 1 (u-plan.md A19).
+ * its note of one ([IosStartedOver]), until Start fresh, and that notifications are off, while iOS keeps KJB from them
+ * ([UiGraph.noticesRefused]), with the way to iOS's own switch ([onTurnOn]). What's new is not in release 1 (u-plan.md A19).
  */
 @Composable
 internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, onTurnOn: () -> Unit = ::openSettings) {
@@ -37,6 +42,13 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
     val scope = rememberCoroutineScope()
     var lost by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { lost = IosStartedOver.told() }
+    val graph = LocalUiGraph.current
+    var refused by remember { mutableStateOf(false) }
+    // Asked anew each time KJB comes back: Turn on leads out of it.
+    LifecycleResumeEffect(graph) {
+        val look = scope.launch { refused = graph.noticesRefused() }
+        onPauseOrDispose { look.cancel() }
+    }
     SettingsScreen(
         settings = settings,
         onChange = rememberSettingsChange(),
@@ -45,28 +57,14 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
         onOpen = nav::open,
         section = section,
         above = {
-            if (lost) {
+            if (lost || refused) {
                 GroupedRows(Modifier.padding(bottom = 16.dp)) {
-                    GroupedRow(
-                        glyph(Glyph.ERROR),
-                        stringResource(Res.string.backup_lost_title),
-                        tile = MaterialTheme.colorScheme.errorContainer,
-                        onTile = MaterialTheme.colorScheme.onErrorContainer,
-                        first = true,
-                        supporting = {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(stringResource(Res.string.started_over_line))
-                                LyrifyButton(
-                                    stringResource(Res.string.backup_start_fresh),
-                                    onClick = { scope.launch { lost = IosStartedOver.startFresh() } },
-                                    modifier = Modifier.align(Alignment.End),
-                                    kind = ButtonKind.GHOST,
-                                    compact = true,
-                                    contentColor = MaterialTheme.colorScheme.onSurface,
-                                )
-                            }
-                        },
-                    )
+                    if (lost) {
+                        ToldRow(Glyph.ERROR, stringResource(Res.string.backup_lost_title), stringResource(Res.string.started_over_line), stringResource(Res.string.backup_start_fresh), first = true) {
+                            scope.launch { lost = IosStartedOver.startFresh() }
+                        }
+                    }
+                    if (refused) ToldRow(Glyph.NOTIFICATIONS, stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
                 }
             }
         },
@@ -81,5 +79,23 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
             }
         },
         onBack = { nav.back() },
+    )
+}
+
+/** What Settings has to say over its sections: [title], its [line] and one button, [action]. */
+@Composable
+private fun ToldRow(icon: Glyph, title: String, line: String, action: String, first: Boolean, onAction: () -> Unit) {
+    GroupedRow(
+        glyph(icon),
+        title,
+        tile = MaterialTheme.colorScheme.errorContainer,
+        onTile = MaterialTheme.colorScheme.onErrorContainer,
+        first = first,
+        supporting = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(line)
+                LyrifyButton(action, onClick = onAction, modifier = Modifier.align(Alignment.End), kind = ButtonKind.GHOST, compact = true, contentColor = MaterialTheme.colorScheme.onSurface)
+            }
+        },
     )
 }
