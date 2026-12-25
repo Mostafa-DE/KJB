@@ -279,7 +279,7 @@ class IosHuddleGraph(
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
     fun told(token: String) {
-        address?.newToken(token, counts = tokens?.telling() ?: return)
+        address?.newToken(token, counts = { state -> tokens?.telling()?.invoke(state) == true })
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
