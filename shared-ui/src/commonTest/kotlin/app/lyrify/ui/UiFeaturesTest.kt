@@ -10,7 +10,7 @@ class UiFeaturesTest {
     private val on = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true, lyricsLookup = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true, lyricsLookup = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
     )
 
@@ -44,7 +44,7 @@ class UiFeaturesTest {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = false, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false,
+            insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS, DockTab.entries.filter(none::offers))

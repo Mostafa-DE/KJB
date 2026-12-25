@@ -123,6 +123,8 @@ class BottomBarTest {
         assertEquals(listOf(DockTab.PLAYLISTS, DockTab.DOWNLOADS, DockTab.LIBRARY), dockMoved(setting, DockTab.LIBRARY, up = false, noAddon).take(3).map { it.tab })
         // The first can't go up, the last can't go down; the switches stay as they were.
         assertEquals(setting, dockMoved(setting, DockTab.LIBRARY, up = true, noAddon))
+        val without = setting.filter { it.tab != DockTab.LIBRARY }
+        assertEquals("a tab that is not there", without, dockMoved(without, DockTab.LIBRARY, up = false, noAddon))
         assertEquals(setting, dockMoved(setting, setting.last { noAddon(it.tab) }.tab, up = false, noAddon))
         assertEquals(setting.associate { it.tab to it.shown }, dockMoved(setting, DockTab.SEARCH, up = true, noAddon).associate { it.tab to it.shown })
     }

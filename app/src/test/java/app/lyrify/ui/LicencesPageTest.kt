@@ -29,7 +29,7 @@ class LicencesPageTest {
         CompositionLocalProvider(LocalNavigator provides nav) { LyrifyTheme(content = page) }
     }
 
-    private fun waitFor(words: String) = runCatching { compose.waitUntil(5_000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() } }
+    private fun waitFor(words: String) = compose.waitUntil(10_000) { compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun `Licences lists KJB and the notices, no add-on that is not installed, and a row opens its page`() {

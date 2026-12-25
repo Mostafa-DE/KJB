@@ -35,6 +35,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.NowCover
 import app.lyrify.huddle.SocketEvents
 import app.lyrify.huddle.SocketLink
@@ -133,6 +134,11 @@ class IosShellTest {
         }
         waitFor(hasText("Add a photo"))
     }
+
+    /** The day the iPhone's song files are real, its Settings has their rows. */
+    @Test
+    fun settingsHasTheRowsForSongFilesExactlyWhereTheIphoneHasSongFiles() =
+        assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
     fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
