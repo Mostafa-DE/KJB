@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
@@ -21,10 +22,12 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
@@ -40,11 +43,17 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
+import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.LibraryTabSetting
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import kotlinx.coroutines.delay
@@ -173,9 +182,15 @@ class IosShellTest {
     }
 
     @Test
-    fun aRowWhosePageIsNotOnTheIPhoneYetOpensOneWithAWayBack() = runComposeUiTest {
+    fun everyRowOfLibraryPlaylistsAndSearchOpensAPageOfItsNameWithAWayBack() = runComposeUiTest {
+        // Changed on purpose (U4b with U4c's and U4d's pages): Favourites opened an empty page here, and Search had none.
+        own.start(SettingsJson.encode(Settings(library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
+        val songs = List(5) { Song(SongRef("Rips/Tide $it.mp3"), "Made-up $it", "Wren Vale", if (it == 0) null else "Harbour Glass", null, 200_000, null, null, null, "Sea songs", "Rips/", null, null, 4_000_000, "audio/mpeg") }
         val graph = object : UiGraph by offline {
-            override val library = MutableStateFlow(LibraryState.Ready(Library.of(emptyList(), Settings())))
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+            override val playlists = object : PlaylistStore by IosUiGraph.playlists {
+                override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Night drive", listOf(songs[0].ref), createdAt = 1))))
+            }
         }
         coverPort = IosCovers
         setContent {
@@ -187,17 +202,45 @@ class IosShellTest {
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        waitForIdle()
-        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
-        // Library's pager also places that list, off the screen.
+        // Library's pager also places the tabs beside the one shown, off the screen.
         val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
-        val favourites = hasContentDescription("Favourites, ", substring = true) and hasClickAction() and onScreen
-        waitFor(favourites)
-        onNode(favourites).performClick()
-        waitFor(hasContentDescription("Back"))
-        onNodeWithContentDescription("Back").performClick()
-        waitFor(hasContentDescription("2 playlists") and onScreen)
-        onNodeWithContentDescription("Back").assertDoesNotExist()
+        val tall = with(density) { 64.dp.roundToPx() }
+        // What opens a page is the only thing to tap this high, but for the dock and the songs, which play.
+        val row = hasClickAction() and !isSelectable() and !hasContentDescription("Made-up", substring = true) and onScreen and SemanticsMatcher("as high as a row") { it.size.height >= tall }
+        val back = hasContentDescription("Back") and onScreen
+        // Each of [names] is there with its count, and it and every other row shown opens its own page.
+        fun open(vararg names: String) {
+            for (name in names) waitFor(row and hasContentDescription("$name, ", substring = true))
+            for (words in onAllNodes(row).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].first() }) {
+                waitFor(row and hasContentDescription(words))
+                onNode(row and hasContentDescription(words)).performClick()
+                waitFor(back)
+                waitFor(hasText(words.substringBefore(", ")) and !hasClickAction() and onScreen) { "on the page of $words" }
+                onNode(back).performClick()
+            }
+        }
+        for ((tab, names) in listOf("Albums" to arrayOf("Harbour Glass", "Unknown album"), "Artists" to arrayOf("Wren Vale"), "Folders" to arrayOf("Rips"), "Genres" to arrayOf("Sea songs"), "Playlists" to arrayOf("Favourites", "Recently added", "Night drive"))) {
+            waitFor(hasText(tab) and isSelectable() and onScreen)
+            onNode(hasText(tab) and isSelectable() and onScreen).performClick()
+            open(*names)
+        }
+        waitFor(hasText("Songs") and isSelectable() and onScreen)
+        onNode(hasText("Songs") and isSelectable() and onScreen).performClick()
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        open("Favourites", "Recently added", "Night drive")
+        onNode(hasContentDescription("Search") and isSelectable()).performClick()
+        waitFor(hasSetTextAction() and onScreen)
+        for (name in listOf("Harbour Glass", "Wren Vale", "Rips", "Night drive", "Recently added")) {
+            onNode(hasSetTextAction() and onScreen).performTextReplacement(name)
+            open(name)
+        }
+        onNode(hasSetTextAction() and onScreen).performTextReplacement("Made-up")
+        waitFor(hasText("View all") and onScreen)
+        onNode(hasText("View all") and onScreen).performClick()
+        waitFor(hasText("Songs · Made-up") and onScreen)
+        waitFor(hasContentDescription("Made-up 4", substring = true) and onScreen)
+        onNode(back).performClick()
+        waitFor(hasSetTextAction() and onScreen)
     }
 
     @Test
