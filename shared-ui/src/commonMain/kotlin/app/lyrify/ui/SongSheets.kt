@@ -418,7 +418,7 @@ fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: (() 
             InfoRow(glyph(Glyph.HISTORY), Res.string.lib_info_last_played, it.lastPlayed)
         }
         song.addedAt?.let { InfoRow(glyph(Glyph.DOWNLOAD), Res.string.lib_info_added, dateText(it)) }
-        InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
+        if (LocalUiGraph.current.features.lyricsLookup) InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
     }
 }
 

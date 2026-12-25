@@ -316,15 +316,15 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
                         val shared = try {
                             graph.shareSheet.shareSongs(picked, ui::title)
                         } finally {
+                            sharing = false
                         }
                         if (shared == Shared.Opened) onChange(SongSelection())
                         toasts.say(shared)
-                        sharing = false
                     }
                 }
             },
             // Song info is one song's alone: no More with no row in it.
-            onMore = if (true || listOf(SheetRow.EDIT_TAGS, SheetRow.HIDE, SheetRow.MOVE_TO_TRASH).any(graph::offers)) ({ sheets.show(OpenSheet.More(refs)) }) else null,
+            onMore = if (refs.size == 1 || listOf(SheetRow.EDIT_TAGS, SheetRow.HIDE, SheetRow.MOVE_TO_TRASH).any(graph::offers)) ({ sheets.show(OpenSheet.More(refs)) }) else null,
         )
     }
     val current by rememberUpdatedState(bar)

@@ -97,7 +97,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             return
         }
         val (queue, index) = inQueue
-        lasting.launch { tools?.hold(toasts, song, never, null.also { connection.remove(queue.id, queue.items[index].uid) }) }
+        lasting.launch { tools?.hold(toasts, song, never, if (index == queue.index) null else connection.remove(queue.id, queue.items[index].uid)) }
     }
     // The sheets lead to one another in one window; the dialogs, the Tone editor and the cutter open over it once it has gone.
     SheetFlow(open.takeIf { it.inSheet }, onDismiss = sheets::close) { step ->
@@ -231,7 +231,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             is OpenSheet.Info -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 // The tag editor over where Song info was opened (the player too); Back comes back there.
-                SongInfoSheet(song, ui, if (features.playCounts) tools?.rememberSongPlays(song.ref) else null, onEditTags = if (features.tagEditing) ({
+                SongInfoSheet(song, ui, if (features.playCounts) tools?.rememberSongPlays(song.ref) else null, onEditTags = if (true) ({
                     sheets.close()
                     nav.show(FullScreen.EditTags(listOf(song.ref)))
                 }) else null, onDismiss = sheets::close)
@@ -287,13 +287,12 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }) {}
+            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)
             tools?.ToneEditorFor(song, ui.ledger.entries[song.path], onSaved = { said ->
                 sheets.close()
-                scope.launch { toasts.show(said) }
             }, onClose = sheets::close)
         }
         is OpenSheet.Cut -> {

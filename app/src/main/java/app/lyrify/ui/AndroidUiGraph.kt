@@ -140,7 +140,7 @@ class AndroidUiGraph(
 
     override val songTools: SongTools = object : SongTools {
         @Composable
-        override fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit = { _, _ -> }
+        override fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit = app.lyrify.ui.rememberMoveToTrash()
 
         @Composable
         override fun rememberSongPlays(song: SongRef): PlaysInfo? = songPlaysInfo(song)
@@ -168,7 +168,7 @@ class AndroidUiGraph(
 
         override suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?) = toasts.hold(context, SuggestionsGraph.suggestions(context), song, never, taken)
 
-        override fun openSongCoversTags(song: Song, nav: Navigator) = Unit
+        override fun openSongCoversTags(song: Song, nav: Navigator) = openCoversTags(song, nav)
     }
 
     @Composable
