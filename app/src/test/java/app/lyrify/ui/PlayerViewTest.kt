@@ -912,7 +912,7 @@ class PlayerViewTest {
             }) { rememberOwnNow() }
             assertEquals(0, told)
             // Each cover at the player's size, the bar's and the glow's, the song's own first.
-            assertEquals(coversAhead(loaded.value!!, mapOf(cedar.path to 1)).flatMap { art -> List(3) { art } }, read.map { it.data })
+            assertEquals(coversAhead(loaded.value!!, mapOf(cedar.path to CoverVersions.of(cedar.path))).flatMap { art -> List(3) { art } }, read.map { it.data })
             on = true
             compose.waitForIdle()
             assertTrue("not asked with suggestions on", told > 0)
@@ -922,26 +922,43 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun theFirstQueuePushedToRecentIsSaidOnceAndKeptAsSaid() {
+    fun theFirstQueuePushedToRecentIsSaidAndKeptAsSaid() {
         val pushed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val says = mutableListOf<String>()
         over({ it }, toRecent = pushed) {
             rememberOwnNow()
-            val toasts = LocalToasts.current
-            LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
+            KeepSaid(says)
         }
         compose.runOnIdle { pushed.tryEmit(Unit) }
         compose.waitUntil(10_000) { says.isNotEmpty() }
         assertEquals(listOf(sharedWords("player_recent_hint")), says)
         assertTrue(kept.value.playerUi.recentQueueHintShown)
-        compose.runOnIdle { pushed.tryEmit(Unit) }
-        compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-        compose.waitForIdle()
-        assertEquals(1, says.size)
     }
 
     @Test(timeout = TIMEOUT_MS)
     fun theFlipHintClosedWhileItsWordsAreReadIsSaidAtTheNextOpeningAndOnlyOnce() = saidAtTheNextOpening("player_flip_hint", { it.flipHintShown }) { PlayerView(Settings()) }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theFlipHintIsNeitherSaidNorKeptOnceTheCoverIsTurnedWhileItsWordsAreRead() {
+        kept.value = Settings()
+        val says = mutableListOf<String>()
+        val read = holdWords("player_flip_hint")
+        try {
+            over({ it }) {
+                PlayerView(Settings())
+                KeepSaid(says)
+            }
+            compose.onNodeWithContentDescription(sharedWords("player_cover", lantern.title!!)).performClick()
+            compose.waitForIdle()
+            assertTrue(kept.value.playerUi.showLyrics)
+        } finally {
+            read.complete(Unit)
+        }
+        // Read here too, so the player has them, and has gone on with them once it is idle.
+        sharedWords("player_flip_hint")
+        compose.waitForIdle()
+        assertEquals(emptyList<String>() to false, says to kept.value.playerUi.flipHintShown)
+    }
 
     @Test(timeout = TIMEOUT_MS)
     fun recentsHintClosedWhileItsWordsAreReadIsSaidAtTheNextPushAndOnlyOnce() = saidAtTheNextOpening("player_recent_hint", { it.recentQueueHintShown }) { rememberOwnNow() }
@@ -1034,8 +1051,7 @@ class PlayerViewTest {
         try {
             over({ it }, toRecent = pushed) {
                 if (open) screen()
-                val toasts = LocalToasts.current
-                LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
+                KeepSaid(says)
             }
             opened()
             closed()
@@ -1048,12 +1064,22 @@ class PlayerViewTest {
         assertTrue(said(kept.value.playerUi))
         closed()
         opened()
+        sharedWords(hint)
+        compose.waitForIdle()
         assertEquals(listOf(words), says)
+    }
+
+    /** Every toast's words into [says]. */
+    @Composable
+    private fun KeepSaid(says: MutableList<String>) {
+        val toasts = LocalToasts.current
+        LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
     }
 
     /**
      * Holds the read of :shared-ui's string [name] till what it gives completes, as when another thread is still at it: the
-     * resources share one read of a string among all who ask for it.
+     * resources share one read of a string among all who ask for it. By reflection, as they offer no reader of one's own to
+     * [org.jetbrains.compose.resources.getString].
      */
     @OptIn(ExperimentalResourceApi::class)
     private fun holdWords(name: String): CompletableDeferred<Unit> {

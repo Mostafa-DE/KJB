@@ -23,6 +23,7 @@ import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -606,7 +607,10 @@ class PlayerExtrasRowTest {
         try {
             compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
             val mark = sharedWords("bookmark_play_from", "1:02", "Tide in")
-            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty()
+            }
             check()
             compose.onNodeWithContentDescription(mark).performClick()
             compose.waitUntil(10_000) {
@@ -676,7 +680,8 @@ class PlayerExtrasRowTest {
             val book = Library.of(listOf(seed, tale), Settings()).books.single()
             player(listOf(seed, tale), seed, { LibraryPage() }) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
             val core = PlayerGraph.core(compose.activity)
-            val tab = hasText(sharedWords("library_tab_books"))
+            // Not the heading of the same words on its page, which Library keeps drawn beside the tab shown.
+            val tab = hasText(sharedWords("library_tab_books")) and hasClickAction()
             waitFor { compose.onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(tab).performScrollTo().performClick()
             waitFor { books.state.value.entryOf(book)?.chapters?.size == 3 }
