@@ -737,7 +737,8 @@ class PlayerShellIosTest {
         showWrensCamp(played = false)
         tap(hasText("Join") and hasClickAction() and onScreen)
         val camp = checkNotNull(made).camp
-        waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.JOINING }
+        waitFor(hasText("Camp with Wren") and inPlayer) { "as KJB joins: ${camp.view.value.phase}, ${nav().state.views}" }
+        assertEquals(CampPhase.JOINING, camp.view.value.phase)
         settle()
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
         val now = Clock.System.now().toEpochMilliseconds()
@@ -750,10 +751,9 @@ class PlayerShellIosTest {
                 ),
             )
         }
-        waitUntil(timeoutMillis = 10_000) { camp.view.value.phase == CampPhase.LISTENING }
+        waitUntil("Wren's state is heard", 10_000) { camp.view.value.phase == CampPhase.LISTENING }
         // As the player's own turn says it (SlotFollow): this test's plays nothing by itself.
         runOnUiThread { camp.filling(true) }
-        waitFor(hasText("Camp with Wren") and inPlayer)
     }
 
     @Test
@@ -764,7 +764,8 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Leave") and inPlayer)
         // The Leave sheet's own.
         tap(hasText("Leave") and hasClickAction() and onScreen)
-        waitUntil(timeoutMillis = 5_000) { FullScreen.Player !in nav().state.views }
+        waitUntil("the player closes once the Camp is left", 10_000) { onAllNodes(inPlayer).fetchSemanticsNodes().isEmpty() }
+        assertEquals(emptyList(), nav().state.views)
         assertEquals(CampPhase.LEFT, checkNotNull(made).camp.view.value.phase)
     }
 

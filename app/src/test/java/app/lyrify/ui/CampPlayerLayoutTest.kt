@@ -268,7 +268,7 @@ class CampPlayerLayoutTest {
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
     /** Waits until [what] is on screen: for what needs Huddle's state, which comes after the first frame. */
-    private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil(10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
+    private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil("${what.description} shows", 10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
 
     private fun ui(path: String): PlayerUi {
         val book = QueueBook().play(listOf(SongRef(path)), 0, QueueSource(SourceKind.CAMP, campId, "Kit"), now = 1).book
@@ -5055,7 +5055,7 @@ class CampPlayerLayoutTest {
         val real = link.get(camp) as CampLink
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val core = PlayerGraph.core(compose.activity)
-        compose.waitUntil(30_000) {
+        compose.waitUntil("the queues are read", 30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             core.ready.value
         }
@@ -5104,8 +5104,16 @@ class CampPlayerLayoutTest {
         for (button in greyed) compose.onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
         compose.onNode(hasContentDescription(sharedWords("player_queue")) and inPlayer).assertIsEnabled()
         compose.onNode(hasContentDescription(sharedWords("camp_leave")) and inPlayer).performClick()
-        compose.waitUntil(10_000) { nav.state.views.isEmpty() }
-        assertEquals(CampPhase.LEFT, HuddleGraph.camp(activity).view.value.phase)
+        val camp = HuddleGraph.camp(activity)
+        // Leave goes on through the main looper, which a wait on no node does not run.
+        compose.waitUntil("the Camp is left", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            camp.view.value.phase == CampPhase.LEFT
+        }
+        compose.waitUntil("the player closes once the Camp is left", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            nav.state.views.isEmpty()
+        }
     }
 
     @Test
