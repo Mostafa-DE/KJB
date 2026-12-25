@@ -11,6 +11,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -285,7 +286,7 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun everythingBooksLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 6.minutes) {
+    fun everythingBooksLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 3.minutes) {
         val places = mapOf("Library's songs" to libraryAt(LibraryTab.SONGS), "Library's folders" to libraryAt(LibraryTab.FOLDERS), "the books' folder" to open(Page.Folder("Stories")))
         val found = walk(graph(), places) { copy(books = it) }
         assertEquals(listOf(true, true, true), places.keys.map { found.getValue(it).isNotEmpty() }, "$found")
@@ -332,6 +333,15 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Close the player") and onScreen)
         waitFor(mark)
         assertEquals(listOf<Page>(Page.Bookmarks), nav().state.pages)
+        // A full screen, as Android's: neither tabs nor Now bar, and Back is Library with both.
+        val library = hasContentDescription("Library") and isSelectable() and onScreen
+        val bar = hasContentDescription("Open the player, Paper Lantern", substring = true) and onScreen
+        settle()
+        assertEquals(0 to 0, onAllNodes(library).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "tabs and Now bar on Bookmarks")
+        tap(hasContentDescription("Back") and onScreen)
+        waitFor(library)
+        waitFor(bar)
+        onNode(library).assertIsSelected()
     }
 
     @Test

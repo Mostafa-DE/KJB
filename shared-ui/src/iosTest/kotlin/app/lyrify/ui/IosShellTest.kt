@@ -547,7 +547,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aBookInKjbsFolderHasItsChaptersReadAsLibrarysBooksShowsIt() {
+    fun aBookLooseInKjbsFolderShowsInLibrarysBooksWithItsChaptersReadAndPlays() {
         FileSystem.SYSTEM.write(own.songs / "Quiet Orchard.m4b") { writeUtf8("no audio") }
         own.start()
         runComposeUiTest {
@@ -561,11 +561,14 @@ class IosShellTest {
             val tab = hasText("Books") and isSelectable()
             waitFor(tab)
             onNode(tab).performScrollTo().performClick()
-            waitFor(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
+            val card = hasContentDescription("Quiet Orchard, ", substring = true) and hasClickAction() and onScreen
+            waitFor(card)
             // None in it, which is kept as read, so it is not read again.
             fun read() = IosBooks.store().state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
             waitUntil(timeoutMillis = 10_000) { read()?.chaptersStamp != null }
             assertEquals(emptyList(), read()?.chapters)
+            onNode(card).performClick()
+            waitUntil(timeoutMillis = 5_000) { offline.player.taps.any { "/Quiet Orchard.m4b 0 QueueSource(kind=BOOK" in it } }
         }
     }
 
