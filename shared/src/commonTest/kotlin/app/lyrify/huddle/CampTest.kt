@@ -6844,8 +6844,9 @@ class CampTest {
     @Test
     fun `an iPhone that hosts counts on once no one took its Camp over while it was frozen`() = runTest {
         // Frozen a moment, its sends not held; and longer, when it waits for a late invite first. Kit, frozen too, takes nothing over.
-        for ((ms, heldMs, inMs) in listOf(Triple(-20_000L, 0L, 102_000L), Triple(60_000L, Camp.WAITING_MS, 137_000L))) {
-            val (net, log) = loggedFrozen(ms, lookMs = 1_000, who = "wren") { it.freeze("kit") }
+        // A look right after the thaw: the time from there on counts, wherever in its second the Camp's own check stands.
+        for ((ms, heldMs, inMs) in listOf(Triple(-20_000L, 0L, 102_999L), Triple(60_000L, Camp.WAITING_MS, 137_999L))) {
+            val (net, log) = loggedFrozen(ms, lookMs = 1, who = "wren") { it.freeze("kit") }
             val host = net["wren"]
             wait(heldMs)
             assertEquals(heldMs > 0, host.view.thawing)
@@ -6913,16 +6914,16 @@ class CampTest {
 
     @Test
     fun `a song that starts soon after an iPhone heard its Camp again is in its history at once`() = runTest {
-        val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000)
+        val (net, log) = loggedFrozen(120_000, lookMs = 30_000)
         val kit = net["kit"]
-        // Heard again after 1 s, the song 5 s later.
+        // Heard again after 1 s, in the Camp's second song; its host's Next 5 s later.
         wait(6_000)
-        net["wren"].player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")), move = 1)
-        net["wren"].camp.changed()
-        wait(2_000)
         assertEquals(bell, kit.view.state?.song)
+        net["wren"].camp.control(CampAction.NEXT)
+        wait(2_000)
+        assertEquals(ferry, kit.view.state?.song)
         val song = checkNotNull(log.campHistorySince(0)).songs.last()
-        assertEquals("h-bell", song.hash)
+        assertEquals("h-ferry", song.hash)
         assertTrue(kit.bootMs() - song.at <= 2_000, "${kit.bootMs() - song.at} ms ago")
     }
 
