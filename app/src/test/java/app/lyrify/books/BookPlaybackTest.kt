@@ -374,7 +374,7 @@ class BookPlaybackTest {
      * [BookDriver] on the real queues ([PlayerCore], [QueueBridge]) and a made-up player, wired as BookPart and
      * PlaybackService wire them. `books.json` holds [kept], and cannot be read while it [fails].
      */
-    private inner class Late(private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook()) : PlayerPort {
+    private inner class Late(private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook(), var known: Library? = library) : PlayerPort {
         var fails = true
         val saves = mutableListOf<BookState>()
         val store = BookStore(object : BookStorage {
@@ -400,7 +400,7 @@ class BookPlaybackTest {
         override var index: Int = -1
         override var positionMs: Long = 0
         val at: BookPlace get() = BookPlace(index, positionMs)
-        val driver = BookDriver(this, { playingBook(core.book.value.current, library, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }) { test.testScheduler.currentTime }
+        val driver = BookDriver(this, { playingBook(core.book.value.current, known, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }) { test.testScheduler.currentTime }
 
         /** The screens' own port, whose Play makes this player sound. */
         val page = object : OwnPlayerPort(
@@ -540,6 +540,20 @@ class BookPlaybackTest {
         run.goOn()
         run.hear(5)
         assertTrue(run.store.ready.value)
+        run.readAt(60)
+        assertEquals(1, run.at.partIndex)
+        assertTrue("at ${run.at}", run.at.positionMs >= 300_000)
+    }
+
+    @Test
+    fun `a book whose next part came by itself before the first read has failed goes on from the kept place too`() = runTest {
+        val run = Late(this, keptAt(1, 300_000), firstReadMs = 3_000)
+        run.goOn()
+        run.hear(1)
+        run.index = 1
+        run.positionMs = 0
+        run.driver.songStarted(run.loaded[1], lap = false, natural = true)
+        run.hear(5)
         run.readAt(60)
         assertEquals(1, run.at.partIndex)
         assertTrue("at ${run.at}", run.at.positionMs >= 300_000)
@@ -816,6 +830,17 @@ class BookPlaybackTest {
         run.readAt()
         assertEquals(1, run.at.partIndex)
         assertTrue("at ${run.at}", run.at.positionMs >= 300_000)
+    }
+
+    @Test
+    fun `a book a restart brought back before the library is read goes on at its queue's place too`() = runTest {
+        val run = Late(this, keptAt(1, 300_000), queues = bookQueue(1).place(1, 200_000), known = null)
+        run.driver.playingChanged(true)
+        run.hear(2)
+        run.known = library
+        run.hear(5)
+        run.readAt()
+        assertEquals(BookPlace(1, 238_000), run.at)
     }
 
     @Test
