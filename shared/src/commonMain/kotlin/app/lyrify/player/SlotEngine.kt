@@ -139,7 +139,7 @@ class SlotEngine(
     private var current: Segment? = null
     private var next: Segment? = null
 
-    /** The song last opened: its length stays known while it is paused. */
+    /** The song last opened: its length stays known while it is paused, also once its file moved. */
     private var opened: Segment? = null
     private var currentIndex = -1
 
@@ -197,7 +197,7 @@ class SlotEngine(
     val durationMs: Long
         get() {
             entry(::promoteIfStarted)
-            val segment = current ?: opened?.takeIf { items.getOrNull(currentIndex)?.run { uid == it.uid && song.path == it.path } == true }
+            val segment = current ?: opened?.takeIf { it.uid == currentUid() }
             return segment?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
         }
 
