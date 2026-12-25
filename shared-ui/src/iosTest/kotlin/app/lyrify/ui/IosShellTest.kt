@@ -954,7 +954,7 @@ class IosShellTest {
             },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
-        // With the Camp on, as U3h will have it.
+        // The iPhone has the Camp off; the test turns it on for itself.
         val on = object : UiGraph by graph {
             override val features = graph.features.copy(camp = true)
         }

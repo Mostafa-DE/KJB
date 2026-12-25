@@ -278,7 +278,8 @@ class PlayerShellIosTest {
         val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
         waitFor(bar)
         assertEquals(tide.ref, player.ui.value?.item?.song)
-        assertEquals(music.map { it.ref }.toSet(), player.book.value.current?.items?.map { it.song }?.toSet())
+        // Songs is sorted by title.
+        assertEquals(listOf(bell, lantern, tide).map { it.ref }, player.book.value.current?.items?.map { it.song })
         tap(hasContentDescription("Pause") and onScreen)
         waitForIdle()
         assertEquals(listOf("play", "pause"), player.asked)
@@ -308,7 +309,10 @@ class PlayerShellIosTest {
         // Not in the walk: a player that does nothing has all three to tap too.
         show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))
         // Songs is sorted by title, the playlist keeps its own order.
-        for ((page, inOrder) in listOf(null to listOf(bell, lantern, tide), Page.Playlist("p1") to listOf(tide, lantern))) {
+        for ((page, inOrder, source) in listOf(
+            Triple(null, listOf(bell, lantern, tide), SongsTabSource),
+            Triple(Page.Playlist("p1"), listOf(tide, lantern), QueueSource(SourceKind.PLAYLIST, "p1", "Night drive")),
+        )) {
             val list = inOrder.map { it.ref }
             page?.let { runOnUiThread { nav().open(it) } }
             // Each with the song it starts at; Shuffle's may be any.
@@ -322,6 +326,7 @@ class PlayerShellIosTest {
                 waitForIdle()
                 val queue = checkNotNull(player.book.value.current)
                 val queued = queue.items.map { it.song }
+                assertEquals(source, queue.source, on)
                 assertEquals(first == null, queue.shuffled, "$on: shuffled")
                 if (first == null) {
                     assertEquals(list.toSet(), queued.toSet(), on)

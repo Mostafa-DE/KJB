@@ -74,7 +74,7 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override fun plainShuffle(): Boolean = false
     override fun keepMood(on: Boolean): Boolean = false
     override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) {
-        taps += "playFrom ${songs[start].path} $positionMs"
+        taps += "playFrom ${songs[start].path} $positionMs $source"
     }
 
     override fun rename(queueId: String, name: String): Boolean = false
