@@ -1175,6 +1175,8 @@ class HuddleGraphIosTest {
         val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
         val card = made.files.incoming.value.getValue(FILE)
+        // The Camp's own card of it, which has its name.
+        made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = "camp-1"))))
         made.files.putIncoming(emptyList())
         made.files.fetch(card.file, CampFetch.STREAM)
         assertTrue(mainUntil(20.seconds) { made.files.playable(hash) != null }, "${made.files.incoming.value}")
