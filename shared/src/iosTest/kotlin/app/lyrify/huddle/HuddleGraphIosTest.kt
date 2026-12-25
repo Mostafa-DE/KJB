@@ -812,7 +812,7 @@ class HuddleGraphIosTest {
         made.network.value = FileNetwork.WIFI
         made.front.value = true
         assertTrue(mainUntil(20.seconds) { server.begun.value >= 6 }, "${server.begun.value} began")
-        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 6 }, "the Camp's fourth waits for one of its three places")
+        assertFalse(mainUntil(2.seconds) { server.begun.value > 6 }, "the Camp's fourth waits for one of its three places")
     }
 
     @Test
@@ -840,7 +840,7 @@ class HuddleGraphIosTest {
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
         // Time for the two to stand in line for the Camp's places, which nothing tells of.
-        delay(1_000)
+        delay(2_000)
         // The three others' go, and one of the Camp's.
         server.let.value = 4
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 7 }, "${server.sent.value}")
