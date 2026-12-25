@@ -4030,6 +4030,82 @@ class CampTest {
     }
 
     @Test
+    fun `a join given up as each reading of the clock was too slow leaves Join pressed at once its own samples`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.link.rttMs = 2_000
+        assertTrue(kit.camp.join(camp(net)))
+        wait(Camp.JOIN_WAIT_MS + 1_000)
+        assertEquals(CampPhase.INVITED, kit.view.phase, "given up")
+        kit.link.rttMs = 40
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "Join pressed at once on a good network")
+    }
+
+    @Test
+    fun `a join whose clock never settles takes 5 samples past its first 16 also while it waits as an ask to join`() = runTest {
+        // The ask to join waits a minute: a round of 3 at 32 s is in it too.
+        for ((how, reads) in listOf(CampJoin.INVITE to 21, CampJoin.ASK to 24)) {
+            val net = Net(this, listOf("wren", "kit"))
+            val kit = net["kit"]
+            net["wren"].player.now = playing
+            assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings(join = how)))
+            runCurrent()
+            kit.link.rttMs = 2_000
+            assertTrue(kit.camp.join(camp(net)))
+            runCurrent()
+            if (how == CampJoin.ASK) net["wren"].camp.letIn("f-kit", true)
+            wait(if (how == CampJoin.ASK) Camp.ASK_JOIN_MS - 1_000 else Camp.JOIN_WAIT_MS - 1_000)
+            assertEquals(CampPhase.JOINING, kit.view.phase)
+            assertNotNull(kit.view.state, "the host answered")
+            assertEquals(reads, kit.link.clockReads, "samples of one join, $how")
+            wait(2_000)
+            assertEquals(CampPhase.INVITED, kit.view.phase, "given up")
+            net["wren"].camp.end()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `a join takes no samples beside its first 16 while each read of the clock takes long`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.link.rttMs = 1_500
+        kit.link.clockMs = 1_500
+        assertTrue(kit.camp.join(camp(net)))
+        wait(14_500)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        // One each 1,625 ms: the 9th of the 16 is under way.
+        assertEquals(9, kit.link.clockReads, "one at a time")
+    }
+
+    @Test
+    fun `a member who joins again and has no network from the first moment till second 9 gets in on the new network's samples`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val kit = net["kit"]
+        // 16 of the clock's 40 went on the first join.
+        assertEquals(16, kit.link.clockReads)
+        assertTrue(kit.camp.leave())
+        assertTrue(kit.camp.join(camp(net)))
+        runCurrent()
+        assertNotNull(kit.view.state, "the host's state got through")
+        kit.link.online = false
+        wait(9_000)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        kit.link.online = true
+        kit.camp.networkChanged()
+        wait(2_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "in on the new network")
+    }
+
+    @Test
     fun `a member back from a pause or a while with no network asks for no song twice and one who left and joined asks again`() = runTest {
         val net = camped(members = listOf("kit", "auk"))
         val kit = net["kit"]

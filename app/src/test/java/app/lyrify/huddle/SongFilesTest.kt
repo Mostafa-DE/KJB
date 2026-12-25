@@ -646,12 +646,14 @@ class SongFilesTest {
                 val (first, second) = sender.friends.cards.map { it.second.file!! }
                 assertEquals("both cards by one token", first.token, second.token)
 
-                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope)
                 files.fetch(first, CampFetch.TEMPORARY)
                 files.incoming.first { it[first.fileId]?.stage == FileStage.SAVED }
                 assertTrue("nothing of it left on the server", server.files.isEmpty())
                 files.fetch(second, CampFetch.TEMPORARY)
-                delay(300)
+                // Its job queued: the book has said by then whether the second card's song is fetched.
+                while (receiver.phone.receives.size < 2) delay(10)
                 assertEquals("still here", FileStage.SAVED, files.incoming.value.getValue(first.fileId).stage)
                 assertEquals("came once", 1, server.gets.map { it.part to it.from }.groupingBy { it }.eachCount().values.max())
             }
@@ -707,7 +709,9 @@ class SongFilesTest {
                 val first = scope.async { host.send(song.ref, listOf(wren.id), camp) }
                 creating.await()
                 val second = scope.async { host.send(song.ref, listOf(wren.id), camp) }
-                // Time for the second to reach files/create, or to wait for the first.
+                // The second's audio read, the last thing seen of it before it waits for the first. Nothing tells of the wait
+                // itself: the time after is for a send that doesn't wait to reach files/create, and too little fails no right one.
+                while (sender.phone.hashes < 2) delay(10)
                 delay(500)
                 go.complete(Unit)
                 assertTrue("the first went", first.await())
@@ -718,10 +722,12 @@ class SongFilesTest {
                 val cards = sender.friends.cards.map { it.second.file!! }
                 assertEquals("a card each, a token each", 2, cards.map { it.token }.toSet().size)
 
-                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                val receiver = Side("receiver", server, listOf(juniper))
+                val files = receiver.files(scope)
                 cards.forEach { files.fetch(it, CampFetch.TEMPORARY) }
+                // Both jobs queued, then the song here: whatever the second card changes in the book is in it.
+                while (receiver.phone.receives.size < 2) delay(10)
                 files.incoming.first { it[fileId]?.stage == FileStage.SAVED }
-                delay(300)
                 assertEquals("one row, here", listOf(FileStage.SAVED), files.incoming.value.values.map { it.stage })
                 assertEquals("came once", 1, server.gets.map { it.part to it.from }.groupingBy { it }.eachCount().values.max())
                 // The token not used stays open: the file goes at its end, not with this one.
@@ -8300,7 +8306,7 @@ class SongFilesTest {
         var savedIn: File? = null
         var wrongHash = false
         var hashFails = false
-        var hashes = 0
+        @Volatile var hashes = 0
         @Volatile var saveFails = false
         var room = true
 
