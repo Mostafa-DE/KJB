@@ -198,8 +198,7 @@ class PlayerSheetsIosTest {
         extras.say(ExtrasSaid.Resumed(SONG, 62_000))
         waitUntil(timeoutMillis = 10_000) { shows("Resumed at 1:02") }
         onNodeWithText("Start over").performClick()
-        waitForIdle()
-        assertEquals(listOf("seekTo 0"), player.taps)
+        waitUntil(timeoutMillis = 10_000) { player.taps == listOf("seekTo 0") }
         assertNull(extras.state.value.places[SONG])
     }
 
