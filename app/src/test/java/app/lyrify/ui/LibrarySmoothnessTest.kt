@@ -650,7 +650,7 @@ class LibrarySmoothnessTest {
                     override val features = has
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
                     override val playlists = object : PlaylistStore by app.playlists {
-                        override val state = flowOf(PlaylistsState(playlists = listOf(Playlist("p-road", "Made-up road trip", songs.map { it.ref }, createdAt = 1))))
+                        override val state = flowOf(PlaylistsState(playlists = listOf(Playlist("p-road", "Made-up road trip", this@LibrarySmoothnessTest.songs.map { it.ref }, createdAt = 1))))
                     }
                     override val plays = object : PlaysQuery by app.plays {
                         override suspend fun mostPlayed(limit: Int, since: Long?) = songs.zip(counts) { song, count -> SongPlays(song.ref, count, lastPlayedAt = 1, heardMs = 0) }.sortedByDescending { it.count }
