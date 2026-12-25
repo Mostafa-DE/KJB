@@ -622,12 +622,13 @@ data class NavState(
 
     /**
      * The state with no tab at its root that the phone does not offer ([offers]): it leaves the history, and shown, the
-     * last tab there takes its place, or Library. On the iPhone Tools holds Huddle's page and has nothing under it.
+     * last tab there takes its place, or Library, under a full-screen view as well, as a back swipe shows what is under it.
+     * On the iPhone Tools holds Huddle's page and has nothing under it.
      */
     fun offering(offers: (DockTab) -> Boolean): NavState {
         val before = history.filter { offers(it) || pagesOf(it).isNotEmpty() }
         return when {
-            views.isEmpty() && pages.isEmpty() && !offers(tab) -> copy(tab = before.lastOrNull() ?: DockTab.LIBRARY, history = before.dropLast(1))
+            pages.isEmpty() && !offers(tab) -> copy(tab = before.lastOrNull() ?: DockTab.LIBRARY, history = before.dropLast(1))
             before.size < history.size -> copy(history = before)
             else -> this
         }
