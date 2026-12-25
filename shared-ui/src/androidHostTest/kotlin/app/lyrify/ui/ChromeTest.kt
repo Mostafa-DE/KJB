@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -841,6 +842,7 @@ class ChromeTest {
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
         override fun readChapters(book: Book) = error("ChromeTest shows no Library")
+        override val chapterReader: ChapterReader get() = error("ChromeTest reads no books")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")

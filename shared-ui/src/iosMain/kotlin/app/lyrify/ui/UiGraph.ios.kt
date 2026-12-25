@@ -23,6 +23,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
 import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
@@ -248,6 +249,8 @@ internal object IosUiGraph : UiGraph {
     override val books: BookStore get() = IosBooks.store()
 
     override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
+
+    override val chapterReader: ChapterReader get() = IosBooks.reader
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 

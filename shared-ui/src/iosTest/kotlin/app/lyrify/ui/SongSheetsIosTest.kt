@@ -12,6 +12,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.books.BookMarks
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.Chapter
+import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerState
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
@@ -28,6 +34,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
@@ -48,7 +55,6 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
-import kotlinx.coroutines.flow.first
 
 /** A song's, an album's and a selection's sheets on the iPhone (U4c): their words, icons and rows, and what each hands back. */
 @OptIn(ExperimentalTestApi::class)
@@ -172,11 +178,20 @@ class SongSheetsIosTest {
             },
             CoroutineScope(Dispatchers.Unconfined),
         )
+        val marks = BookStore(
+            object : BookStorage {
+                override suspend fun load() = BookState()
+                override suspend fun save(state: BookState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
         val sent = mutableListOf<String>()
         // As the iPhone's own once its player plays.
         val graph = object : UiGraph by offline {
-            override val features = IosUiGraph.features.copy(songSheets = true, newPlaylists = true)
+            override val features = IosUiGraph.features.copy(songSheets = true, newPlaylists = true, books = true)
             override val extras = kept
+            override val books = marks
+            override val chapterReader = ChapterReader { path, durationMs -> listOf(Chapter(0, durationMs, null)).takeIf { path == lantern.path } }
             override val player = FakePlayer()
             override val shareSheet = object : ShareSheet {
                 override fun shareText(text: String): Boolean = error("a song's sheet shares no text")
@@ -207,10 +222,16 @@ class SongSheetsIosTest {
                 )
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
                 waitFor("Song info")
-                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
                 onNodeWithText("Share").performClick()
                 waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
                 assertEquals(listOf("Paper Lantern"), sent)
+                assertNull(sheets.open)
+
+                runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
+                waitFor("This looks like a book.")
+                onNodeWithText("Mark as book").performScrollTo().performClick()
+                waitUntil(timeoutMillis = 10_000) { marks.state.value.marks == BookMarks(songs = setOf(lantern.path)) }
                 assertNull(sheets.open)
 
                 runOnIdle { sheets.show(OpenSheet.Info(lantern.ref)) }

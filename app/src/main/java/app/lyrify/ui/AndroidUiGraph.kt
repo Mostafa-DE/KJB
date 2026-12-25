@@ -134,11 +134,11 @@ class AndroidUiGraph(
 
     override fun readChapters(book: Book) = BooksGraph.chapters(context).ensure(book)
 
+    override val chapterReader: ChapterReader get() = Media3Chapters(context)
+
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
 
     override val songTools: SongTools = object : SongTools {
-        override val chapters: ChapterReader get() = Media3Chapters(context)
-
         @Composable
         override fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit = app.lyrify.ui.rememberMoveToTrash()
 

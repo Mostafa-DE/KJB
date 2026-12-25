@@ -356,7 +356,7 @@ class SongMenuSheetTest {
         }
         val (every, taps) = drawn(tools = true)
         assertEquals(words.keys, every)
-        val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.MOVE_TO_TRASH)
+        val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH)
         assertEquals(words.keys - theirs to taps - theirs.size, drawn(tools = false))
         // Song info's plays, and Move to trash of a selection.
         compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }

@@ -112,6 +112,9 @@ interface UiGraph {
     /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
     fun readChapters(book: Book)
 
+    /** Whether a song's file has chapters, for its sheet's Mark as book. */
+    val chapterReader: ChapterReader
+
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
 
@@ -456,9 +459,6 @@ internal var appGraph: UiGraph? = null
  */
 @HiddenFromObjC
 interface SongTools {
-    /** Whether a song's file has chapters, for its sheet's Mark as book. */
-    val chapters: ChapterReader
-
     /**
      * Move to trash once the user said yes to KJB's own dialog ([SongTrashDialog]): asks the phone for its songs, null when
      * one left the library meanwhile, `onActed` as it asks, and says what stopped it.
@@ -494,9 +494,9 @@ interface SongTools {
 
 /** Whether a song's sheets have [row]: its feature is on, and what it opens is on this phone ([UiGraph.songTools]). */
 fun UiGraph.offers(row: SheetRow): Boolean = features.offers(row) && when (row) {
-    SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
+    SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
     SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.FAVOURITE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD,
     SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER,
-    SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+    SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
     -> true
 }
