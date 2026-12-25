@@ -51,12 +51,14 @@ import app.lyrify.player.Speed
 import app.lyrify.player.sleepAfter
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import app.lyrify.sinceBootNanos
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 
@@ -149,10 +151,12 @@ class PlayerSheetsIosTest {
         runOnIdle { sheets.open = ExtrasSheet.SLEEP_MINUTES }
         onNodeWithText("Custom timer").assertExists()
         onNodeWithContentDescription("More").performClick()
+        val before = sinceBootNanos() / 1_000_000
         onNodeWithText("Start timer").performClick()
-        waitForIdle()
+        waitUntil("the paused music plays", 10_000) { player.taps == listOf("play") }
         val timer = assertIs<SleepTimer.ByTime>(extras.sleep.value)
         assertEquals(25 to true, timer.minutes to timer.custom)
+        assertTrue(timer.endsAt - 25 * 60_000 in before..sinceBootNanos() / 1_000_000, "it ends 25 minutes from the tap")
     }
 
     @Test
@@ -198,8 +202,8 @@ class PlayerSheetsIosTest {
         extras.say(ExtrasSaid.Resumed(SONG, 62_000))
         waitUntil(timeoutMillis = 10_000) { shows("Resumed at 1:02") }
         onNodeWithText("Start over").performClick()
-        waitUntil(timeoutMillis = 10_000) { player.taps == listOf("seekTo 0") }
-        assertNull(extras.state.value.places[SONG])
+        waitUntil("the song is at its start", 10_000) { player.taps == listOf("seekTo 0") }
+        waitUntil("its place is forgotten", 10_000) { extras.state.value.places[SONG] == null }
     }
 
     @Test
@@ -221,6 +225,17 @@ class PlayerSheetsIosTest {
         waitForIdle()
         assertEquals(listOf("seekTo 600000"), player.taps)
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aFolderBooksChapterTappedPlaysItsFile() = runComposeUiTest {
+        val parts = listOf("Low Tide", "Wren's Watch", "Harbour Lights").mapIndexed { index, title -> song.copy(ref = SongRef("Audiobooks/Folder Book/${index + 1}.mp3"), title = title, album = "Folder Book", folder = "Audiobooks/Folder Book/", durationMs = 600_000) }
+        val shelf = Library.of(parts, Settings())
+        val queue = Queue("f", bookSource(shelf.books.single()), parts.mapIndexed { index, part -> QueueItem(index + 1L, part.ref) })
+        val folder = ui.copy(book = QueueBook(listOf(queue), "f"), queue = queue, item = queue.items[0], song = parts[0], positionMs = 0, durationMs = 600_000, library = shelf)
+        setContent { CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme { ChapterSheet(folder) {} } } }
+        onNodeWithText("Harbour Lights").performClick()
+        waitUntil("the chapter's file plays", 10_000) { player.taps == listOf("toChapter Folder Book 2") }
     }
 
     @Test
