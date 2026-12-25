@@ -169,6 +169,9 @@ data class SongState(
         return copy(places = (others + (song.path to positionMs)).entries.toList().takeLast(MAX_PLACES).associate { it.key to it.value }).known(song)
     }
 
+    /** No place kept for the songs at [paths]. */
+    fun withoutPlaces(paths: Set<String>): SongState = paths.fold(this) { state, path -> state.withPlace(SongRef(path), null) }
+
     /**
      * After a library read: each song kept here found again by [find] (its path, then its id hint, as queues and
      * Favourites do). A song at a new path takes its state there; a song no longer on the phone leaves.
@@ -404,6 +407,9 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** The songs started from their start before their places could be read ([heard]), by path. */
     private val unplaced = HashSet<String>()
 
+    /** The songs heard to their end ([finished]), by path. */
+    private val finished = HashSet<String>()
+
     /** Whether the last write failed. */
     private var unwritten = false
 
@@ -421,7 +427,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 null
             }
             readable = read != null
-            read?.let {
+            read?.withoutPlaces(finished)?.let {
                 unplaced.retainAll(it.places.keys)
                 _state.value = it
             }
@@ -429,12 +435,13 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep(read) }
             _ready.value = true
             if (!refused) return@launch
-            val stored = ReadAgain().read(storage::load)
+            val file = ReadAgain().read(storage::load)
+            val stored = file.withoutPlaces(finished)
             // What was set meanwhile first: under a moved song's old path it would lose to the kept place.
             followNow()
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
             val library = library?.value
-            val follow = library?.let(stored::followLibrary) ?: stored
+            val follow = (library?.let(stored::followLibrary) ?: stored).withoutPlaces(finished)
             val gone = played || loaded != null && loaded != stored.part?.path && loaded != follow.part?.path
             readable = true
             usualKept = stored.usual
@@ -443,7 +450,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             val now = _state.value.over(moved, unplaced)
             unplaced.retainAll(stored.places.keys + moved.places.keys)
             _state.value = now
-            keep(stored)
+            keep(file)
         }
     }
 
@@ -473,6 +480,11 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     fun chose(path: String) {
         chosen += path
         unplaced -= path
+    }
+
+    /** The song at [path] was heard to its end: a place kept before is not taken any more, also when it is read only later. */
+    fun finished(path: String) {
+        if (!readable) finished += path
     }
 
     /**

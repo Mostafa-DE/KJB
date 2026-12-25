@@ -118,7 +118,7 @@ class ExtrasDriver(
         }
         current?.let { left ->
             // Played to its end (or round again for Repeat one): its place goes.
-            if (left.uid != uid || lap) keep(left, if (natural) left.durationMs else lastMs)
+            if (left.uid != uid || lap) keep(left, if (natural) left.durationMs else lastMs, lap)
         }
         extras.followNow()
         val song = songOf(uid)
@@ -198,9 +198,13 @@ class ExtrasDriver(
         current?.let { keep(it, port.positionMs) }
     }
 
-    /** The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. */
-    private fun keep(song: Playing, positionMs: Long) {
+    /**
+     * The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. Heard to its
+     * end, a place read only later goes too, but not at a [lap] of Repeat one: the song goes on, nobody has left it.
+     */
+    private fun keep(song: Playing, positionMs: Long, lap: Boolean = false) {
         if (song.inBook || inCamp) return
+        if (!lap && song.durationMs > 0 && positionMs >= song.durationMs - PLACE_BEFORE_END_MS) extras.finished(song.path)
         val place = placeToKeep(mode(), song.durationMs, positionMs)
         if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place) else extras.placeSaid()
     }
