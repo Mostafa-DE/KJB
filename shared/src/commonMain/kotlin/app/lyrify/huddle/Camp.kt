@@ -1472,7 +1472,7 @@ interface CampFiles {
 
     /**
      * [friendId] asked for [song] again in one stay, its [send] done: its card goes once more, with the file and the token
-     * they hold. The song is never uploaded a second time for it while that file is still on the server.
+     * they hold. The song is uploaded a second time for it only when the server soon lets that file go, or did.
      */
     suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean
 
@@ -1529,9 +1529,9 @@ interface CampFiles {
  *   ([CampMember.getting], cm1). A member that never said HERE (KJB 4.2.0, or a host thought older) is never away for
  *   being quiet.
  * - A song a member lacks is asked for (NEED) when it plays or is next, if the host sends songs, again while no card of it
- *   comes ([NEEDS_MAX] times at most, each host), a repeat never uploaded twice ([CampFiles.cardAgain]); a Camp song's file
- *   comes through [files], kept, or as a temporary copy when the host or the member keeps none (fx14), or streamed when the
- *   disk is full.
+ *   comes ([NEEDS_MAX] times at most, each host), a repeat as the same card, its file uploaded anew only when the server
+ *   soon lets it go ([CampFiles.cardAgain]); a Camp song's file comes through [files], kept, or as a temporary copy when
+ *   the host or the member keeps none (fx14), or streamed when the disk is full.
  * - Reactions (4.3, rx1, [react]): each floats on its own phone at once; a member's go to the host, at level 3 only
  *   ([Message.CampReact]), and the host's states carry everyone's to the members at level 3, never to one on 4.2. Never
  *   kept: shown only on a Camp screen open then ([reactions]).
@@ -1888,11 +1888,11 @@ class Camp(
     private var stay = 0L
 
     /**
-     * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
-     * to its end. [end] waits for those only after its ended states and ENDs went, or with none sent as its gate holds, at most
-     * [FILE_STOP_MS], so it returns once a started send is safe, its upload queued, or the cap wins, and no member waits for a
-     * file. Its card, held by Huddle.send at least UNDO_MS, may come after that member's ended state: the member drops it, its
-     * Camp not live ([received]).
+     * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started, or waiting to go
+     * once more; one started runs to its end. [end] waits for those only after its ended states and ENDs went, or with none
+     * sent as its gate holds, at most [FILE_STOP_MS], so it returns once a started send is safe, its upload queued, or the cap
+     * wins, and no member waits for a file. Its card, held by Huddle.send at least UNDO_MS, may come after that member's ended
+     * state: the member drops it, its Camp not live ([received]).
      */
     private val fileSends = ArrayList<Job>()
 
@@ -4514,11 +4514,11 @@ class Camp(
 
     /**
      * A member lacks the song of [hash]: the host sends its file each time they ask, on its own ([fileSends]), so the
-     * member's states never wait for it. Asked again in the same [stay], nothing more goes while the first send is under way,
-     * once more if that one fails, and the same card after it ([CampFiles.cardAgain]). In another stay their copy is gone,
-     * and the host may have heard neither their leave nor their join: sent anew, as to a KJB that names no stay and asks once
-     * in each. None once the Camp's End is stamped or [campId] is not this host's Camp, and one not started by then never is
-     * ([sendState], [stop]).
+     * member's states never wait for it. Asked again in the same [stay], the same card goes ([CampFiles.cardAgain]), or the
+     * file if it did not go before; for all asks made while a send is under way once, [NEED_AGAIN_MS] after it. In another
+     * stay their copy is gone, and the host may have heard neither their leave nor their join: sent anew, as to a KJB that
+     * names no stay and asks once in each. None once the Camp's End is stamped or [campId] is not this host's Camp, and one
+     * not started by then never is ([sendState], [stop]).
      */
     private suspend fun sendFile(friendId: String, hash: String, campId: String, stay: Long?) {
         lock.withLock {
@@ -4534,16 +4534,27 @@ class Camp(
             val again = ask in went
             fileSends.removeAll { it.isCompleted }
             fileSends += scope.launch {
-                val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same
-                // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
-                // (b2 council r5, K1).
-                if (!lock.withLock { isActive }) return@launch
-                val more = withContext(NonCancellable) {
-                    val gone = copy != null && if (again) files.cardAgain(copy, friendId, campId) else files.send(copy, listOf(friendId), campId)
-                    ask != null && lock.withLock {
-                        askSends.remove(ask)
-                        if (gone) went += ask
-                        askedAgain.remove(ask) && !gone && handing == null && rules.autoSend
+                var more = false
+                try {
+                    val copy = v.copies[hash] ?: player?.copy(song.song, hash)?.same
+                    // Started under [lock], it runs to its end: one cut short leaves its file in the book with nothing uploading it
+                    // (b2 council r5, K1).
+                    if (!lock.withLock { isActive }) return@launch
+                    val asked = withContext(NonCancellable) {
+                        val gone = copy != null && if (again) files.cardAgain(copy, friendId, campId) else files.send(copy, listOf(friendId), campId)
+                        ask != null && lock.withLock {
+                            if (gone) went += ask
+                            ask in askedAgain
+                        }
+                    }
+                    // Sent or not: a card can be lost on its way too, the member's asks all made by then.
+                    if (asked) delay(NEED_AGAIN_MS)
+                } finally {
+                    if (ask != null) withContext(NonCancellable) {
+                        lock.withLock {
+                            askSends.remove(ask)
+                            more = askedAgain.remove(ask) && handing == null && rules.autoSend && joined.any { it.friendId == friendId }
+                        }
                     }
                 }
                 if (more) sendFile(friendId, hash, campId, stay)
