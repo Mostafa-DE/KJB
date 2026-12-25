@@ -25,9 +25,18 @@ class UnicodeTablesTest {
     }
 
     @Test
-    fun `the spacing marks newer than Unicode 13 are spacing marks and not in the table`() {
+    fun `the spacing marks newer than Unicode 13 are Unicode's 23 and not in the table`() {
         val marks = LATER_SPACING_MARKS.flatten()
-        assertEquals(23, marks.size)
+        // Written out from UnicodeData.txt: Mc in 16.0.0, not in 13.0.0. A Kannada, a Tagalog, twelve Tulu-Tigalari, six Kawi, three Gurung Khema.
+        assertEquals(
+            listOf(
+                0xCF3, 0x1715,
+                0x113B8, 0x113B9, 0x113BA, 0x113C2, 0x113C5, 0x113C7, 0x113C8, 0x113C9, 0x113CA, 0x113CC, 0x113CD, 0x113CF,
+                0x11F03, 0x11F34, 0x11F35, 0x11F3E, 0x11F3F, 0x11F41,
+                0x1612A, 0x1612B, 0x1612C,
+            ).map { "%X".format(it) },
+            marks.map { "%X".format(it) },
+        )
         assertEquals(emptyList<Int>(), marks.filter { classOf(it) != CharClass.OTHER })
         // Java 21 knows Unicode 15's.
         assertEquals(setOf(Character.COMBINING_SPACING_MARK.toInt()), marks.filter(Character::isDefined).map(Character::getType).toSet())
