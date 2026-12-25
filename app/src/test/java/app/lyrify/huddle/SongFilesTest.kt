@@ -7193,12 +7193,16 @@ class SongFilesTest {
         val ends = SupervisorJob()
         val later = TestCoroutineScheduler()
         val files = sender.files(CoroutineScope(ends + StandardTestDispatcher(later)))
-        suspend fun overNow() = withContext(Dispatchers.Default) {
-            while (ends.children.any()) {
-                later.runCurrent()
-                delay(5)
+        // Not the flow it keeps for as long as it lives. Bounded here: a send cannot be cancelled there, by runTest neither.
+        val own = ends.children.toList()
+        suspend fun overNow() = assertNotNull("what the Camp's end started is over", withContext(Dispatchers.Default) {
+            withTimeoutOrNull(10_000) {
+                while (ends.children.any { it !in own }) {
+                    later.runCurrent()
+                    delay(5)
+                }
             }
-        }
+        })
         val camp = "k".repeat(22)
         val (first, second, third) = listOf(131, 132, 133).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
         assertTrue(files.send(first.ref, listOf(wren.id), campId = camp))
@@ -7219,7 +7223,7 @@ class SongFilesTest {
         sender.phone.firsts.clear()
         sender.files(backgroundScope).start()
         assertEquals("all three go on", sent, sender.phone.uploads.toList())
-        assertEquals(listOf(sent.last()), sender.phone.firsts.toList())
+        assertEquals("the next Camp's alone goes past the line", listOf(sent.last()), sender.phone.firsts.toList())
     }
 
     @Test
