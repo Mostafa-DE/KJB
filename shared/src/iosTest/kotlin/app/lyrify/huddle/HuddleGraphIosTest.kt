@@ -20,16 +20,20 @@ import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.yield
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
@@ -46,6 +50,7 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.posix.chmod
+import platform.posix.usleep
 import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -104,9 +109,11 @@ class HuddleGraphIosTest {
         @Volatile
         var fails: Int? = null
 
-        /** The address told by itself once more as a delete is done, before its answer. */
+        /** The next delete is answered by [answerDelete] only. */
         @Volatile
-        var lastTold: String? = null
+        var holdsDelete = false
+        var answerDelete: () -> Unit = {}
+            private set
 
         /** Whether Apple gives a token. */
         @Volatile
@@ -144,11 +151,11 @@ class HuddleGraphIosTest {
             val error = fails ?: if (address == null) 6 else null
             if (fails == null) {
                 address = null
-                lastTold?.let(::pushToken)
                 pushToken(null)
             }
+            if (holdsDelete) answerDelete = { answer(error) }
             steps += "delete"
-            answer(error)
+            if (!holdsDelete) answer(error)
         }
     }
 
@@ -519,16 +526,42 @@ class HuddleGraphIosTest {
         assertEquals(2, firebase.deletes)
     }
 
+    @OptIn(ExperimentalForeignApi::class)
     @Test
     fun `an address Firebase tells just before its delete is done is not kept after it`() = runBlocking {
         stored(null, "Kit")
-        firebase.lastTold = "wren-old"
         // No new address is made meanwhile, which would take the old one's place.
         firebase.apple = false
         val made = launch(http = online)
         startHuddle(firebase)
-        assertTrue(mainUntil { firebase.deletes == 1 }, "not deleted: ${firebase.steps}")
-        assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push != null } }, "the deleted address is kept")
+        assertTrue(mainUntil { "register" in firebase.steps }, "not deleted: ${firebase.steps}")
+        firebase.holdsDelete = true
+        // On this thread: its delete is done while the graph's threads are all taken, so what was told before it is looked at after.
+        val trying = async { checkNotNull(made.address).check() }
+        withTimeout(10.seconds) { while (firebase.deletes < 2) delay(10) }
+        val taken = MutableStateFlow(0)
+        val free = MutableStateFlow(false)
+        val told = try {
+            repeat(IO_THREADS) {
+                launch(Dispatchers.IO) {
+                    taken.update { it + 1 }
+                    while (!free.value) usleep(1_000u)
+                }
+            }
+            withTimeout(10.seconds) { taken.first { it == IO_THREADS } }
+            val before = made.scope.coroutineContext.job.children.toSet()
+            pushToken("wren-old")
+            firebase.answerDelete()
+            // Each turn the answer takes to the count of deletes.
+            repeat(10) { yield() }
+            (made.scope.coroutineContext.job.children.toSet() - before).single()
+        } finally {
+            free.value = true
+        }
+        withTimeout(10.seconds) { told.join() }
+        assertFalse(trying.await())
+        assertNull(made.huddle.state.first().push, "the deleted address is kept")
+        firebase.holdsDelete = false
         firebase.apple = true
         post(UIApplicationWillEnterForegroundNotification)
         made.addressed("wren-1")
@@ -1002,5 +1035,8 @@ class HuddleGraphIosTest {
 
         /** The size of a song of five parts, the last of them short. */
         const val FIVE_PARTS = 4 * FileSeal.PART_RECORDS * FileSeal.RECORD_BYTES + 10
+
+        /** All that Dispatchers.IO runs at once (coroutines 1.11.0, nativeMain/Dispatchers.kt). */
+        const val IO_THREADS = 64
     }
 }

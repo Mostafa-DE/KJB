@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
@@ -92,11 +93,14 @@ class SwiftTokensTest {
     private val held = MutableStateFlow(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL))
     private val sent = ArrayList<String>()
 
+    /** As huddle.json is about to be read. */
+    private var reading: () -> Unit = {}
+
     private fun friend(name: String) = Friend("f-$name", name, "out-$name", "in-$name", HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)), "join-$name", addedAt = 1)
 
     private fun TestScope.huddle(): Huddle {
         val storage = object : HuddleStorage {
-            override val state = held
+            override val state = held.onStart { reading() }
 
             override suspend fun change(change: (HuddleState) -> HuddleState): Boolean {
                 held.value = change(held.value)
@@ -421,10 +425,26 @@ class SwiftTokensTest {
     }
 
     @Test
+    fun `a friend who joins just as a try with none ends is not told the address of a run before`() = runTest {
+        // One who went in that run may know it.
+        checkedIn = true
+        holdsApples = true
+        token = { "wren-0" }
+        val huddle = huddle()
+        runCurrent()
+        var reads = 0
+        reading = { if (++reads == 2) held.value = held.value.copy(friends = listOf(friend("Kit"))) }
+        assertTrue(PushAddress(huddle, tokens, backgroundScope).check())
+        assertEquals(emptyList(), asked)
+        assertEquals(null, held.value.push)
+    }
+
+    @Test
     fun `an address made and told is kept with no timer running`() = runTest {
         held.value = held.value.copy(friends = listOf(friend("Kit")))
         val huddle = huddle()
-        val keeper = launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        // In a scope of its own: a check that fails is not held up by it, and advanceUntilIdle leaves out backgroundScope's timers.
+        val keeper = CoroutineScope(StandardTestDispatcher(testScheduler)).launch { PushAddress(huddle, tokens, backgroundScope).keep() }
         runCurrent()
         assertEquals("wren-1", held.value.push)
         // Asked for again only once a time limit ran out, however long: over then, or this would never end.

@@ -108,6 +108,7 @@ class PushAddress(
             log("huddle push: the old wake-up address could not be deleted, tried again later")
             return@withLock false
         }
+        // None as the try began: maybe nothing was deleted, so who joined since is told by the next try, not the old address.
         if (state.friends.isEmpty() || huddle.state.first().friends.isEmpty()) return@withLock true
         val token = tokens.token() ?: run {
             log("huddle push: no wake-up address (no_answer), tried again later")
