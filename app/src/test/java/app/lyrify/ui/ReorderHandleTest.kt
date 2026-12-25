@@ -681,12 +681,12 @@ class ReorderHandleTest {
     /** The player's Queue sheet of 30 songs: its last row under a message. Gives the message's height. */
     private fun queueSheetsLastButtonsClearOfAMessage(): Dp {
         queue(30, page = false)
-        val more = compose.activity.getString(R.string.queue_song_more, "Lantern Moss 30.mp3")
+        val more = sharedWords("queue_song_more", "Lantern Moss 30.mp3")
         // Its head, then the songs.
         val message = messageOverTheEnd(30, more)
         compose.onNodeWithContentDescription(more).performTouchInput { click() }
         settle()
-        compose.onNodeWithText(compose.activity.getString(R.string.queue_remove)).assertExists()
+        compose.onNodeWithText(sharedWords("queue_remove")).assertExists()
         return message.height
     }
 
