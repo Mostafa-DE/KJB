@@ -135,8 +135,8 @@ fun ledgerWithoutBooks(ledger: LedgerState, library: Library?): LedgerState {
 
 /**
  * The library's songs as the song picker lists them on a phone with no ledger of its own ([UiFeatures.otherPlayers]
- * off): the newest added first. Their status is not known, so the picker shows none. Unreadable until the library is read.
- * Made off the caller's thread, as a library can have thousands.
+ * off): the newest added first. Their status is not known, so the picker shows none. Unreadable until the library is read;
+ * a read one's list is made off the caller's thread, as it can have thousands.
  */
 internal suspend fun librarySongs(library: LibraryState): LedgerState = when (library) {
     is LibraryState.Ready -> withContext(Dispatchers.Default) {

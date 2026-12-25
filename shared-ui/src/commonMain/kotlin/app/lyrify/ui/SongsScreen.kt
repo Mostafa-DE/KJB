@@ -165,9 +165,10 @@ private fun SortMenu(expanded: Boolean, selected: SongSort, onDismiss: () -> Uni
 @Composable
 private fun SongsScreen(ledger: LedgerState, leftOut: Boolean, query: SongQuery, onQuery: (SongQuery) -> Unit, onPick: (LedgerEntry) -> Unit) {
     // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready, and none is made of
-    // songs not read yet: it would show as "No matches" once they are.
-    val list by produceState<SongList?>(null, ledger, query) {
-        value = if (ledger.readable) withContext(Dispatchers.Default) { songList(ledger, query) } else null
+    // songs not read yet: once they are, it would say there are none. With it, whether there was no song to filter: the
+    // list stays till the next one is ready.
+    val list by produceState<Pair<SongList, Boolean>?>(null, ledger, query) {
+        value = if (ledger.readable) withContext(Dispatchers.Default) { songList(ledger, query) } to ledger.entries.isEmpty() else null
     }
     val listState = rememberLazyListState()
     // A new filter or order starts at the top; a rotation keeps the place.
@@ -182,11 +183,11 @@ private fun SongsScreen(ledger: LedgerState, leftOut: Boolean, query: SongQuery,
 
     Column(Modifier.fillMaxSize().semantics { paneTitle = title }) {
         // An unreadable song list is not an empty library: nothing is known, so nothing shows.
-        list?.takeIf { ledger.readable }?.let { songs ->
+        list?.takeIf { ledger.readable }?.let { (songs, noSongs) ->
             if (LocalUiGraph.current.features.otherPlayers) StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
-            SongSections(songs, ledger.entries.isEmpty(), leftOut, query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
+            SongSections(songs, noSongs, leftOut, query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
         }
     }
 }
