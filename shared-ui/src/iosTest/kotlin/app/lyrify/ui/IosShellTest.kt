@@ -251,6 +251,30 @@ class IosShellTest {
     }
 
     @Test
+    fun aPageTheIphoneHasNoScreenForLeavesThePersonWhereTheyWere() = runComposeUiTest {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        waitForIdle()
+        val nav = checkNotNull(newestNavigator)
+        val before = nav.state
+        for (page in listOf(Page.Settings(), Page.Queues, Page.ForYou, Page.Listening, Page.Trash)) {
+            runOnUiThread { nav.open(page) }
+            waitForIdle()
+            assertEquals(before, nav.state, "$page")
+        }
+        onNode(hasContentDescription("Playlists") and isSelectable()).assertIsSelected()
+    }
+
+    @Test
     fun aDoubleTapOnALibrarySongKeepsItAsAFavourite() = runComposeUiTest {
         val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
