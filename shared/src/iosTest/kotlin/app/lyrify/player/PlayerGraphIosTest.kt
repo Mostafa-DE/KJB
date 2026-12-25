@@ -432,7 +432,7 @@ class PlayerGraphIosTest {
 
         // As SlotFollow puts the same one on again: a seek, then a Play.
         player.engine.seek(player.engine.index, 1_000)
-        assertEquals(1_000L, (heard.last() as PlayEvent.Position).positionMs, "told where it goes on, not where it ended")
+        assertEquals(1_000L, (heard.last() as? PlayEvent.Position)?.positionMs, "told where it goes on, not where it ended")
         player.engine.setPlayWhenReady(true)
         until("told it plays again") { (heard.last() as? PlayEvent.Position)?.playing == true }
         val started = heard.filterIsInstance<PlayEvent.Started>()
