@@ -633,6 +633,18 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a song the library lacks keeps its place as others start`() = runTest {
+        val (run, disk) = drivingUnread(SongState())
+        backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
+        read(run, disk)
+        run.start(other)
+        run.pausedAt(40_000)
+        run.start(short)
+        runCurrent()
+        assertEquals(mapOf(other.path to 40_000L), disk.stored.places)
+    }
+
+    @Test
     fun `a part read late stays with its moved song loaded paused by either path, and is let go beside another song or once it played`() = runTest {
         val moved = long.copy(song = movedFile.ref)
         val part = AbPart(long.path, 60_000, 90_000)
