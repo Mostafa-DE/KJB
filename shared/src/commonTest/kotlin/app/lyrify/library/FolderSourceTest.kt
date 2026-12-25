@@ -173,13 +173,17 @@ class FolderSourceTest {
         write("Music/Paper Lantern.lrc")
         write("Music/cover.jpg")
         write("Application Support/Kit Tin Roof.mp3")
-        write("application support/Auk Lowtide.mp3")
 
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
         assertEquals(emptyList(), source.notPlayable())
         assertEquals(before, source.stamp())
 
         write("Music/Application Support/Rook Lowtide.mp3")
+        assertEquals(listOf("Rook Lowtide", "Paper Lantern"), songs().map { it.title })
+
+        // Not both spellings at once: a booted simulator can't keep them side by side on a Mac's disk.
+        files.deleteRecursively(root / "Application Support")
+        write("application support/Auk Lowtide.mp3")
         assertEquals(listOf("Rook Lowtide", "Paper Lantern"), songs().map { it.title })
     }
 
