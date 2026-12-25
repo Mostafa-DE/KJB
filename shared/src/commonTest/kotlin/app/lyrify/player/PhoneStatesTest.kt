@@ -1576,6 +1576,14 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the Camp's follower hears each time the phone says its output changed though it is the same one`() {
+        engine.load(items, 0, 0)
+        phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
+        repeat(2) { states.outputChanged(lost = false) }
+        assertEquals(List(2) { phone.output }, camp.reroutes)
+    }
+
+    @Test
     fun `the speaker the person chose plays on and one fallen back to with no reason told pauses`() {
         // Chosen: the reason comes before the configuration change, or in the wait.
         for (first in listOf(true, false)) {

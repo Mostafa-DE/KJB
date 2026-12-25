@@ -952,12 +952,12 @@ class HuddleGraphIosTest {
     }
 
     /** KJB in front, sending Kit a song of five parts to [server], three of them under way. */
-    private suspend fun sending(server: SongServer): IosHuddleGraph {
+    private suspend fun sending(server: SongServer, http: HttpPort = server): IosHuddleGraph {
         befriend()
         val library = library()
         FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.mp3") { write(audio(FIVE_PARTS)) }
         library.repository.refresh()
-        val made = launch(started = true, http = server, library = library)
+        val made = launch(started = true, http = http, library = library)
         assertTrue(mainUntil { made.front.value })
         made.network.value = FileNetwork.WIFI
         assertEquals(SendAnswer.SENT, made.files.send(song(library), listOf("f-kit"), note = null))
@@ -991,6 +991,51 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(20.seconds) { "messages/send" in calls.value }, "${calls.value}")
         assertEquals((0 until 5).toSet(), server.up.value.keys)
         assertEquals(listOf("asked", "given back"), tasks)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a last part that ends just as KJB leaves the front gives iOS's time back`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        val answered = MutableStateFlow(false)
+        val ends = MutableStateFlow(false)
+        val taken = MutableStateFlow(0)
+        val free = MutableStateFlow(false)
+        val made = sending(server) { request ->
+            server.exchange(request).also {
+                // The third part keeps its thread, so it is over the moment it goes on.
+                if (request.method == "PUT" && server.up.value.size == 3) {
+                    answered.value = true
+                    while (!ends.value) usleep(1_000u)
+                }
+            }
+        }
+        try {
+            server.let.value = 2
+            // The main queue does not run here: the last two parts wait for it to begin, and the third alone is under way.
+            withTimeout(10.seconds) { made.underWay.first { it == 1 } }
+            server.let.value = 3
+            withTimeout(10.seconds) { answered.first { it } }
+            // More in line than Dispatchers.IO has threads, each keeping its own till the part is over: what watches the front
+            // comes after them all, so it runs only then.
+            repeat(1_000) {
+                launch(Dispatchers.IO) {
+                    if (made.underWay.value == 0) return@launch
+                    taken.update { it + 1 }
+                    while (made.underWay.value > 0 && !free.value) usleep(1_000u)
+                }
+            }
+
+            post(UIApplicationDidEnterBackgroundNotification)
+            assertEquals(listOf("asked"), tasks)
+            ends.value = true
+            assertTrue(mainUntil(20.seconds) { tasks.size == 2 }, "$tasks")
+            assertEquals(listOf("asked", "given back"), tasks)
+            assertTrue(taken.value < 1_000, "a thread for each, so the watch may have run while the part was under way")
+        } finally {
+            ends.value = true
+            free.value = true
+        }
     }
 
     /** KJB in front, sending Kit a song to [server], its last three parts under way. */

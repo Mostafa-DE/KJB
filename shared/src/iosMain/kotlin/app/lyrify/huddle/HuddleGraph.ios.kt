@@ -199,7 +199,7 @@ class IosHuddleGraph(
      * What is under way now, each with its [Share]: of song files, runs that don't only wait, parts going up, cards not posted
      * yet; and a pause or a stop friends are being told of.
      */
-    private val underWay = MutableStateFlow(0)
+    internal val underWay = MutableStateFlow(0)
 
     /** The files [camp] needs, first to last: none known till it is made below. */
     @Volatile
@@ -280,7 +280,7 @@ class IosHuddleGraph(
         order = { files.sendOrder(camp.view.value.state) }
         openCamp = { camp.openCampId() }
         huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, ::now)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, { camp.gapCheck() }, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
@@ -543,7 +543,10 @@ class IosHuddleGraph(
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
-        scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
+        scope.launch {
+            // Each change, not only a new answer: the last part may end before this has seen KJB leave the front.
+            combine(front, playing, underWay) { _, _, _ -> }.collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
+        }
         var last: nw_path_t = null
         networks = paths { path ->
             network.value = when {
