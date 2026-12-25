@@ -223,7 +223,7 @@ class MusicImportIosTest {
             assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
             FileSystem.SYSTEM.write(to) { writeUtf8(session.presetName) }
             tried += session.presetName
-            if (session.presetName == works) null else NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+            if (session.presetName == works) null else NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, mapOf<Any?, Any?>(NSUnderlyingErrorKey to NSError.errorWithDomain(NSPOSIXErrorDomain, ENOENT.toLong(), null)))
         }
 
         export(works = AVAssetExportPresetPassthrough)
@@ -237,7 +237,8 @@ class MusicImportIosTest {
         FileSystem.SYSTEM.delete(to)
 
         tried.clear()
-        assertFailsWith<IOException> { export(works = null) }
+        val said = assertFailsWith<IOException> { export(works = null) }.message.orEmpty()
+        assertTrue("$AVFoundationErrorDomain $AVErrorOperationNotSupportedForAsset " in said && "under $NSPOSIXErrorDomain $ENOENT " in said, said)
         assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
         assertFalse(FileSystem.SYSTEM.exists(to))
     }
