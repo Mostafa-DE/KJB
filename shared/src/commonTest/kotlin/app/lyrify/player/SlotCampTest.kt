@@ -350,13 +350,14 @@ class SlotCampTest {
     }
 
     @Test
-    fun `a member's Next here moves this phone's player alone and never the Camp`() = runTest {
+    fun `a member's Next here moves this phone's player alone and the Camp's song comes back at once`() = runTest {
         val kit = listening()
         val state = kit.sim["wren"].view.state
         assertFalse(kit.slot.tap(CampAction.NEXT))
         kit.next()
-        wait(100)
         assertEquals(refs[1].path, kit.playing)
+        wait(100)
+        assertEquals(refs[0].path, kit.playing)
         wait(10_000)
         assertEquals(state?.hash, kit.sim["wren"].view.state?.hash)
         kit.assertInStep()

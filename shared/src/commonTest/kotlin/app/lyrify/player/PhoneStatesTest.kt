@@ -873,6 +873,7 @@ class PhoneStatesTest {
     fun `new outputs in front while the Camp holds are none of the four stops in the background that end its silence`() {
         val formats = graph.formats.toMap()
         for (waiting in listOf(true, false)) {
+            phone.taskLeftMs = 30_000
             graph.formats += formats
             following = false
             camp.holds = false
@@ -911,7 +912,12 @@ class PhoneStatesTest {
             configurationChanges()
             after(1_000)
             assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
+            // The Camp's next song may still come while the task lasts.
+            assertEquals(if (waiting) 0 else 1, asked.count { it.startsWith("deactivate") })
+            phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            after(1_000)
             assertEquals(1, asked.count { it.startsWith("deactivate") })
+            assertFalse(engine.playWhenReady)
         }
     }
 
@@ -919,6 +925,7 @@ class PhoneStatesTest {
     fun `KJB opened starts the count of stops again for the Camp's silence with no new output in front`() {
         val formats = graph.formats.toMap()
         for (waiting in listOf(true, false)) {
+            phone.taskLeftMs = 30_000
             graph.formats += formats
             following = false
             camp.holds = false
@@ -947,7 +954,12 @@ class PhoneStatesTest {
             configurationChanges()
             after(1_000)
             assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
+            // The Camp's next song may still come while the task lasts.
+            assertEquals(if (waiting) 0 else 1, asked.count { it.startsWith("deactivate") })
+            phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            after(1_000)
             assertEquals(1, asked.count { it.startsWith("deactivate") })
+            assertFalse(engine.playWhenReady)
         }
     }
 
