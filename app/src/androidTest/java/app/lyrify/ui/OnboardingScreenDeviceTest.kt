@@ -95,7 +95,7 @@ class OnboardingScreenDeviceTest {
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         val button = compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Get started ${button.bottom} on screen ${root.bottom}", button.bottom <= root.bottom)
-        compose.onNodeWithText(sharedWords("setup_privacy")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("setup_privacy"), substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed()
         // Find your music at the same size: its note and button stay under the scrolling words.
         tapShared("ob_get_started")

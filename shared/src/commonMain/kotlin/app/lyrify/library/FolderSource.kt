@@ -170,9 +170,15 @@ class FolderSource(
 
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
-    internal companion object {
+    companion object {
         /** The time a song has to give its tags: on CI's simulator the first of a run took 302 ms, the others 1 to 13 ms. */
-        const val SONG_MS: Long = 2_000
+        internal const val SONG_MS: Long = 2_000
+
+        /**
+         * Whether [path], a song a friend's phone sent, is in [DOCUMENTS] with an ending that is not [PLAYABLE], or none, so
+         * [read] never lists it. Any other file there (a picture, an .lrc) says true too.
+         */
+        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && path.substringAfterLast('.', "").lowercase() !in PLAYABLE
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
@@ -186,7 +192,8 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
+        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE]. */
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "mp4", "3gp", "amr", "mid", "midi")
 
         private const val TAGS_AT_ONCE: Int = 4
 
@@ -197,6 +204,6 @@ class FolderSource(
         private const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
-        private const val DOCUMENTS: String = "kjb-docs:/"
+        internal const val DOCUMENTS: String = "kjb-docs:/"
     }
 }
