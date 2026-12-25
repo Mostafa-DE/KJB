@@ -5049,7 +5049,7 @@ class CampPlayerLayoutTest {
      * for it. No live link and no server's clock, so nothing goes on the network; the Camp is left after it.
      */
     private fun joinedWithNothingLoaded(sends: Boolean, test: (nav: Navigator) -> Unit) {
-        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit", level = Messages.CAMP_LEVEL)
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit", outKey = HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), level = Messages.CAMP_LEVEL)
         val camp = HuddleGraph.camp(compose.activity)
         val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
         val real = link.get(camp) as CampLink
