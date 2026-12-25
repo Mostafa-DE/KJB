@@ -28,7 +28,7 @@ class QueueFiles internal constructor(
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : QueueStorage {
-    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it till it is. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
         val book = store.data.first()
         val place = places.load()
