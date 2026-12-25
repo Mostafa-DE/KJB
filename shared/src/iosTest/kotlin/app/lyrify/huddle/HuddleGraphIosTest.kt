@@ -1185,6 +1185,42 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `PLANNED RED the engine runs before a render and the pause comes as soon as it runs`() = usedUp(heard = false)
+
+    @Test
+    fun `the engine runs before a render and the pause comes once the song is heard`() = usedUp(heard = true)
+
+    /** The test below with nothing rendered till the engine is seen to run, so no tick before that has the song heard. */
+    private fun usedUp(heard: Boolean) = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        // The song's parts are held till the end: with nothing under way, that alone would let KJB ask again.
+        val server = SongServer(MINUTE.size.toLong(), let = 0)
+        val player = playing(answer, server)
+        post(UIApplicationDidEnterBackgroundNotification)
+        answer.value = null
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { tasks == listOf("asked") && answer.subscriptionCount.value > 0 }, "$tasks")
+        expire()
+        val out = output
+        output = null
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "no sound")
+        output = out
+        assertFalse(player.playing.value, "heard with nothing rendered")
+        if (heard) assertTrue(mainUntil { player.playing.value }, "not heard")
+        assertEquals(listOf("asked", "given back"), tasks, "asked for while it plays")
+
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { !IosHuddleGraph.sounding.value }, "its last sound is not out")
+        assertEquals(listOf("asked", "given back", "asked"), tasks, "up before the music")
+        answer.value = SENT
+        assertTrue(mainUntil { nows.map { it.state } == listOf(NowState.PLAYING, NowState.PAUSED, NowState.PAUSED) }, "Kit heard ${told.value}")
+        assertEquals(listOf("asked", "given back", "asked"), tasks, "given back with parts under way")
+        server.let.value = 6
+        assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
+    }
+
+    @Test
     fun `iOS's time used up behind the front is asked for anew as the music played since stops`() = runBlocking {
         val answer = MutableStateFlow<HttpAnswer?>(SENT)
         // The song's parts are held till the end: with nothing under way, that alone would let KJB ask again.
