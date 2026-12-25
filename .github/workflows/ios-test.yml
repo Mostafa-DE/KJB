@@ -1,7 +1,7 @@
 # KJB's iPhone tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
 # pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's and
 # :shared-ui's simulator tests (I-gate a), then the app's launch test (T-I1-1).
-# PROBE, never lands: one launch test only, no Kotlin tests, nothing uploaded.
+# PROBE, never lands: the delete's launch test after one that starts KJB, no Kotlin tests, nothing uploaded.
 name: iOS tests
 
 on:
@@ -81,6 +81,7 @@ jobs:
           fi
           xcodebuild test -project "$project" -scheme KJB -destination "id=$SIMULATOR" "${pinned[@]}" \
             -retry-tests-on-failure -test-iterations 2 \
+            -only-testing:KJBUITests/HuddleStartTest \
             -only-testing:KJBUITests/PlayerStartTest/testTheSongPlayingDeletedFromThePlayersMenuIsGoneFromThePhoneAndItsQueue \
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -skipPackagePluginValidation -skipMacroValidation \
             -resultBundlePath "$RUNNER_TEMP/LaunchTest.xcresult" \
