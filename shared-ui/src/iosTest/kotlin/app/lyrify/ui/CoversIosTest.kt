@@ -360,7 +360,7 @@ class CoversIosTest {
         write("Low Water/reed.wav", wav())
         val counted = Counted()
         var shown by mutableStateOf<List<String>>(emptyList())
-        setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path)) } } } } }
+        setContent { LyrifyTheme { Column(Modifier.fillMaxSize()) { shown.forEach { path -> key(path) { SongCover(art(path)) } } } } }
         shown = listOf("Low Harbour/tide.flac", "Low Water/reed.wav")
         waitFor(Color.Green, "the first time")
         waitUntil("both are read", 10_000) { counted.reads.value.size == 2 && counted.covers.bytes > 192 * 192 * 4 }
