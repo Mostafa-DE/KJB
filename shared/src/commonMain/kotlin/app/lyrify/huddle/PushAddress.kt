@@ -3,9 +3,7 @@ package app.lyrify.huddle
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -71,14 +69,12 @@ class PushAddress(
      * then twice as long each time up to [RETRY_MAX_MS]: a friend who went must not keep one that wakes this phone, and
      * friends learn the new one without KJB being opened.
      */
-    suspend fun keep() {
-        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { untilAddressed() }
-    }
+    suspend fun keep() = untilAddressed()
 
     /**
      * [check] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS], or at once when the
      * friends or the address change, also when one went during the try: a friend who goes must not keep a live address for
-     * the rest of a wait.
+     * the rest of a wait. Once done, the same change is waited for, but [whileKept] ends there.
      */
     private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
@@ -86,10 +82,12 @@ class PushAddress(
             // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
             val gone = huddle.partings
-            if (check(whileKept)) return
-            if (huddle.partings != gone) continue
-            withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
-            wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+            val done = check(whileKept)
+            if (done && whileKept) return
+            withTimeoutOrNull(if (done) Long.MAX_VALUE else wait) {
+                huddle.state.first { huddle.partings != gone || (it.friends.isNotEmpty() to it.push) != key }
+            }
+            wait = if (done) RETRY_MS else (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
     }
 
