@@ -137,7 +137,7 @@ class IosHuddleGraph(
     unlocked: UnlockedFiles = UnlockedFiles(),
     /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
-    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
+    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22). [graph] gives the process's graph [sounding]; given none, it stays false. */
     internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
     /** The player's plays without a book's, in its order: the process's are [played]. */
     private val events: ReceiveChannel<PlayEvent> = Channel(),
