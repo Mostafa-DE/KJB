@@ -36,7 +36,6 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -84,6 +83,7 @@ import kotlinx.datetime.YearMonth
 import okio.Path
 import org.jetbrains.compose.resources.stringResource
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -91,13 +91,17 @@ import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -140,7 +144,7 @@ internal object IosUiGraph : UiGraph {
 
     override val songFiles: SongFilesPort = NoSongFiles
 
-    override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+    override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
     /** None till I5's notices: nothing to keep quiet. */
     override fun huddleInFront(): Job = Job()
@@ -150,6 +154,12 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
             done.resume(undecided(settings?.authorizationStatus))
         }
+    }
+
+    /** iOS asks only once of itself; later calls answer without a prompt. */
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = {
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
     /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
@@ -246,7 +256,7 @@ internal object IosUiGraph : UiGraph {
         override fun show(songs: List<SongRef>) = Unit
     }
 
-    /** None till U4c. */
+    /** None till U4c's c-3. */
     @Composable
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
 
@@ -350,9 +360,6 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = ""
 
-    @Composable
-    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = app.lyrify.ui.BookFolderRow(folder, library, close)
-
     /** Never asked till U4k: no playlist files on the iPhone. */
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = {}
@@ -366,17 +373,9 @@ internal object IosUiGraph : UiGraph {
         }
     }
 
-    /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
-    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = IosHuddleGraph.graph().answer(song, path, yes)
 
-    /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
-    override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), listOf(text))
-
-        /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
-        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
-            shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(keyRoot(), it) }
-    }
+    override val shareSheet: ShareSheet = IosShareSheet { keyRoot() }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
     override fun copyText(label: String, text: String): Boolean {
@@ -387,6 +386,15 @@ internal object IosUiGraph : UiGraph {
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
+
+/** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
+internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {
+    override fun shareText(text: String): Boolean = shareFrom(root, listOf(text))
+
+    /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
+    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
+        shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(root, it) }
+}
 
 /**
  * [open]s the share sheet with [songs]' files, each found again now ([fileOf]): as on Android, one gone meanwhile stops
@@ -401,10 +409,16 @@ internal suspend fun shareSongFiles(songs: List<Song>, fileOf: (SongRef) -> Path
 
 /**
  * iOS's share sheet for [items] (a text, or files' URLs) over the top controller from [root]; false where iOS would show
- * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up.
+ * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up. [root] is asked and
+ * the sheet shown on the main queue, whoever calls.
  */
-internal fun shareFrom(root: UIViewController?, items: List<Any>): Boolean {
-    val top = topController(root)?.takeIf { it !is UIActivityViewController } ?: return false
+internal fun shareFrom(root: () -> UIViewController?, items: List<Any>): Boolean {
+    if (!NSThread.isMainThread) {
+        var shown = false
+        dispatch_sync(dispatch_get_main_queue()) { shown = shareFrom(root, items) }
+        return shown
+    }
+    val top = topController(root())?.takeIf { it !is UIActivityViewController } ?: return false
     top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
     return true
 }

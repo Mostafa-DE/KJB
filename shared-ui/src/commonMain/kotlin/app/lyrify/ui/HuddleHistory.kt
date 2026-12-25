@@ -60,6 +60,7 @@ import app.lyrify.sharedui.huddle_maybe_no
 import app.lyrify.sharedui.huddle_maybe_title
 import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_not_found
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_past_empty
 import app.lyrify.sharedui.huddle_past_note
 import app.lyrify.sharedui.huddle_past_title
@@ -169,8 +170,9 @@ private fun ThreadPage(friendId: String, onBack: () -> Unit) {
         },
     ) { padding ->
         if (state != null && friend == null && past == null) {
+            if (state.standIn) EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read), Modifier.padding(padding))
             // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            if (state.gone(friendId)) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
@@ -259,8 +261,8 @@ private fun CardsPage(onBack: () -> Unit) {
     val player = { nav.show(FullScreen.Player) }
     // Friends here and past friends, whose cards stay: each card under the name you saw them by.
     val names = state?.friends.orEmpty().associate { it.id to it.shownName } + state?.past.orEmpty().associate { it.id to it.name }
-    // A sender's list is a list of its own, from its top.
-    val sent = rememberSentToYou(names.takeIf { state != null }, matcher)
+    // A sender's list is a list of its own, from its top. While huddle.json can't be read nobody is gone, so the sender stays.
+    val sent = rememberSentToYou(names.takeIf { state?.standIn == false }, matcher)
     val filter = sent.filter
     val list = key(filter) { rememberLazyListState() }
     val pages = key(filter) { rememberPages(list, written, { it.id }, sent.retry) { from, limit -> if (filter != null) huddle.received(filter, from, limit) else huddle.received(from, limit) } }
@@ -287,13 +289,16 @@ private fun CardsPage(onBack: () -> Unit) {
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
-                if (sent.headed(shown.size, pages, list)) {
+                // Nothing to count while huddle.json can't be read.
+                if (state?.standIn == false && sent.headed(shown.size, pages, list)) {
                     item(key = SENT_HEADER_KEY, contentType = "sent header") { SentToYouHeader(sent, shown.size, names, sent.notRead(pages)) }
                 }
                 if (filter != null && state?.past.orEmpty().any { it.id == filter } && sent.headed(shown.size, pages, list)) {
                     item(key = SENT_PAST_KEY, contentType = "past") { Fact(glyph(Glyph.PERSON_OFF), stringResource(Res.string.huddle_past_note), Modifier.padding(horizontal = ScreenPadding, vertical = 8.dp)) }
                 }
-                if (filter == null && !sent.emptyWaits(pages) && cards?.isEmpty() == true) {
+                if (state?.standIn == true) {
+                    item(key = "not read", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read)) }
+                } else if (filter == null && !sent.emptyWaits(pages) && cards?.isEmpty() == true) {
                     item(key = "empty", contentType = "empty") {
                         EmptyState(EmptyArt.Icon(glyph(Glyph.SEND)), stringResource(Res.string.huddle_cards_empty), text = stringResource(Res.string.huddle_cards_empty_text))
                     }
@@ -369,8 +374,9 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
     val zone = TimeZone.currentSystemDefault()
     PageFrame(topBar = { under, backdrop -> BackTopBar(if (friend == null && past == null) "" else stringResource(Res.string.huddle_played_title, name), under, backdrop, onBack = onBack) }) { padding ->
         if (state != null && friend == null && past == null) {
+            if (state.standIn) EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read), Modifier.padding(padding))
             // Gone meanwhile with their history (deleted): said under Back, as an album that went is (MissingPage).
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
+            if (state.gone(friendId)) Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
                 EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_gone_title), text = stringResource(Res.string.huddle_gone))
             }
         } else {
@@ -496,7 +502,9 @@ private fun PastPage(onBack: () -> Unit) {
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp),
         ) {
-            if (state?.past?.isEmpty() == true) {
+            if (state?.standIn == true) {
+                item(key = "not read", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read)) }
+            } else if (state?.past?.isEmpty() == true) {
                 item(key = "empty", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.PERSON_OFF)), stringResource(Res.string.huddle_past_empty)) }
             }
             items(state?.past.orEmpty().sortedByDescending { it.leftAt }, key = { it.id }, contentType = { "friend" }) { past ->

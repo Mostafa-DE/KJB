@@ -23,7 +23,6 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -122,7 +121,7 @@ interface UiGraph {
 
     /**
      * The sheets and dialogs a page of songs or the player opens ([SongSheets]), placed once on it; [onActed] once one did
-     * something. A slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     * something. A slot till U4c's c-3 moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
@@ -258,13 +257,6 @@ interface UiGraph {
     fun rememberOnRepeatLine(library: Library): String
 
     /**
-     * Mark as book or Not a book for [folder]'s own files, a row of its page's "⋯"; [close] shuts the menu. Asked only while
-     * [UiFeatures.books] is on; a slot till U3d.
-     */
-    @Composable
-    fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit)
-
-    /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
      * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
      */
@@ -298,6 +290,10 @@ interface UiGraph {
      * iPhone's settings come back from an iCloud backup with the mark of a phone that asked. Android keeps its mark alone.
      */
     suspend fun noticesUndecided(): Boolean
+
+    /** Asks the phone, once called, to let KJB notify ([HuddleHost]'s first friend) when it does not yet; nothing when it does. */
+    @Composable
+    fun rememberNoticeAsk(): () -> Unit
 
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
@@ -371,7 +367,7 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
+    /** A Camp to start or join: off on the iPhone until its player plays one (U3h), so nothing offers one that cannot start. */
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
@@ -383,7 +379,7 @@ data class UiFeatures(
     val playCounts: Boolean,
     /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
-    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c brings them. */
+    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c's c-3 brings them. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,

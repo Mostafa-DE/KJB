@@ -28,6 +28,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
@@ -47,7 +50,9 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Network.nw_path_get_status
+import platform.Network.nw_path_is_constrained
 import platform.Network.nw_path_is_equal
+import platform.Network.nw_path_is_expensive
 import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
@@ -74,11 +79,12 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays,
- * unmetered and matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
- * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
- * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays and
+ * matcher come with the items that bring plays and the library. Its files are in [folder] (I2c-D3): plays.db with the
+ * started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, in a folder of its own that
+ * iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with
+ * DataStore's next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's
+ * header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
@@ -111,11 +117,14 @@ class IosHuddleGraph(
 
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
+    /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
+    val hosts: List<String> = listOf(host, domain)
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log),
         host,
-        listOf(host, domain),
+        hosts,
         ::now,
         SecureRandom(),
         scope,
@@ -135,6 +144,22 @@ class IosHuddleGraph(
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
+
+    /** Left in iCloud backups, as the settings are: no key in it. */
+    internal val answers = OkioCardAnswers(FileSystem.SYSTEM, folder / "datastore" / "card-answers.json", folder, scope, ::now, ::syncFile, log)
+
+    /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]), as Android's Downloads.answer. */
+    fun answer(song: CardSong, path: String, yes: Boolean) {
+        scope.launch { answers.answered(song, path, yes) }
+    }
+
+    private val _unmetered = MutableStateFlow(false)
+
+    /**
+     * Whether the phone's network is Wi-Fi or another unmetered one, as Android's: never cellular, a personal hotspot, or
+     * one in Low Data Mode, the iPhone's word for a network to treat as metered. False until the phone tells ([watch]).
+     */
+    val unmetered: StateFlow<Boolean> = _unmetered.asStateFlow()
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
@@ -156,7 +181,7 @@ class IosHuddleGraph(
     /**
      * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
      * now when it is ([started]); and its live link hears each new network the phone moves to, as Android's onAvailable
-     * tells it. On the main queue, where UIKit is read.
+     * tells it, and [unmetered] with it. On the main queue, where UIKit is read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var front: Job? = null
@@ -171,9 +196,11 @@ class IosHuddleGraph(
         if (started()) front = huddle.syncWhileInFront()
         var last: nw_path_t = null
         networks = nw_path_monitor_create().also { monitor ->
-            // Not the first path, the one KJB started on, nor a lost or unchanged one.
             nw_path_monitor_set_update_handler(monitor) { path ->
-                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
+                val online = nw_path_get_status(path) == nw_path_status_satisfied
+                _unmetered.value = online && !nw_path_is_expensive(path) && !nw_path_is_constrained(path)
+                // Not the first path, the one KJB started on, nor a lost or unchanged one.
+                if (last != null && online && !nw_path_is_equal(path, last)) socket?.networkChanged()
                 last = path
             }
             nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())

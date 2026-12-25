@@ -310,7 +310,7 @@ fun CampRecapView(view: FullScreen.CampRecap) {
                     }
                 }
             },
-            onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights },
+            onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights || !graph.features.insights },
         )
     }
 }
