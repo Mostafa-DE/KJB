@@ -676,6 +676,7 @@ class PhoneStatesTest {
         following = true
         graph.formats.clear()
         engine.seek(1, 0)
+        camp.holds = true
         if (!front) states.inFront(false)
         configurationChanges()
         after(1_000)
@@ -685,6 +686,9 @@ class PhoneStatesTest {
     private fun songCame() {
         items.forEach { graph.formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) }
         engine.seek(1, 0)
+        if (!camp.holds) return
+        camp.holds = false
+        states.holdEnded()
     }
 
     @Test
@@ -721,7 +725,7 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a wait for the Camp's next song in the background keeps the task till the song plays`() {
+    fun `a wait for the Camp's next song in the background goes on in the Camp's silence or with none keeps the task till the song plays`() {
         val leaves = {
             waiting()
             states.inFront(false)
@@ -732,17 +736,20 @@ class PhoneStatesTest {
             states.inFront(false)
             graph.formats.clear()
             configurationChanges()
+            camp.holds = true
         }
-        for (wait in listOf(leaves, starts, { waiting(front = false) })) {
+        for (silence in listOf(true, false)) for (wait in listOf(leaves, starts, { waiting(front = false) })) {
+            camp.starts = silence
             states.inFront(true)
             following = false
             songCame()
             wait()
             after(10_000)
-            assertTrue("task begins" in asked && "task ends" !in asked, "$asked")
+            assertEquals(silence, camp.sounds)
+            assertEquals(!silence, asked.lastOrNull { it.startsWith("task") } == "task begins", "$asked")
             songCame()
             after(1_000)
-            assertEquals("task ends", asked.last())
+            assertFalse(asked.lastOrNull { it.startsWith("task") } == "task begins", "$asked")
             assertFalse("deactivate, engine running false" in asked)
             assertTrue(engine.playWhenReady && engine.running)
         }
@@ -750,14 +757,15 @@ class PhoneStatesTest {
 
     @Test
     fun `a wait for the Camp's next song that outlives the task pauses for the phone and gives the session back`() {
+        camp.starts = false
         waiting(front = false)
         after(10_000)
-        assertEquals(listOf("task begins"), asked)
+        assertEquals(listOf("task begins"), asked.filter { "activate true" != it && "silence" !in it })
         phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         after(1_000)
         assertFalse(engine.playWhenReady)
         assertEquals(PausedBy.PHONE, states.pausedFor)
-        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked.filter { "activate true" != it && "silence" !in it })
     }
 
     @Test
@@ -781,26 +789,47 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a Camp left in the background while its song cannot be read gives the session back as the task ends`() {
+    fun `a Camp left in the background while its song cannot be read gives the session back as the task ends in its time or before`() {
+        for (early in listOf(false, true)) {
+            states.inFront(true)
+            following = false
+            songCame()
+            playing()
+            following = true
+            camp.holds = true
+            states.inFront(false)
+            states.campPause()
+            after(1_000)
+            graph.formats.clear()
+            engine.seek(1, 0)
+            assertTrue(states.campPlay())
+            forget()
+            camp.holds = false
+            states.holdEnded()
+            after(10_000)
+            assertEquals(listOf("silence stops", "task begins"), asked)
+            if (early) states.taskExpired() else phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            after(1_000)
+            assertFalse(engine.playWhenReady, "before its time $early")
+            assertEquals(PausedBy.PHONE, states.pausedFor)
+            assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
+            phone.taskLeftMs = 30_000
+        }
+    }
+
+    @Test
+    fun `a call in a wait at a song's end rests the graph iOS has not stopped yet`() {
+        engine.setPauseAtEndOfItems(true)
         playing()
-        following = true
-        camp.holds = true
         states.inFront(false)
-        states.campPause()
-        after(1_000)
-        graph.formats.clear()
-        engine.seek(1, 0)
-        assertTrue(states.campPlay())
-        forget()
-        camp.holds = false
-        states.holdEnded()
-        after(10_000)
-        assertEquals(listOf("silence stops", "task begins"), asked)
-        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
-        after(1_000)
-        assertFalse(engine.playWhenReady)
-        assertEquals(PausedBy.PHONE, states.pausedFor)
-        assertEquals(listOf("silence stops", "task begins", "deactivate, engine running false", "task ends"), asked)
+        engine.campWaits = true
+        graph.finish(0)
+        graph.deliver()
+        camp.holds = true
+        states.holdBegan()
+        assertTrue(engine.atItemEnd && engine.rendering.value)
+        states.interruptionBegan(outputLost = false)
+        assertFalse(engine.rendering.value)
     }
 
     @Test
@@ -824,7 +853,7 @@ class PhoneStatesTest {
             assertEquals(listOf("activate true", "silence starts false", "task begins"), asked)
             if (over) engine.campWaits = false else phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
             after(1_000)
-            assertEquals(listOf("deactivate, engine running ${!over}", "task ends"), asked.drop(3))
+            assertEquals(listOf("deactivate, engine running false", "task ends"), asked.drop(3))
         }
     }
 
@@ -966,7 +995,7 @@ class PhoneStatesTest {
 
     @Test
     fun `KJB opened starts the count of stops again for the player while it is still in front`() {
-        // A Camp's follower drives the player, or no Camp is there.
+        // A Camp's follower drives the player, or none does.
         for (inCamp in listOf(false, true)) {
             following = inCamp
             states.inFront(true)

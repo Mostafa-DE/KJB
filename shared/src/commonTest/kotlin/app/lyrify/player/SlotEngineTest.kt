@@ -43,6 +43,10 @@ class SlotEngineTest {
         private val posted = mutableListOf<() -> Unit>()
         private val starts = mutableMapOf<Int, Long>()
         override var pathDelayUs: Long = 0
+            get() = field.also { delayAsks++ }
+
+        /** How often [pathDelayUs] was asked. */
+        var delayAsks = 0
         override var ioBufferUs: Long = 0
         override var nowNs: Long = 0
 
@@ -2179,6 +2183,37 @@ class SlotEngineTest {
         graph.refuses = true
         assertFalse(engine.stayAwake(true))
         assertTrue(engine.rest())
+    }
+
+    @Test
+    fun `a graph kept awake is left alone for as long as it is and rests once the last sound had its time after`() = runTest {
+        playing()
+        val ticks = backgroundScope.launch { engine.keepTicking() }
+        advanceTimeBy(1_000)
+        engine.setPlayWhenReady(false)
+        assertTrue(engine.stayAwake(true))
+        advanceTimeBy(1_000)
+        val asks = graph.delayAsks
+        advanceTimeBy(60_000)
+        assertEquals(asks, graph.delayAsks, "looked at")
+        assertTrue(engine.running && engine.ticking)
+        engine.stayAwake(false)
+        runCurrent()
+        advanceTimeBy(engine.restInMs)
+        assertTrue(engine.running)
+        runCurrent()
+        assertFalse(engine.running || engine.ticking)
+        assertTrue(ticks.isCompleted)
+    }
+
+    @Test
+    fun `a live Camp's wait at a song's end keeps the graph up but not once the session goes`() {
+        atSongEnd()
+        engine.campWaits = true
+        assertFalse(engine.rest())
+        assertTrue(engine.running)
+        assertTrue(engine.rest(anyway = true))
+        assertFalse(engine.running)
     }
 
     @Test
