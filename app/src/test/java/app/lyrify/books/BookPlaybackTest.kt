@@ -781,9 +781,16 @@ class BookPlaybackTest {
         for ((queued, kept) in listOf(BookPlace(1, 300_000) to 1, BookPlace(1, 310_000) to 1, BookPlace(0, 200_000) to 1, BookPlace(2, 0) to 1)) {
             for (plays in listOf(true, false)) {
                 val run = Late(this, keptAt(kept, 300_000), queues = bookQueue(queued.partIndex).place(queued.partIndex, queued.positionMs))
-                if (plays) run.goOn()
-                run.hear(5)
-                run.readAt()
+                if (plays) {
+                    run.goOn()
+                    run.hear(5)
+                    run.readAt()
+                } else {
+                    advanceTimeBy(5_000)
+                    run.fails = false
+                    advanceTimeBy(31_000)
+                    runCurrent()
+                }
                 assertEquals("$queued, plays: $plays", BookPlace(queued.partIndex, queued.positionMs + if (plays) 36_000 else 0), run.at)
                 run.pause()
                 assertEquals("$queued, plays: $plays", run.at, run.kept.placeOf(book))
@@ -810,7 +817,8 @@ class BookPlaybackTest {
     @Test
     fun `an opened file gone on as its book before the place is read stays where it was heard last, there or in the book`() = runTest {
         val opened = QueueBook().play(listOf(parts[0].ref), 0, QueueSource(SourceKind.OPENED, "", ""), now = 100).book.place(0, 400_000)
-        for (playedAt in listOf(50L, 200L)) {
+        // Left at 100, or at 300 as the music started.
+        for (playedAt in listOf(50L, 400L)) {
             for (resumed in listOf(false, true)) {
                 val case = "kept at $playedAt, resumed: $resumed"
                 val kept = BookState().withPlace(book, BookPlace(1, 300_000), now = playedAt)
