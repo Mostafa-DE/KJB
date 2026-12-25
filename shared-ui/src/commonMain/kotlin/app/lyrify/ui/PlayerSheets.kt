@@ -95,6 +95,8 @@ import app.lyrify.sharedui.part_too_short
 import app.lyrify.sharedui.place_resumed
 import app.lyrify.sharedui.place_start_over
 import app.lyrify.sharedui.play_on_none
+import app.lyrify.sharedui.play_refused
+import app.lyrify.sharedui.play_refused_in_call
 import app.lyrify.sharedui.sleep_after_songs
 import app.lyrify.sharedui.sleep_after_time
 import app.lyrify.sharedui.sleep_chapter_left
@@ -607,7 +609,7 @@ private val CHAPTER_ROW = 52.dp
 
 // The toasts the service sends
 
-/** "Resumed at 23:10" with Start over, and the sleep timer's end: shown while the app is in view. */
+/** "Resumed at 23:10" with Start over, the sleep timer's end, and a tapped Play that iOS refused: shown while the app is in view. */
 @Composable
 fun ExtrasToasts() {
     val graph = LocalUiGraph.current
@@ -622,7 +624,7 @@ fun ExtrasToasts() {
                         if (again) startOver(graph, said.path)
                     }
                     ExtrasSaid.SleepEnded -> toasts.show(Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE)))
-                    is ExtrasSaid.Refused -> Unit
+                    is ExtrasSaid.Refused -> toasts.show(Toast(getString(if (said.inCall) Res.string.play_refused_in_call else Res.string.play_refused), glyph(Glyph.INFO)))
                 }
             }
         }

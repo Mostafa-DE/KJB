@@ -127,8 +127,11 @@ class PhoneStates(
     /** Held by the phone (a call), still asked to play. */
     val suppressed: Boolean get() = held && engine.playWhenReady
 
-    /** The last Play was tapped in KJB, and KJB is still in front: the person hears that iOS refused it. */
-    val tappedInFront: Boolean get() = false
+    /** The last Play was tapped in KJB. */
+    private var tapped = false
+
+    /** And KJB is still in front: the person hears that iOS refused it. */
+    val tappedInFront: Boolean get() = tapped && front
 
     /** The output KJB last played on, or the person last chose. */
     private var output = phone.output
@@ -172,6 +175,7 @@ class PhoneStates(
 
     /** The person's Play, [tapped] in KJB or pressed on the lock screen or headphones. */
     fun play(tapped: Boolean = false) {
+        this.tapped = tapped
         if (engine.loaded.isEmpty()) return playOnceLoaded()
         if (!phone.activate()) return refused(held)
         stops = 0
@@ -191,7 +195,7 @@ class PhoneStates(
             while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
             loading = null
             // KJB may have been suspended in the wait.
-            if (nowMs() < until) play() else log("a Play found no song to play")
+            if (nowMs() < until) play(tapped) else log("a Play found no song to play")
             if (!engine.playWhenReady) waited()
         }
     }
