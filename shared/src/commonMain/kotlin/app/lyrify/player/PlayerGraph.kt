@@ -139,7 +139,8 @@ internal class OkioQueueFiles(
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
- * later when it could not be then ([stored]); every change of the book is stored (`queues.json`, see [keep]), while the
+ * later when it could not be then, and written with what was made meanwhile ([stored] once it is); every change of the book
+ * is stored (`queues.json`, see [keep]), while the
  * place of the queue playing is kept apart ([savePlace], `playback.json`, on every song start and pause and every 10 s
  * while playing) and folded into the book before the next change, so the book is not rewritten every 10 s. Each place
  * carries when it was said; on a restart the newer of the two wins ([withPlace]). Main thread only. A change asked for
@@ -233,8 +234,9 @@ class PlayerCore(
             if (_repeat.value == Repeat.OFF) _repeat.value = repeat
             var last = book
             // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
-            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told.
-            while (!written) {
+            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told, and one
+            // changed as it was written is written again first.
+            while (!written || _book.value !== last) {
                 combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
                 last = _book.value
                 said = live.value

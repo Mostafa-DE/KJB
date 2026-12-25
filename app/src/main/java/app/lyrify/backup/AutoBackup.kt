@@ -198,8 +198,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The merge off the main thread ([app.lyrify.player.PlayerCore.changeNow]). False while `queues.json` could not be
-     * read (the change would live in memory only, and be lost), or when it was not written: the restore waits for the
-     * file, so the queues' note goes only once they are in it.
+     * read, or not written since (the change would live in memory only, and be lost), or when this was not written: the
+     * restore waits for the file, so the queues' note goes only once they are in it.
      */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) { PlayerGraph.core(app).changeNow(MERGE_TRIES, change = change) }
 

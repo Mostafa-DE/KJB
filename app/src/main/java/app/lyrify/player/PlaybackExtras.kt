@@ -201,7 +201,7 @@ class ExtrasDriver(
     private fun keep(song: Playing, positionMs: Long) {
         if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
-        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place)
+        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place) else extras.placeSaid()
     }
 
     private companion object {

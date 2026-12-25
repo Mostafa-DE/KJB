@@ -401,6 +401,9 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** The songs started from their start before their places could be read ([heard]), by path. */
     private val unplaced = HashSet<String>()
 
+    /** Whether the last write failed. */
+    private var unwritten = false
+
     init {
         scope.launch {
             var refused = false
@@ -475,7 +478,14 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     }
 
     /** Writes the state whenever it is not as [read]: also at once, when a late read changed nothing in it but the file has less. */
-    private suspend fun keep(read: SongState) = _state.dropWhile { it == read }.collect { writing.withLock { storage.save(_state.value) } }
+    private suspend fun keep(read: SongState) = _state.dropWhile { it == read }.collect { writeNow() }
+
+    /** A place said that the state has already (a pause where it was paused): what the last write could not store is tried again, once. */
+    fun placeSaid() {
+        if (!unwritten) return
+        unwritten = false
+        scope.launch { writeNow() }
+    }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {
@@ -493,7 +503,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      * The state written now, not after the change as usual: a restore waits for it, and only once it is in the file does
      * the store's started-over note go (backup/). False when it was not written.
      */
-    suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value) }
+    suspend fun writeNow(): Boolean = writing.withLock { storage.save(_state.value).also { unwritten = !it } }
 
     /**
      * [change] for a restore, worked out on [work] (off the main thread: a merge of up to a thousand bookmarks copies the
