@@ -610,7 +610,7 @@ class FolderSourceTest {
             files.write(root / name) { writeUtf8(text) }
             writtenFor?.let { origins[root / name] = Buffer().writeUtf8(it).writeUtf8("words").sha256().hex() }
         }
-        listOf("Tide Bell.mp3", "Auk - Kite.mp3", "Low Sun.mp3", "01.mp3", "01.flac", "Glass Pier.mp3", "Quiet Pier.mp3", "Far Pier.mp3").forEach { write(it) }
+        listOf("Tide Bell.mp3", "Auk - Kite.mp3", "Low Sun.mp3", "01.mp3", "01.flac", "Glass Pier.mp3", "Quiet Pier.mp3", "Far Pier.mp3", "Piers/Reed Pier.mp3").forEach { write(it) }
         lyrics("Tide Bell.lrc", writtenFor = "Tide Bell.mp3")
         lyrics("Auk - Kite.lrc", writtenFor = null)
         lyrics("Low Sun.lrc", writtenFor = "Low Sun.mp3", text = "other words since")
@@ -619,6 +619,7 @@ class FolderSourceTest {
         lyrics("Glass Pier.lrc", writtenFor = "Glass Pier.mp3")
         lyrics("Quiet Pier.lrc", writtenFor = "Quiet Pier.mp3")
         lyrics("Far Pier.lrc", writtenFor = "Far Pier.mp3")
+        lyrics("Piers/Reed Pier.lrc", writtenFor = "Reed Pier.mp3")
         val refusing = object : ForwardingFileSystem(files) {
             override fun delete(path: Path, mustExist: Boolean) = if (path.name in setOf("Glass Pier.mp3", "Quiet Pier.lrc")) throw IOException("refused") else super.delete(path, mustExist)
         }
@@ -628,11 +629,24 @@ class FolderSourceTest {
         val listed = songs().filter { it.ref.path != "kjb-docs:/01.mp3" }
         // Deleted in the Files app since.
         files.delete(root / "Far Pier.mp3")
+        files.delete(root / "Piers/Reed Pier.mp3")
 
         val deleted = assertNotNull(written.delete(listed))
 
-        assertEquals(6 to 1, deleted.songs.size to deleted.left)
+        assertEquals(7 to 1, deleted.songs.size to deleted.left)
         assertEquals(setOf("Auk - Kite.lrc", "Low Sun.lrc", "01.lrc", "01.mp3", "Glass Pier.lrc", "Glass Pier.mp3", "Quiet Pier.lrc"), held(text = false).keys)
+    }
+
+    @Test
+    fun `a song gone already is deleted also when its lyrics can't be looked for`() {
+        write("Far Pier.mp3")
+        val listed = songs()
+        files.delete(root / "Far Pier.mp3")
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun canonicalize(path: Path): Path = throw IOException("refused")
+        }
+
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined).delete(listed))
     }
 
     @Test

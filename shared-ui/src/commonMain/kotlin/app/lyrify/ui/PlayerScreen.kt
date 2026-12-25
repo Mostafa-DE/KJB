@@ -389,7 +389,7 @@ private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
  * has lyrics), Send to a friend (Huddle), More like this, Keep this mood (or Stop keeping this mood, 4.2) and Move
  * to trash, as on its sheet (a file another app opened has none of them); Go to album and Go to artist when the song
  * has their pages ([album], [artist]); Make a tone when [tone] ([makesTone]), and Cut right after it when [cut]
- * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks]. Keep this mood only where it
+ * ([cutsSong]); Bookmarks, the list, right after Bookmark while the menu's song has [bookmarks]. Keep this mood only where it
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  * A Camp's More ([camp]) has Add to, Share, Send to a friend and Song info only.
  */
@@ -508,6 +508,8 @@ private fun PlayerMenuSheet(
         playing = about.item.uid == ui.item.uid,
     ) { row ->
         onDismiss()
+        // The next song can begin after the rows were last drawn: asked again at the tap.
+        if (row in listOf(SheetRow.KEEP_MOOD, SheetRow.REPEAT_PART, SheetRow.BOOKMARK) && about.item.uid != connection.ui.value?.item?.uid) return@SongMenuSheet
         when (row) {
             SheetRow.ADD_TO -> onRoute(PlayerRoute.ADD_TO)
             SheetRow.SHARE -> onRoute(PlayerRoute.SHARE)

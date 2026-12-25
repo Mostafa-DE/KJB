@@ -211,7 +211,7 @@ class FolderSource(
         val (gone, left) = listed.partition { (ref, file) ->
             try {
                 file?.let { files.delete(it, mustExist = false) }
-                deleteLyrics(file ?: (files.canonicalize(root) / ref.path.removePrefix(DOCUMENTS)))
+                deleteLyrics(ref, file)
                 true
             } catch (e: IOException) {
                 log("delete: a song stays (${e::class.simpleName})")
@@ -227,9 +227,11 @@ class FolderSource(
         return files.metadataOrNull(file) == null && !files.exists(checkNotNull(file.parent) / ".${file.name}.icloud")
     }
 
-    private fun deleteLyrics(song: Path) {
-        val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
+    /** Beside [file], or where [ref]'s was when it's gone already. */
+    private fun deleteLyrics(ref: SongRef, file: Path?) {
         try {
+            val song = file ?: (files.canonicalize(root) / ref.path.removePrefix(DOCUMENTS))
+            val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
             if (originOf(lrc)?.let { it == lyricsMark(song, files.read(lrc) { readByteArray() }) } == true) files.delete(lrc)
         } catch (_: IOException) {
             // safe: it stays, as one KJB didn't write
