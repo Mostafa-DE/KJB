@@ -258,12 +258,11 @@ class IosHuddleGraph(
     private val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
         // iOS may stop KJB soon after a pause in the background, before friends are told: held, and iOS asked, in the step
         // that tells the pause, its last sound out ([playing]) or not.
-        val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
+        val share = Share().takeIf { state != NowState.PLAYING }?.apply { if (playing.value) scope.launch { take() } else take() }
         val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
-            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
+            huddle.sharedSong(path, library.repository.state, MutableStateFlow(emptyList()), inCamp = { camp.playingSong(path) })
         }
         if (share != null) {
-            finishParts()
             scope.launch {
                 try {
                     withTimeoutOrNull(TELLING_MS) { telling.join() }
@@ -482,7 +481,7 @@ class IosHuddleGraph(
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.
-        scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
+        scope.launch { playing.collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
         scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
@@ -649,7 +648,7 @@ class IosHuddleGraph(
         private const val CARD_AGAIN_MS: Long = 2_000
 
         /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
-        internal const val TELLING_MS: Long = 25_000
+        internal const val TELLING_MS: Long = 5_000
         private const val RETRY_MS: Long = 60_000
         private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
@@ -700,6 +699,7 @@ fun pushToken(token: String?) {
 
 /** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
 internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
+    if (own.isNotEmpty()) return@autoreleasepool null
     val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
     val (width, height) = cover.size.useContents { width to height }
     val side = minOf(width, height, Messages.COVER_PX.toDouble())

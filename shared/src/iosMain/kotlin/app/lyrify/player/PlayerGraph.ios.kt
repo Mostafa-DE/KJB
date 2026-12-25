@@ -105,7 +105,7 @@ class IosPlayerGraph internal constructor(
     }
 
     /** Without a book's plays, as Android's service. */
-    private val tracker = PlayTracker(BookPlayFilter(shareablePlays) { path -> playIsBook(path, core.book.value.current, (library.value as? LibraryState.Ready)?.library) }::onEvent, ::now)
+    private val tracker = PlayTracker(BookPlayFilter(shareablePlays) { _ -> false }::onEvent, ::now)
 
     /** The queues last given to [bridge]. */
     private var synced = QueueBook()
@@ -157,7 +157,6 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
-        scope.launch { repeatWhilePlaying(playing, POSITION_EVERY_MS, ::heardSoFar) }
         scope.launch { playing.collect { tellPlaying(it) } }
         scope.launch { core.followLibrary(library) }
         scope.launch { parts.run() }
@@ -199,7 +198,6 @@ class IosPlayerGraph internal constructor(
 
     /** [book] into the engine. Another queue or a jump moves the player: the tracker hears where the song playing was. */
     private fun sync(book: QueueBook, songs: Library) {
-        if (book.currentId != synced.currentId || book.jumps != synced.jumps) heardSoFar()
         synced = book
         bridge.sync(book, songs.resolver::find)
     }
@@ -211,7 +209,7 @@ class IosPlayerGraph internal constructor(
         val song = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song ?: return
         val durationMs = (library.value as? LibraryState.Ready)?.library?.resolver?.find(song)?.durationMs ?: 0
         // Not engine.isPlaying, false till the song's first render: friends would see a pause till the next position.
-        tracker.start(song, durationMs, engine.positionMs, playing.value, ended)
+        tracker.start(song, durationMs, engine.positionMs, engine.isPlaying, ended)
     }
 
     private fun say() {
@@ -309,7 +307,6 @@ class IosPlayerGraph internal constructor(
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
                 // Nor is its next play told as a song started.
-                if (engine.loaded.size == 1) track(engine.loaded.single(), PlayEnd.UNKNOWN)
             }
             parts.ended()
         }
