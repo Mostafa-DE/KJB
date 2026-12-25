@@ -219,13 +219,18 @@ class LicencesTest {
         val listed = IPHONE_SHIPS.values.flatten()
         assertEquals(emptyList<String>(), linked.filter { module -> listed.none { module.startsWith(it) } })
         assertEquals(emptyList<String>(), listed.filter { row -> linked.none { it.startsWith(row) } })
-        // Each version a row says is one its libraries are linked at, and the NOTICE says the row's first.
+        // Each library a row gives a version is linked at that one, and the NOTICE has every one of them.
         val parts = Regex("""Shipped\(\s*"([^"]+)",\s*"([^"]+)"""").findAll(File(IPHONE_LIST).readText()).associate { it.groupValues[1] to it.groupValues[2] } + KOTLIN_SHIPPED.associate { it.name to it.parts }
-        val notice = File(IPHONE_TEXTS, "NOTICE.txt").readText()
+        val noticed = VERSION.findAll(File(IPHONE_TEXTS, "NOTICE.txt").readText()).map { it.value }.toSet()
         IPHONE_SHIPS.filterValues { it.isNotEmpty() }.forEach { (name, modules) ->
-            val said = Regex("""\d+(\.\d+)+""").findAll(parts.getValue(name)).map { it.value }.toList()
-            assertEquals(name, emptyList<String>(), said - linked.filter { module -> modules.any { module.startsWith(it) } }.map { it.substringAfterLast(':') }.toSet())
-            assertTrue("$name ${said.first()} in the NOTICE", said.first() in notice)
+            val said = VERSIONED.findAll(parts.getValue(name)).associate { it.groupValues[1] to it.groupValues[2] }
+            assertEquals(name, VERSION.findAll(parts.getValue(name)).map { it.value }.toList(), said.values.toList())
+            assertTrue(name, said.isNotEmpty())
+            val own = linked.filter { module -> modules.any { module.startsWith(it) } }
+            said.forEach { (library, version) ->
+                assertEquals("$name: $library", setOf(version), own.filter { library in it }.map { it.substringAfterLast(':') }.toSet())
+            }
+            assertEquals("$name in the NOTICE", emptySet<String>(), said.values.toSet() - noticed)
         }
     }
 
@@ -289,6 +294,9 @@ class LicencesTest {
         /** A version such as 1.3.14 or 0.164.3191. */
         val VERSION = Regex("""\d+(\.\d+)+""")
 
+        /** A library or its group, and the version said right after it. */
+        val VERSIONED = Regex("""([\w.-]+) (\d+(?:\.\d+)+)""")
+
         /** A [libraries] line of the catalog: its alias and its group. */
         val LIBRARY = Regex("""(?m)^([\w-]+)\s*=\s*\{\s*group\s*=\s*"([^"]+)"""")
 
@@ -327,7 +335,7 @@ class LicencesTest {
             "dng-sdk" to ("Adobe hereby grants you a non-exclusive" to "which shall remain valid and enforceable according to its terms"),
             "gpl-" to ("You may convey verbatim copies of the Program's source code as you receive it" to "But first, please read <https://www.gnu.org/licenses/why-not-lgpl.html>"),
             "ijg-" to ("Permission is hereby granted to use, copy, modify, and distribute this software" to "Please send bug reports, offers of help, etc. to jpeg-info@jpegclub.org"),
-            "kjb-" to ("grant you additional permission to convey the resulting work" to "grant you additional permission to convey the resulting work"),
+            "kjb-" to ("If you modify this Program, or any covered work, by linking or combining it with the Qualcomm AI Engine Direct (QNN) runtime libraries" to "grant you additional permission to convey the resulting work"),
             "libjpeg-turbo" to ("Redistribution and use in source and binary forms" to "granted to the IJG for code derived from their software"),
             "libpng" to ("Permission is hereby granted to use, copy, modify, and distribute this source code" to "acknowledgment is not required but would be appreciated"),
             "mit-" to ("Permission is hereby granted, free of charge, to any person obtaining a copy" to "THE USE OR OTHER DEALINGS IN THE SOFTWARE"),

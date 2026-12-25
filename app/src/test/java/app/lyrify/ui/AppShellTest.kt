@@ -225,6 +225,7 @@ class AppShellTest {
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        assertEquals("Settings' rows for song files, and the song files", graph.songFiles !== NoSongFiles, graph.features.songFiles)
         // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
         assertSame(PlayerGraph.connection(compose.activity), graph.player)
         assertSame(LiveEq.of(compose.activity).output, graph.output)
@@ -697,7 +698,7 @@ class AppShellTest {
         assertEquals(1, tour.targets.chrome().size)
         assertEquals(1, tour.targets.of(TourStop.TABS).size)
         // Library's Songs marks its rows, for the tour's Play a song.
-        runCatching { compose.waitUntil(10_000) { tour.targets.of(TourStop.SONG).isNotEmpty() } }
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText("Paper Lantern")).fetchSemanticsNodes().isNotEmpty() && tour.targets.of(TourStop.SONG).isNotEmpty() }
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // What the shell says it has: a song in the library, none in KJB's player.
         val plan = compose.runOnUiThread { tour.start().let { tour.state?.plan }.also { tour.skip() } }
