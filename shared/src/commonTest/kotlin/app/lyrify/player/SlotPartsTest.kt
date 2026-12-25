@@ -36,6 +36,7 @@ class SlotPartsTest {
 
     private class Rig(private val test: TestScope, songs: List<Song>, private val state: SongState = SongState(), private val marks: (Library) -> BookState = { BookState() }) {
         val library = Library.of(songs, Settings())
+        val read = MutableStateFlow<LibraryState>(LibraryState.Ready(library))
         val graph = SlotEngineTest.FakeNodeGraph().apply { songs.forEach { formats[it.path] = SongFormat(48_000, it.durationMs * 48) } }
         val core = PlayerCore(
             object : QueueStorage {
@@ -91,7 +92,7 @@ class SlotPartsTest {
             },
         )
         private val parts: SlotParts = SlotParts(
-            engine, core, MutableStateFlow(LibraryState.Ready(library)), extras, books,
+            engine, core, read, extras, books,
             campSpeed = MutableStateFlow(null),
             mode = { RememberPlace.ALL_SONGS },
             play = engine::setPlayWhenReady,
@@ -279,5 +280,34 @@ class SlotPartsTest {
         advanceTimeBy(2_001)
         assertEquals(60_000L, rig.engine.positionMs)
         assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Resumed(songs[0].path, 60_000)), rig.said)
+    }
+
+    @Test
+    fun aSongWhoseFileMovedBeforeItsPlaceCouldBeReadGoesThereAndKeepsItsPlaceFromThere() = runTest {
+        val (old, moved) = listOf("Harbour Glass", "Archive").map { song("Music/$it/01 Paper Lantern 1.flac", durationMs = 180_000, id = 1) }
+        val rig = Rig(this, listOf(old), SongState(places = mapOf(old.path to 60_000L), ids = mapOf(old.path to 1L)))
+        rig.locked = true
+        backgroundScope.launch { rig.extras.followLibrary(rig.read) }
+        rig.play(album)
+        rig.rendered(5_000)
+        rig.read.value = LibraryState.Ready(Library.of(listOf(moved), Settings()))
+        rig.locked = false
+        advanceTimeBy(2_001)
+        assertEquals(60_000L, rig.engine.positionMs)
+        rig.rendered(10_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(mapOf(moved.path to 70_000L), rig.extras.state.value.places)
+    }
+
+    @Test
+    fun aPartReadOnlyAfterASongStartedIsLetGo() = runTest {
+        val rig = Rig(this, songs, SongState(part = AbPart(songs[0].path, 10_000, 20_000)))
+        rig.locked = true
+        rig.play(album)
+        rig.rendered(5_000)
+        rig.locked = false
+        advanceTimeBy(2_001)
+        assertEquals(5_000L, rig.engine.positionMs)
+        assertNull(rig.extras.state.value.part)
     }
 }
