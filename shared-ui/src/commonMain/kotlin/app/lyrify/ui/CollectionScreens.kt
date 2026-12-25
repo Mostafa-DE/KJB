@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -112,6 +114,7 @@ import app.lyrify.sharedui.songs_no_match
 import app.lyrify.sharedui.stats_all_time
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.sinceOf
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Clock
