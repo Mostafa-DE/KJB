@@ -114,7 +114,8 @@ class LyricsSelectionDeviceTest {
     fun theLockScreensSyncedLinesAreNeverSelected() {
         synced(null)
         holdFirstLine()
-        compose.runOnIdle { assertEquals(0, taps) }
+        // With no words to select, a hold is a tap as the finger lifts.
+        compose.runOnIdle { assertEquals(1, taps) }
         assertNull(selectable())
     }
 
