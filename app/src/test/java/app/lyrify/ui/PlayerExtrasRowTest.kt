@@ -1115,8 +1115,11 @@ class PlayerExtrasRowTest {
         noteWritten(extras)
     }
 
-    /** [choose] while `books.json`, which keeps the book of [parts] at 10:00 of its [keptPart], is not read yet and the book was started: what it chose stays. */
-    private fun chosenBeforeTheRead(chosen: BookPlace, parts: List<Song> = listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)), keptPart: Int = 0, choose: (Book, BookStore) -> Unit) {
+    /**
+     * [choose] while `books.json`, which keeps the book of [parts] at 10:00 of its [keptPart], is not read yet and the book was started: what it chose
+     * stays. The chapters' reader is another one meanwhile: it keeps the store it was made over, for every test after.
+     */
+    private fun chosenBeforeTheRead(chosen: BookPlace, parts: List<Song> = listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)), keptPart: Int = 0, choose: (Book, BookStore) -> Unit) = inPlaceOf(BooksGraph, "chapters", { null }) {
         val book = Library.of(parts, Settings()).books.single()
         inPlaceOf(BooksGraph, "store", { main ->
             BookStore(object : BookStorage {
