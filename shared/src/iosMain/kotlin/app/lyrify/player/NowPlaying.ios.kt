@@ -161,8 +161,16 @@ internal class NowPlaying(
             listen(playCommand) { play() },
             listen(pauseCommand) { pause() },
             listen(togglePlayPauseCommand) { if (player.transport.value.playing) pause() else play() },
-            listen(nextTrackCommand) { if (inBook(player.core.book.value.current)) skip(BOOK_SKIP_MS) else player.next().let { answer() } },
-            listen(previousTrackCommand) { if (inBook(player.core.book.value.current)) skip(-BOOK_SKIP_MS) else player.previous().let { answer() } },
+            listen(nextTrackCommand) {
+                if (inBook(player.core.book.value.current)) return@listen skip(BOOK_SKIP_MS)
+                player.next()
+                answer()
+            },
+            listen(previousTrackCommand) {
+                if (inBook(player.core.book.value.current)) return@listen skip(-BOOK_SKIP_MS)
+                player.previous()
+                answer()
+            },
             listen(skipForwardCommand) { skip(BOOK_SKIP_MS) },
             listen(skipBackwardCommand) { skip(-BOOK_SKIP_MS) },
             listen(changePlaybackPositionCommand) { seconds ->
