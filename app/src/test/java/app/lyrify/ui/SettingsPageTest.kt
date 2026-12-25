@@ -168,12 +168,12 @@ class SettingsPageTest {
 
     @Test
     fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
-        // The phone has Downloads and a book, so only what its KJB does keeps their tabs out.
+        // The phone has downloads, so only what its KJB does keeps their tab out. Changed on purpose (U3h): it has Books.
         show(iphone) {
             CompositionLocalProvider(LocalDockBar provides DockBar(offered = DockOffers(downloads = true, books = true))) { BottomBarScreen(Settings(), onChange = {}) {} }
         }
         val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.BOOKS, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
     }
 
     @Test
@@ -183,11 +183,11 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `Library tabs counts, lists and guards only the tabs this phone's KJB has, and moves a tab past one it has none of`() {
+    fun `Library tabs counts, lists and guards only the tabs a phone's KJB has, and moves a tab past one it has none of`() {
         val tabs = listOf(LibraryTab.SONGS, LibraryTab.BOOKS, LibraryTab.ALBUMS, LibraryTab.GENRES).map { LibraryTabSetting(it, shown = it != LibraryTab.GENRES) }
         var settings by mutableStateOf(all.copy(library = LibrarySettings(tabs = tabs)))
         var page by mutableStateOf(false)
-        show(iphone) { if (page) LibraryTabsScreen(settings, { settings = it(settings) }) {} else IphonePage(settings) }
+        show(iphone.copy(books = false)) { if (page) LibraryTabsScreen(settings, { settings = it(settings) }) {} else IphonePage(settings) }
         compose.onNodeWithText("2 shown").assertExists()
         page = true
         fun move(words: String) = compose.onNodeWithContentDescription(sharedWords(words, sharedWords(LibraryTab.SONGS.words))).performClick().also { compose.waitForIdle() }
