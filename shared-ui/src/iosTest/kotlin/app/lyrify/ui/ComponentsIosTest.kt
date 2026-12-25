@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -176,6 +177,38 @@ class ComponentsIosTest {
     }
 
     @Test
+    fun `a sheet at work pulled by its strip follows the finger and goes back up unanswered`() = runComposeUiTest {
+        var away = 0
+        var busy by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes", Modifier.height(400.dp)) } }
+            }
+        }
+        waitForIdle()
+        val notes = onNodeWithText("Notes")
+        fun top() = notes.getUnclippedBoundsInRoot().top
+        val rest = top()
+        // At work it has no handle to find: the strip's middle is 13 dp over the content.
+        val strip: TouchInjectionScope.() -> Offset = { topCenter - Offset(0f, 13.dp.toPx()) }
+        val closing = pulls.filter { (_, _, closes) -> closes }
+        val seen = closing.associate { (pull, moves) ->
+            var held = rest
+            pullBy(notes, strip, moves.map { it * density.density }) { held = top() }
+            pull to listOf(held - rest > 20.dp, top() - rest < 1.dp, away == 0)
+        }
+        assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "followed the finger, back up, unanswered")
+
+        // The work ends under the finger: the sheet may go again, and is answered once.
+        pullBy(notes, strip, closing.first().second.map { it * density.density }) {
+            busy = false
+            waitForIdle()
+            mainClock.advanceTimeBy(100)
+        }
+        assertEquals(1, away)
+    }
+
+    @Test
     fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
         // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
         assertEquals(FriendColors[5], friendColor("f1"))
@@ -200,10 +233,11 @@ internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
 
 /**
  * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
- * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first.
+ * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first. [held] runs before
+ * the lift.
  */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f)) {
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), held: () -> Unit = {}) {
     mainClock.autoAdvance = false
     try {
         node.performTouchInput { down(from()) }
@@ -211,6 +245,7 @@ internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInj
             node.performTouchInput { moveBy(way * move) }
             waitForIdle()
         }
+        held()
         node.performTouchInput { up() }
     } finally {
         mainClock.autoAdvance = true
