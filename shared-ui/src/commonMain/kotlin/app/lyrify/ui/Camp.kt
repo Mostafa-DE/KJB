@@ -66,7 +66,7 @@ data class CampFace(val name: String, val key: String, val you: Boolean, val hos
 
 /**
  * Who is in [view]'s Camp, the host first, then the members as its state lists them (listening first, Q14): your
- * friends by the name you call them, others by the name they go by; you away at once on your own phone, and a host by its own
+ * friends by the name you call them, others by the name they gave, or its stand-in; you away at once on your own phone, and a host by its own
  * Pause or music only, never by a wait for it ("Waiting for <host>" is the pill's, tl3).
  */
 fun campFaces(view: CampView, huddle: HuddleState): List<CampFace> {

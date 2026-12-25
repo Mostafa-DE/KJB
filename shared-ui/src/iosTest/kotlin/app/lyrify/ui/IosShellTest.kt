@@ -1380,6 +1380,7 @@ class IosShellTest {
             onNodeWithText("Backup passphrase").assertDoesNotExist()
             onNodeWithText("What leaves your phone").performClick()
             waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
+            onNodeWithText("Apple sees it too: your phone stays connected to Apple for every app's notifications.", substring = true).assertExists()
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
             onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
             onNodeWithText("sees a file's size, your phone's internet address and which version of KJB you have, never the song.", substring = true).assertExists()
