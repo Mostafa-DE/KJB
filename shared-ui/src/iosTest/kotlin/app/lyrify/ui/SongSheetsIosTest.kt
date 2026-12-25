@@ -51,6 +51,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
@@ -318,7 +319,7 @@ class SongSheetsIosTest {
                 onNodeWithText("Create").performClick()
                 waitTill("New playlist closes") { sheets.open == null }
                 // The sheet closes first, then the playlist is written.
-                waitTill("the playlist holds the song") { graph.playlists.state.value.playlists.map { it.songs } == listOf(listOf(lantern.ref)) }
+                waitTill("the playlist holds the song") { runBlocking { graph.playlists.state.first() }.playlists.map { it.songs } == listOf(listOf(lantern.ref)) }
             }
         } finally {
             offline.close()
