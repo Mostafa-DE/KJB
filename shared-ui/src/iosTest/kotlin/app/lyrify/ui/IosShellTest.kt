@@ -614,6 +614,29 @@ class IosShellTest {
     }
 
     @Test
+    fun theHuddlePageNamesApplesPushBesideGooglesAndNoBackupFile() = runComposeUiTest {
+        val graph = OfflineGraph(state = HuddleState(name = "Auk"))
+        try {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+                    LyrifyTheme { HuddlePage(onBack = {}) }
+                }
+            }
+            waitFor(hasText("Paste invite"))
+            onNodeWithContentDescription("More options").performClick()
+            waitFor(hasText("What leaves your phone"))
+            onNodeWithText("Backup passphrase").assertDoesNotExist()
+            onNodeWithText("What leaves your phone").performClick()
+            waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
+            onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
+            onNodeWithText("Share what I play", substring = true).assertDoesNotExist()
+            onNodeWithText("Camp", substring = true).assertDoesNotExist()
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun aFriendsMenuAndSheetOfferNoCampNoSongToSendNoJoinAndNoPlay() = runComposeUiTest {
         // U2h-a council r1 J: the iPhone has no Camp, song files or player yet, so neither of a friend's sheets offers them.
         // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.

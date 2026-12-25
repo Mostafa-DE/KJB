@@ -388,7 +388,7 @@ data class UiFeatures(
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,
-    /** Playlists written to files and read from them: off on the iPhone till U4k. */
+    /** Playlists written to files and read from them, and KJB's backups with the Huddle page's Backup passphrase: off on the iPhone till U4k. */
     val backupFiles: Boolean,
     /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
     val mediaService: Boolean,
@@ -404,6 +404,10 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
     val outputPicker: Boolean,
+    /** Friends are told what you play ([Huddle.played], [Huddle.listening]): off on the iPhone, where nothing tells them yet. */
+    val sharePlays: Boolean,
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
+    val wakesItself: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
