@@ -294,6 +294,21 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
+        // Compose's tests have no place for a UIView, so what the tile is made of is read here.
+        val source = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()
+        val tile = source.substringAfter("override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->", "").substringBefore("\n    }\n")
+        listOf(
+            "UIKitView(",
+            "factory = ::routeButton,",
+            "modifier = modifier,",
+            "it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())",
+            "UIKitInteropInteractionMode.Cooperative(delayMillis = 500)",
+        ).forEach { assertTrue("$it is not in: $tile", it in tile) }
+        assertTrue("fun routeButton(): AVRoutePickerView = AVRoutePickerView()" in source)
+    }
+
+    @Test
     fun `the header's Huddle opens the page Tools' Huddle row opens, from every bar root, so it asks for a name there first`() {
         // Back from it comes back to the header's page (NavTest); Tools' row keeps going back to Tools.
         assertTrue(mainHeader(), "HuddleButton(word) { nav.open(Page.Huddle(), keepOrigin = true) }" in mainHeader())

@@ -520,21 +520,6 @@ class ChromeTest {
     }
 
     @Test
-    fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
-        // Compose's tests have no place for a UIView, so what the tile is made of is read here.
-        val source = File("src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()
-        val tile = source.substringAfter("override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->", "").substringBefore("\n    }\n")
-        listOf(
-            "UIKitView(",
-            "factory = ::routeButton,",
-            "modifier = modifier,",
-            "it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())",
-            "UIKitInteropInteractionMode.Cooperative(delayMillis = 500)",
-        ).forEach { assertTrue("$it is not in: $tile", it in tile) }
-        assertTrue("fun routeButton(): AVRoutePickerView = AVRoutePickerView()" in source)
-    }
-
-    @Test
     fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
         val graph = FakeGraph()
         var read: UiGraph? = null
