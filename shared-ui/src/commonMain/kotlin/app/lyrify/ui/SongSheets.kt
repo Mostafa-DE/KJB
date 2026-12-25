@@ -387,8 +387,8 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 /**
  * Song info: its tags, length, file, format, plays and last play ([plays], KJB's own player's, as Your listening says
  * them; null leaves them out), when it was added, and its lyrics where KJB looks them up ([UiFeatures.lyricsLookup]);
- * Edit tags pinned at its foot ([onEditTags], none without tag editing), so the
- * player's "Song info and tags" is one row (user feedback 2026-11-25, item 86).
+ * Edit tags pinned at its foot ([onEditTags], none without tag editing), so the player's "Song info and tags" is one row
+ * (user feedback 2026-11-25, item 86).
  */
 @Composable
 fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: (() -> Unit)?, onDismiss: () -> Unit) {

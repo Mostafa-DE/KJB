@@ -279,8 +279,8 @@ internal const val HEAD_WAIT_MS: Long = 250
 
 /**
  * A page's selection: back leaves it, songs that leave [list] leave it once the list is [loaded] (a selection kept across
- * a turn of the phone is not cleared by the empty list before), and while it is on, its bar of five verbs (Play, Add,
- * Favourite, Share, More) stands in for the Now bar and the dock.
+ * a turn of the phone is not cleared by the empty list before), and while it is on, its bar of verbs (Play, Add,
+ * Favourite, Share, and More where its sheet has a row) stands in for the Now bar and the dock.
  */
 @Composable
 fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) {
