@@ -214,6 +214,11 @@ class QueueScreensIosTest {
             pull to open
         }
         assertEquals(pulls.associate { (pull, _, opens) -> pull to opens }, opened)
+        // Open, its buttons still take their tap, though they lie on what is dragged.
+        pullBy(onNodeWithText("Night Ferry"), { center }, List(6) { 10 * density.density }, way = Offset(-1f, 0f))
+        onNodeWithText("Delete").performClick()
+        waitForIdle()
+        assertEquals(listOf("delete q3"), asked)
     }
 
     @Test
