@@ -95,6 +95,8 @@ class BookmarksIosTest {
 
     private fun ComposeUiTest.waitFor(text: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
 
+    private fun ComposeUiTest.waitForMark(note: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Play from 1:02, $note").fetchSemanticsNodes().isNotEmpty() }
+
     @Test
     fun aBookmarkOnThePagePlaysFromItsSpotTakesANewNoteAndComesBackWithUndo() = runComposeUiTest {
         mark("Tide in")
@@ -110,7 +112,7 @@ class BookmarksIosTest {
         onNode(hasSetTextAction()).performTextReplacement("Tide out")
         onNodeWithText("Save").performClick()
         // Saved once the dialog has closed.
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Play from 1:02, Tide out").fetchSemanticsNodes().isNotEmpty() }
+        waitForMark("Tide out")
         assertEquals(listOf("Tide out"), extras.state.value.bookmarksOf(song.path).map { it.note })
         onNodeWithText("Bookmark at 1:02").assertDoesNotExist()
         onNodeWithContentDescription("Remove the bookmark at 1:02").performClick()
@@ -119,10 +121,11 @@ class BookmarksIosTest {
         onNodeWithText("No bookmarks yet").assertExists()
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { extras.state.value.bookmarksOf(song.path).map { it.positionMs to it.note } == listOf(62_000L to "Tide out") }
+        waitForMark("Tide out")
     }
 
     @Test
-    fun thePlayersSheetClosesAsItPlaysAndSaysSoWithNoneLeft() = runComposeUiTest {
+    fun thePlayersSheetClosesAsItPlaysSaysSoWithNoneLeftAndBringsTheLastBackWithUndo() = runComposeUiTest {
         mark("")
         val item = QueueItem(1, song.ref)
         val queue = Queue("q1", SongsTabSource, listOf(item))
@@ -130,8 +133,9 @@ class BookmarksIosTest {
         var closed = 0
         var open by mutableStateOf(false)
         show { if (open) BookmarksSheet(ui) { closed++ } }
-        // Over a page already there, as in the app: composed together, the page's slot is the newer one and takes the toast.
+        // Over a ToastSlot already there, as in the app: composed together, that slot is the newer one and takes the toast.
         runOnIdle { open = true }
+        waitForMark("No note")
         onNodeWithContentDescription("Play from 1:02, No note").performClick()
         waitForIdle()
         assertEquals(1 to listOf("jumpTo ${song.path} 62000"), closed to player.taps)
@@ -141,6 +145,7 @@ class BookmarksIosTest {
         waitFor("Undo")
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { extras.state.value.bookmarksOf(song.path).map { it.positionMs } == listOf(62_000L) }
+        waitForMark("No note")
     }
 
     @Test

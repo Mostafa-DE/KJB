@@ -588,7 +588,10 @@ class PlayerExtrasRowTest {
         try {
             compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
             val mark = sharedWords("bookmark_play_from", "1:02", "Tide in")
-            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty()
+            }
             check()
             compose.onNodeWithContentDescription(mark).performClick()
             compose.waitUntil(10_000) {
