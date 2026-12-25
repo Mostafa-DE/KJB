@@ -942,6 +942,7 @@ class PhoneStatesTest {
             repeat(PhoneStates.MAX_RETRIES) {
                 configurationChanges()
                 after(PhoneStates.SETTLE_MS)
+                assertTrue(camp.sounds, "waiting $waiting, first time in the background, after stop ${it + 1}")
             }
             states.inFront(true)
             states.inFront(false)
@@ -960,6 +961,27 @@ class PhoneStatesTest {
             after(1_000)
             assertEquals(1, asked.count { it.startsWith("deactivate") })
             assertFalse(engine.playWhenReady)
+        }
+    }
+
+    @Test
+    fun `KJB opened starts the count of stops again for the player while it is still in front`() {
+        // A Camp's follower drives the player, or no Camp is there.
+        for (inCamp in listOf(false, true)) {
+            following = inCamp
+            states.inFront(true)
+            playing()
+            states.inFront(false)
+            repeat(PhoneStates.MAX_RETRIES) {
+                configurationChanges()
+                after(1_000)
+                assertTrue(engine.playWhenReady, "in a Camp $inCamp, in the background, after stop ${it + 1}")
+            }
+            states.inFront(true)
+            configurationChanges()
+            after(1_000)
+            assertTrue(engine.playWhenReady && graph.running, "in a Camp $inCamp, opened")
+            assertEquals(emptyList(), logged)
         }
     }
 
