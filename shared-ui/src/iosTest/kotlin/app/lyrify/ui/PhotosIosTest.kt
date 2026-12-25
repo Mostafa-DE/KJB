@@ -116,6 +116,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -437,9 +438,9 @@ private class SlowPhoto : NSItemProvider() {
     }
 }
 
-/** The main queue, where a picked photo is given and the books are kept and read, run until [done]; false when 5 seconds passed first. */
-internal fun mainUntil(done: () -> Boolean): Boolean {
-    val end = TimeSource.Monotonic.markNow() + 5.seconds
+/** The main queue, where a picked photo is given and the books are kept and read, run until [done]; false when [within] passed first. */
+internal fun mainUntil(within: Duration = 5.seconds, done: () -> Boolean): Boolean {
+    val end = TimeSource.Monotonic.markNow() + within
     while (!done()) {
         if (end.hasPassedNow()) return false
         NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))

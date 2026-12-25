@@ -52,7 +52,10 @@ final class LaunchTest: XCTestCase {
                 let tip = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
                 let end = Date(timeIntervalSinceNow: 30)
                 while !key.isHittable && Date() < end {
-                    if tip.waitForExistence(timeout: 1) { tip.tap() }
+                    if tip.waitForExistence(timeout: 1) {
+                        tip.tap()
+                        _ = tip.waitForNonExistence(timeout: 5)
+                    }
                 }
                 XCTAssertTrue(key.isHittable, "the keyboard is all the way up with nothing over it\n\(app.debugDescription)")
                 key.tap()

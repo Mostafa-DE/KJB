@@ -8,7 +8,6 @@ import app.lyrify.books.BookChapters
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
-import app.lyrify.books.FileChapters
 import app.lyrify.books.IosBooks
 import app.lyrify.dupes.ContentKeys
 import app.lyrify.library.AvTagReader
@@ -1152,7 +1151,8 @@ class HuddleGraphIosTest {
         }
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
         val store = BookStore(books, made.scope)
-        return IosPlayerGraph(library, libraries.single().source::fileOf, store, BookChapters(store, FileChapters(fileOf = { null }), made.scope), flowOf(settings), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone(route) }).also {
+        // No book plays here, so no file is read for chapters.
+        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone(route) }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
