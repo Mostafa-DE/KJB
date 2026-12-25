@@ -104,7 +104,7 @@ class IosShellTest {
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        // Library draws nothing, its header neither, until it is read off the main thread.
+        // Library draws nothing, its header neither, until the settings are read, off the main thread.
         waitFor(hasContentDescription("Huddle", substring = true) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
     }
 
