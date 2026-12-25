@@ -90,11 +90,20 @@ final class PlayerStartTest: XCTestCase {
     func testPullsC() throws { try pulls("new, Compose's two drag flags off", ["-KJBDragFlags"]) }
 
     private func pulls(_ name: String, _ words: [String]) throws {
+        // On their own these tests are the simulator's first, and KJB has no container till it has run once.
+        let first = XCUIApplication()
+        first.launchArguments = ["-KJBHuddleOffline", UUID().uuidString]
+        first.launch()
+        XCTAssertTrue(first.descendants(matching: .any)["setup welcome"].waitForExistence(timeout: 120), "KJB's first start")
+        first.terminate()
         let app = try launched(with: [:], words)
+        // What KJB writes at each lift of a finger it reads itself (addFinger); the handle's it doesn't.
+        let left = try container().deletingLastPathComponent().appendingPathComponent("pull.txt")
         openPlayer(app)
         let close = app.buttons["Close the player"]
         XCTAssertTrue(close.waitForExistence(timeout: 30))
-        sleep(1)
+        // The player's first tip, which lies over the menu's foot too, is gone by then.
+        sleep(8)
         let chevron = close.frame
         let screen = app.frame
         let playOn = app.buttons["Play on"]
@@ -104,17 +113,19 @@ final class PlayerStartTest: XCTestCase {
             lines.append(line)
             print("PULLS \(name) | \(line)")
         }
+        func lift() -> String { (try? String(contentsOf: left, encoding: .utf8)) ?? "no lift read by KJB" }
         func menu(_ what: String, _ pull: (CGPoint, CGPoint) -> Void) {
             at(screen.maxX - chevron.midX, chevron.midY).tap()
             guard playOn.waitForExistence(timeout: 20) else { return note("\(what): NO MENU") }
             sleep(1)
             let tile = speed("Speed", app).frame
             let share = speed("Share", app).frame
+            try? FileManager.default.removeItem(at: left)
             // The handle, by the tiles under it: 98 points over Share.
             pull(CGPoint(x: tile.midX, y: tile.midY), CGPoint(x: screen.midX, y: share.minY - 98))
             sleep(2)
             let there = playOn.exists
-            note("\(what): \(there ? "STILL OPEN, Speed at \(Int(speed("Speed", app).frame.midY)), was \(Int(tile.midY))" : "closed")")
+            note("\(what): \(there ? "STILL OPEN, Speed at \(Int(speed("Speed", app).frame.midY)), was \(Int(tile.midY))" : "closed"); \(lift())")
             shoot("PROBE \(name) \(what)")
             if there {
                 app.buttons["Close sheet"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
@@ -126,15 +137,19 @@ final class PlayerStartTest: XCTestCase {
             at(from.x, from.y).press(forDuration: 0.1, thenDragTo: at(from.x, from.y + by), withVelocity: XCUIGestureVelocity(velocity), thenHoldForDuration: hold)
         }
         menu("Speed, as the launch test") { tile, _ in at(tile.x, tile.y).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))) }
+        // Short of the 56 points past which Material closes at any speed over 0: only a true speed closes these two.
+        menu("Speed, 50 points at 500") { tile, _ in drag(tile, 50, 500) }
+        menu("handle, 50 points at 500") { _, handle in drag(handle, 50, 500) }
         menu("Speed, 120 points at 1500") { tile, _ in drag(tile, 120, 1500) }
         menu("Speed, 120 points at 500, held 0.5 s") { tile, _ in drag(tile, 120, 500, hold: 0.5) }
         menu("handle, 190 points at 500") { _, handle in drag(handle, 190, 500) }
         menu("handle, 120 points at 1500") { _, handle in drag(handle, 120, 1500) }
         menu("handle, 350 points at 500, held 0.5 s") { _, handle in drag(handle, 350, 500, hold: 0.5) }
         menu("a tap on Close sheet") { _, _ in app.buttons["Close sheet"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap() }
+        try? FileManager.default.removeItem(at: left)
         drag(CGPoint(x: screen.midX, y: screen.height * 0.3), 150, 1500)
         sleep(2)
-        note("the player, 150 points at 1500: \(close.exists && close.isHittable ? "STILL OPEN" : "closed")")
+        note("the player, 150 points at 1500: \(close.exists && close.isHittable ? "STILL OPEN" : "closed"); \(lift())")
         shoot("PROBE \(name) player")
         XCTFail("PULLS \(name)\n" + lines.joined(separator: "\n"))
     }

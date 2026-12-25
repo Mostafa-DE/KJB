@@ -273,7 +273,19 @@ internal actual fun SheetWindowExit() = Unit
 
 private val oldSpeed = "-KJBOldSpeed" in NSProcessInfo.processInfo.arguments
 
-internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change, if (oldSpeed) Offset.Zero else at - change.position)
+private var moves = 0
+
+/** At the lift, what the launch test reads: the speed the finger is let go at, as the caller asks for it next. */
+internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) {
+    addPointerInputChange(change, if (oldSpeed) Offset.Zero else at - change.position)
+    if (change.pressed) {
+        moves++
+    } else {
+        val text = "speed ${calculateVelocity().y} px/s after $moves moves, the finger at ${at.y} px, inside ${change.position.y} px"
+        okio.FileSystem.SYSTEM.write(okio.FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "pull.txt") { writeUtf8(text) }
+        moves = 0
+    }
+}
 
 @Composable
 @HiddenFromObjC
