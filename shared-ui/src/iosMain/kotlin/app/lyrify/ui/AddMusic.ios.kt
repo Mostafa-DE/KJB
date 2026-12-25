@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -51,7 +52,10 @@ import app.lyrify.sharedui.add_files_line
 import app.lyrify.sharedui.add_left_out
 import app.lyrify.sharedui.add_lyrics
 import app.lyrify.sharedui.add_more
+import app.lyrify.sharedui.add_no_more_room
 import app.lyrify.sharedui.add_no_room
+import app.lyrify.sharedui.add_no_room_message
+import app.lyrify.sharedui.add_no_room_rest
 import app.lyrify.sharedui.add_none
 import app.lyrify.sharedui.add_not_playable
 import app.lyrify.sharedui.add_open_settings
@@ -133,13 +137,18 @@ internal fun AddMusicSheet(
     LaunchedEffect(adding, unread) {
         if (adding !is Adding.Ended || shown) return@LaunchedEffect
         val left = adding.imported
-        val leftOut = left.noRoom + left.notPlayable.size + left.failed.size
+        val leftOut = left.noRoom?.let { it + left.notPlayable.size + left.failed.size }
         val came = when {
             left.songs.isNotEmpty() -> getPluralString(Res.plurals.add_added, left.songs.size, plainNumber(left.songs.size.toLong()))
             left.lyrics > 0 -> getPluralString(Res.plurals.add_lyrics, left.lyrics, plainNumber(left.lyrics.toLong()))
+            left.alreadyThere.isNotEmpty() -> getPluralString(Res.plurals.add_there, left.alreadyThere.size, plainNumber(left.alreadyThere.size.toLong()))
             else -> getString(Res.string.add_none)
         }
-        val text = if (leftOut == 0) came else getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
+        val text = when (leftOut) {
+            null -> if (left.songs.isEmpty() && left.lyrics == 0) getString(Res.string.add_no_room_message) else getString(Res.string.add_no_more_room, came)
+            0 -> came
+            else -> getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
+        }
         if (toasts.show(Toast(text, glyph(Glyph.LIBRARY_MUSIC), action = getString(Res.string.add_details)))) {
             details = true
         } else if (!shown && leftOut == 0) {
@@ -200,7 +209,7 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
     val title = stringResource(Res.string.add_app)
     val all = songs
     when {
-        !asked -> LyrifySheet(onDismiss) {
+        !asked -> LyrifySheet(onDismiss, room = false) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             SungBar(null, Modifier.fillMaxWidth())
         }
@@ -245,7 +254,7 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
                     }
                 }
                 LyrifySearchField(query, { query = it }, stringResource(Res.string.add_search), Modifier.fillMaxWidth())
-                LazyColumn(Modifier.weight(1f, fill = false), state = list) {
+                LazyColumn(Modifier.weight(1f, fill = false), state = list, contentPadding = PaddingValues(bottom = toastRoom() - SHEET_END)) {
                     items(found, key = { it.id.toString() }) { song ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -279,6 +288,7 @@ private fun RunningSheet(running: Adding.Running, onStop: () -> Unit, onDismiss:
         onDismiss,
         footer = { LyrifyButton(stringResource(Res.string.add_stop), onStop, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         spacing = 12.dp,
+        room = false,
     ) {
         Text(stringResource(Res.string.add_running), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         SungBar(if (running.of == 0) null else running.done.toFloat() / running.of, Modifier.fillMaxWidth())
@@ -298,6 +308,7 @@ private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
         onDismiss,
         footer = { LyrifyButton(stringResource(Res.string.insights_close), onDismiss, Modifier.fillMaxWidth()) },
         spacing = 12.dp,
+        room = false,
     ) {
         Text(
             if (songs.isEmpty()) stringResource(Res.string.add_none) else pluralStringResource(Res.plurals.add_added, songs.size, plainNumber(songs.size.toLong())),
@@ -307,7 +318,7 @@ private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
         if (ended.stopped) Fact(glyph(Glyph.INFO), stringResource(Res.string.add_stopped))
         if (lyrics > 0) Fact(glyph(Glyph.LYRICS), pluralStringResource(Res.plurals.add_lyrics, lyrics, plainNumber(lyrics.toLong())))
         if (there.isNotEmpty()) Fact(glyph(Glyph.CHECK_CIRCLE), pluralStringResource(Res.plurals.add_there, there.size, plainNumber(there.size.toLong())))
-        if (noRoom > 0) Fact(glyph(Glyph.ERROR), pluralStringResource(Res.plurals.add_no_room, noRoom, plainNumber(noRoom.toLong())))
+        if (noRoom == null) Fact(glyph(Glyph.ERROR), stringResource(Res.string.add_no_room_rest)) else if (noRoom > 0) Fact(glyph(Glyph.ERROR), pluralStringResource(Res.plurals.add_no_room, noRoom, plainNumber(noRoom.toLong())))
         LeftOut(Res.plurals.add_not_playable, notPlayable)
         LeftOut(Res.plurals.add_failed, failed)
     }

@@ -2,6 +2,8 @@
 
 package app.lyrify.library
 
+import app.lyrify.player.AppTasks
+import app.lyrify.player.BackgroundTasks
 import kotlinx.atomicfu.atomic
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -60,7 +62,6 @@ import platform.MediaPlayer.MPMediaItem
 import platform.MediaPlayer.MPMediaLibrary
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
 import platform.MediaPlayer.MPMediaQuery
-import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
@@ -92,7 +93,7 @@ sealed interface Adding {
  * iOS for a file, whatever it is: one still in iCloud or with another app is brought here first.
  */
 @HiddenFromObjC
-class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
+class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = { backgroundTime() }) {
     private val manager = NSFileManager.defaultManager
     private val state = MutableStateFlow<Adding?>(null)
     private var job: Job? = null
@@ -144,24 +145,32 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     /** What is already in KJB's folder stays as it is. */
     internal suspend fun files(urls: List<NSURL>, onSong: (Int, Int, Imported) -> Unit = { _, _, _ -> }): Imported {
         val unread = mutableListOf<String>()
-        var full = 0
+        var full = false
+        var uncounted = false
         val picked = withContext(Dispatchers.IO) {
             urls.flatMap { url ->
                 try {
                     // The first with no room ends the import, as in importFiles: what was picked after it isn't asked for.
-                    if (full > 0) throw NoRoomException()
+                    if (full) throw NoRoomException()
                     fetch(url)
                     list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
                 } catch (_: NoRoomException) {
-                    full++
-                    emptyList()
+                    full = true
+                    // A folder's songs can be counted only once iOS has brought it here.
+                    if ((url.promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue != false) {
+                        uncounted = true
+                        emptyList()
+                    } else {
+                        val path = checkNotNull(url.URLByResolvingSymlinksInPath?.path)
+                        listOf(Picked(path.substringBeforeLast('/'), path.substringAfterLast('/')) { throw NoRoomException() })
+                    }
                 } catch (e: IOException) {
                     unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
                     emptyList()
                 }
             }
         }
-        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
+        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = added.noRoom.takeUnless { uncounted })
         return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
     }
 
@@ -254,10 +263,10 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
         /**
          * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
-         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS then
-         * translates the song's tags into an M4A's, and leaves out an MP3's given to it as they are. [run] runs an export and
-         * gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no
-         * reason to encode.
+         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS left
+         * out an MP3's tags given to it as they are, and should translate the song's own into an M4A's (not yet seen on a Mac).
+         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and
+         * a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
@@ -281,7 +290,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
-        private suspend fun exported(session: AVAssetExportSession): NSError? {
+        internal suspend fun exported(session: AVAssetExportSession): NSError? {
             suspendCancellableCoroutine { done ->
                 done.invokeOnCancellation { session.cancelExport() }
                 session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
@@ -307,12 +316,16 @@ internal fun NSError.noRoom(): Boolean = chain().any {
 }
 
 /** Asks iOS to let KJB run on for a while once it is left; what comes back ends that. */
-private fun backgroundTime(): () -> Unit {
+internal fun backgroundTime(tasks: BackgroundTasks = AppTasks("add music")): () -> Unit {
     val task = atomic(UIBackgroundTaskInvalid)
+    val over = atomic(false)
     fun end() {
+        over.value = true
         val open = task.getAndSet(UIBackgroundTaskInvalid)
-        if (open != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(open)
+        if (open != UIBackgroundTaskInvalid) tasks.end(open)
     }
-    task.value = UIApplication.sharedApplication.beginBackgroundTaskWithName("add music", ::end)
+    task.value = tasks.begin(::end)
+    // iOS may have ended it before it was kept here.
+    if (over.value) end()
     return ::end
 }

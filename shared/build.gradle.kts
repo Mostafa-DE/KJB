@@ -27,17 +27,40 @@ kotlin {
     // Phones, and the simulator for CI's tests only. The iPhone's framework is :shared-ui's.
     iosArm64()
     iosSimulatorArm64 {
-        // The import's tests run last, in a booted simulator: a standalone test process has none of iOS's servers (file
-        // coordination). The others stay standalone, which is much faster.
+        // One command still runs every test: the task itself Apple's network and player with their real clocks, alone and
+        // first (SharedSourceRulesTest keeps the name), then the rest side by side, a failure in one part or not, in
+        // processes of their own on the same binary: in one process the long CPU-bound tests were most of 15 minutes.
+        val real = "*IosTest.*"
+        val timeline = "app.lyrify.huddle.TimelineCheckTest.*"
+        val ruleD = "app.lyrify.huddle.CampRuleDTest.*"
+        val ruleDCases = "app.lyrify.huddle.CampRuleDTest.T-A11-17 case*"
         val served = "app.lyrify.library.MusicImportIosTest.*"
-        val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") { filter.excludeTestsMatching(served) }
-        testRuns.create("booted")
-        val booted = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64BootedTest") {
-            device.set(main.flatMap { it.device })
-            filter.includeTestsMatching(served)
-            // The workflow lists the main run's report only.
-            testLogging.events("passed", "skipped", "failed")
-            testLogging.showStandardStreams = true
+        val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") {
+            filter.includeTestsMatching(real)
+            filter.excludeTestsMatching(served)
+            // Else they run beside :shared-ui's link, which takes minutes of every CPU.
+            mustRunAfter(":shared-ui:iosSimulatorArm64Test")
+        }
+        // Each part: its name, what it runs (null: everything), what it leaves to the others.
+        listOf<Triple<String, String?, List<String>>>(
+            Triple("ruleDCases", ruleDCases, emptyList()),
+            Triple("ruleD", ruleD, listOf(ruleDCases)),
+            Triple("timelineCheck", timeline, emptyList()),
+            Triple("rest", null, listOf(real, timeline, ruleD)),
+            Triple("booted", served, emptyList()),
+        ).forEach { (name, include, exclude) ->
+            testRuns.create(name)
+            val part = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64${name.replaceFirstChar { it.uppercase() }}Test") {
+                device.set(main.flatMap { it.device })
+                include?.let { filter.includeTestsMatching(it) }
+                exclude.forEach { filter.excludeTestsMatching(it) }
+            }
+            main.configure { finalizedBy(part) }
+        }
+        // The import's tests, last and in a booted simulator: a standalone test process has none of iOS's servers (file
+        // coordination).
+        tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64BootedTest") {
+            mustRunAfter("iosSimulatorArm64RuleDCasesTest", "iosSimulatorArm64RuleDTest", "iosSimulatorArm64TimelineCheckTest", "iosSimulatorArm64RestTest")
             standalone.set(false)
             val simulator = device
             doFirst {
@@ -49,7 +72,6 @@ kotlin {
                 check(ended && boot.exitValue() == 0) { "the simulator didn't boot: ${said.readText().takeLast(2_000)}" }
             }
         }
-        main.configure { finalizedBy(booted) }
     }
 
     // From the first expect class (SecureRandom): quiets the Beta warning (KT-61573).

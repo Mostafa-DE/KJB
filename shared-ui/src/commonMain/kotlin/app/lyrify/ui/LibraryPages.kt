@@ -142,7 +142,7 @@ fun SongListFrame(
 
 /**
  * [SongListFrame] with a [body] of the page's own (Favourites' tabs under its hero), given the page's songs and the
- * room the bars take. In a [TabsFrame] (Library's Songs tab) the selection's top bar takes the shared bar's place.
+ * room the bars take. In a [TabsFrame] (Library's Songs and Folders tabs) the selection's top bar takes the shared bar's place.
  */
 @Composable
 fun SongPageFrame(
