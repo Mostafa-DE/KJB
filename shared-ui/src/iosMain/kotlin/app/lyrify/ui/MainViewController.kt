@@ -61,7 +61,8 @@ fun MainViewController(): UIViewController {
 /**
  * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, over
  * their pages as Android's shell draws them. Library and Playlists (U4b), Search (U4d) and Huddle (U2h-a) have their
- * screens; every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
+ * screens; any other tab offered shows its header until its screens come (u-plan.md U2b), Huddle at its end. Tools is not
+ * offered until its rows come ([UiFeatures.tools]).
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {

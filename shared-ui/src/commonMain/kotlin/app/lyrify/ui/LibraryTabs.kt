@@ -215,7 +215,8 @@ fun FoldersTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: In
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    // The strip goes by the longer part, so a stray song in no folder never takes the folders' letters away.
+    // By the longer part, so a stray song in no folder never takes the folders' letters away. The songs, in a folder's own
+    // order, have no letters: a handle.
     val bySongs = own.size > rows.size
     val index = if (bySongs) rememberSongIndex(own, null, ui.settings.library) else rememberListIndex(rows) { IndexKey.Name(it.names.first()) }
     SongListFrame(ui, library.root.allSongs, source, topBar, state, index = index, after = if (bySongs) 0 else own.size) { list ->

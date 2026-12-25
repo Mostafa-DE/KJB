@@ -107,7 +107,8 @@ import org.jetbrains.compose.resources.stringResource
  * Songs, Playlists, Albums, Artists, Folders and Genres, as pages that follow the finger left and right ([TabsFrame]):
  * each keeps its list and its place while another shows. Library's icon opens it on the tab it opens on
  * ([libraryOpensOn]: the first in the order, or the one chosen by holding it, "Open here first"); tapping it again there
- * goes to the top of its list. While the bar leaves Search or Tools off, their buttons sit in its top bar ([OffBarButtons]).
+ * goes to the top of its list. While the bar leaves Search or Tools off, the buttons of those the phone has sit in its top
+ * bar ([OffBarButtons]).
  * [onAddMusic] opens Add music, from the "⋯" on every tab and from an empty library: the iPhone's, null on Android.
  * The marks are the tour's, Android's to pass: on the tabs, on each of those buttons, and on a song's row, which a tap plays.
  */

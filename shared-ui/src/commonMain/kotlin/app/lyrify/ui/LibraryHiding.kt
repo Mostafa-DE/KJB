@@ -60,9 +60,9 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // What leaves the library but stays on the phone (features 2026-11-15, item 6): Hide in the song sheet and the selection's
-// More (SongSheetsHost.kt), Hide folder on the Folders tab, Settings > Folders to skip and Settings > Hidden songs with
-// Unhide. All stored in settings.json, which the backup carries; each Undo takes back only what its own change did, so
-// songs hidden before, or since while the toast was up, stay hidden.
+// More (SongSheetsHost.kt), Hide folder on the Folders tab where the phone has Settings (FolderMenu), Settings > Folders to
+// skip and Settings > Hidden songs with Unhide. All stored in settings.json, which the backup carries; each Undo takes back
+// only what its own change did, so songs hidden before, or since while the toast was up, stay hidden.
 
 /** "Hide": [songs] leave every list, search, shuffle and stats view; their files and plays stay. Undo shows again only those this hid. */
 suspend fun SongActions.hide(songs: List<SongRef>, settings: SettingsStore): Outcome {

@@ -617,6 +617,18 @@ data class NavState(
         return if (tab in reachable) kept else kept.copy(tab = DockTab.LIBRARY, history = kept.history - DockTab.LIBRARY, reopen = null)
     }
 
+    /**
+     * The state with only the pages the shell [has] a screen for. A tab left with none of its pages leaves the history, and
+     * shown, the tab before it takes its place: Tools' root is no place to land on a phone that has only pages there.
+     */
+    fun having(has: (Page) -> Boolean): NavState {
+        val kept = stacks.mapValues { (_, stack) -> stack.filter { has(it.page) } }.filterValues { it.isNotEmpty() }
+        if (kept == stacks) return this
+        val gone = stacks.keys - kept.keys
+        val before = history.filterNot { it in gone }
+        return if (tab in gone && before.isNotEmpty()) copy(tab = before.last(), stacks = kept, history = before.dropLast(1)) else copy(stacks = kept, history = before)
+    }
+
     /** The state as text, for the saved instance state: tabs and pages by name, each page (with its origin) and view on its own. */
     fun encode(): String = JSON.encodeToString(
         JsonObject.serializer(),
@@ -669,8 +681,8 @@ data class NavState(
             )
         }
 
-        /** Keeps a [Navigator] across a turn of the phone and process death; anything else saved there (2.x's tab) starts over. */
-        fun saver(lastTab: DockTab, has: (Page) -> Boolean): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab), has) })
+        /** Keeps a [Navigator] across a turn of the phone and process death, with the pages the shell [has]; anything else saved there (2.x's tab) starts over. */
+        fun saver(lastTab: DockTab, has: (Page) -> Boolean): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab).having(has), has) })
 
         private fun dockTab(name: String): DockTab? = DockTab.entries.firstOrNull { it.name == name }
 
@@ -810,7 +822,7 @@ data class PageOpened(val page: Page?, val count: Int)
 
 /**
  * The shell's [NavState], one per activity; pages move around through it ([LocalNavigator]). Main thread only. [has]:
- * whether the shell has a page's screen; asked for one it lacks, everything stays as it is.
+ * whether the shell has a page's screen; asked for one it lacks, everything stays as it is, and none is restored.
  */
 @Stable
 class Navigator(initial: NavState, private val has: (Page) -> Boolean = { true }) {
