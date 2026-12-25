@@ -125,7 +125,7 @@ class ExtrasDriver(
         lastMs = port.positionMs
         path.value = song?.path
         if (song == null) return
-        extras.started = true
+        extras.loaded = song.path
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
@@ -168,7 +168,10 @@ class ExtrasDriver(
 
     fun playingChanged(playing: Boolean) {
         this.playing.value = playing
-        if (playing) extras.parked = null
+        if (playing) {
+            extras.parked = null
+            extras.played = true
+        }
         lastMs = port.positionMs
         if (!playing) current?.let { keep(it, lastMs) }
     }

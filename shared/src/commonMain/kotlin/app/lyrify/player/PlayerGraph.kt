@@ -177,7 +177,10 @@ class PlayerCore(
 
     private val _stored = MutableStateFlow(true)
 
-    /** False while the queues could not be read ([readLater]): nothing is written over them, and nothing they name is let go. */
+    /**
+     * False while the queues could not be read ([readLater]), or were and are not in the file yet with what this run made:
+     * nothing is written over them, no place is told, and nothing they name is let go.
+     */
     val stored: Boolean get() = _stored.value
 
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
@@ -220,16 +223,25 @@ class PlayerCore(
         val (kept, repeat) = ReadAgain().read(storage::load)
         while (true) {
             val before = _book.value
-            val book = before.over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+            // The place first: [over] says the queue playing played now, which is newer than its place.
+            val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+            var said = live.value
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
-            val written = book === kept || storage.saveBook(book)
+            var written = book === kept || storage.saveBook(book)
             if (_book.value !== before) continue
             _book.value = book
+            if (_repeat.value == Repeat.OFF) _repeat.value = repeat
             var last = book
-            // Not written, it is the run's all the same, and tried again at each change; till then no place is told.
-            if (!written) do last = _book.first { it !== last } while (!storage.saveBook(last))
+            // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
+            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told.
+            while (!written) {
+                combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
+                last = _book.value
+                said = live.value
+                written = storage.saveBook(last)
+            }
             _stored.value = true
-            setRepeat(if (_repeat.value == Repeat.OFF) repeat else _repeat.value)
+            setRepeat(_repeat.value)
             return keep(last)
         }
     }
@@ -262,7 +274,7 @@ class PlayerCore(
     /**
      * [change] for a restore or an import, worked out on [work] (off the main thread: a merge walks every saved queue)
      * from the book as it is, and put in unless the book changed meanwhile, when it is worked out again; after [tries]
-     * such changes, here. Written at once ([writeNow]). False while `queues.json` could not be read (the change would live
+     * such changes, here. Written at once ([writeNow]). False while the queues are not [stored] (the change would live
      * in memory only, and be lost), or when it was not written: then it is taken back, as the caller reports it not
      * stored (an import takes back what it added beside it).
      */
@@ -311,7 +323,7 @@ class PlayerCore(
      */
     fun upkeep(change: (QueueBook) -> QueueBook): Boolean = changed(own = false, change)
 
-    /** Returns once the queues were read, at the start or later. */
+    /** Returns once the queues were read, at the start or later, and are in the file ([stored]). */
     suspend fun awaitStored() {
         _ready.first { it }
         _stored.first { it }
@@ -471,18 +483,19 @@ class PlayerCore(
 
     /** The queue playing is at song [uid], [positionMs] in, now: `playback.json` at once, the book at the next change. */
     fun savePlace(uid: Long, positionMs: Long, queueId: String? = _book.value.currentId) {
-        val place = placed(uid, positionMs, queueId) ?: return
+        val place = placed(uid, positionMs, queueId)?.takeIf { stored } ?: return
         scope.launch { storage.savePlace(place) }
     }
 
     /** As [savePlace], written before it returns: the service's last word as it ends. Blocks for one small file. */
     fun savePlaceNow(uid: Long, positionMs: Long) {
-        val place = placed(uid, positionMs, _book.value.currentId) ?: return
+        val place = placed(uid, positionMs, _book.value.currentId)?.takeIf { stored } ?: return
         runBlocking { storage.savePlace(place) }
     }
 
+    /** The live place now, for a queue left; only the file waits till the queues are [stored]. */
     private fun placed(uid: Long, positionMs: Long, queueId: String?): PlaybackPlace? {
-        if (!_ready.value || !stored) return null
+        if (!_ready.value) return null
         return PlaybackPlace(queueId, uid, positionMs, _repeat.value, at = wall()).also { live.value = it }
     }
 

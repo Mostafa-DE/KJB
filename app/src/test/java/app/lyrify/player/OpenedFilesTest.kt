@@ -297,6 +297,8 @@ class OpenedFilesTest {
             fails.set(false)
             // The next try comes within seconds; a copy no queue holds goes then, the newest open stays.
             withTimeout(30_000) { while (File(root, "2000").exists()) delay(10) }
+            // The same sweep goes on to the others, in no order.
+            delay(300)
             assertEquals(listOf("1000", "3000"), root.list()!!.sorted())
         } finally {
             life.cancel()

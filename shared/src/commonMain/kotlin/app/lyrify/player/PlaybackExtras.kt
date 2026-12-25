@@ -346,8 +346,8 @@ interface SongStateStorage {
 /**
  * The extras of the whole app, one per process (`PlayerGraph.extras`): the [state] kept in `song-state.json` (speeds, places,
  * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none while the
- * file cannot be read: it is read again then, as the queues are. Main thread.
+ * service's drivers apply them to the player. Read from storage as the process starts ([ready]), or later when it
+ * could not be then ([readable]); every change is stored, none before it is read. Main thread.
  */
 class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(SongState())
@@ -382,8 +382,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
-    /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
-    var started = false
+    /**
+     * Whether something played, and the song loaded last, by path: a part read only later is let go after the first, as it
+     * would move the song playing or loop by itself, and beside another song than its own, as when that is loaded.
+     */
+    var played = false
+    var loaded: String? = null
 
     /** The library as read last ([followLibrary]), for a state read only later. */
     private var library: LibraryState? = null
@@ -420,14 +424,15 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             _ready.value = true
             if (!refused) return@launch
             val stored = ReadAgain().read(storage::load)
-            val kept = if (started) stored.copy(part = null) else stored
+            // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
+            val follow = library?.let(stored::followLibrary) ?: stored
+            val gone = played || loaded != null && loaded != stored.part?.path && loaded != follow.part?.path
             readable = true
-            usualKept = kept.usual
-            // The library may know songs by new paths already, as the player may since: a song started goes by both.
-            val moved = library?.let(kept::followLibrary) ?: kept
-            library?.let { unplaced += kept.copy(places = kept.places.filterKeys(unplaced::contains)).followLibrary(it).places.keys }
+            usualKept = stored.usual
+            val moved = if (gone) follow.copy(part = null) else follow
+            library?.let { unplaced += stored.copy(places = stored.places.filterKeys(unplaced::contains)).followLibrary(it).places.keys }
             val now = _state.value.over(moved, unplaced)
-            unplaced.retainAll(kept.places.keys + moved.places.keys)
+            unplaced.retainAll(stored.places.keys + moved.places.keys)
             _state.value = now
             keep(stored)
         }

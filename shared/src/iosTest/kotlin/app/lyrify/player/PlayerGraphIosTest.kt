@@ -546,9 +546,13 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a song moved before the first unlock is followed once the queue kept is read`() {
+    fun `a song moved before the first unlock is followed once the queue its place and its speed are read`() {
         songs = listOf("first-48-mono.wav", "second-44-stereo.wav").mapIndexed { at, name -> song("Music/$name", id = at + 1L) }
         keptBefore()
+        val file = folder / "datastore" / "song-state.json"
+        val state = SongState(speeds = mapOf(songs[0].path to Speed(1.5f))).withPlace(songs[0].ref, 1_500)
+        FileSystem.SYSTEM.createDirectories(folder / "datastore")
+        FileSystem.SYSTEM.write(file) { writeUtf8(SongStateJson.encode(state)) }
         songs = listOf(song("Archive/first-48-mono.wav", id = 1), songs[1])
         locked = true
         val woken = player()
@@ -556,6 +560,9 @@ class PlayerGraphIosTest {
 
         locked = false
         until("followed") { woken.core.book.value.current?.items?.map { it.song.path } == songs.map { it.path } }
+        val followed = SongState(speeds = mapOf(songs[0].path to Speed(1.5f))).withPlace(songs[0].ref, 1_500)
+        until("its place and speed stored") { SongStateJson.decode(FileSystem.SYSTEM.read(file) { readUtf8() }) == followed }
+        assertEquals(followed, woken.extras.state.value)
     }
 
     @Test
