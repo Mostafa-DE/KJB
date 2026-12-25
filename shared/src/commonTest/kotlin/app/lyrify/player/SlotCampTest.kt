@@ -996,7 +996,7 @@ class SlotCampTest {
             calledInBackground(kit)
             kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS + 1
             wait(2_000)
-            assertEquals(emptyList(), kit.sim.signals(CampSignalType.HAND_OVER), "too soon")
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER), "too soon")
             kit.taskMs--
             if (endsMeanwhile) {
                 // While the hand-over is on its way.
@@ -1005,7 +1005,7 @@ class SlotCampTest {
                 kit.callEnds(mayResume = true)
             }
             wait(20_000)
-            assertEquals(1, kit.sim.signals(CampSignalType.HAND_OVER).size)
+            assertEquals(1, kit.sim.net.signals(CampSignalType.HAND_OVER).size)
             assertEquals(CampPhase.HOSTING, kit.sim["wren"].view.phase, "the call ended meanwhile: $endsMeanwhile")
             assertFalse(kit.camp.view.value.phase in Camp.LIVE)
             if (endsMeanwhile) continue
@@ -1024,7 +1024,7 @@ class SlotCampTest {
         wait(5_000)
         assertEquals(CampPhase.ENDED, kit.camp.view.value.phase)
         assertEquals(CampPhase.ENDED, kit.sim["wren"].view.phase)
-        assertEquals(emptyList(), kit.sim.signals(CampSignalType.HAND_OVER))
+        assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER))
     }
 
     @Test
@@ -1041,7 +1041,7 @@ class SlotCampTest {
             assertFalse(kit.tasked)
             assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
             assertNull(kit.camp.view.value.away)
-            assertEquals(emptyList(), kit.sim.signals(CampSignalType.LEAVE) + kit.sim.signals(CampSignalType.STEP_OUT))
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.LEAVE) + kit.sim.net.signals(CampSignalType.STEP_OUT))
             kit.camp.networkChanged()
             wait(1_000)
             assertEquals(1, kit.link.holds.size, "a new network does not take it")
