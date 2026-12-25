@@ -66,8 +66,9 @@ import kotlin.concurrent.atomics.incrementAndFetch
  *   that carry a song's file, goes to the parts plugged in ([plug], [HuddleFeatures]). A card, a Camp invite and a RESEND
  *   wake the friend's phone ([Friend.push]); your profile tells friends your wake-up address ([setPush]) and what this
  *   KJB speaks ([Messages.LEVEL]).
- * - The history stays on the phone (user 2026-11-23, the server keeps nothing once acknowledged): every card both ways, for
- *   good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps each friend's latest play.
+ * - The history stays on the phone (user 2026-11-23, the server keeps a message only till it is acknowledged or too old):
+ *   every card both ways, for good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps
+ *   each friend's latest play.
  *   A friend who leaves (their goodbye, or removed) is a past friend ([HuddleState.past]): their keys and mailboxes go,
  *   nothing of theirs is read again, their plays reach no Suggestions, and the history stays until [deleteHistory].
  *
