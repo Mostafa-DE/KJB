@@ -77,7 +77,8 @@ internal class ReadAgain {
 
     /**
      * [data], with what [failed] gives in its place until it can be read, asked once for reads that fail in a row. A read
-     * that fails after one that worked changes nothing for who collects: what they have stays.
+     * that fails after one that worked is asked again, with the waits from the start, but changes nothing for who
+     * collects: what they have stays.
      */
     fun <T> reading(data: Flow<T>, failed: (IOException) -> T): Flow<T> = flow {
         var seen = works.value
