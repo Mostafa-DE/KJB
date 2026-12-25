@@ -16,6 +16,7 @@ import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -223,7 +224,7 @@ class IosPlayerGraph(
         scope.launch { extras.followLibrary(library) }
     }
 
-    private val nowPlaying: NowPlaying = NowPlaying(this, library, this.settings, campSpeed, ::fileAt, scope, listen)
+    private val nowPlaying: NowPlaying = NowPlaying(this, library, this.settings, campSpeed, { path -> SongPicture.of(path, fileOf(SongRef(path)), huddle.value?.fileOf(path)) }, scope, listen)
 
     /**
      * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, and

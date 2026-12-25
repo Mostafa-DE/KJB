@@ -1,21 +1,17 @@
-@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
+@file:OptIn(ExperimentalForeignApi::class)
 
 package app.lyrify.player
 
 import app.lyrify.books.BOOK_SKIP_MS
 import app.lyrify.books.inBook
-import app.lyrify.library.AvTagReader
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongPicture
 import app.lyrify.library.displayTitle
+import app.lyrify.library.scaledCover
 import app.lyrify.phoneLog
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
-import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.autoreleasepool
-import kotlinx.cinterop.useContents
-import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -26,12 +22,9 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okio.Path
-import platform.CoreGraphics.CGSizeMake
-import platform.Foundation.NSData
+import platform.CoreGraphics.CGImageRelease
 import platform.Foundation.NSNumber
 import platform.Foundation.NSThread
-import platform.Foundation.create
 import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
 import platform.MediaPlayer.MPMediaItemArtwork
 import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
@@ -65,14 +58,15 @@ internal class NowPlaying(
     private val settings: StateFlow<Settings>,
     /** A live Camp's speed, null outside one. */
     private val campSpeed: StateFlow<Speed?>,
-    private val fileAt: (String) -> Path?,
+    /** The picture of the song at a path as it is now, null while its file can't be looked at. */
+    private val picture: (String) -> SongPicture?,
     scope: CoroutineScope,
     private val listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit,
 ) {
     private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: MPMediaItemArtwork?)
 
-    /** A song's cover, by its file and when that last changed. */
-    private data class CoverOf(val path: String, val modifiedAt: Long?)
+    /** The cover of the song at [path], from [picture]. */
+    private data class CoverOf(val path: String, val picture: SongPicture)
 
     private val arriving = player.arriving.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
@@ -81,7 +75,9 @@ internal class NowPlaying(
     private var toldAt = 0L
 
     private val wanted = MutableStateFlow<CoverOf?>(null)
-    private var cover: Pair<CoverOf, MPMediaItemArtwork>? = null
+
+    /** The last one read, null for a song with none. */
+    private var cover: Pair<CoverOf, MPMediaItemArtwork?>? = null
 
     /** iOS gave the last Play no sound ([refused]). */
     private var soundRefused = false
@@ -90,13 +86,19 @@ internal class NowPlaying(
 
     init {
         write(null)
-        listOf(player.transport, library, arriving, settings).forEach { flow -> scope.launch { flow.collect { tell() } } }
+        listOf(player.transport, library, arriving, settings, campSpeed).forEach { flow -> scope.launch { flow.collect { tell() } } }
         scope.launch {
             // One read at a time: a song skipped past is waited for, and its cover dropped.
             wanted.collectLatest { of ->
-                val file = of?.takeIf { it != cover?.first }?.let { fileAt(it.path) } ?: return@collectLatest
-                cover = of to (withContext(Dispatchers.IO) { AvTagReader().artwork(file)?.let(::lockCover)?.let { image -> MPMediaItemArtwork(image.size) { image } } } ?: return@collectLatest)
-                tell()
+                if (of == null || of == cover?.first) return@collectLatest
+                val found = withContext(Dispatchers.IO) { of.picture.read()?.let { of to (it as? CoverFound.Own)?.let { own -> lockCover(own.cover) } } }
+                if (found != null) {
+                    cover = found
+                    tell()
+                } else {
+                    // It can't be read now: read again at the next thing told.
+                    wanted.value = null
+                }
             }
         }
     }
@@ -113,7 +115,8 @@ internal class NowPlaying(
         val ui = shown()
         // The queue is on another song, which the player tells of next.
         if (ui == null && player.transport.value.uid != null) return
-        wanted.value = ui?.let { CoverOf(it.item.song.path, it.named?.modifiedAt) }
+        // The song playing keeps its cover when the Camp that brought it takes its file back.
+        wanted.value = ui?.item?.song?.path?.let { path -> picture(path)?.let { CoverOf(path, it) } ?: wanted.value?.takeIf { it.path == path } }
         val next = ui?.let {
             Told(
                 it.named?.let { song -> displayTitle(song, settings.value.library) } ?: it.item.song.path.substringAfterLast('/'),
@@ -251,14 +254,12 @@ internal fun listenTo(command: MPRemoteCommand, pressed: (Double?) -> MPRemoteCo
     return { command.removeTarget(target) }
 }
 
-/** [own], a song's cover, decoded and at most [LOCK_COVER_PX] on its longer side; null when it is no picture. */
-internal fun lockCover(own: ByteArray): UIImage? = autoreleasepool {
-    if (own.isEmpty()) return@autoreleasepool null
-    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
-    val (width, height) = cover.size.useContents { width to height }
-    val times = minOf(1.0, LOCK_COVER_PX / maxOf(width, height))
-    // Never the whole cover decoded: some are of 100 megapixels.
-    cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times))
+/** [bytes], a song's cover, at most [LOCK_COVER_PX] on its longer side; null when it is no picture. */
+private fun lockCover(bytes: ByteArray): MPMediaItemArtwork? {
+    val scaled = scaledCover(bytes, LOCK_COVER_PX) ?: return null
+    val image = UIImage.imageWithCGImage(scaled)
+    CGImageRelease(scaled)
+    return MPMediaItemArtwork(image.size) { image }
 }
 
-private const val LOCK_COVER_PX: Double = 1_024.0
+private const val LOCK_COVER_PX: Int = 1_024
