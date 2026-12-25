@@ -64,7 +64,7 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = Unit
     override fun ownCopy() = Unit
     override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) {
-        taps += "playAlong ${song.path} $positionMs"
+        taps += "playAlong ${song.path} $positionMs $source"
     }
 
     override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(null)

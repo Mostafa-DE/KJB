@@ -84,8 +84,10 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
 import app.lyrify.player.PlayerExtras
+import app.lyrify.player.QueueSource
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -926,7 +928,7 @@ class IosShellTest {
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
             onNodeWithText("Play").performClick()
             waitForIdle()
-            assertEquals(listOf("playAlong ${here.path} 0"), graph.player.taps)
+            assertEquals(listOf("playAlong ${here.path} 0 ${QueueSource(SourceKind.HUDDLE, "friend:f1", "Wren")}"), graph.player.taps)
             assertEquals(1, opened)
         } finally {
             graph.close()

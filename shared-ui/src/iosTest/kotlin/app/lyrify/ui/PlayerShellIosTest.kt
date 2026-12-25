@@ -307,17 +307,30 @@ class PlayerShellIosTest {
     fun aListsPlayItsShuffleAndASongOfItEachPlayThatList() = runComposeUiTest {
         // Not in the walk: a player that does nothing has all three to tap too.
         show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))
-        for ((page, list) in listOf(null to music, Page.Playlist("p1") to listOf(tide, lantern))) {
+        // Songs is sorted by title, the playlist keeps its own order.
+        for ((page, inOrder) in listOf(null to listOf(bell, lantern, tide), Page.Playlist("p1") to listOf(tide, lantern))) {
+            val list = inOrder.map { it.ref }
             page?.let { runOnUiThread { nav().open(it) } }
-            for (own in listOf(hasContentDescription("Play"), hasContentDescription("Shuffle"), hasContentDescription("Paper Lantern, Kit Calloway", substring = true))) {
+            // Each with the song it starts at; Shuffle's may be any.
+            for ((own, first) in listOf(hasContentDescription("Play") to list.first(), hasContentDescription("Shuffle") to null, hasContentDescription("Paper Lantern, Kit Calloway", substring = true) to lantern.ref)) {
+                val on = "${own.description} on ${page ?: "Songs"}"
                 runOnUiThread { player.play(listOf(bell.ref), 0, QueueSource(SourceKind.ALBUM, "album:low water", "Low Water")) }
                 waitForIdle()
+                // The Now bar's button says "Pause" by then, so the only "Play" is the list's.
+                waitFor(hasContentDescription("Pause") and onScreen) { "before $on" }
                 tap(own and hasClickAction() and onScreen)
                 waitForIdle()
-                assertEquals(list.map { it.ref }.toSet(), player.book.value.current?.items?.map { it.song }?.toSet(), "${own.description} on ${page ?: "Songs"}")
-                waitFor(hasContentDescription("Open the player, ${player.ui.value?.song?.title}", substring = true) and onScreen) { "after ${own.description} on ${page ?: "Songs"}" }
+                val queue = checkNotNull(player.book.value.current)
+                val queued = queue.items.map { it.song }
+                assertEquals(first == null, queue.shuffled, "$on: shuffled")
+                if (first == null) {
+                    assertEquals(list.toSet(), queued.toSet(), on)
+                } else {
+                    assertEquals(list, queued, on)
+                    assertEquals(first, queue.current?.song, on)
+                }
+                waitFor(hasContentDescription("Open the player, ${player.ui.value?.song?.title}", substring = true) and onScreen) { "after $on" }
             }
-            assertEquals(lantern.ref, player.ui.value?.item?.song)
         }
     }
 
