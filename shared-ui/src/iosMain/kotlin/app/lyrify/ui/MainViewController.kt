@@ -82,8 +82,8 @@ fun MainViewController(): UIViewController {
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
  * Playlists (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their screens; any other tab offered shows its
  * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
- * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The
- * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
+ * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's bars, messages, sheets and recap are in
+ * it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
