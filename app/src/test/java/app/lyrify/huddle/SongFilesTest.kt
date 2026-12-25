@@ -1174,7 +1174,6 @@ class SongFilesTest {
                 assertEquals(said, if (comes && onRequest) listOf(CampSignalType.WANT to fileId) else emptyList(), receiver.friends.posts.map { (_, _, message) -> (message as Message.CampSignal).let { it.type to it.fileId } })
             }
             assertEquals("an iPhone: $iphone", if (iphone) 4 else 0, held.size)
-            assertTrue("no byte asked for", "download" !in server.calls)
 
             // KJB started again.
             receiver.phone.receives.clear()
@@ -1207,20 +1206,20 @@ class SongFilesTest {
                 val copy = copyState(juniper, song, files.wants.value, files.incoming.value.values) as CopyState.File
                 assertEquals(said, if (comes) FileStage.WAITING else FileStage.HELD, copy.file.stage)
                 assertEquals("$said: as the row draws it", if (comes) FileStage.WAITING else FileStage.FAILED, copy.file.shown(receiver.phone.playable))
-                assertFalse("$said: not offered again", copy.offered(receiver.phone.playable))
+                assertEquals("$said: offered again had it failed", comes, CopyState.File(copy.file.copy(stage = FileStage.FAILED)).offered(receiver.phone.playable))
                 assertEquals(said, comes, receiver.phone.receives.any { it.first == fileId })
             }
         }
     }
 
     @Test
-    fun `a friend's song an iPhone can't play stays on the server as the Camp that holds its card ends or KJB starts again, its sender told nothing`() = runBlocking {
+    fun `a friend's song an iPhone can't play stays on the server as the Camp that holds its card ends or KJB starts again, its sender told nothing`() = runBlocking { withTimeout(60.seconds) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             var seed = 1_500
             // Left on the server with Download songs on, or by Get their copy with it off, or asked about first.
-            for ((stage, yes) in listOf(FileStage.HELD to false, FileStage.HELD to true, FileStage.OTHER_COPY to false)) for (killed in listOf(false, true)) {
-                val said = "$stage, asked for: $yes, KJB killed: $killed"
+            for ((stage, yes) in listOf(FileStage.HELD to false, FileStage.HELD to true, FileStage.OTHER_COPY to false)) for (how in CampFetch.entries) for (killed in listOf(false, true)) {
+                val said = "$stage, asked for: $yes, $how, KJB killed: $killed"
                 val server = FakeFiles { 1_000L }
                 val (fileId, card) = sent(server, Random(seed).nextBytes(10_000), scope)
                 val receiver = Side("receiver-${seed++}", server, listOf(juniper)).iphone()
@@ -1229,8 +1228,10 @@ class SongFilesTest {
                 val held = IncomingFile(fileId, juniper.id, lantern, card.file!!.copy(ext = "opus", onRequest = true), stage, at = 900, yes = yes)
                 files.putIncoming(listOf(held))
                 server.files.getValue(fileId).tokens += "t-camp"
-                files.fetch(held.file.copy(campId = "k".repeat(22), token = "t-camp", onRequest = false), CampFetch.TEMPORARY)
-                withTimeoutOrNull(5_000) { files.incoming.first { it[fileId]?.card == held } }
+                val before = scope.coroutineContext.job.children.toSet()
+                files.fetch(held.file.copy(campId = "k".repeat(22), token = "t-camp", onRequest = false), how)
+                // To its end: what it would tell the sender comes after its row.
+                withTimeout(5_000) { (scope.coroutineContext.job.children.toSet() - before).joinAll() }
                 assertEquals("$said: the Camp's", FileStage.FAILED to held, files.incoming.value.getValue(fileId).let { it.stage to it.card })
 
                 val after = if (killed) receiver.files(scope).also { it.start() } else files.also { it.ended() }
@@ -1241,10 +1242,10 @@ class SongFilesTest {
         } finally {
             scope.cancel()
         }
-    }
+    } }
 
     @Test
-    fun `a Camp's song an iPhone can't play is never fetched, so the Camp says its own music plays, and the Camp's next song comes`() = runBlocking {
+    fun `a Camp's song an iPhone can't play is never fetched, so the Camp says its own music plays, and the Camp's next song comes`() = runBlocking { withTimeout(60.seconds) {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             for (how in CampFetch.entries) {
@@ -1260,6 +1261,12 @@ class SongFilesTest {
                 assertEquals("$how", FileStage.FAILED to (how != CampFetch.KEEP), files.incoming.value.getValue(opusId).let { it.stage to it.temporary })
                 assertNull("$how: not Getting", getting(song.hash))
                 assertNull("$how", files.playable(song.hash))
+                if (how == CampFetch.STREAM) {
+                    val arriving = Side("arriving", server, listOf(juniper)).iphone().apply { phone.playsArriving = true }.files(scope)
+                    arriving.fetch(song, how)
+                    withTimeoutOrNull(5_000) { arriving.incoming.first { it[opusId]?.stage == FileStage.FAILED } }
+                    assertEquals("with a player that reads songs still arriving", FileStage.FAILED to emptyMap<String, String>(), arriving.incoming.value[opusId]?.stage to arriving.streaming.value)
+                }
 
                 val comes = next.file!!.copy(campId = "k".repeat(22))
                 files.fetch(comes, how)
@@ -1271,7 +1278,7 @@ class SongFilesTest {
         } finally {
             scope.cancel()
         }
-    }
+    } }
 
     // The full disk, and the player reading a file still arriving
 

@@ -104,7 +104,10 @@ interface FilePhone {
     /** Whether the player reads a song file still arriving ([SongFiles.source]); the iPhone's opens whole files alone ([SongFiles.file]). */
     val playsArriving: Boolean get() = true
 
-    /** Whether this phone plays a song file with this [ending], without its dot: one it can't is never fetched unless Download is tapped. */
+    /**
+     * Whether this phone plays a song file with this [ending], without its dot. One it can't never comes by itself, in a Camp not at
+     * all ([SongFiles.fetch]); Download and Get it, where they are offered, fetch it all the same ([SongFiles.download]).
+     */
     fun plays(ending: String): Boolean = true
 
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
@@ -953,7 +956,7 @@ class SongFiles(
                         // Asked first, unless their copy was asked for (Get <name>'s copy, u6).
                         copy != null && !wanted -> FileStage.OTHER_COPY
                         // Download songs friends send me off: left on the server till Download, unless it was asked for (fx13). One this
-                        // phone can't play stays there even so: its ending is not known before it comes.
+                        // phone can't play stays there either way.
                         !auto && !wanted || !phone.plays(file.ext) -> FileStage.HELD
                         else -> FileStage.WAITING
                     }
@@ -963,7 +966,7 @@ class SongFiles(
                 giveBack(listOfNotNull(unused))
                 // A card on request (u6): have it or need it, told at once; another version waits for Get it or No thanks. One this
                 // phone can't play is neither.
-                if (added && file.onRequest && next in setOf(FileStage.SAVED, FileStage.WAITING, FileStage.HELD) && (next == FileStage.SAVED || phone.plays(file.ext))) tell(friend.id, song, file.fileId, have = next == FileStage.SAVED)
+                if (added && file.onRequest && (next in setOf(FileStage.SAVED, FileStage.WAITING) || next == FileStage.HELD && phone.plays(file.ext))) tell(friend.id, song, file.fileId, have = next == FileStage.SAVED)
                 if (added && next == FileStage.WAITING) if (parked) claim(file.fileId, yes = true) else phone.receiveLater(file.fileId, phone.wifiOnly(), follow = held != null)
                 // The same audio here: acknowledged now, so the server lets it go (c5); a job, on any network, only when that got no answer,
                 // or once the Camp's copy that downloads with it has landed (c5 r11).
@@ -1674,7 +1677,8 @@ class SongFiles(
      */
     override fun fetch(file: SongFile, how: CampFetch) {
         if (file.host !in hosts || file.key == null || file.token == null) return
-        if (how == CampFetch.STREAM && phone.playsArriving) {
+        val plays = phone.plays(file.ext)
+        if (how == CampFetch.STREAM && phone.playsArriving && plays) {
             val arrival = phone.arrival((dir / file.fileId).toString(), file.size, keep = false, waitMs = waitMs, window = windowRecords)
             // With [streaming] at once: a Camp moving past the song in between leaves no stream named there (Grok review).
             synchronized(streamLock) {
@@ -1689,7 +1693,6 @@ class SongFiles(
             }
             return
         }
-        val plays = phone.plays(file.ext)
         val stage = if (plays) FileStage.WAITING else FileStage.FAILED
         // The Camp this fetch is for (council r8f).
         val camp = camps.load()
