@@ -236,7 +236,7 @@ internal class IosHuddleGraph(
 }
 
 /** Huddle started as KJB launches (KJBApp.swift), Firebase or not, off the main thread as Android's MainActivity starts its graph. */
-fun startHuddle() {
+fun startHuddle(@Suppress("UNUSED_PARAMETER") firebase: SwiftFirebase) {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph() }
 }
 

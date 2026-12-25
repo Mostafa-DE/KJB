@@ -146,6 +146,25 @@ class SwiftTokensTest {
     }
 
     @Test
+    fun `an address Firebase tells by itself is a new one only from a delete to the next address asked for`() = runTest {
+        checkedIn = true
+        assertEquals(false, tokens.deleted, "one of a run before may still be there")
+        deleted = { 4 }
+        tokens.deleteToken()
+        assertEquals(false, tokens.deleted, "not deleted")
+        deleted = { 6 }
+        tokens.deleteToken()
+        assertEquals(true, tokens.deleted, "none was there")
+        // Firebase's own answer comes too late: only its telling brings that address.
+        token = null
+        assertEquals(null, tokens.token())
+        assertEquals(true, tokens.deleted)
+        token = { "wren-1" }
+        assertEquals("wren-1", tokens.token())
+        assertEquals(false, tokens.deleted, "friends may know it now")
+    }
+
+    @Test
     fun `a new iPhone's first friends are told its address and once one goes the others are told a new one`() = runTest {
         token = { "wren-${asked.count { it == "delete" }}" }
         fun friend(name: String) = Friend("f-$name", name, "out-$name", "in-$name", HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)), "join-$name", addedAt = 1)

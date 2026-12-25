@@ -34,6 +34,9 @@ interface SwiftFirebase {
 class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     override val started: Boolean get() = firebase.started
 
+    /** Stands in for the rule till it is written. */
+    val deleted: Boolean get() = false
+
     override suspend fun token(): String? =
         if (start() && answered(REGISTER_MS, firebase::register) == true) answered(ANSWER_MS, firebase::token) else null
 
