@@ -20,6 +20,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
 import app.lyrify.player.AvNodeGraph
+import app.lyrify.player.CoverFound
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.Move
 import app.lyrify.player.NodeGraph
@@ -133,6 +134,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -291,7 +293,7 @@ class HuddleGraphIosTest {
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(settings), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read) = IosHuddleGraph.graph(
         { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
         sockets = { sockets },
         awake = { expired ->
@@ -300,6 +302,7 @@ class HuddleGraphIosTest {
             { calls.update { it + "given back" } }
         },
         paths = paths,
+        picture = picture,
     ) {
         startedAsked++
         started
@@ -1361,11 +1364,11 @@ class HuddleGraphIosTest {
         made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = made.files.incoming.value.getValue(FILE).file.copy(campId = "camp-1"))))
 
     /** A graph that a Camp brought a song this phone's library lacks, [file], and that song, its [card] here or still to come ([named]). */
-    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true): Pair<IosHuddleGraph, SongRef> {
-        befriend()
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true, friend: Friend = kit, http: (SongServer) -> HttpPort = { it }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read): Pair<IosHuddleGraph, SongRef> {
+        befriend(friends = listOf(friend))
         val bytes = FileSystem.SYSTEM.read(file) { readByteArray() }
         val hash = PayloadHash.of(file)?.let { ContentKeys().audio(it.format, it.sha256) } ?: "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"
-        val made = launch(started = true, http = friendsSong(bytes, hash = hash, ending = file.name.substringAfterLast('.')))
+        val made = launch(started = true, http = http(friendsSong(bytes, hash = hash, ending = file.name.substringAfterLast('.'))), picture = picture)
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
         if (card) named(made)
         val friends = made.files.incoming.value.getValue(FILE).file
@@ -2339,47 +2342,213 @@ class HuddleGraphIosTest {
         }
     }
 
+    /** The songs' covers read by the app's own [SongPicture.read]: how many reads began, and how many ended. */
+    private val readsBegun = MutableStateFlow(0)
+    private val readsEnded = MutableStateFlow(0)
+
+    private fun reading(of: SongPicture): CoverFound<ByteArray>? {
+        readsBegun.update { it + 1 }
+        return of.read().also { readsEnded.update { it + 1 } }
+    }
+
+    /** [song]'s cover as Kit gets it once it was read: with a now of its own, or else with one of the song's next ones, heartbeat [beat] and on. */
+    private fun covered(song: SongRef, began: Long, beat: Int): ByteArray {
+        for (next in beat until beat + 10) {
+            if (nows.any { it.cover != null }) break
+            val before = nows.size
+            plays(1, song, began, next * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > before }, "not told at heartbeat $next: $nows")
+        }
+        return assertNotNull(nows.firstNotNullOfOrNull { it.cover }, "no cover: $nows").jpeg
+    }
+
+    private val auks by lazy { graph(home = folder / "auk", sockets = null).huddle }
+
+    /** Auk's Huddle asks for the cover of a song told only now: one for the last song told here would have been asked for before it. */
+    private fun askedSince() {
+        val asked = MutableStateFlow(false)
+        auks.listening(NowState.PLAYING, 0, Clock.System.now().toEpochMilliseconds(), coverOf = {
+            asked.value = true
+            null
+        }) { CardSong("Tide Bell", "Kit Calloway", null, 180_000) to false }
+        assertTrue(mainUntil(60.seconds) { asked.value }, "Auk's is not asked for")
+    }
+
     @Test
     fun `Kit sees the song's own cover once it kept playing`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
-        val cover = assertNotNull(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
+        val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
-        launch(http = kits(), library = library)
+        launch(http = kits(), library = library, picture = ::reading)
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
-        // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
-        if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
-        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        assertContentEquals(cover, covered(song, began, beat = 1))
+    }
+
+    @Test
+    fun `Kit sees the picture in the song's folder when the song has none of its own`() = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        val picture = assertNotNull(AvTagReader().artwork(tagged))
+        // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
+        val cover = jpegOf(friendsCover(picture))
+        FileSystem.SYSTEM.createDirectories(folder / "Documents" / "Tide")
+        FileSystem.SYSTEM.write(folder / "Documents" / "Tide" / "AlbumArt.jpg") { write(picture) }
+        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, AvTagReader().picture(fixture("first-44-mono.mp3")), "the song has none")
+        val (library, song) = lantern(FileSystem.SYSTEM.read(fixture("first-44-mono.mp3")) { readByteArray() }, "Tide/Paper Lantern.mp3")
+        launch(http = kits(), library = library, picture = ::reading)
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        assertContentEquals(cover, covered(song, began, beat = 1))
+    }
+
+    @Test
+    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = readAgain { Random(2).nextBytes(20_000) }
+
+    @Test
+    fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() =
+        // The bytes of its one picture, of 237, made no picture's.
+        readAgain { song -> song.copyOf().apply { fill('x'.code.toByte(), 378, 378 + 237) } }
+
+    /** A song's cover reaches Kit from the second read of its file, which is as [first] makes it till the first read ended, and it is not read a third time. */
+    private fun readAgain(first: (ByteArray) -> ByteArray) = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/salt-clock.flac"
+        val whole = FileSystem.SYSTEM.read(tagged) { readByteArray() }
+        // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
+        val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
+        val (library, song) = lantern(first(whole), "Paper Lantern.flac")
+        launch(http = kits(), library = library, picture = ::reading)
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.flac") { write(whole) }
+        // Huddle has the answer a moment after the read ended: too late for the first of these at most.
+        for (beat in 1..2) {
+            plays(1, song, began, beat * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > beat }, "not told at heartbeat $beat: $nows")
+        }
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 2 }, "not read again")
+        assertContentEquals(cover, covered(song, began, beat = 3))
+        askedSince()
+        assertEquals(2, readsBegun.value)
+    }
+
+    @Test
+    fun `a song played from a Camp's file goes to friends without a cover as on Android and that file is never read for one`() = runBlocking {
+        val (made, song) = brought(
+            fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3",
+            friend = kit.copy(level = Messages.LEVEL),
+            http = { server ->
+                val kits = kits()
+                object : HttpPort {
+                    override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.endsWith("/messages/send")) kits.exchange(request) else server.exchange(request)
+                }
+            },
+            picture = ::reading,
+        )
+        assertIs<CoverFound.Own<ByteArray>>(SongPicture.of(song.path)?.read(), "the file has one")
+        val library = libraries.single()
+        library.repository.refresh()
+        val boot = { sinceBootNanos() / 1_000_000 }
+        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), made.files.incoming.value.getValue(FILE).file.hash, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
+        assertTrue(made.camp.start(listOf(kit.id), CampSettings()))
+        val began = Clock.System.now().toEpochMilliseconds()
+        for (beat in 0..1) {
+            plays(1, song, began, beat * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > beat }, "not told at heartbeat $beat: ${told.value}")
+            askedSince()
+            assertEquals(0, readsBegun.value, "read at heartbeat $beat")
+        }
+        assertEquals(listOf("Paper Lantern" to null, "Paper Lantern" to null), nows.map { it.song.title to it.cover })
+        // Kept as the answer for the song, where null would be asked for at each heartbeat.
+        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, made.cover(library, song.path))
+        assertNull(made.cover(library, "kjb-docs:/Paper Lantern.mp3"), "a library song whose file is not there now is asked for again")
+    }
+
+    private fun jpegOf(cover: CoverFound<ByteArray>?): ByteArray = assertIs<CoverFound.Own<ByteArray>>(cover).cover
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a cover of any shape goes to friends square from its middle and a small one as large as it is`() {
+        for ((width, height) in listOf(48 to 48, 96 to 96, 97 to 97, 40 to 30, 30 to 40, 400 to 200, 200 to 96, 95 to 1_000, 1_200 to 1_200)) {
+            // Blue in the middle square, red beside it.
+            val shorter = minOf(width, height).toDouble()
+            val made = jpegOf(friendsCover(png(width, height) {
+                UIColor.redColor.setFill()
+                UIRectFill(CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()))
+                UIColor.blueColor.setFill()
+                UIRectFill(CGRectMake((width - shorter) / 2, (height - shorter) / 2, shorter, shorter))
+            }))
+            val side = minOf(width, height, Messages.COVER_PX)
+            val picture = checkNotNull(made.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = made.size.toULong())) })
+            assertEquals(side.toDouble() to side.toDouble(), picture.size.useContents { this.width to this.height }, "of $width x $height")
+            val pixels = ByteArray(side * side * 4)
+            pixels.usePinned {
+                val context = CGBitmapContextCreate(it.addressOf(0), side.toULong(), side.toULong(), 8u, side.toULong() * 4u, CGColorSpaceCreateDeviceRGB(), CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value)
+                CGContextDrawImage(context, CGRectMake(0.0, 0.0, side.toDouble(), side.toDouble()), picture.CGImage)
+                CGContextRelease(context)
+            }
+            val middle = side / 2
+            for ((x, y) in listOf(middle to middle, 2 to middle, side - 3 to middle, middle to 2, middle to side - 3)) {
+                val (red, blue) = ((y * side + x) * 4).let { at -> pixels[at].toUByte().toInt() to pixels[at + 2].toUByte().toInt() }
+                assertTrue(red < 60 && blue > 190, "$width x $height at $x, $y: red $red, blue $blue")
+            }
+        }
     }
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun `a cover goes to friends square from its middle and small and what is no picture does not`() {
-        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
-        // 400 by 200: blue in the middle 200, red beside it.
-        val wide = UIGraphicsImageRenderer(CGSizeMake(400.0, 200.0), format).PNGDataWithActions {
-            UIColor.redColor.setFill()
-            UIRectFill(CGRectMake(0.0, 0.0, 400.0, 200.0))
-            UIColor.blueColor.setFill()
-            UIRectFill(CGRectMake(100.0, 0.0, 200.0, 200.0))
+    fun `a cover goes to friends within its most bytes or not at all and only one that could not be drawn is asked for again`() {
+        val random = Random(1)
+        // From flat, which goes at the best quality, to noise: some are too large at that one and go at a lower one.
+        val sent = listOf(0, 40, 80, 120, 160, 200, 255).map { noise ->
+            val picture = png(96, 96) {
+                for (x in 0 until 96) for (y in 0 until 96) {
+                    val (red, green, blue) = List(3) { 0.5 + (random.nextDouble() - 0.5) * noise / 255 }
+                    UIColor.colorWithRed(red, green, blue, 1.0).setFill()
+                    UIRectFill(CGRectMake(x.toDouble(), y.toDouble(), 1.0, 1.0))
+                }
+            }
+            (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover
         }
-        val made = assertNotNull(friendsCover(checkNotNull(wide.bytes).readBytes(wide.length.toInt())), "no cover made")
-        assertTrue(made.size <= Messages.COVER_MAX_BYTES, "${made.size} bytes")
-        val picture = checkNotNull(made.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = made.size.toULong())) })
-        assertEquals(96.0 to 96.0, picture.size.useContents { width to height })
-        val pixels = ByteArray(96 * 96 * 4)
-        pixels.usePinned {
-            val context = CGBitmapContextCreate(it.addressOf(0), 96u, 96u, 8u, 384u, CGColorSpaceCreateDeviceRGB(), CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value)
-            CGContextDrawImage(context, CGRectMake(0.0, 0.0, 96.0, 96.0), picture.CGImage)
-            CGContextRelease(context)
-        }
-        for (x in listOf(2, 48, 93)) {
-            val (red, blue) = ((48 * 96 + x) * 4).let { at -> pixels[at].toUByte().toInt() to pixels[at + 2].toUByte().toInt() }
-            assertTrue(red < 60 && blue > 190, "at $x: red $red, blue $blue")
-        }
+        val sizes = sent.map { it?.size }
+        assertTrue(sizes.all { it == null || it <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
+        val best = tables(assertNotNull(sent.first()))
+        assertTrue(sent.any { it != null && tables(it) != best }, "none at a lower quality: $sizes bytes")
+        // Of a claim that large ImageIO may give no size, so this one is real.
+        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, friendsCover(greyJpeg(9_000)))
         assertNull(friendsCover(audio(100)))
+    }
+
+    /** The quantization tables of [jpeg], which its quality alone decides. */
+    private fun tables(jpeg: ByteArray): List<List<Byte>> = buildList {
+        fun byte(at: Int) = jpeg[at].toUByte().toInt()
+        var at = 2
+        while (byte(at + 1) != 0xDA) {
+            val end = at + 2 + byte(at + 2) * 256 + byte(at + 3)
+            if (byte(at + 1) == 0xDB) add(jpeg.slice(at + 4 until end))
+            at = end
+        }
+    }
+
+    /** A real JPEG of [side] x [side] in mid grey, two bits to a block, as :shared-ui's tests make it (PhotosIosTest.kt). */
+    private fun greyJpeg(side: Int): ByteArray {
+        fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+        val code = bytes(1) + ByteArray(16)
+        val blocks = (side + 7) / 8
+        return bytes(0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0) + ByteArray(64) { 1 } +
+            bytes(0xFF, 0xC0, 0, 11, 8, side shr 8, side and 0xFF, side shr 8, side and 0xFF, 1, 1, 0x11, 0) +
+            bytes(0xFF, 0xC4, 0, 20, 0x00) + code + bytes(0xFF, 0xC4, 0, 20, 0x10) + code +
+            bytes(0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0) + ByteArray((blocks * blocks + 3) / 4) + bytes(0xFF, 0xD9)
+    }
+
+    /** A picture of [width] by [height] as a PNG, with what [draw] puts in it. */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun png(width: Int, height: Int, draw: () -> Unit): ByteArray {
+        val data = UIGraphicsImageRenderer(CGSizeMake(width.toDouble(), height.toDouble()), UIGraphicsImageRendererFormat().apply { scale = 1.0 }).PNGDataWithActions { draw() }
+        return checkNotNull(data.bytes).readBytes(data.length.toInt())
     }
 
     /** KJB in front, the real player telling Huddle as the process's does, and Kit told that it plays; its server's next answers are [answer]'s. With [files] the song goes to Kit too, three parts of it under way. */
