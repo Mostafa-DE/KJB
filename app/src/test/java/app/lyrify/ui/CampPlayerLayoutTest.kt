@@ -59,7 +59,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleStorage
@@ -248,7 +247,7 @@ class CampPlayerLayoutTest {
     private val friend = Friend("f-auk", "Auk", "o-auk", "i-auk", "ok", "ik", "j-auk", addedAt = 1, self = "s-auk", level = 2)
 
     /** Each test's own Camp: the app's Camp lives on past a test, and a leave the last one left behind finds another here. */
-    private val campId = "camp-${UUID.randomUUID()}"
+    private val campId = "camp-1"
 
     private val state = Message.CampState("s1", 0, campId, 1, 1_000, 0, true, lantern, "h-lantern", members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk")))
     private val hosting = CampView(CampPhase.HOSTING, campId, null, "Wren", state, ownQueue = true)
