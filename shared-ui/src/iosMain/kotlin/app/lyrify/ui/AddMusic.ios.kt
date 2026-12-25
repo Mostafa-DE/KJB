@@ -147,7 +147,7 @@ internal fun AddMusicSheet(
             else -> getString(Res.string.add_none)
         }
         val text = when (leftOut) {
-            null -> if (left.songs.isEmpty() && left.lyrics == 0) getString(Res.string.add_no_room_message) else getString(Res.string.add_no_more_room, came)
+            null -> if (left.songs.isEmpty() && left.lyrics == 0) getString(Res.string.add_no_room_message) else getString(Res.string.add_no_more_room, plainNumber((if (left.songs.isEmpty()) left.lyrics else left.songs.size).toLong()))
             0 -> came
             else -> getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
         }

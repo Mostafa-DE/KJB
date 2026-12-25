@@ -215,15 +215,17 @@ class AddMusicIosTest {
         open = false
         // The narrowest iPhone.
         show(width = 375.dp)
-        adding = Adding.Ended(nothing.copy(songs = List(12) { SongRef("kjb-docs:/$it.mp3") }, noRoom = null), stopped = false)
-        await("Added 12 songs, no more room")
-        val laid = mutableListOf<TextLayoutResult>()
-        onNodeWithText("Added 12 songs, no more room", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
-        // Not hasVisualOverflow: for a Text of plain words that says true of any that leave room beside them.
-        assertFalse(laid.single().run { size.width < multiParagraph.maxIntrinsicWidth }, "cut")
+        for (count in listOf(1_200, 12)) {
+            adding = Adding.Ended(nothing.copy(songs = List(count) { SongRef("kjb-docs:/$it.mp3") }, noRoom = null), stopped = false)
+            await("Added $count, no more room")
+            val laid = mutableListOf<TextLayoutResult>()
+            onNodeWithText("Added $count, no more room", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+            // Not hasVisualOverflow: for a Text of plain words that says true of any that leave room beside them.
+            assertFalse(laid.single().run { size.width < multiParagraph.maxIntrinsicWidth }, "$count cut")
+        }
         mainClock.advanceTimeBy(10_000)
         waitForIdle()
-        onNodeWithText("Added 12 songs, no more room").assertDoesNotExist()
+        onNodeWithText("Added 12, no more room").assertDoesNotExist()
         assertEquals(emptyList(), told)
 
         open = true
