@@ -11,12 +11,14 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
@@ -28,6 +30,7 @@ import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
@@ -73,9 +76,9 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeSource
 
 /**
- * KJB's own player in the iPhone's shell (U3h): a tap plays, the Now bar, the player's page, lyrics and the queues. The
- * player is made up, over the model both phones play by ([OwnPlayerPort]): the one that makes sound asks UIKit's app,
- * which a test binary has none of, so PlayerStartTest.swift has it.
+ * KJB's own player in the iPhone's shell (U3h): a tap plays, the Now bar, the player's page, lyrics, the queues and the
+ * books. The player is made up, over the model both phones play by ([OwnPlayerPort]): the one that makes sound asks
+ * UIKit's app, which a test binary has none of, so PlayerStartTest.swift has it.
  */
 @OptIn(ExperimentalTestApi::class)
 class PlayerShellIosTest {
@@ -90,6 +93,7 @@ class PlayerShellIosTest {
     private val orchard = song("Stories/Quiet Orchard.m4b", "Quiet Orchard", "Auk Tern", null, 18_000_000)
     private val music = listOf(tide, lantern, bell)
     private val songs = Library.of(music + orchard, Settings())
+    private val library = MutableStateFlow<LibraryState>(LibraryState.Ready(songs))
 
     /** Placed, and not off the side: Library's pager also places the tabs beside the one shown. */
     private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
@@ -134,7 +138,7 @@ class PlayerShellIosTest {
         val offline = OfflineGraph(state = huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
         return object : UiGraph by offline {
             override val features get() = this@PlayerShellIosTest.features(offline.features)
-            override val library = MutableStateFlow(LibraryState.Ready(songs))
+            override val library = this@PlayerShellIosTest.library
             override val player = this@PlayerShellIosTest.player
             override val extras = this@PlayerShellIosTest.player.extras
             override val books = store
@@ -202,35 +206,14 @@ class PlayerShellIosTest {
         )
     }.toMap()
 
-    @Test
-    fun everythingThePlayerLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 6.minutes) {
-        // Not a list of its rows: at each place, all that takes a tap or a hold with the player on and not with it off.
-        val now = Clock.System.now().toEpochMilliseconds()
-        val wren = IosShellTest.wren
-        // Longer than the copy here, so KJB asks whether it is the song.
-        val kit = wren.copy(id = "f2", name = "Kit", outBox = "out-f2", inBox = "in-f2", joinId = "join-f2", self = "s-kit")
-        val asked = IosShellTest.tide.copy(durationMs = IosShellTest.tide.durationMs + 14_000)
-        val huddle = HuddleState(
-            name = "Auk", friends = listOf(wren, kit), inbox = listOf(Received("c1", wren.id, now, Card(CardKind.SONG, listOf(IosShellTest.tide)))),
-            plays = listOf(FriendPlay(wren.id, now, IosShellTest.tide), FriendPlay(kit.id, now, asked)),
-        )
+    /**
+     * At each of [places], all that takes a tap or a hold with the feature [switched] on and not with it off, not a list of
+     * its rows: each done in a new shell, and it must play or show something new. What was found, by its place.
+     */
+    private fun ComposeUiTest.walk(graph: UiGraph, places: Map<String, () -> Unit>, switched: UiFeatures.(Boolean) -> UiFeatures): Map<String, Collection<String>> {
         var lit by mutableStateOf(false)
-        features = { it.copy(player = lit) }
-        show(graph(huddle, listOf(Playlist("p1", "Night drive", listOf(tide.ref), createdAt = 1))))
-
-        fun open(page: Page): () -> Unit = { runOnUiThread { nav().open(page) } }
-        fun sheet(of: String): () -> Unit = { tap(hasContentDescription(of, substring = true) and hasClickAction() and onScreen) }
-        val places = listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS, LibraryTab.FOLDERS).associate { tab -> "Library's $tab" to { runOnUiThread { nav().pickLibraryTab(tab) } } } +
-            mapOf(
-                "the bar's Playlists" to { runOnUiThread { nav().select(DockTab.PLAYLISTS) } },
-                "a playlist" to open(Page.Playlist("p1")),
-                "Huddle" to open(Page.Huddle()),
-                "you and Wren" to open(Page.HuddleThread(wren.id)),
-                "Sent to you" to open(Page.HuddleCards),
-                "what Wren played" to open(Page.HuddlePlays(wren.id)),
-                "Wren's song" to sheet("Wren, played"),
-                "Kit's song" to sheet("Kit, played"),
-            )
+        features = { it.switched(lit) }
+        show(graph)
         val found = mutableMapOf<String, Collection<String>>()
         // A new shell each time, with the switch as it stays: the shell keeps the tabs it started with, and a sheet left open is not there the next.
         fun shell(place: String, go: () -> Unit, on: Boolean): Map<Pair<Int, Boolean>, String> {
@@ -266,10 +249,114 @@ class PlayerShellIosTest {
                 }
             } while (++at < new.size)
         }
+        return found
+    }
+
+    private fun ComposeUiTest.open(page: Page): () -> Unit = { runOnUiThread { nav().open(page) } }
+
+    private fun ComposeUiTest.libraryAt(tab: LibraryTab): () -> Unit = { runOnUiThread { nav().pickLibraryTab(tab) } }
+
+    @Test
+    fun everythingThePlayerLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 6.minutes) {
+        val now = Clock.System.now().toEpochMilliseconds()
+        val wren = IosShellTest.wren
+        // Longer than the copy here, so KJB asks whether it is the song.
+        val kit = wren.copy(id = "f2", name = "Kit", outBox = "out-f2", inBox = "in-f2", joinId = "join-f2", self = "s-kit")
+        val asked = IosShellTest.tide.copy(durationMs = IosShellTest.tide.durationMs + 14_000)
+        val huddle = HuddleState(
+            name = "Auk", friends = listOf(wren, kit), inbox = listOf(Received("c1", wren.id, now, Card(CardKind.SONG, listOf(IosShellTest.tide)))),
+            plays = listOf(FriendPlay(wren.id, now, IosShellTest.tide), FriendPlay(kit.id, now, asked)),
+        )
+        fun sheet(of: String): () -> Unit = { tap(hasContentDescription(of, substring = true) and hasClickAction() and onScreen) }
+        val places = listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS, LibraryTab.FOLDERS).associate { "Library's $it" to libraryAt(it) } +
+            mapOf(
+                "the bar's Playlists" to { runOnUiThread { nav().select(DockTab.PLAYLISTS) } },
+                "a playlist" to open(Page.Playlist("p1")),
+                "Huddle" to open(Page.Huddle()),
+                "you and Wren" to open(Page.HuddleThread(wren.id)),
+                "Sent to you" to open(Page.HuddleCards),
+                "what Wren played" to open(Page.HuddlePlays(wren.id)),
+                "Wren's song" to sheet("Wren, played"),
+                "Kit's song" to sheet("Kit, played"),
+            )
+        val found = walk(graph(huddle, listOf(Playlist("p1", "Night drive", listOf(tide.ref), createdAt = 1))), places) { copy(player = it) }
         // The places read by this walk do have something the player lights up.
         for (place in listOf("Library's SONGS", "Library's PLAYLISTS", "the bar's Playlists", "Huddle", "Sent to you", "what Wren played", "Wren's song", "Kit's song")) {
             assertTrue(found.getValue(place).isNotEmpty(), "nothing at $place, of $found")
         }
+    }
+
+    @Test
+    fun everythingBooksLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 3.minutes) {
+        val places = mapOf("Library's songs" to libraryAt(LibraryTab.SONGS), "Library's folders" to libraryAt(LibraryTab.FOLDERS), "the books' folder" to open(Page.Folder("Stories")))
+        val found = walk(graph(), places) { copy(books = it) }
+        assertEquals(listOf(true, true, true), places.keys.map { found.getValue(it).isNotEmpty() }, "$found")
+    }
+
+    @Test
+    fun librarysBooksPlaysABookFromItsPlaceAndThePlayerListsItsChapters() = runComposeUiTest {
+        val book = assertNotNull(songs.bookOf(orchard.path))
+        kept = BookState().withChapters(book, "as kept", listOf(Chapter(0, 400_000, "The lamp room"), Chapter(400_000, 18_000_000, "Harbour lights"))).withPlace(book, BookPlace(0, 420_000), now = 6)
+        show(graph())
+        val tab = hasText("Books") and isSelectable()
+        waitFor(tab)
+        onNode(tab).performScrollTo().performClick()
+        val card = hasContentDescription("Quiet Orchard, Auk Tern", substring = true) and hasClickAction() and onScreen
+        waitFor(card)
+        // The last of its Continue row and its card.
+        onAllNodes(card).onLast().performClick()
+        waitFor(hasContentDescription("Close the player") and onScreen)
+        assertEquals(bookSource(book), player.book.value.current?.source)
+        assertEquals(420_000L, player.ui.value?.positionMs)
+        tap(hasContentDescription("Chapters") and inPlayer)
+        tap(hasText("The lamp room") and hasClickAction() and onScreen)
+        waitUntil(timeoutMillis = 5_000) { player.asked.last() == "seek 0" }
+    }
+
+    @Test
+    fun theBarsBooksShowsTheBooks() = runComposeUiTest {
+        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) })
+        onNode(hasContentDescription("Books") and isSelectable()).performClick()
+        waitFor(hasContentDescription("Quiet Orchard, Auk Tern, Not started", substring = true) and hasClickAction() and onScreen)
+    }
+
+    @Test
+    fun theBarsBooksAreThereWhileTheLibraryIsReadAndThenOnlyWithABookInIt() = runComposeUiTest {
+        library.value = LibraryState.Loading
+        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.BOOKS)) })
+        val books = hasContentDescription("Books") and isSelectable()
+        onNode(books).performClick()
+        library.value = LibraryState.Ready(Library.of(music, Settings()))
+        waitUntil("no Books in the bar", 10_000) { onAllNodes(books).fetchSemanticsNodes().isEmpty() }
+        waitForIdle()
+        onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
+        library.value = LibraryState.Ready(songs)
+        waitFor(books)
+    }
+
+    @Test
+    fun aBookmarkOnItsPagePlaysItsSongFromThereAndBackIsThePage() = runComposeUiTest {
+        show(graph())
+        runOnUiThread {
+            player.extras.change { it.withBookmark(lantern.ref, 62_000, "Tide in")!!.first }
+            nav().open(Page.Bookmarks)
+        }
+        val mark = hasContentDescription("Play from 1:02, Tide in") and onScreen
+        tap(mark)
+        waitFor(hasContentDescription("Close the player") and onScreen)
+        assertEquals(lantern.ref to 62_000L, player.ui.value?.let { it.item?.song to it.positionMs })
+        tap(hasContentDescription("Close the player") and onScreen)
+        waitFor(mark)
+        assertEquals(listOf<Page>(Page.Bookmarks), nav().state.pages)
+        // A full screen, as Android's: neither tabs nor Now bar, and Back is Library with both.
+        val library = hasContentDescription("Library") and isSelectable() and onScreen
+        val bar = hasContentDescription("Open the player, Paper Lantern", substring = true) and onScreen
+        settle()
+        assertEquals(0 to 0, onAllNodes(library).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "tabs and Now bar on Bookmarks")
+        tap(hasContentDescription("Back") and onScreen)
+        waitFor(library)
+        waitFor(bar)
+        onNode(library).assertIsSelected()
     }
 
     @Test
@@ -422,7 +509,7 @@ class PlayerShellIosTest {
         assertEquals(bookSource(book), player.book.value.current?.source)
         assertEquals(420_000L, player.ui.value?.positionMs)
         waitFor(hasContentDescription("Queue") and inPlayer)
-        // Its chapters are read with the Books tab (h-5b).
+        // The file here has no chapters.
         for (button in listOf("Shuffle, off", "Repeat off", "Chapters")) onNode(hasContentDescription(button) and inPlayer).assertDoesNotExist()
         waitFor(hasText("Quiet Orchard", substring = true) and inPlayer)
     }

@@ -85,7 +85,7 @@ fun MainViewController(): UIViewController {
 /**
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
- * Playlists (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their screens; any other tab offered shows its
+ * Playlists (U4b), Search (U4d), Huddle (U2h-a), Queues and Books (U3h) have their screens; any other tab offered shows its
  * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
  * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's bars, messages, sheets and recap are in
  * it too (U2h-b); without [UiFeatures.camp] none of them shows.
@@ -116,9 +116,12 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            val features = LocalUiGraph.current.features
+            val graph = LocalUiGraph.current
+            val features = graph.features
+            val library by graph.library.collectAsState()
+            val offers = DockOffers(downloads = false, books = booksOffered(library))
             val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-            val items = remember(dock, features) { dockItems(dock, features::offers) }
+            val items = remember(dock, features, offers) { dockItems(dock) { features.offers(it) && offers.offers(it) } }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
             val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
             val swipe = remember { BackSwipe() }
@@ -133,8 +136,10 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val settings = rememberSettings()
             val own = rememberOwnNow()
             val bar = nowBarShows(own.now, other = null, otherPlaying = false)
-            // Huddle opens on Tools' stack, whose pages have no bar on Android; with no Tools to go back to here, it keeps the bar.
-            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+            val ime = WindowInsets.ime.getBottom(density) > 0
+            // Tools' pages are full screens, as on Android, but Huddle and its pages: a friend's song plays there, and needs the Now bar.
+            val top = nav.state.pages.lastOrNull()
+            val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || top is Page.Huddle || top is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())
             val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
             val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
@@ -143,7 +148,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 LocalNavigator provides nav,
                 LocalLedger provides ledger,
                 LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
-                LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+                LocalDockBar provides DockBar(items, offered = offers, huddleLive = rememberHuddleLive()),
                 LocalDoubleTaps provides doubleTaps,
                 LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
             ) {
@@ -179,6 +184,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                         }
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
+                                        DockTab.BOOKS -> BooksPage()
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         else -> MainTopBar(shown.tab, under = false, backdrop = null)
@@ -254,8 +260,14 @@ private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
     }
     is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
     is Page.QueuePages -> { { QueuePage(page) } }
+    Page.Bookmarks -> {
+        {
+            val nav = LocalNavigator.current
+            BookmarksPage { nav.back() }
+        }
+    }
     is Page.ListeningPages, is Page.SuggestionPages,
-    is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
+    is Page.Songs, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
     is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
     is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,
     is Page.BottomBar, is Page.WidgetSettings, Page.Licences, is Page.Licence,

@@ -46,7 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
-/** Bookmarks on the iPhone (U3d-1a): Tools > Bookmarks, the player's sheet and a song sheet's list. */
+/** Bookmarks on the iPhone (U3d-1a): their page, the player's sheet and a song sheet's list. */
 @OptIn(ExperimentalTestApi::class)
 class BookmarksIosTest {
     private val own = OwnSettings()

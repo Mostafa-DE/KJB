@@ -442,7 +442,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
     // A song is hidden from its sheet.
-    SettingItem.HIDDEN -> features.songSheets
+    SettingItem.HIDDEN -> features.songSheets && features.offers(SheetRow.HIDE)
     SettingItem.CROSSFADE -> features.crossfade
     SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
     SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,

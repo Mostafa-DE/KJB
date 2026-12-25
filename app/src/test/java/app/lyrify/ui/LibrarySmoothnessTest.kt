@@ -42,6 +42,7 @@ import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -651,7 +652,8 @@ class LibrarySmoothnessTest {
         fun shown(vararg words: String) = words.filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
         fun open(menu: String, row: String) {
             compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(menu)).fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithContentDescription(sharedWords(menu)).performClick()
+            // The header's: a row of a folder in the list has a menu of the same name.
+            compose.onNode(hasContentDescription(sharedWords(menu)) and !hasAnyAncestor(hasScrollToIndexAction())).performClick()
             compose.waitUntil(10_000) { shown(row).isNotEmpty() }
         }
         val album = arrayOf("lib_play_next", "lib_add_to", "huddle_send", "player_menu_artist", "tools_covers", "lib_edit_album")
@@ -674,6 +676,10 @@ class LibrarySmoothnessTest {
         compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
         open("lib_more_folder", "lib_hide_folder")
         compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+        // Songs only in the folders in it: none of its own to mark.
+        compose.runOnIdle { page = Page.Folder("Music/KJB test") }
+        open("lib_more_folder", "lib_hide_folder")
+        assertEquals(emptyList<String>(), shown("book_mark"))
 
         compose.runOnIdle { has = less; page = Page.Album(albumKey(songs.first())!!) }
         open("lib_more_album", "lib_play_next")

@@ -197,9 +197,10 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on. Changed on purpose (U4c):
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
-        assertEquals(listOf("huddle", "photos", "player", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U4c): a song's sheets and New playlist are on.
+        assertEquals(listOf("huddle", "photos", "player", "songSheets", "books", "newPlaylists", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -370,10 +371,10 @@ class IosShellTest {
         skipSetup()
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and (U3h) Playlists'
-        // Queues, which PlayerShellIosTest opens.
+        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and Playlists' Queues and
+        // New playlist, which PlayerShellIosTest and SongSheetsIosTest open.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
+            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and !hasContentDescription("New playlist") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
@@ -542,6 +543,36 @@ class IosShellTest {
             waitFor(hasText("Add music"))
             onNodeWithText("Add music").performClick()
             waitFor(hasText("From Files"))
+        }
+    }
+
+    @Test
+    fun aBookLooseInKjbsFolderShowsInLibrarysBooksWithItsChaptersReadAndPlays() {
+        FileSystem.SYSTEM.write(own.songs / "Quiet Orchard.m4b") { writeUtf8("no audio") }
+        own.start()
+        // With the iPhone's own books, where its chapters are kept.
+        val graph = object : UiGraph by offline {
+            override val books get() = IosUiGraph.books
+        }
+        runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            val tab = hasText("Books") and isSelectable()
+            waitFor(tab)
+            onNode(tab).performScrollTo().performClick()
+            val card = hasContentDescription("Quiet Orchard, ", substring = true) and hasClickAction() and onScreen
+            waitFor(card)
+            // None in it, which is kept as read, so it is not read again.
+            fun read() = graph.books.state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
+            assertTrue(mainUntil { read()?.chaptersStamp != null }, "no chapters read")
+            assertEquals(emptyList(), read()?.chapters)
+            onNode(card).performClick()
+            waitUntil(timeoutMillis = 5_000) { offline.player.taps.any { "/Quiet Orchard.m4b 0 QueueSource(kind=BOOK" in it } }
         }
     }
 
