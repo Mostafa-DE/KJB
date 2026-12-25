@@ -1881,7 +1881,7 @@ class Camp(
     /** Hashes looked for by a member, each with its asks when missing ([Asked]). Under [lock]. */
     private val looked = HashMap<String, Asked>()
 
-    /** How often this host was asked for a song (NEED), when any host last was ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
+    /** How often this member asked its host for a song (NEED), when it last asked any ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
     private class Asked(val times: Int = 0, val at: Long? = null, val settled: Boolean = false)
 
     /** The mark of this phone's stay in its Camp, as its NEEDs say it: its hosts only look whether two are the same. A change of host keeps it. */
