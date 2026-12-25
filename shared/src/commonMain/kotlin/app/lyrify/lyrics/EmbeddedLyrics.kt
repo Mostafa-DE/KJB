@@ -120,6 +120,46 @@ object EmbeddedLyrics {
         ReplayGainTags.NONE
     }
 
+    /**
+     * The front cover of the FLAC file at [path], or its first other picture, for the iPhone, whose AVFoundation gives a
+     * FLAC's comments but not its pictures. A picture that is broken or cut off is passed over. Null for none, another
+     * format, or a file that cannot be read. Blocking.
+     */
+    fun flacPicture(path: Path): ByteArray? = try {
+        PayloadHash.handle(path).use { handle ->
+            val file = Reader(handle)
+            var other: ByteArray? = null
+            for ((at, length) in flacBlocks(file, FLAC_PICTURE)) {
+                if (length > MAX_PICTURE_BYTES || length > file.size - at) continue
+                val (kind, image) = flacImage(file.read(at, length)) ?: continue
+                if (kind == FRONT_COVER) return@use image
+                if (other == null) other = image
+            }
+            other
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: Malformed) {
+        null
+    }
+
+    /** A FLAC picture [block]'s kind and image; null for a file icon, one that is no image (a link), an empty one or one not well formed. */
+    private fun flacImage(block: ByteArray): Pair<Int, ByteArray>? = try {
+        // Its kind, its type and description after their lengths, its size and colours in 16 bytes, then the image.
+        val buffer = Buffer().write(block)
+        fun length(): Long = (buffer.readInt().toLong() and 0xFFFFFFFFL).also { if (it > buffer.size) throw Malformed() }
+        val kind = buffer.readInt()
+        val type = buffer.readUtf8(length())
+        buffer.skip(length())
+        buffer.skip(16)
+        val image = buffer.readByteArray(length())
+        (kind to image).takeUnless { kind in FILE_ICONS || (type.isNotEmpty() && !type.startsWith("image/", ignoreCase = true)) || image.isEmpty() }
+    } catch (_: IOException) {
+        null
+    } catch (_: Malformed) {
+        null
+    }
+
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
         val tidy = text.replace("\r\n", "\n").replace('\r', '\n').trim { it.isWhitespace() || it == '\u0000' }
@@ -324,21 +364,22 @@ object EmbeddedLyrics {
 
     // FLAC
 
-    /** What [read] makes of the fields of a FLAC file's comment block (after an ID3v2 tag before it, if any). */
-    private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> {
+    /** What [read] makes of the fields of a FLAC file's comment block. */
+    private fun <T : Any> flac(file: Reader, read: (name: String, value: String) -> T?): List<T> =
+        flacBlocks(file, FLAC_COMMENT).firstOrNull()?.takeIf { (_, length) -> length <= MAX_COMMENT_BYTES }?.let { (at, length) -> vorbisComment(file.read(at, length), 0, read) }.orEmpty()
+
+    /** Where a FLAC file's metadata blocks of [type] start and how long they are, after an ID3v2 tag before them, if any. */
+    private fun flacBlocks(file: Reader, type: Int): Sequence<Pair<Long, Int>> = sequence {
         var at = id3End(file)
-        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return emptyList()
+        if (file.size - at < 4 || !file.read(at, 4).contentEquals(FLAC_MAGIC)) return@sequence
         at += 4
         while (file.size - at >= 4) {
             val head = file.read(at, 4)
             val length = int24(head, 1)
-            if (head[0].toInt() and 0x7F == FLAC_COMMENT) {
-                return if (length <= MAX_COMMENT_BYTES) vorbisComment(file.read(at + 4, length.toInt()), 0, read) else emptyList()
-            }
+            if (head[0].toInt() and 0x7F == type) yield(at + 4 to length.toInt())
             if (head[0].toInt() and 0x80 != 0) break
             at += 4 + length
         }
-        return emptyList()
     }
 
     private fun id3End(file: Reader): Long {
@@ -546,6 +587,14 @@ object EmbeddedLyrics {
 
     private val LYRICS_FIELDS: Set<String> = setOf("LYRICS", "UNSYNCEDLYRICS", "UNSYNCED LYRICS")
     private const val FLAC_COMMENT: Int = 4
+    private const val FLAC_PICTURE: Int = 6
+
+    /** The most a cover may hold, as OpenedFiles' MAX_COVER_BYTES on Android. */
+    private const val MAX_PICTURE_BYTES: Int = 8 * 1024 * 1024
+
+    /** A picture's kinds, by ID3v2's APIC, which FLAC's pictures follow. */
+    private const val FRONT_COVER: Int = 3
+    private val FILE_ICONS: IntRange = 1..2
     private const val OGG_HEADER: Int = 27
     private const val MP4_UTF8: Long = 1
     private const val MP4_UTF16: Long = 2

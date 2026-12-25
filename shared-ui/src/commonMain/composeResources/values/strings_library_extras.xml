@@ -159,4 +159,5 @@
     <string name="lib_hidden_sentence">Hidden songs stay on your phone and keep their plays, but no list, search, shuffle or stats shows them.</string>
     <string name="lib_hidden_empty_title">No hidden songs</string>
     <string name="lib_hidden_empty">Hide a song from its ⋯ menu and it waits here until you unhide it.</string>
+    <string name="lib_hide">Hide</string>
 </resources>

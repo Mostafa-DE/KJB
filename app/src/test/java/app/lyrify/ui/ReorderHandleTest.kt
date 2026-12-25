@@ -275,11 +275,11 @@ class ReorderHandleTest {
     @OptIn(ExperimentalTestApi::class)
     private fun queueTalkBack(page: Boolean) {
         val before = queue(6, page)
-        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_down))
+        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(sharedWords("queue_move_down"))
         settle()
         val down = before.items.map { it.uid }.toMutableList().apply { add(2, removeAt(1)) }
         assertEquals(down, uids())
-        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
+        handle("Lantern Moss 2.mp3").onParent().performCustomAccessibilityActionWithLabel(sharedWords("queue_move_up"))
         settle()
         assertEquals(before.items.map { it.uid }, uids())
     }
@@ -425,13 +425,13 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun talkBackMovesACampQueueSongUpAndDownUnderTheSongPlaying() {
         campQueue(host = true)
-        handle("Lantern Moss 2").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_down))
+        handle("Lantern Moss 2").onParent().performCustomAccessibilityActionWithLabel(sharedWords("queue_move_down"))
         settle()
         assertEquals(listOf(1L, 3L, 2L, 4L, 5L, 6L), ids())
         // The first next song has no Move up: above it is the song playing.
         val actions = handle("Lantern Moss 3").onParent().fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty().map { it.label }
-        assertEquals(listOf(compose.activity.getString(R.string.queue_move_down)), actions)
-        handle("Lantern Moss 2").onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_move_up))
+        assertEquals(listOf(sharedWords("queue_move_down")), actions)
+        handle("Lantern Moss 2").onParent().performCustomAccessibilityActionWithLabel(sharedWords("queue_move_up"))
         settle()
         assertEquals(listOf(1L, 2L, 3L, 4L, 5L, 6L), ids())
     }
@@ -683,14 +683,14 @@ class ReorderHandleTest {
             "C1-C5 the copy's page shows the Camp queue, no From the start" to {
                 state(null, copy)
                 campRows()
-                absent(words(R.string.queue_from_start))
+                absent(sharedWords("queue_from_start"))
             },
             "C1, C5 away on its own music: the copy's page shows the Camp queue and Rejoin" to {
                 state(StepOut.OWN, copy)
                 campRows()
-                compose.onNodeWithContentDescription(words(R.string.camp_rejoin)).assertExists()
-                absent(words(R.string.queue_resume))
-                absent(words(R.string.queue_from_start))
+                compose.onNodeWithContentDescription(sharedWords("camp_rejoin")).assertExists()
+                absent(sharedWords("queue_resume"))
+                absent(sharedWords("queue_from_start"))
             },
             "B3-B5, C2-C5 the copy itself takes no remove, move, tap or start" to {
                 state(null, null)
@@ -1104,15 +1104,15 @@ class ReorderHandleTest {
             "the copy's page shows the Camp queue, no Resume nor Play from start" to {
                 state(listening, copy)
                 memberRows("Lantern Moss 2")
-                absent(words(R.string.queue_resume))
-                absent(words(R.string.queue_from_start))
+                absent(sharedWords("queue_resume"))
+                absent(sharedWords("queue_from_start"))
             },
             "stepped out on its own music: the copy's page shows the Camp queue and Rejoin" to {
                 state(listening.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.OWN), copy)
                 memberRows("Lantern Moss 2")
-                compose.onNodeWithContentDescription(words(R.string.camp_rejoin)).assertExists()
-                absent(words(R.string.queue_resume))
-                absent(words(R.string.queue_from_start))
+                compose.onNodeWithContentDescription(sharedWords("camp_rejoin")).assertExists()
+                absent(sharedWords("queue_resume"))
+                absent(sharedWords("queue_from_start"))
             },
             "joining or listening with the copy in Recent: the copy's page shows no Rejoin" to {
                 for (phase in listOf(CampPhase.JOINING, CampPhase.LISTENING)) {
@@ -1120,9 +1120,9 @@ class ReorderHandleTest {
                     compose.runOnUiThread { core.campWrite { Switched(own, toRecent = false) } }
                     page = copy
                     settle()
-                    absent(words(R.string.camp_rejoin))
-                    absent(words(R.string.queue_resume))
-                    absent(words(R.string.queue_from_start))
+                    absent(sharedWords("camp_rejoin"))
+                    absent(sharedWords("queue_resume"))
+                    absent(sharedWords("queue_from_start"))
                 }
             },
             "Listen on my own (stepped out while still playing the copy): Queue sheet, Add to and edits work locally" to {
@@ -1207,7 +1207,7 @@ class ReorderHandleTest {
                 songSheets.show(OpenSheet.Menu(old[0]))
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.lib_add_to), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("lib_add_to"), useUnmergedTree = true).assertExists()
                     absent(words(R.string.lib_play_next))
                 } finally {
                     songSheets.close()

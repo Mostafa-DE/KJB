@@ -312,7 +312,7 @@ class LibraryListsTest {
     fun `Add to works out whether a playlist holds every song once per change, not on each draw`() {
         // Each playlist's songs made a set of paths on every draw of the sheet, a ledger write included (area council
         // u4, P3-7).
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         listOf(
             "val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }",
             "val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }",
@@ -326,7 +326,7 @@ class LibraryListsTest {
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()
         assertFalse(parts.substringAfter("class LibraryUi(").substringBefore(")").contains("queues"))
         assertFalse(parts.substringAfter("fun rememberLibraryUi(").substringBefore("\n}\n").contains("queues"))
-        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         val tab = File("src/main/java/app/lyrify/ui/LibraryScreen.kt").readText().substringAfter("private fun PlaylistsTab(").substringBefore("\n}\n")
         listOf(sheet, tab).forEach { assertTrue(it.contains("val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()")) }
     }
@@ -459,8 +459,8 @@ class LibraryListsTest {
     @Test
     fun `the queue's rows show each song's length at the end of the artist's line, Left at, the handle and the title kept (read from the source)`() {
         // On purpose (LN2): the queue shows the length too; LN1 kept it to the shared row.
-        val row = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueSongRow(").substringBefore("\n}\n")
-        assertTrue(row.contains("R.string.queue_left_at"))
+        val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueSongRow(").substringBefore("\n}\n")
+        assertTrue(row.contains("Res.string.queue_left_at"))
         assertTrue(row.contains("listOfNotNull(label, sub, lengthWords(song?.durationMs ?: 0).ifEmpty { null }, mark, reason)"))
         // The line under the title: the artist (or where the song was left) takes what is left, the length ends it.
         val line = row.substringAfter("Text(sub, ").substringBefore("if (reason != null) ReasonLine(reason)")
@@ -571,11 +571,11 @@ class LibraryListsTest {
     @Test
     fun `the song sheet's head and Song info say the length in words to TalkBack, as the rows do (read from the source)`() {
         // Grok review: they showed "5:07" and TalkBack read the digits.
-        val sheets = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheets.kt").readText()
         val head = sheets.substringAfter("internal fun SongSheetHeader(").substringBefore("\n}\n")
         assertTrue(head.contains("val words = lengthWords(song.durationMs)"))
-        assertTrue(head.substringAfter("stringResource(R.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
+        assertTrue(head.substringAfter("stringResource(Res.string.lib_after_dot, length),").contains("modifier = Modifier.semantics { contentDescription = words },"))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, words = lengthWords(song.durationMs)) }"))
         val info = sheets.substringAfter("private fun InfoRow(").substringBefore("\n}\n")
         assertTrue(info.contains("words: String? = null"))
         assertTrue(info.contains("modifier = Modifier.semantics { words?.let { contentDescription = it } },"))
@@ -592,7 +592,7 @@ class LibraryListsTest {
         // The song sheet's head and Song info show nothing for a length unknown, as the rows do.
         val sheets = ui.getValue("SongSheets.kt")
         assertTrue(sheets.contains("rowLength(song.durationMs)?.let { length ->"))
-        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(R.drawable.ic_schedule, R.string.lib_info_length, it, "))
+        assertTrue(sheets.contains("rowLength(song.durationMs)?.let { InfoRow(glyph(Glyph.SCHEDULE), Res.string.lib_info_length, it, "))
         // A length inside a sentence keeps its place there, in the same format.
         assertTrue(ui.getValue("LyricsSheet.kt").contains("val length = clock(song?.durationMs ?: entry?.durationMs ?: 0)"))
         assertTrue(ui.getValue("CheckScreen.kt").contains("R.string.check_artist_length, artistOf(entry), clock(entry.durationMs)"))

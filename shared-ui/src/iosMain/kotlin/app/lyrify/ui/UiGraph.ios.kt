@@ -19,10 +19,12 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
 import app.lyrify.library.NoPlaylists
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.Job
@@ -36,7 +38,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = false, photos = false, suggestions = false,
+        insights = false, huddle = false, photos = false, songSheets = false, suggestions = false,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -89,6 +91,10 @@ internal object IosUiGraph : UiGraph {
         override fun show(songs: List<SongRef>) = Unit
     }
 
+    /** None till U4c brings the song sheets ([UiFeatures.songSheets] off). */
+    @Composable
+    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+
     /** None till U4b moves the song picker: Huddle is off on the iPhone. */
     @Composable
     override fun SongPicker(ledger: LedgerState, onDismiss: () -> Unit, onPick: (path: String) -> Unit) = Unit
@@ -100,6 +106,16 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: the iPhone has no suggestions (UiFeatures.suggestions off). */
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    /** Never asked, as [rememberWhyThis]. */
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
@@ -128,4 +144,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
+
+    @Composable
+    override fun backdropReady(art: SongArt): Boolean = false
 }

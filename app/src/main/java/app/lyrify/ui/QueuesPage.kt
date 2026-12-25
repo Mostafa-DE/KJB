@@ -85,13 +85,21 @@ import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
-import app.lyrify.player.QueueItem
 import app.lyrify.player.Undo
 import app.lyrify.player.queueLabel
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
+
+/** Queues (the queue playing, then Recent), or one queue's page; [root]: Queues as the bar's own item (KJB 3.1). */
+@Composable
+fun QueuePage(page: Page.QueuePages, root: Boolean = false) {
+    when (page) {
+        Page.Queues -> QueuesPage(root)
+        is Page.Queue -> OneQueuePage(page.id)
+    }
+}
 
 /**
  * The Queues page: the queue playing, then the pinned queues and Recent ([QueuesList]); each opens the queue's page. As
@@ -493,13 +501,6 @@ private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: L
 }
 
 /**
- * The song [PlayingCard] names, [item]: as the player names it while its queue plays ([PlayerUi.named], a file another
- * app opened by its own tags), else the library's, else the file's name.
- */
-internal fun playingTitle(item: QueueItem?, live: PlayerUi?, library: Library?, names: LibrarySettings): String =
-    (live?.named ?: item?.let { library?.resolver?.find(it.song) })?.let { displayTitle(it, names) } ?: item?.song?.path?.substringAfterLast('/').orEmpty()
-
-/**
  * A queue's row: its current song's cover, its name, its size and place, and the chevron. While the page selects
  * ([ticked] not null) a tap ticks it, its box at the end where the chevron was, the two fading through each other as a
  * song row's "⋯" and box do; held ([onHold]), it starts Select with itself ticked. [actions] are its swipe's, for
@@ -510,7 +511,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: 
     val context = LocalContext.current
     val name = queueLabel(context, book, queue)
     val size = pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)
-    val line = stringResource(R.string.queue_line, size, place(context, queue, ui = null))
+    val line = stringResource(R.string.queue_line, size, place(queue, ui = null))
     val reduced = LocalReducedMotion.current
     Row(
         verticalAlignment = Alignment.CenterVertically,

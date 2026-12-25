@@ -42,6 +42,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
@@ -626,7 +627,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, suggestions = false,
+            insights = false, huddle = huddle, photos = false, songSheets = false, suggestions = false,
         )
 
         override suspend fun addFavourite(target: FavouriteTarget) = Unit
@@ -672,6 +673,18 @@ class ChromeTest {
         @Composable
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
 
+        @Composable
+        override fun rememberReason(song: Song, after: Song?): String? = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SmartShuffleCard() = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
+
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
@@ -685,6 +698,9 @@ class ChromeTest {
         override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
             drawn += model to at
         }
+
+        @Composable
+        override fun backdropReady(art: SongArt): Boolean = false
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

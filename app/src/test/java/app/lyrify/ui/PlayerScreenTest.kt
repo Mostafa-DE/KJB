@@ -173,8 +173,9 @@ class PlayerScreenTest {
     @Test
     fun `Wren's Repeat tap on the live Camp's queue keeps Repeat as they set it`() {
         // Sense fix round 2 (G1): that queue plays as Repeat off, so a tap there would only change the mode kept for later.
-        val cycle = java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
-        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value"))
+        val cycle = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
+        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, liveCamp.value)) return core.repeat.value"))
+        assertTrue(java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("liveCamp = CampPart.liveCamp,"))
     }
 
     @Test
@@ -254,9 +255,9 @@ class PlayerScreenTest {
 
     @Test
     fun `Song info and tags opens Song info, which has Edit tags in it, so no action of the old menu is lost`() {
-        val sheets = java.io.File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        val info = sheets.substringAfter("internal fun SongInfoSheet(").substringBefore("\n}\n")
-        assertTrue(info.contains("R.string.lib_edit_tags"))
+        val sheets = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheets.kt").readText()
+        val info = sheets.substringAfter("\nfun SongInfoSheet(").substringBefore("\n}\n")
+        assertTrue(info.contains("Res.string.lib_edit_tags"))
         val actions = java.io.File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
         assertTrue(actions.substringAfter("is OpenSheet.Info ->").substringBefore("\n            is OpenSheet").contains("FullScreen.EditTags"))
     }

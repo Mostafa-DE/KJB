@@ -261,6 +261,21 @@ interface PlayerPort {
     fun jumpAfterEdit(index: Int) = seek(index, 0)
 }
 
+/** Previous starts the song playing again once it has played this long, as Media3's own does. */
+const val MAX_SEEK_TO_PREVIOUS_MS: Long = 3_000
+
+/** Next, as Android's session has it (sessionSeek in :app): the song after the one playing, after the last the first, whatever Repeat says. */
+fun PlayerPort.toNext() {
+    if (loaded.isNotEmpty()) seek((index + 1) % loaded.size, 0)
+}
+
+/** Previous, as Media3's: the song before, before the first the last with Repeat all; none there, or past [MAX_SEEK_TO_PREVIOUS_MS], the song again. */
+fun PlayerPort.toPrevious(repeat: Repeat) {
+    if (loaded.isEmpty()) return
+    val before = if (index == 0 && repeat == Repeat.ALL) loaded.lastIndex else index - 1
+    if (before >= 0 && positionMs <= MAX_SEEK_TO_PREVIOUS_MS) seek(before, 0) else seek(index, 0)
+}
+
 /**
  * Applies the queue model to the player ([sync] on every change of the book or the library): another queue is loaded at
  * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
