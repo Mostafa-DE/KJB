@@ -75,7 +75,7 @@ class ComponentsIosTest {
     }
 
     @Test
-    fun `a sheet pulled by its content goes by the finger's way and speed, as on Android`() = runComposeUiTest {
+    fun `a sheet pulled by its content goes by the finger's way and speed as on Android`() = runComposeUiTest {
         var open by mutableStateOf(true)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
