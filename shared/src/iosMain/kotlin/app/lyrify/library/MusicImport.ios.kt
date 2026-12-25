@@ -272,12 +272,15 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             return if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
         }
 
-        private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.localizedDescription}")
+        private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.chain()?.joinToString(" under ") { "${it.domain} ${it.code} ${it.localizedDescription}" }}")
     }
 }
 
+/** This error, then each one under it: the first often says no more than "Operation Stopped". */
+private fun NSError.chain(): Sequence<NSError> = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }
+
 /** Whether the phone is full, as this error or one under it says. */
-internal fun NSError.noRoom(): Boolean = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }.any {
+internal fun NSError.noRoom(): Boolean = chain().any {
     when (it.domain) {
         NSCocoaErrorDomain -> it.code == NSFileWriteOutOfSpaceError
         AVFoundationErrorDomain -> it.code == AVErrorDiskFull
