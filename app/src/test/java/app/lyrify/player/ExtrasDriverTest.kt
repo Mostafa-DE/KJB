@@ -267,11 +267,11 @@ class ExtrasDriverTest {
     // Remember my place, read only after the song started
 
     /** A driver on song state that cannot be read yet, with [stored] in its file. */
-    private fun TestScope.drivingUnread(stored: SongState, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null)): Pair<Run, FailingRead> {
+    private fun TestScope.drivingUnread(stored: SongState, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null), songOf: (Long) -> Playing? = songs::get): Pair<Run, FailingRead> {
         val disk = FailingRead(stored)
         val port = FakeExtrasPort()
         val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
-        val driver = ExtrasDriver(port, extras, songs::get, campSpeed = campSpeed) { RememberPlace.ALL_SONGS }
+        val driver = ExtrasDriver(port, extras, songOf, campSpeed = campSpeed) { RememberPlace.ALL_SONGS }
         val said = mutableListOf<ExtrasSaid>()
         backgroundScope.launch { driver.run() }
         backgroundScope.launch { extras.said.collect { said += it } }
@@ -311,6 +311,29 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a song whose length is known only after it started goes on from the kept place too, and keeps its place from there`() = runTest {
+        var length = 0L
+        val (run, disk) = drivingUnread(halfWay) { uid -> songs[uid]?.copy(durationMs = length) }
+        run.start(long)
+        length = long.durationMs
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(1_400_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a place read as the player moves on to the next song is not taken there`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        // The player is in the next song, and has not said so yet.
+        run.port.index = 1
+        read(run, disk)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+    }
+
+    @Test
     fun `a song paused before its place is read waits at the kept place once it is, never written over by the pause`() = runTest {
         val (run, disk) = drivingUnread(halfWay)
         run.start(long)
@@ -333,6 +356,9 @@ class ExtrasDriverTest {
         assertEquals(1_390_000L, disk.stored.places[long.path])
         run.start(long)
         assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(1_400_000L, disk.stored.places[long.path])
     }
 
     @Test
@@ -405,15 +431,18 @@ class ExtrasDriverTest {
 
     @Test
     fun `the place a song resumed at before the read is no choice of the person's, so the kept one still takes it from there`() = runTest {
-        val (run, disk) = drivingUnread(halfWay)
-        run.start(long)
-        run.pausedAt(20_000)
-        run.start(short)
-        run.start(long)
-        // The player tells the driver's own seek as any other.
-        run.driver.seeked(20_000)
-        read(run, disk)
-        assertEquals(listOf(0 to 20_000L, 0 to 1_390_000L), run.port.seeks)
+        // Tapped again, and come in there by itself, as Crossfade loads it.
+        for (natural in listOf(false, true)) {
+            val (run, disk) = drivingUnread(halfWay)
+            // The player tells the driver's own seeks as any other.
+            run.port.onSeek = run.driver::seeked
+            run.start(long)
+            run.pausedAt(20_000)
+            run.start(short)
+            run.start(long, atMs = if (natural) 20_000 else 0, natural = natural)
+            read(run, disk)
+            assertEquals("natural $natural", 0 to 1_390_000L, run.port.seeks.lastOrNull())
+        }
     }
 
     @Test
@@ -432,11 +461,12 @@ class ExtrasDriverTest {
         val (run, disk) = drivingUnread(halfWay)
         run.start(other)
         run.pausedAt(20_000)
+        run.pausedAt(40_000)
         run.driver.playingChanged(true)
         run.port.positionMs = 60_000
         read(run, disk)
         assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
-        assertEquals(20_000L, disk.stored.places[other.path])
+        assertEquals(40_000L, disk.stored.places[other.path])
         run.pausedAt(90_000)
         runCurrent()
         assertEquals(mapOf(long.path to 1_390_000L, other.path to 90_000L), disk.stored.places)
@@ -444,7 +474,10 @@ class ExtrasDriverTest {
 
     @Test
     fun `a lap or a park before the places are read goes to no kept place, and leaves it kept`() = runTest {
-        listOf<Run.() -> Unit>({ start(long, lap = true, natural = true) }, {
+        listOf<Run.() -> Unit>({
+            start(long)
+            start(long, lap = true, natural = true)
+        }, {
             extras.parked = long.uid
             start(long)
         }).forEachIndexed { at, starts ->
@@ -464,6 +497,7 @@ class ExtrasDriverTest {
         val camp = MutableStateFlow<Speed?>(null)
         val (run, disk) = drivingUnread(halfWay, camp)
         run.start(long)
+        run.pausedAt(20_000)
         camp.value = Speed(1f)
         run.port.positionMs = 300_000
         run.driver.seeked(300_000)
