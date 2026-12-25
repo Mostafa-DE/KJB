@@ -85,6 +85,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
 import okio.Path
@@ -108,12 +109,12 @@ import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
+import platform.UserNotifications.UNAuthorizationStatusDenied
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its Camp, the songs in KJB's folder
@@ -170,10 +171,12 @@ internal object IosUiGraph : UiGraph {
     override fun huddleInFront(): Job = Job()
 
     /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
-    override suspend fun noticesUndecided(): Boolean = suspendCoroutine { done ->
-        UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
-            done.resume(undecided(settings?.authorizationStatus))
-        }
+    override suspend fun noticesUndecided(): Boolean = undecided(noticesStatus())
+
+    override suspend fun noticesRefused(): Boolean = refused(noticesStatus())
+
+    private suspend fun noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine { done ->
+        UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings -> done.resume(settings?.authorizationStatus) }
     }
 
     /** iOS asks only once of itself; later calls answer without a prompt. */
@@ -383,6 +386,9 @@ private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
+
+/** Whether KJB may not notify, as the person told iOS ([status] as for [undecided]). */
+internal fun refused(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusDenied
 
 /** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
 internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {

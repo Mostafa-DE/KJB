@@ -1202,11 +1202,6 @@ class IosShellTest {
         assertEquals("No invite on your clipboard. Copy the link your friend sent, then try again.", toasts.current?.toast?.text)
     }
 
-    /** An invite from [name], as their KJB makes its link. */
-    private fun inviteLink(name: String) = SecureRandom().let { random ->
-        Invites.link("kjb-huddle.test", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, name, null), random)
-    }
-
     @Test
     fun aLinkIosOpensKjbWithIsKeptOnlyWhenItIsAnInvite() {
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
@@ -1561,6 +1556,7 @@ class IosShellTest {
         // U2h-a council r1 G: each of iOS's answers, and none at all.
         val answers = listOf(UNAuthorizationStatusNotDetermined, UNAuthorizationStatusDenied, UNAuthorizationStatusAuthorized, UNAuthorizationStatusProvisional, UNAuthorizationStatusEphemeral, null)
         assertEquals(listOf(true, false, false, false, false, false), answers.map(::undecided))
+        assertEquals(listOf(false, true, false, false, false, false), answers.map(::refused), "Settings says so only after a no")
     }
 
     @Test
@@ -1628,9 +1624,18 @@ internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 1
 }
 
 /** A Huddle with [state] already kept in KJB's [folder], as a launch reads huddle.json. */
-private fun keepHuddle(folder: Path, state: HuddleState) {
+internal fun keepHuddle(folder: Path, state: HuddleState) {
     FileSystem.SYSTEM.createDirectories(folder / "huddle")
     FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(state)) }
+}
+
+/** Whether the [folder]'s huddle.json can be read, as after and before the iPhone's first unlock. */
+@OptIn(ExperimentalForeignApi::class)
+internal fun allowHuddle(folder: Path, read: Boolean) = assertEquals(0, chmod((folder / "huddle" / "huddle.json").toString(), if (read) 0x180u else 0u)) // 0600
+
+/** An invite from [name], as their KJB makes its link. */
+internal fun inviteLink(name: String) = SecureRandom().let { random ->
+    Invites.link("kjb-huddle.test", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, name, null), random)
 }
 
 /** No network: every request goes nowhere. */
@@ -1682,7 +1687,7 @@ internal class OfflineGraph(
     private val sockets = Unopened("kjb-huddle.test")
     private val made = run {
         state?.let { keepHuddle(folder, it) }
-        if (locked) allow(0u)
+        if (locked) allowHuddle(folder, read = false)
         IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
@@ -1727,13 +1732,12 @@ internal class OfflineGraph(
     // As iOS answers until its question is.
     override suspend fun noticesUndecided() = true.also { noticeLooks++ }
 
+    override suspend fun noticesRefused() = false
+
     @Composable
     override fun rememberNoticeAsk(): () -> Unit = { noticeAsks++ }
 
-    fun unlock() = allow(0x180u) // 0600
-
-    @OptIn(ExperimentalForeignApi::class)
-    private fun allow(mode: UShort) = assertEquals(0, chmod((folder / "huddle" / "huddle.json").toString(), mode))
+    fun unlock() = allowHuddle(folder, read = true)
 
     fun close() = runBlocking {
         made.close()

@@ -127,6 +127,8 @@ class AndroidUiGraph(
 
     override suspend fun noticesUndecided(): Boolean = false
 
+    override suspend fun noticesRefused(): Boolean = false
+
     @Composable
     override fun rememberNoticeAsk(): () -> Unit = app.lyrify.ui.rememberNoticeAsk()
 

@@ -82,6 +82,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenNotificationSettingsURLString
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -352,8 +353,13 @@ private const val NAMES_SHOWN = 5
 /** Longer than a sheet takes to slide away. */
 private const val READ_MS = 500L
 
-/** KJB's own page in the phone's settings, which has the Music app's switch. */
-private fun openSettings() {
+/** KJB's notifications in the phone's settings; its own page there, which leads to them, when they can't be opened. */
+internal fun openNoticeSettings() {
+    UIApplication.sharedApplication.openURL(checkNotNull(NSURL.URLWithString(UIApplicationOpenNotificationSettingsURLString)), emptyMap<Any?, Any?>()) { opened -> if (!opened) openSettings() }
+}
+
+/** KJB's own page in the phone's settings, which has the Music app's switch and its notifications'. */
+internal fun openSettings() {
     UIApplication.sharedApplication.openURL(checkNotNull(NSURL.URLWithString(UIApplicationOpenSettingsURLString)), emptyMap<Any?, Any?>(), null)
 }
 
