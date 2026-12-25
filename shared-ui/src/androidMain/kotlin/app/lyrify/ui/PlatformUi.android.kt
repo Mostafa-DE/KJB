@@ -390,6 +390,8 @@ internal actual fun SheetWindowExit() {
 
 internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change)
 
+internal actual val dragsReadTheScreen: Boolean = true
+
 @Composable
 actual fun PlainDialogWindow(platformDim: Boolean) {
     val view = LocalView.current

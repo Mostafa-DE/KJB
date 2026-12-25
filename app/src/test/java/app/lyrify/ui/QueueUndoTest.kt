@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -35,6 +36,8 @@ import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Camp
@@ -189,6 +192,25 @@ class QueueUndoTest {
         compose.waitForIdle()
         undoIt()
         assertEquals(before, book())
+    }
+
+    @Test
+    fun aRowSwipedOpenIsDraggedByItselfAndNotByItsMoreOrDelete() {
+        val core = PlayerGraph.core(compose.activity)
+        queue(current = 0, positionMs = 0) { QueuePage(Page.Queues) }
+        // Made up goes to Recent, where a queue has both.
+        compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
+        compose.waitForIdle()
+        val row = compose.onNodeWithText("Made up", substring = true)
+        row.performTouchInput { swipeLeft() }
+        for (word in listOf("lib_more", "queue_delete")) {
+            compose.onNodeWithText(sharedWords(word)).performTouchInput { swipeRight(startX = centerX, endX = centerX + 140.dp.toPx()) }
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords(word)).assertIsDisplayed()
+        }
+        row.performTouchInput { swipeRight() }
+        compose.waitForIdle()
+        compose.onAllNodesWithText(sharedWords("queue_delete")).assertCountEquals(0)
     }
 
     @OptIn(ExperimentalTestApi::class)
