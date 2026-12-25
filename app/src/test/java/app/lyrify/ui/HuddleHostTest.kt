@@ -22,6 +22,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -783,6 +784,8 @@ class HuddleHostTest {
         waitFor(sharedWords("huddle_send_to", "Wren"))
         assertEquals("open with its song", 0, closed)
         songs = emptyList()
+        // Now, not by Compose's own message on the main thread, which an earlier test's end can lose for good.
+        Snapshot.sendApplyNotifications()
         runCatching { pumped(5_000) { toasts.current != null } }
         assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
         assertEquals(1, closed)
