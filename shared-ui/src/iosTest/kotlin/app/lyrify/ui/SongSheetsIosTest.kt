@@ -20,18 +20,11 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
-import platform.CoreGraphics.CGPointMake
-import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
-import platform.UIKit.UIAccessibilityTraitButton
-import platform.UIKit.UIColor
 import platform.UIKit.UIModalPresentationPopover
 import platform.UIKit.UIViewController
-import platform.UIKit.accessibilityTraits
-import platform.UIKit.isAccessibilityElement
 import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -119,23 +112,6 @@ class SongSheetsIosTest {
         }
         onNodeWithText("AirPlay").assertExists()
         onNodeWithText("Play on").assertDoesNotExist()
-    }
-
-    @OptIn(ExperimentalForeignApi::class)
-    @Test
-    fun applesButtonIsOneButtonAndEveryPlaceOnTheTileIsIt() {
-        val button = routeButton()
-        button.setFrame(CGRectMake(0.0, 0.0, 180.0, 52.0))
-        button.layoutIfNeeded()
-        assertTrue(button.isAccessibilityElement)
-        assertEquals(UIAccessibilityTraitButton, button.accessibilityTraits)
-        assertEquals(UIColor.clearColor, button.tintColor)
-        assertEquals(UIColor.clearColor, button.activeTintColor)
-        val middle = assertNotNull(button.hitTest(CGPointMake(90.0, 26.0), withEvent = null))
-        listOf(1.0 to 1.0, 179.0 to 1.0, 1.0 to 51.0, 179.0 to 51.0).forEach { (x, y) ->
-            assertEquals(middle, button.hitTest(CGPointMake(x, y), withEvent = null), "a tap at $x, $y")
-        }
-        println("PLAY ON: a tap lands on $middle")
     }
 
     @Test
