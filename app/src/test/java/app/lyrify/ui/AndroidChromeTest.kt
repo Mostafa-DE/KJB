@@ -295,6 +295,16 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the iPhone's screen is light or dark as the stored theme says before its first frame, and its window with it`() {
+        // Dead button 7. No iPhone unit test can open kjbViewController, so what it is made with is read here.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "}.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }" in shell)
+        val changed = shell.substringAfter("private fun WindowTheme(").substringBefore("\n}\n")
+        // The controller too, or it would keep the theme KJB opened with.
+        assertTrue(changed, "controller.overrideUserInterfaceStyle = style\n        window.overrideUserInterfaceStyle = style" in changed)
+    }
+
+    @Test
     fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
         // Compose's tests have no place for a UIView, so what the tile is made of is read here.
         val source = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()

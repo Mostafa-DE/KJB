@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
@@ -86,7 +87,7 @@ fun MainViewController(): UIViewController {
     return kjbViewController {
         IosApp()
         WindowTheme()
-    }
+    }.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }
 }
 
 /**
@@ -95,9 +96,9 @@ fun MainViewController(): UIViewController {
  */
 @Composable
 internal fun IosApp() {
-    // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
-    // locked would show Welcome to someone who finished it.
-    val settings = remember { IosSettings.read() }.collectAsState(null).value
+    // From the file itself for the first frame. Neither Welcome nor the shell until it can be read: the defaults standing
+    // in while the phone is still locked would show Welcome to someone who finished it.
+    val settings = remember { IosSettings.read() }.collectAsState(remember { IosSettings.now() }).value
     LyrifyTheme(settings?.display ?: DisplaySettings()) {
         val store = IosSettings.store()
         var finished by rememberSaveable { mutableStateOf(false) }
@@ -279,19 +280,24 @@ private fun IosShell(settings: Settings) {
 @Composable
 private fun WindowTheme() {
     val theme = remember { IosSettings.read().map { it.display.theme }.distinctUntilChanged() }.collectAsState(null).value ?: return
+    val controller = LocalUIViewController.current
     LaunchedEffect(theme) {
-        var window = keyRoot()?.view?.window
-        // KJB may draw before iOS makes its window the key one.
+        var window = controller.view.window
+        // KJB may draw before iOS puts it in its window.
         while (window == null) {
             withFrameNanos {}
-            window = keyRoot()?.view?.window
+            window = controller.view.window
         }
-        window.overrideUserInterfaceStyle = when (theme) {
-            ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-            ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
-            ThemeChoice.SYSTEM -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-        }
+        val style = interfaceStyleOf(theme)
+        controller.overrideUserInterfaceStyle = style
+        window.overrideUserInterfaceStyle = style
     }
+}
+
+internal fun interfaceStyleOf(theme: ThemeChoice): UIUserInterfaceStyle = when (theme) {
+    ThemeChoice.SYSTEM -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+    ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+    ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
 }
 
 /** The screen of [page] on the iPhone, given the settings; null while it has none, no `else`, so a new page has to be placed here. */

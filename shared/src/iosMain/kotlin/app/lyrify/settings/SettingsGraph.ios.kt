@@ -35,6 +35,9 @@ object IosSettings {
     /** The process's store's settings once its file could be read ([OkioSettingsFiles.read]): what setup waits on (U1g). */
     fun read(): Flow<Settings> = files { IosHuddleGraph.launchFolder() }.read
 
+    /** The process's settings as their file has them at once ([OkioSettingsFiles.now]), so KJB opens in the look they say. */
+    fun now(): Settings? = files { IosHuddleGraph.launchFolder() }.now()
+
     private fun files(folder: () -> Path): OkioSettingsFiles = synchronized(lock) {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
