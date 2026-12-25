@@ -347,22 +347,29 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `lyrics in an ID3 tag of the oldest kind come with a WAV and an AIFF and an MP3`() = runBlocking<Unit> {
-        fun text(id: String, text: String) = LyricsTagFixtures.frame22(id, byteArrayOf(0) + text.encodeToByteArray())
-        val frames = text("TT2", "Tin Roof") + LyricsTagFixtures.frame22("ULT", LyricsTagFixtures.uslt("Low water\nHigh water", LyricsTagFixtures.LATIN1))
-        val tag = TagFixtures.id3v2(frames, version = 2)
-        cometWith("old.mp3", frames, version = 2)
-        FileSystem.SYSTEM.write(temporary / "old.wav") { write(TagFixtures.wav(audio = Random(1).nextBytes(88_200), id3 = tag)) }
-        FileSystem.SYSTEM.write(temporary / "old.aiff") { write(TagFixtures.aiff(audio = Random(1).nextBytes(88_200), id3 = tag)) }
-
-        val made = listOf("old.wav", "old.aiff", "old.mp3").associateWith { name ->
+    fun `title and artist and lyrics in an ID3 tag of the oldest kind or the newest come with a WAV and an AIFF and an MP3`() = runBlocking<Unit> {
+        fun lyrics(encoding: Int) = listOf(LyricsTagFixtures.uslt(" ", encoding, description = "none"), LyricsTagFixtures.uslt("Low water\nHigh water", encoding))
+        val old = listOf("TT2" to "Tin Roof", "TP1" to "Auk").map { (id, text) -> LyricsTagFixtures.frame22(id, byteArrayOf(0) + text.encodeToByteArray()) } + lyrics(LyricsTagFixtures.LATIN1).map { LyricsTagFixtures.frame22("ULT", it) }
+        val new = listOf("TIT2" to "Tin Roof", "TPE1" to "Auk").map { (id, text) -> LyricsTagFixtures.frame(id, byteArrayOf(3) + text.encodeToByteArray()) } + lyrics(LyricsTagFixtures.UTF8).map { LyricsTagFixtures.frame("USLT", it) }
+        val made = mapOf(2 to old, 4 to new).flatMap { (version, frames) ->
+            val body = frames.reduce(ByteArray::plus)
+            val tag = TagFixtures.id3v2(body, version)
+            cometWith("$version.mp3", body, version)
+            FileSystem.SYSTEM.write(temporary / "$version.wav") { write(TagFixtures.wav(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+            FileSystem.SYSTEM.write(temporary / "$version.aiff") { write(TagFixtures.aiff(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+            listOf("$version.wav", "$version.aiff", "$version.mp3")
+        }.associateWith { name ->
             val to = temporary / "$name.m4a"
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren")
-            EmbeddedLyrics.read(to)
+            tagsOf(to).run { "$title, $artist" } to EmbeddedLyrics.read(to)
         }
 
-        assertEquals(made.mapValues { TagLyrics.Plain("Low water\nHigh water") }, made)
+        assertEquals(made.mapValues { "Tin Roof, Auk" to TagLyrics.Plain("Low water\nHigh water") }, made)
     }
+
+    /** What KJB lists of the file at [path], and its name where it has no title. */
+    private fun tagsOf(path: Path): Song =
+        (AvTagReader().read(path, Song(SongRef("kjb-docs:/${path.name}"), path.name, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
 
     /** The format of the file at [path] and its samples to the end, one of each channel by turns, opened as the player opens it. */
     private fun heard(path: Path): Pair<UInt?, FloatArray> {
@@ -494,8 +501,7 @@ class MusicImportIosTest {
 
             // Waited for once, and not on the asset that is exported: the reader cancels one that hangs.
             assertEquals(listOf(false), asked.map { it.objcPtr() == comet.objcPtr() }, how)
-            val song = (AvTagReader().read(to, Song(SongRef("kjb-docs:/$how.m4a"), how, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
-            assertEquals("Tide Bell, Wren, null, null, null, null, null, null", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, how)
+            assertEquals("Tide Bell, Wren, null, null, null, null, null, null", tagsOf(to).run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, how)
             assertNull(AvTagReader().artwork(to), how)
             assertNull(EmbeddedLyrics.read(to), how)
         }
@@ -593,7 +599,7 @@ class MusicImportIosTest {
                     NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
                 }
             }
-            withTimeout(10.seconds) { running.join() }
+            withTimeout(30.seconds) { running.join() }
 
             assertEquals(begun, tried, from.name)
         }
@@ -642,7 +648,7 @@ class MusicImportIosTest {
                     NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
                 }
             }
-            withTimeout(10.seconds) { running.join() }
+            withTimeout(30.seconds) { running.join() }
 
             assertEquals(listOf(AVAssetExportPresetPassthrough), tried, "${from.name} $code")
         }

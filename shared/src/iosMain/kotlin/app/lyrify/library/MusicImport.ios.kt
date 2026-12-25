@@ -419,7 +419,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             }
             // An asset's lyrics leave out a WAV's: USLT, or ULT in an older tag.
             val lyrics = read?.let {
-                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { reader.name(it.identifier, it.keySpace(), it.key())?.uppercase() in setOf("ID3/USLT", "ID3/ULT") }?.stringValue() }
+                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { reader.name(it.identifier, it.keySpace(), it.key())?.uppercase() in setOf("ID3/USLT", "ID3/ULT") }?.stringValue()?.ifBlank { null } }
             }
             return listOfNotNull(
                 text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
