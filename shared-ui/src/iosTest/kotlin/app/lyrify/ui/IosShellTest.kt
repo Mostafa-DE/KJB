@@ -84,7 +84,6 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
 import app.lyrify.player.PlayerExtras
-import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
 import app.lyrify.settings.DisplaySettings
@@ -927,6 +926,7 @@ class IosShellTest {
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
             onNodeWithText("Play").performClick()
             waitForIdle()
+            assertEquals(listOf("playAlong ${here.path} 0"), graph.player.taps)
             assertEquals(1, opened)
         } finally {
             graph.close()
@@ -1196,7 +1196,7 @@ internal class OfflineGraph(
     override val cardMatcher = cardMatcher ?: made.matcher
 
     /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
-    override val player: PlayerUiPort = FakePlayer()
+    override val player = FakePlayer()
 
     override val extras = PlayerExtras(object : SongStateStorage {
         override suspend fun load() = SongState()

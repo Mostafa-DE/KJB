@@ -304,6 +304,24 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun aListsPlayItsShuffleAndASongOfItEachPlayThatList() = runComposeUiTest {
+        // Not in the walk: a player that does nothing has all three to tap too.
+        show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))
+        for ((page, list) in listOf(null to music, Page.Playlist("p1") to listOf(tide, lantern))) {
+            page?.let { runOnUiThread { nav().open(it) } }
+            for (own in listOf(hasContentDescription("Play"), hasContentDescription("Shuffle"), hasContentDescription("Paper Lantern, Kit Calloway", substring = true))) {
+                runOnUiThread { player.play(listOf(bell.ref), 0, QueueSource(SourceKind.ALBUM, "album:low water", "Low Water")) }
+                waitForIdle()
+                tap(own and hasClickAction() and onScreen)
+                waitForIdle()
+                assertEquals(list.map { it.ref }.toSet(), player.book.value.current?.items?.map { it.song }?.toSet(), "${own.description} on ${page ?: "Songs"}")
+                waitFor(hasContentDescription("Open the player, ${player.ui.value?.song?.title}", substring = true) and onScreen) { "after ${own.description} on ${page ?: "Songs"}" }
+            }
+            assertEquals(lantern.ref, player.ui.value?.item?.song)
+        }
+    }
+
+    @Test
     fun thePlayersArtistAndAlbumOpenTheirPagesAndBackIsThePlayer() = runComposeUiTest {
         show(graph())
         runOnUiThread {
@@ -324,13 +342,15 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun fullLyricsOpenOverThePlayer() = runComposeUiTest {
+    fun theLyricsOnThePlayersCoverOpenInFullOverIt() = runComposeUiTest {
         show(graph())
         runOnUiThread {
             player.play(music.map { it.ref }, 0, SongsTabSource)
             nav().show(FullScreen.Player)
-            nav().show(FullScreen.FullLyrics)
         }
+        tap(hasContentDescription("Show the lyrics") and inPlayer)
+        waitForIdle()
+        tap(hasText("Full screen") and inPlayer)
         tap(hasContentDescription("Back to the player") and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
