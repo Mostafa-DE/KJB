@@ -465,7 +465,7 @@ class LibraryIosTest {
             Triple(Page.Folder("Music"), "More for this folder", listOf("Mark as book")),
         ).forEach { (shown, more, has) ->
             page = shown
-            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil("the button $more", 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
             scrollTo("Made-up Tide")
             onNodeWithContentDescription(more).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
