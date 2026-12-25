@@ -100,6 +100,17 @@ class ComponentsIosTest {
         mainClock.advanceTimeBy(2_000)
         onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(1, away)
+
+        // Work that begins as it slides away.
+        busy = false
+        mainClock.advanceTimeBy(100)
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(100)
+        busy = true
+        mainClock.advanceTimeBy(2_500)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
+        mainClock.autoAdvance = true
     }
 
     @Test
