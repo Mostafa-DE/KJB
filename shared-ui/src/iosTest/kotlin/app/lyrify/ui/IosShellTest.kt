@@ -188,8 +188,9 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on.
-        assertEquals(listOf("huddle", "photos", "player"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on. Changed on purpose (U4c):
+        // Play on has Apple's picker.
+        assertEquals(listOf("huddle", "photos", "player", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test

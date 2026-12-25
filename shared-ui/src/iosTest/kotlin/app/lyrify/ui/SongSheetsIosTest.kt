@@ -1,12 +1,22 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -39,6 +49,7 @@ import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -70,8 +81,8 @@ class SongSheetsIosTest {
         coverPort = IosCovers
     }
 
-    private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
-        CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) { LyrifyTheme(content = content) }
+    private fun ComposeUiTest.show(graph: UiGraph = IosUiGraph, content: @Composable () -> Unit) = setContent {
+        CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme(content = content) }
     }
 
     @Test
@@ -110,6 +121,43 @@ class SongSheetsIosTest {
         }
         onNodeWithText("Mark as book").assertExists()
         onNodeWithText("This looks like a book.").assertDoesNotExist()
+    }
+
+    @Test
+    fun playOnIsTheSystemsOwnButtonAndNothingBesideIt() = runComposeUiTest {
+        // Compose's tests have no place for a UIView, so a box in the colour it is given stands for Apple's button.
+        var given: Color? = null
+        var tiles: Color? = null
+        val graph = object : UiGraph by IosUiGraph {
+            override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->
+                given = tile
+                tiles = MaterialTheme.colorScheme.surfaceContainerHigh
+                Box(modifier.background(tile).semantics { contentDescription = "AirPlay" })
+            }
+        }
+        val rows = mutableListOf<SheetRow>()
+        show(graph) {
+            SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) { rows += it }
+        }
+        waitForIdle()
+        assertEquals(assertNotNull(tiles), given)
+        // KJB's speaker, a gap and KJB's words are drawn on it, from the left.
+        val shot = onNodeWithContentDescription("AirPlay").captureToImage().toPixelMap()
+        fun ink(from: Int, to: Int): Boolean {
+            val columns = (from * density.density).toInt()..<(to * density.density).toInt()
+            return columns.flatMap { x -> (shot.height / 4..shot.height * 3 / 4).map { y -> shot[x, y] } }.distinct().size > 1
+        }
+        assertEquals(listOf(true, false, true), listOf(ink(8, 30), ink(32, 44), ink(46, 90)))
+        onNodeWithContentDescription("AirPlay").performClick()
+        assertEquals(emptyList(), rows)
+        onNodeWithText("Play on").assertDoesNotExist()
+    }
+
+    @Test
+    fun theIphonesOwnGraphOffersPlayOnWithTheSystemsButton() {
+        val graph: UiGraph = IosUiGraph
+        assertTrue(graph.features.offers(SheetRow.PLAY_ON))
+        assertNotNull(graph.outputButton, "without it the row asks playOn, which opens nothing here")
     }
 
     @Test

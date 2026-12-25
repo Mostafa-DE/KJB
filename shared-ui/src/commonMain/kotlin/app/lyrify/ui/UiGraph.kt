@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -278,6 +279,12 @@ interface UiGraph {
     /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
     fun playOn(): Boolean
 
+    /**
+     * The system's own button that opens its output picker, on a phone where nothing else opens it (the iPhone): the whole
+     * "Play on" tile, in the tile's colour and with its name. Null where a tap on KJB's tile opens it ([playOn]).
+     */
+    val outputButton: (@Composable (Modifier, Color) -> Unit)?
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 
@@ -409,7 +416,7 @@ data class UiFeatures(
     val selectLyrics: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
-    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
     /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,

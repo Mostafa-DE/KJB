@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,16 +33,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -50,6 +55,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -834,6 +840,48 @@ class PlayerViewTest {
         } finally {
             runBlocking { huddle.change { HuddleState() } }
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndKjbsOwnTileElsewhere() {
+        // The iPhone's picker opens from Apple's button alone.
+        val button: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
+        var own by mutableStateOf(true)
+        var asked = 0
+        over({ app ->
+            object : UiGraph by app {
+                override val outputButton get() = button.takeIf { own }
+
+                override fun playOn(): Boolean = true.also { asked++ }
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        compose.waitForIdle()
+        // One thing to TalkBack and VoiceOver, the system's button, which is as large as the tile it stands for.
+        val airPlay = compose.onNodeWithContentDescription("AirPlay").performScrollTo()
+        val whole = airPlay.getBoundsInRoot()
+        val drawn = airPlay.captureToImage().toPixelMap()
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).assertDoesNotExist()
+        // A tap on it is the system's alone: KJB asks for no picker of its own.
+        airPlay.performClick()
+        compose.waitForIdle()
+        assertEquals(0, asked)
+        own = false
+        compose.waitForIdle()
+        airPlay.assertDoesNotExist()
+        val tile = compose.onNodeWithText(sharedWords("player_menu_play_on"))
+        assertEquals(whole, tile.getBoundsInRoot())
+        // KJB's icon and words in KJB's tile on both; but for the curve of the corners, which a clip and a shape draw a hair apart.
+        val plain = tile.captureToImage().toPixelMap()
+        assertEquals(plain.width to plain.height, drawn.width to drawn.height)
+        val corner = with(compose.density) { 14.dp.roundToPx() }
+        fun edge(at: Int, size: Int) = at < corner || at >= size - corner
+        val apart = (0 until plain.height).sumOf { y -> (0 until plain.width).count { x -> !(edge(x, plain.width) && edge(y, plain.height)) && plain[x, y] != drawn[x, y] } }
+        assertEquals("pixels drawn otherwise", 0, apart)
+        assertEquals("the round corner", plain[0, 0], drawn[0, 0])
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
     }
 
     @Test(timeout = TIMEOUT_MS)
