@@ -10,6 +10,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -131,7 +132,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }.also { running ->
             running.invokeOnCompletion { cause ->
                 endTime()
-                state.value = Adding.Ended(soFar, stopped = cause != null)
+                state.value = Adding.Ended(soFar, stopped = cause is CancellationException)
             }
         }
     }

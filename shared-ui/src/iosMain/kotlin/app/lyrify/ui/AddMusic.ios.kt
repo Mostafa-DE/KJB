@@ -48,6 +48,7 @@ import app.lyrify.sharedui.add_failed
 import app.lyrify.sharedui.add_fetching
 import app.lyrify.sharedui.add_files
 import app.lyrify.sharedui.add_files_line
+import app.lyrify.sharedui.add_left_out
 import app.lyrify.sharedui.add_lyrics
 import app.lyrify.sharedui.add_more
 import app.lyrify.sharedui.add_no_room
@@ -67,6 +68,7 @@ import app.lyrify.sharedui.insights_close
 import app.lyrify.sharedui.lib_add
 import app.lyrify.sharedui.lib_all
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.getPluralString
@@ -116,23 +118,35 @@ internal fun AddMusicSheet(
     val shown by rememberUpdatedState(open || details)
     val seen by rememberUpdatedState(onSeen)
     val toasts = LocalToasts.current
-    LaunchedEffect(adding) {
+    // An end that comes while the sheet slides away isn't read: its message tells it.
+    var read by remember { mutableStateOf(false) }
+    var unread by remember { mutableStateOf(0) }
+    LaunchedEffect(adding, shown) {
+        read = false
+        if (adding is Adding.Ended && shown) {
+            delay(READ_MS)
+            read = true
+        }
+    }
+    LaunchedEffect(adding, unread) {
         if (adding !is Adding.Ended || shown) return@LaunchedEffect
         val left = adding.imported
-        val text = when {
+        val leftOut = left.noRoom + left.notPlayable.size + left.failed.size
+        val came = when {
             left.songs.isNotEmpty() -> getPluralString(Res.plurals.add_added, left.songs.size, plainNumber(left.songs.size.toLong()))
             left.lyrics > 0 -> getPluralString(Res.plurals.add_lyrics, left.lyrics, plainNumber(left.lyrics.toLong()))
             else -> getString(Res.string.add_none)
         }
+        val text = if (leftOut == 0) came else getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
         if (toasts.show(Toast(text, glyph(Glyph.LIBRARY_MUSIC), action = getString(Res.string.add_details)))) {
             details = true
-        } else if (!shown && left.noRoom == 0 && left.notPlayable.isEmpty() && left.failed.isEmpty()) {
+        } else if (!shown && leftOut == 0) {
             // Something left out waits for the next time the sheet opens.
             seen()
         }
     }
-    val close = {
-        if (adding is Adding.Ended) onSeen()
+    fun close(endRead: Boolean = read) {
+        if (adding is Adding.Ended) if (endRead) onSeen() else unread++
         details = false
         listing = false
         onDismiss()
@@ -145,10 +159,10 @@ internal fun AddMusicSheet(
             listing -> AddStep.MUSIC_APP
             else -> AddStep.CHOOSE
         },
-        onDismiss = close,
+        onDismiss = { close() },
     ) { step ->
         when (step) {
-            AddStep.CHOOSE -> LyrifySheet(onDismiss = close, spacing = 4.dp) {
+            AddStep.CHOOSE -> LyrifySheet(onDismiss = { close() }, spacing = 4.dp) {
                 Text(stringResource(Res.string.add_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })
                 ActionRow(glyph(Glyph.FOLDER_OPEN), stringResource(Res.string.add_files), supporting = stringResource(Res.string.add_files_line), onClick = onFiles)
                 ActionRow(glyph(Glyph.LIBRARY_MUSIC), stringResource(Res.string.add_app), supporting = stringResource(Res.string.add_app_line), chevron = true) { listing = true }
@@ -159,11 +173,15 @@ internal fun AddMusicSheet(
                     listing = false
                     onSongs(it)
                 },
-                onDismiss = close,
+                onDismiss = { close() },
             )
-            // While the step fades out, its import has ended: the bar is full.
-            AddStep.RUNNING -> RunningSheet(adding as? Adding.Running ?: Adding.Running(1, 1), onStop, close)
-            AddStep.ENDED -> (adding as? Adding.Ended)?.let { EndedSheet(it, close) }
+            AddStep.RUNNING -> {
+                // While the step fades out its import has ended: it stays as it was last.
+                var last by remember { mutableStateOf(Adding.Running(0, 0)) }
+                if (adding is Adding.Running) last = adding
+                RunningSheet(last, onStop, { close() })
+            }
+            AddStep.ENDED -> (adding as? Adding.Ended)?.let { EndedSheet(it) { close(endRead = true) } }
         }
     }
 }
@@ -302,6 +320,9 @@ private fun LeftOut(why: PluralStringResource, names: List<String>) {
 }
 
 private const val NAMES_SHOWN = 5
+
+/** Longer than a sheet takes to slide away. */
+private const val READ_MS = 500L
 
 /** KJB's own page in the phone's settings, which has the Music app's switch. */
 private fun openSettings() {

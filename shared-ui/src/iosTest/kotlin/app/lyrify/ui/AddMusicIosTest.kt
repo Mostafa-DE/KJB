@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
@@ -20,6 +21,8 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.library.Adding
 import app.lyrify.library.Imported
@@ -119,7 +122,7 @@ class AddMusicIosTest {
         await("Added 2 songs")
         onNodeWithText("Added 2 lyrics files").assertExists()
         onNodeWithText("1 song was here already").assertExists()
-        onNodeWithText("No room for 3 more songs. Free up some space, then add them again.").assertExists()
+        onNodeWithText("No room for 3 more. Free up some space, then add them again.").assertExists()
         onNodeWithText("KJB can't play this kind of file:\nKite.ogg").assertExists()
         onNodeWithText("These files couldn't be added:\nRook 0.mp3\nRook 1.mp3\nRook 2.mp3\nRook 3.mp3\nRook 4.mp3\nand 2 more").assertExists()
         assertEquals(0, onAllNodesWithText("You stopped it. The songs already added stay.").fetchSemanticsNodes().size)
@@ -137,10 +140,57 @@ class AddMusicIosTest {
         show()
         waitForIdle()
         adding = Adding.Ended(nothing.copy(failed = listOf("Tide Bell.mp3")), stopped = true)
-        await("No new songs")
+        await("No new songs, 1 left out")
         onNodeWithText("Details").performClick()
         await("You stopped it. The songs already added stay.")
         onNodeWithText("This file couldn't be added:\nTide Bell.mp3").assertExists()
+        assertEquals(emptyList(), told)
+    }
+
+    @Test
+    fun `the message counts what was left out and only an end with nothing left out goes with it`() = runComposeUiTest {
+        open = false
+        show()
+        adding = Adding.Ended(nothing.copy(songs = List(2) { SongRef("kjb-docs:/$it.mp3") }, notPlayable = listOf("Kite.ogg"), failed = listOf("Rook.mp3"), noRoom = 3), stopped = false)
+        await("Added 2 songs, 5 left out")
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        onNodeWithText("Added 2 songs, 5 left out").assertDoesNotExist()
+        assertEquals(emptyList(), told)
+
+        adding = Adding.Ended(nothing.copy(songs = listOf(SongRef("kjb-docs:/Kite.mp3"))), stopped = false)
+        await("Added 1 song")
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        assertEquals(listOf("seen"), told)
+    }
+
+    @Test
+    fun `a stopped import keeps its count while its step fades out`() = runComposeUiTest {
+        adding = Adding.Running(12, 40)
+        show()
+        await("12 of 40")
+        mainClock.autoAdvance = false
+        adding = Adding.Ended(nothing, stopped = true)
+        Snapshot.sendApplyNotifications()
+        repeat(3) { mainClock.advanceTimeByFrame() }
+
+        onNodeWithText("You stopped it. The songs already added stay.").assertExists()
+        onNodeWithText("12 of 40").assertExists()
+    }
+
+    @Test
+    fun `an import that ends while its sheet slides away is told of in a message`() = runComposeUiTest {
+        adding = Adding.Running(39, 40)
+        show()
+        await("39 of 40")
+        mainClock.autoAdvance = false
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        adding = Adding.Ended(nothing.copy(failed = listOf("Tide Bell.mp3")), stopped = false)
+        mainClock.autoAdvance = true
+
+        await("No new songs, 1 left out")
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
         assertEquals(emptyList(), told)
     }
 
