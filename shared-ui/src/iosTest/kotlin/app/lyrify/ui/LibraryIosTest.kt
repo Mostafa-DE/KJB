@@ -428,7 +428,7 @@ class LibraryIosTest {
     fun everyCollectionsPageShowsItsSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", Clock.System.now().toEpochMilliseconds(), null, 4_000_000, "audio/mpeg")
         val made = Library.of(listOf(song), Settings())
-        val graph = object : UiGraph by IosUiGraph {
+        val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
             override val playlists = object : PlaylistStore by IosUiGraph.playlists {
                 override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Low Road", listOf(song.ref), createdAt = 1)), favouriteSongs = listOf(song.ref)))
