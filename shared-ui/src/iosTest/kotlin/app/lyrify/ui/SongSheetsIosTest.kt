@@ -28,6 +28,7 @@ import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
 import platform.UIKit.UIAccessibilityTraitButton
 import platform.UIKit.UIColor
+import platform.UIKit.UIModalPresentationPopover
 import platform.UIKit.UIViewController
 import platform.UIKit.accessibilityTraits
 import platform.UIKit.isAccessibilityElement
@@ -213,7 +214,9 @@ class SongSheetsIosTest {
     @Test
     fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
         val top = UIViewController()
-        val popover = assertNotNull(shareSheetOn(top, listOf("made-up words")).popoverPresentationController)
+        // A plain controller for the share sheet: a real UIActivityViewController has no place in a test binary with no app.
+        val sheet = UIViewController().apply { modalPresentationStyle = UIModalPresentationPopover }
+        val popover = assertNotNull(shareSheetOn(top, sheet).popoverPresentationController)
         assertEquals(top.view, popover.sourceView)
         assertEquals(0uL, popover.permittedArrowDirections)
     }
