@@ -699,6 +699,34 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `an import stopped while the folders are walked opens no other folder`() = runTest {
+        write("Harbour/Auk - Kite.m4a")
+        val stop = Job()
+        val listed = mutableListOf<Path>()
+        val walked = object : ForwardingFileSystem(files) {
+            override fun list(dir: Path): List<Path> = super.list(dir).also { listed += dir; stop.cancel() }
+        }
+        val stopped = FolderSource(walked, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
+
+        launch(stop + Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { stopped.importFiles(listOf(exported("Kit - Tin Roof.m4a", "3 90000"))) }.join()
+
+        assertEquals(listOf(root), listed)
+        assertEquals(0, exports)
+    }
+
+    @Test
+    fun `an import stopped at a song already here goes to no other`() = runTest {
+        val songs = listOf(exported("Wren - Tide Bell.m4a", "1 201000"), exported("Auk - Kite.m4a", "2 90000"))
+        marked.importFiles(songs)
+        val stop = Job()
+        val told = mutableListOf<Int>()
+
+        launch(stop + Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { marked.importFiles(songs) { done, _, _ -> told += done; stop.cancel() } }.join()
+
+        assertEquals(listOf(0), told)
+    }
+
+    @Test
     fun `songs already here are told of as that also once the phone is full`() = runTest {
         val bell = exported("Wren - Tide Bell.m4a", "1 201000")
         marked.importFiles(listOf(bell))

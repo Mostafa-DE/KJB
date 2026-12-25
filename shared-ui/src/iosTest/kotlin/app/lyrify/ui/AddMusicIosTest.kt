@@ -219,7 +219,8 @@ class AddMusicIosTest {
         await("Added 12 songs, no more room")
         val laid = mutableListOf<TextLayoutResult>()
         onNodeWithText("Added 12 songs, no more room", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
-        assertFalse(laid.single().hasVisualOverflow, "cut")
+        // Not hasVisualOverflow: for a Text of plain words that says true of any that leave room beside them.
+        assertFalse(laid.single().run { size.width < multiParagraph.maxIntrinsicWidth }, "cut")
         mainClock.advanceTimeBy(10_000)
         waitForIdle()
         onNodeWithText("Added 12 songs, no more room").assertDoesNotExist()

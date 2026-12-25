@@ -13,6 +13,7 @@ import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.cstr
@@ -22,6 +23,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +49,30 @@ import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataCoverArt
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataDiscNumber
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataLyrics
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataReleaseDate
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataSongName
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataTrackNumber
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
+import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMutableMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.lyrics
+import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
+import platform.CoreFoundation.CFRetain
+import platform.CoreFoundation.CFStringRef
+import platform.CoreMedia.kCMMetadataBaseDataType_JPEG
+import platform.CoreMedia.kCMMetadataBaseDataType_PNG
+import platform.CoreMedia.kCMMetadataBaseDataType_RawData
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSCocoaErrorDomain
+import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSFileAccessIntent
@@ -64,10 +87,12 @@ import platform.Foundation.NSFileWriteOutOfSpaceError
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSPOSIXErrorDomain
+import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsDirectoryKey
 import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.URLByResolvingSymlinksInPath
+import platform.Foundation.create
 import platform.Foundation.lastPathComponent
 import platform.MediaPlayer.MPMediaItem
 import platform.MediaPlayer.MPMediaLibrary
@@ -80,6 +105,7 @@ import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.UTTypeSourceCode
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.UniformTypeIdentifiers.conformsToType
+import platform.darwin.NSObject
 import platform.posix.ENOSPC
 import platform.posix.RTLD_DEFAULT
 import platform.posix.dlsym
@@ -203,12 +229,12 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     /**
      * Named "Artist - Title" as received songs are. Told from others by its id and its length: iOS keeps the id only while the
-     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. A song that comes in
-     * twice is better than one wrongly taken for another.
+     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. Nor does it count once
+     * the file here has another size. A song that comes in twice is better than one wrongly taken for another.
      */
     private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
         Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a", origin = "${song.id} ${song.lengthMs}") { path ->
-            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path)
+            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path, song.title, song.artist)
         }
     }, onSong)
 
@@ -285,31 +311,81 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
-         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS left
-         * out an MP3's tags given to it as they are. [run] runs an export and gives its error. One that iOS cut off, as it may
-         * once KJB is left, runs once more; that and a full phone are no reason to encode.
+         * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
+         * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; what is encoded
+         * gets them from [tags], with [title] and [artist] where the file has none. [run] runs an export and gives its error. One
+         * that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no reason to encode.
          */
-        suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
+        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
+            val own by lazy { tags(asset, to, title, artist, reader) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped just as the first way failed: nobody would end the second.
-                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
+                    if (preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
-                error = run(session() ?: continue) ?: return
+                val session = session() ?: continue
+                // Stopped just as the first way failed, or while the tags were read: nobody would end this one.
+                currentCoroutineContext().ensureActive()
+                error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
                 if (cut(error)) {
+                    val again = session() ?: break
                     currentCoroutineContext().ensureActive()
-                    error = run(session() ?: break) ?: return
+                    error = run(again) ?: return
                     FileSystem.SYSTEM.delete(to)
                 }
                 if (cut(error) || error.noRoom()) break
             }
             throw failure("export", error)
+        }
+
+        /**
+         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes.
+         * What isn't there is left out, and so are synced lyrics (SYLT) and ReplayGain. Tags that don't load in time, or at all,
+         * leave [title] and [artist].
+         */
+        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?, open: (AVURLAsset) -> AvTagReader): List<AVMetadataItem> {
+            fun item(identifier: String?, value: NSObject, type: CFStringRef? = null) = AVMutableMetadataItem().apply {
+                setIdentifier(identifier)
+                setValue(value)
+                if (type != null) setDataType(CFBridgingRelease(CFRetain(type)) as String)
+            }
+            fun text(identifier: String?, value: String?) = value?.takeIf(String::isNotBlank)?.let { item(identifier, NSString.create(string = it)) }
+            fun data(bytes: ByteArray): NSData = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
+            /** A track or disc as an M4A has it: [size] bytes, the number in the third and fourth, and how many there are, which KJB doesn't read, left 0. */
+            fun number(identifier: String?, value: Int?, size: Int) = value?.let { number ->
+                item(identifier, data(ByteArray(size).also { it[2] = (number shr 8).toByte(); it[3] = number.toByte() }), kCMMetadataBaseDataType_RawData)
+            }
+            // Opened once more: the reader cancels an asset whose tags hang, and [asset] is still to be exported.
+            val opened = AVURLAsset(uRL = asset.URL, options = null)
+            val reader = open(opened)
+            // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
+            val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
+            val read = reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read
+            val song = read?.song ?: untagged
+            // An M4A's cover is one of these two; a wrong type could fail the export.
+            val cover = read?.let { reader.artwork(to) }?.let { bytes ->
+                when {
+                    bytes.size > 1 && bytes[0] == 0x89.toByte() -> kCMMetadataBaseDataType_PNG
+                    bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> kCMMetadataBaseDataType_JPEG
+                    else -> null
+                }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
+            }
+            return listOfNotNull(
+                text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
+                text(AVMetadataIdentifieriTunesMetadataArtist, song.artist ?: artist),
+                text(AVMetadataIdentifieriTunesMetadataAlbum, song.album),
+                text(AVMetadataIdentifieriTunesMetadataAlbumArtist, song.albumArtist),
+                text(AVMetadataIdentifieriTunesMetadataUserGenre, song.genre),
+                text(AVMetadataIdentifieriTunesMetadataReleaseDate, song.year?.toString()),
+                number(AVMetadataIdentifieriTunesMetadataTrackNumber, song.track, size = 8),
+                number(AVMetadataIdentifieriTunesMetadataDiscNumber, song.disc, size = 6),
+                cover,
+                text(AVMetadataIdentifieriTunesMetadataLyrics, read?.let { opened.lyrics }),
+            )
         }
 
         internal suspend fun exported(session: AVAssetExportSession): NSError? {

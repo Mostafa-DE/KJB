@@ -57,7 +57,8 @@ class Picked(
     val folders: List<String> = emptyList(),
     /**
      * What tells it from every other song of the app it comes from, kept with its file here: such an app may write other
-     * bytes each time it gives the same song. Null for a file picked as it is, which is known by its audio.
+     * bytes each time it gives the same song. It counts while the file has the size it came in with. Null for a file
+     * picked as it is, which is known by its audio.
      */
     val origin: String? = null,
     /** Writes the file to a path where nothing is yet, or throws an [IOException]. */
@@ -103,7 +104,7 @@ class FolderSource(
     private val move: (part: Path, to: Path) -> Boolean = { part, to -> !files.exists(to) && files.atomicMove(part, to).let { true } },
     /** What [keepOrigin] kept with a file; null without it. */
     private val originOf: (Path) -> String? = { null },
-    /** Keeps a [Picked.origin] and the file's size with a file, through moves and new names. One it can't keep is no failure. */
+    /** Keeps with a file, through moves and new names, what it is given: its [Picked.origin] and its size. What it can't keep is no failure. */
     private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
@@ -218,12 +219,13 @@ class FolderSource(
             List(types.maxOf { it.size }) { at -> song to types.mapNotNull { it.getOrNull(at) } }
         }
         fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/") { normalize(it, NormalForm.NFC) })
+        val context = currentCoroutineContext()
         val origins = if (wanted.all { it.origin == null }) {
             emptyMap()
         } else {
             try {
-                scan().mapNotNull { (path, file) ->
-                    currentCoroutineContext().ensureActive()
+                scan(beforeFolder = context::ensureActive).mapNotNull { (path, file) ->
+                    context.ensureActive()
                     originOf(path)?.takeIf { it.endsWith(" ${file.size}") }?.let { it.substringBeforeLast(' ') to path }
                 }.toMap()
             } catch (_: IOException) {
@@ -354,18 +356,21 @@ class FolderSource(
     private fun skipped(relative: Path): Boolean = relative.segments.any { it.startsWith('.') } || relative.segments.first().equals(APP_DATA, ignoreCase = true)
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */
-    private fun scan(): List<Pair<Path, FileMetadata>> {
-        fun walk(folder: Path): List<Pair<Path, FileMetadata>> = files.list(folder)
-            .filterNot { skipped(it.relativeTo(root)) }
-            .flatMap { path ->
-                val file = files.metadataOrNull(path)
-                when {
-                    file == null -> emptyList()
-                    file.isDirectory -> walk(path)
-                    file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
-                    else -> emptyList()
+    private fun scan(beforeFolder: () -> Unit = {}): List<Pair<Path, FileMetadata>> {
+        fun walk(folder: Path): List<Pair<Path, FileMetadata>> {
+            beforeFolder()
+            return files.list(folder)
+                .filterNot { skipped(it.relativeTo(root)) }
+                .flatMap { path ->
+                    val file = files.metadataOrNull(path)
+                    when {
+                        file == null -> emptyList()
+                        file.isDirectory -> walk(path)
+                        file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
+                        else -> emptyList()
+                    }
                 }
-            }
+        }
         return walk(root).sortedBy { it.first }
     }
 
