@@ -1089,7 +1089,16 @@ class HuddleHostTest {
                 said += "$card, ${here.size} here: ${((without - top()) / compose.density.density).roundToInt()} dp"
             }
         }
-        assertEquals(cards.flatMap { (card) -> listOf("$card, 0 here: 0 dp", "$card, 1 here: 76 dp") }.joinToString("\n"), said.joinToString("\n"))
+        // A friend's, with none of its songs here and Play on: Send back keeps its own.
+        id = "c-album"
+        matcher.value = cardMatcher(emptyList())
+        showing("Made-up c-album")
+        sends = false
+        val without = top()
+        sends = true
+        showing(sharedWords("huddle_send_back"))
+        said += "Send back: ${((without - top()) / compose.density.density).roundToInt()} dp"
+        assertEquals((cards.flatMap { (card) -> listOf("$card, 0 here: 0 dp", "$card, 1 here: 76 dp") } + "Send back: 76 dp").joinToString("\n"), said.joinToString("\n"))
     }
 
     private fun shown(words: String) = compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty()

@@ -453,6 +453,9 @@ class IosHuddleGraph(
         /** The process's graph, made at KJB's launch ([graph]). */
         internal var made: IosHuddleGraph? = null
 
+        /** Whether the player sounds. */
+        internal val sounding = MutableStateFlow(false)
+
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; what makes it is read only then. A debug build launched with [OFFLINE] in its

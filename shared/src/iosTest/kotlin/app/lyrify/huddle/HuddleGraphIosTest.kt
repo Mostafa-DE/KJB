@@ -237,6 +237,7 @@ class HuddleGraphIosTest {
         }
         assertTrue(mainUntil(20.seconds) { closing.isCompleted })
         IosHuddleGraph.made = null
+        IosHuddleGraph.sounding.value = false
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -311,6 +312,30 @@ class HuddleGraphIosTest {
         }, "the push entry's graph")
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(500.milliseconds) { startedAsked > 1 }, "the front rule is installed once")
+    }
+
+    @Test
+    fun `whether the player sounds is told with no graph made and while one is being made`() {
+        IosHuddleGraph.sounding.value = true
+        assertNull(IosHuddleGraph.made)
+
+        val library = library()
+        val underWay = MutableStateFlow(false)
+        val made = MutableStateFlow(false)
+        val work = CoroutineScope(Dispatchers.Default)
+        val making = work.launch {
+            IosHuddleGraph.graph({ folder.also { underWay.value = true; runBlocking { made.first { it } } } }, plist::get, { offline }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, paths = { {} }) { false }
+        }
+        try {
+            assertTrue(mainUntil { underWay.value }, "not being made")
+            val telling = work.launch { IosHuddleGraph.sounding.value = false }
+            assertTrue(mainUntil { telling.isCompleted }, "it waits for the graph")
+        } finally {
+            made.value = true
+        }
+        assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
+        IosHuddleGraph.sounding.value = true
+        assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
     }
 
     @Test
@@ -756,13 +781,14 @@ class HuddleGraphIosTest {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         val made = sending(server)
         val before = made.front.subscriptionCount.value
-        made.playing.value = true
+        // As the player tells it, which never sees the graph.
+        IosHuddleGraph.sounding.value = true
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = 1
         assertTrue(mainUntil { server.begun.value == 4 }, "the next part goes")
         assertEquals(emptyList(), tasks)
 
-        made.playing.value = false
+        IosHuddleGraph.sounding.value = false
         assertTrue(mainUntil { tasks == listOf("asked") }, "$tasks")
         server.let.value = 5
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
