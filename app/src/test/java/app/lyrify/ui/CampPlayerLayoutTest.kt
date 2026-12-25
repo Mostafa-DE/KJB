@@ -159,6 +159,7 @@ import app.lyrify.huddle.HuddleState
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import app.lyrify.huddle.CampControl
+import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampKnock
 import app.lyrify.huddle.CampBring
@@ -268,7 +269,7 @@ class CampPlayerLayoutTest {
     private val memberInControl = member.copy(state = state.copy(members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren", controls = true)))
 
     /** Waits until [what] is on screen: for what needs Huddle's state, which comes after the first frame. */
-    private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil(10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
+    private fun shows(what: SemanticsMatcher, unmerged: Boolean = false) = compose.waitUntil("${what.description} shows", 10_000) { compose.onAllNodes(what, unmerged).fetchSemanticsNodes().isNotEmpty() }
 
     private fun ui(path: String): PlayerUi {
         val book = QueueBook().play(listOf(SongRef(path)), 0, QueueSource(SourceKind.CAMP, campId, "Kit"), now = 1).book
@@ -5039,6 +5040,131 @@ class CampPlayerLayoutTest {
             clock.clear()
             Camp::class.java.getDeclaredMethod("reset").apply { isAccessible = true }.invoke(camp)
         }
+    }
+
+    private val inPlayer get() = hasAnyAncestor(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, sharedWords("player_pane")))
+
+    /**
+     * Kit's Camp joined by its card on a phone with nothing loaded, as one that has never played, and [test] in the player
+     * that opened: the Camp there is Kit's, whose host sends songs or not ([sends]), its song not here and nothing to play
+     * for it. No live link and no server's clock, so nothing goes on the network; the Camp is left after it.
+     */
+    private fun joinedWithNothingLoaded(sends: Boolean, test: (nav: Navigator) -> Unit) {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit", outKey = HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), level = Messages.CAMP_LEVEL)
+        val camp = HuddleGraph.camp(compose.activity)
+        val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
+        val real = link.get(camp) as CampLink
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil("the queues are read", 30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            core.ready.value
+        }
+        compose.runOnUiThread { core.change { QueueBook() } }
+        inTheAppsCamp(listOf(kit)) {
+            link.set(camp, object : CampLink by real {
+                override fun hold(): Job = Job()
+
+                override suspend fun serverClock(): ClockSample? = null
+
+                override suspend fun sync(): Boolean = false
+            })
+            try {
+                camp(CampView(invites = listOf(CampInvite(CAMP_ID, kit.id, kit.name, lantern, System.currentTimeMillis(), CampJoin.FREE))))
+                compose.setContent {
+                    Shell(1f) {
+                        CompositionLocalProvider(LocalNavigator provides nav) {
+                            CampCardHost(Modifier)
+                            if (FullScreen.Player in nav.state.views) PlayerView(Settings())
+                        }
+                    }
+                }
+                val join = hasText(sharedWords("camp_join")) and hasClickAction()
+                shows(join)
+                compose.onNode(join).performClick()
+                val header = hasText(sharedWords("camp_with", "Kit")) and inPlayer
+                runCatching { shows(header, unmerged = true) }
+                assertEquals("Joining, the player: ${camp.view.value.phase}", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+                compose.onNode(header, useUnmergedTree = true).assertExists()
+                camp(camp.view.value.copy(phase = CampPhase.LISTENING, state = state.copy(campId = CAMP_ID, serverMs = System.currentTimeMillis(), autoSend = sends), filling = true))
+                test(nav)
+            } finally {
+                runBlocking { withTimeout(30.seconds) { camp.leave() } }
+                link.set(camp, real)
+            }
+        }
+    }
+
+    @Test
+    fun joinedOnAPhoneThatHasNeverPlayedThePlayerSaysWhichSongComesWithLeaveAtHand() = joinedWithNothingLoaded(sends = true) { nav ->
+        compose.onNode(hasText(sharedWords("camp_getting", lantern.title, "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(sharedWords("camp_sync_getting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
+        val activity = compose.activity
+        val greyed = listOf(R.string.player_play, R.string.player_previous, R.string.player_next, R.string.lib_favourite_song).map(activity::getString) +
+            sharedWords("player_more") + sharedPlural("player_back_seconds", 30, "30") + sharedPlural("player_forward_seconds", 10, "10")
+        for (button in greyed) compose.onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        compose.onNode(hasContentDescription(sharedWords("player_queue")) and inPlayer).assertIsEnabled()
+        compose.onNode(hasContentDescription(sharedWords("camp_leave")) and inPlayer).performClick()
+        val camp = HuddleGraph.camp(activity)
+        // Leave goes on through the main looper, which a wait on no node does not run.
+        compose.waitUntil("the Camp is left", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            camp.view.value.phase == CampPhase.LEFT
+        }
+        compose.waitUntil("the player closes once the Camp is left", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            nav.state.views.isEmpty()
+        }
+    }
+
+    @Test
+    fun aHostThatSendsNoSongsIsNamedAndNothingSaysThisPhonesMusicPlays() = joinedWithNothingLoaded(sends = false) {
+        compose.onNode(hasText(sharedWords("camp_not_sending", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
+        compose.onNode(hasText(sharedWords("camp_sync_waiting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
+        for (words in listOf("camp_filling", "camp_sync_filling")) compose.onAllNodesWithText(sharedWords(words), useUnmergedTree = true).assertCountEquals(0)
+        // Its file asked for by itself, which then could not come: that, not the host.
+        val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.EXPIRED, at = System.currentTimeMillis())))
+        compose.onNode(hasText(sharedWords("huddle_file_expired")) and inPlayer, useUnmergedTree = true).assertExists()
+        // A song of this phone's plays for it now.
+        compose.runOnUiThread { PlayerGraph.core(compose.activity).change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+        incoming(emptyMap())
+        compose.onNode(hasText(TITLE) and inPlayer).assertExists()
+        compose.onNode(hasText(sharedWords("camp_filling")) and inPlayer, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun aCampsSheetStaysOpenAsItsFirstSongLoadsAndThePlayerClosesOnceTheCampIsOverWithNothingLoaded() = joinedWithNothingLoaded(sends = true) { nav ->
+        val core = PlayerGraph.core(compose.activity)
+        compose.onNode(hasContentDescription(sharedWords("camp_settings")) and inPlayer).performClick()
+        val speaker = hasContentDescription(sharedWords("camp_late"))
+        shows(speaker)
+        compose.runOnUiThread { core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
+        runCatching { shows(hasText(TITLE) and inPlayer) }
+        compose.onNode(hasText(TITLE) and inPlayer).assertExists()
+        compose.onNode(speaker).assertExists()
+        compose.runOnUiThread { core.change { QueueBook() } }
+        compose.waitForIdle()
+        assertEquals("in the Camp", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.ENDED))
+        assertEquals("the Camp over", emptyList<FullScreen>(), nav.state.views)
+        // Open on this phone's own song before the Camp, and that song gone in it.
+        compose.runOnUiThread {
+            core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+            nav.show(FullScreen.Player)
+        }
+        runCatching { shows(hasText(TITLE) and inPlayer) }
+        compose.onNode(hasText(TITLE) and inPlayer).assertExists()
+        camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.LISTENING))
+        compose.runOnUiThread { core.change { QueueBook() } }
+        compose.waitForIdle()
+        assertEquals("its song gone in the Camp", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.ENDED))
+        assertEquals("that Camp over", emptyList<FullScreen>(), nav.state.views)
+        // Out of a Camp, as before.
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        assertEquals("out of a Camp", emptyList<FullScreen>(), nav.state.views)
     }
 
     /** [moment] said by the app's Camp, as one a friend's state or cue brings. */

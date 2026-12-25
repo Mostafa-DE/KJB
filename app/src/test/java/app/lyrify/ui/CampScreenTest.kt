@@ -274,7 +274,7 @@ class CampScreenTest {
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
         for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt" to "fun CoverFace(")) {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming, "))
+            assertTrue(file, Regex("val reason = campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
         }
     }
 
