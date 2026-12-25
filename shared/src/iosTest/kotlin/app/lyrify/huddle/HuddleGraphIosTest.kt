@@ -1310,7 +1310,7 @@ class HuddleGraphIosTest {
         val output = OfflineOutput()
         var route = OutputKey(OutputKind.WIRED)
         val buds = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
-        // Far more than the settings take, so no slow Mac hides it.
+        // Far more than a start takes: a slow Mac can only let a wrong one pass.
         val player = player(made, listOf(song), output, settings = Settings(camp = CampSettings(lateMs = mapOf(buds.id to LATE)))) { route }
         player.core.switch { it.play(listOf(song.ref), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
         assertTrue(mainUntil { player.engine.loaded.size == 1 }, "not loaded")

@@ -353,13 +353,22 @@ fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  * at a time, in order, off the flows ([InteractionLog]'s way), so a reaction never waits on plays.db. Each Camp ended is
  * folded into its recap ([CampLog.foldCamps], KJB 4.5): as the watch starts, as this phone's Camp ends here and
  * [FOLD_AGAIN_MS] later, never the Camp this phone is in or joining.
+ *
+ * On iPhone a look overdue by [resumeGapMs] ([Camp.resumeGapMs]) means a freeze since the look before, which counts as a kill
+ * does: none of its time is kept. A Camp that ended in it shows so only once the server answered, so for [LOOK_MS] after that
+ * look its end, if the person did not leave it, is the look before the freeze, no new song is kept, and the time since that
+ * look is counted once the Camp is known to go on. Null on Android.
  */
-fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, clock: () -> Long) {
+fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, clock: () -> Long) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
     var kept: KeptCampSong? = null
     var lookedAt = 0L
+    var countedAt = 0L
     var startedAt = 0L
+    // The look before a freeze, while the Camp may have ended in it, and the first look after.
+    var before: Long? = null
+    var backAt = 0L
     val fold: suspend () -> Unit = {
         // The newest view's Camp too: one joining, or one a look has not found yet, is not in seen.
         val skip = setOfNotNull(seen?.campId, views.first().takeIf { it.phase == CampPhase.JOINING || it.phase == CampPhase.LISTENING || it.phase == CampPhase.STEPPED_OUT || it.phase == CampPhase.HOSTING }?.campId)
@@ -391,11 +400,21 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     // A friend let go since this look was taken, and maybe forgotten since, is not written back.
                     val friends = huddle.first().friends.mapTo(HashSet()) { it.id }
                     val last = seen
-                    val ms = (now - lookedAt).coerceAtLeast(0)
+                    val frozen = last != null && resumeGapMs != null && now - lookedAt >= LOOK_MS + resumeGapMs
+                    if (frozen) {
+                        before = before ?: lookedAt
+                        backAt = now
+                    } else if (now - backAt >= LOOK_MS) {
+                        before = null
+                    }
                     val same = last != null && next?.campId == last.campId
-                    // The time since the last look was with the friends in then; a Camp gone ends now.
+                    val endedBefore = before?.takeIf { !same && views.first().phase != CampPhase.LEFT }
+                    val waits = same && before != null && !frozen
+                    val ms = if (frozen || waits || endedBefore != null) 0 else (now - countedAt).coerceAtLeast(0)
+                    // The time since the last look was with the friends in then; a Camp gone ends now, or where a freeze it may have ended in began.
                     if (last != null && !same) {
-                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, now, now, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others, inMs = ms))
+                        val end = endedBefore ?: now
+                        log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, end, end, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others, inMs = ms))
                         work.trySend(fold)
                         scope.launch {
                             delay(FOLD_AGAIN_MS)
@@ -403,15 +422,19 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                         }
                     }
                     if (next != null) {
-                        if (!same) startedAt = now
+                        if (!same) {
+                            startedAt = now
+                            before = null
+                        }
                         val with = last?.together?.takeIf { same }.orEmpty()
-                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, now, if (with.isEmpty()) 0 else ms, with.filter(friends::contains).associateWith { ms }, next.host?.takeIf(friends::contains), next.others, inMs = if (same) ms else 0))
-                        if (next.hash != null && next.song != null && (next.campId != kept?.campId || next.hash != kept?.hash)) {
+                        log.keepCamp(CampVisit(next.campId, startedAt, next.hosts, null, before ?: now, if (with.isEmpty()) 0 else ms, with.filter(friends::contains).associateWith { ms }, next.host?.takeIf(friends::contains), next.others, inMs = if (same) ms else 0))
+                        if (before == null && next.hash != null && next.song != null && (next.campId != kept?.campId || next.hash != kept?.hash)) {
                             kept = KeptCampSong(next.campId, now, next.hash, next.song).also { log.keepCampSong(it) }
                         }
                     }
                     seen = next
                     lookedAt = now
+                    if (!waits) countedAt = now
                 }
                 if (next == null) break
                 delay(LOOK_MS)
