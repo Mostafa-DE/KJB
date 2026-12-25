@@ -270,7 +270,7 @@ object ImportFormats {
                 section != null && section != PLS_SECTION -> continue
                 else -> {
                     val key = PLS_KEY.matchEntire(line.substringBefore('=', "").trim()) ?: continue
-                    val index = key.groupValues[2].toInt()
+                    val index = key.groupValues[2].toIntOrNull() ?: continue
                     val into = when (key.groupValues[1].lowercase(Locale.ROOT)) {
                         "file" -> files
                         "title" -> titles
@@ -395,7 +395,7 @@ object ImportFormats {
     private val NAME_EXTENSIONS: Set<String> = PLAYLIST_EXTENSIONS + "txt"
 
     /** `File1`, `title12`, `LENGTH3`: an index an Int holds. */
-    private val PLS_KEY = Regex("""(file|title|length)(\d{1,9})""", RegexOption.IGNORE_CASE)
+    private val PLS_KEY = Regex("""(file|title|length)(\p{Nd}{1,9})""", RegexOption.IGNORE_CASE)
     private val PLS_LINE = Regex("""^file\d{1,9}\s*=""", RegexOption.IGNORE_CASE)
     private val SCHEME = Regex("""^[A-Za-z][A-Za-z0-9+.-]+:""")
     private val AUDIO = Regex("""\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|wma|ape|aiff?|mka|wv|mpc|dsf|alac|mp4|3gp|amr|mid|midi)$""", RegexOption.IGNORE_CASE)

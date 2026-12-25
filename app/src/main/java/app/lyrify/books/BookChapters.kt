@@ -70,15 +70,15 @@ private val OGG_CHAPTER = Regex("""CHAPTER(\d{1,6})(NAME)?""", RegexOption.IGNOR
 fun chapterTime(text: String): Long? {
     val match = CHAPTER_TIME.matchEntire(text.trim()) ?: return null
     val (hours, minutes, seconds, fraction) = match.destructured
-    val minute = minutes.toInt()
-    val second = seconds.toInt()
+    val minute = minutes.toIntOrNull() ?: return null
+    val second = seconds.toIntOrNull() ?: return null
     if (minute >= 60 || second >= 60) return null
-    val ms = fraction.take(3).padEnd(3, '0').ifEmpty { "000" }.toLong()
-    return ((hours.toLong() * 60 + minute) * 60 + second) * 1_000 + ms
+    val ms = fraction.take(3).padEnd(3, '0').ifEmpty { "000" }.toLongOrNull() ?: return null
+    return (((hours.toLongOrNull() ?: return null) * 60 + minute) * 60 + second) * 1_000 + ms
 }
 
 /** `H:MM:SS` with an optional `.fraction`. */
-private val CHAPTER_TIME = Regex("""(\d{1,4}):(\d{2}):(\d{2})(?:\.(\d{1,9}))?""")
+private val CHAPTER_TIME = Regex("""(\p{Nd}{1,4}):(\p{Nd}{2}):(\p{Nd}{2})(?:\.(\p{Nd}{1,9}))?""")
 
 /**
  * The chapters Media3 found in a file, from its tracks' metadata [entries]: its `Chapter` entries (MP4, ID3 `CHAP` with
