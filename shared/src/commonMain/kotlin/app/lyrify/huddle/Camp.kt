@@ -4586,8 +4586,9 @@ class Camp(
                 if (before == null) _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
                 continue
             }
-            // Its card come meanwhile, asked by another look, or this phone out of the Camp: not asked.
-            lock.withLock { looked[song.hash]?.takeIf { it.times == 0 || again(it) }?.also { looked[song.hash] = Asked(it.times + 1, nowMs()) } } ?: continue
+            // Its card come meanwhile, asked by another look, or this phone out of the Camp: not asked. Nor again while back from
+            // a freeze (F-26): its card, or the Camp's end, can be in what the gate's sync has yet to read.
+            lock.withLock { looked[song.hash]?.takeIf { it.times == 0 || gate == null && again(it) }?.also { looked[song.hash] = Asked(it.times + 1, nowMs()) } } ?: continue
             link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash) }
         }
     }
