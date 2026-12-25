@@ -149,6 +149,18 @@ class SongPickerTest {
     }
 
     @Test
+    fun `on a phone whose songs are the KJB folder's, a big library whose list is being made has no word on missing songs`() {
+        val songs = (1..20_000).map { song("Music/tide$it.mp3", title = "Made-up Tide $it", artist = "Wren", durationMs = 300_000) }
+        show(emptyList(), folderPhone(LibraryState.Ready(Library.of(songs, Settings()))))
+        val said = mutableSetOf<String>()
+        compose.waitUntil("the songs show", 30_000) {
+            listOf("No songs yet", "No matches", "0 songs").filterTo(said) { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+            compose.onAllNodesWithContentDescription("Made-up Tide", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals(emptySet<String>(), said)
+    }
+
+    @Test
     fun `on a phone whose songs are the KJB folder's, a library that can't be read says what Library says`() {
         show(emptyList(), object : UiGraph by folderPhone(LibraryState.Unreadable) {
             @Composable
