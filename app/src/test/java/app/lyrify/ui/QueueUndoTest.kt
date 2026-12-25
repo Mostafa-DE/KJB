@@ -3,6 +3,8 @@ package app.lyrify.ui
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -11,8 +13,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -195,7 +200,7 @@ class QueueUndoTest {
         val playing = book()
         camp(CampView(CampPhase.HOSTING, "camp-1", null, "Wren"))
         try {
-            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
             compose.waitForIdle()
             compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
             compose.waitForIdle()
@@ -223,7 +228,7 @@ class QueueUndoTest {
         val state = Message.CampState("s1", 0, "camp-1", 1, System.currentTimeMillis(), 0, true, null, null, membersAdd = true)
         camp(CampView(CampPhase.LISTENING, "camp-1", "f-wren", "Wren", state))
         try {
-            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
             compose.waitForIdle()
             compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
             compose.waitForIdle()
@@ -320,13 +325,13 @@ class QueueUndoTest {
         compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
         page = Page.Queues
         compose.waitForIdle()
-        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
         compose.waitForIdle()
         compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
         compose.waitForIdle()
-        undoIt()
+        undoIt(sharedWords("queue_play_next_done"))
         for (row in listOf("queue_pin", "queue_rename")) {
-            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
             compose.waitForIdle()
             compose.onNodeWithText(sharedWords(row)).performClick()
             compose.waitForIdle()
@@ -336,12 +341,12 @@ class QueueUndoTest {
         compose.waitForIdle()
         compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("queue_delete"))
         compose.waitForIdle()
-        undoIt()
+        undoIt(sharedWords("queue_deleted"))
         compose.onNodeWithText(sharedWords("queues_clear_all")).performClick()
         compose.waitForIdle()
         compose.onAllNodesWithText(sharedWords("queues_clear_all")).onLast().performClick()
         compose.waitForIdle()
-        undoIt()
+        undoIt(sharedPlural("queues_deleted", 1, "1"))
         page = Page.Queue(playing.id)
         compose.waitForIdle()
         compose.onNodeWithContentDescription(sharedWords("queue_delete_button")).performClick()
@@ -358,6 +363,52 @@ class QueueUndoTest {
             ),
             asked,
         )
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun keepSelectedAndDeleteSelectedAndThePinSayWhatTheyDidAndUndoBringsTheQueuesBack() {
+        val core = PlayerGraph.core(compose.activity)
+        queue(current = 0, positionMs = 0) {
+            QueuePage(Page.Queues)
+            Box(Modifier.fillMaxSize().wrapContentHeight(Alignment.Bottom)) { LocalNavigator.current.selectionBar?.invoke() }
+        }
+        // Made up, Old songs and Night Ferry go to Recent, in that order, under Paper Lantern playing.
+        for ((at, name) in listOf("Old songs", "Night Ferry", "Paper Lantern").withIndex()) {
+            compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/$name.mp3")), 0, QueueSource(SourceKind.FOLDER, name, name), now = 2L + at).book } }
+        }
+        compose.waitForIdle()
+        fun left() = core.book.value.others.map { it.source.name }.toSet()
+        fun tap(node: SemanticsNodeInteraction) {
+            node.performClick()
+            compose.waitForIdle()
+        }
+        fun select(vararg names: String) {
+            tap(compose.onNodeWithContentDescription(sharedWords("queues_select")))
+            names.forEach { tap(compose.onNodeWithText(it, substring = true)) }
+        }
+        for ((row, said) in listOf("queue_pin" to "queue_pinned_toast", "queue_unpin" to "queue_unpinned_toast", "queue_pin" to "queue_pinned_toast")) {
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
+            compose.waitForIdle()
+            tap(compose.onNodeWithText(sharedWords(row)))
+            says(sharedWords(said))
+        }
+        val all = setOf("Made up", "Old songs", "Night Ferry")
+        select("Old songs", "Night Ferry")
+        tap(compose.onNodeWithText(sharedWords("queues_delete_selected")))
+        assertEquals(setOf("Made up"), left())
+        undoIt(sharedPlural("queues_deleted", 2, "2"))
+        assertEquals(all, left())
+        // One is kept and two go, the pinned one too: each question and the message have their own count.
+        select("Old songs")
+        tap(compose.onNodeWithText(sharedWords("queues_keep_selected")))
+        compose.onNodeWithText(sharedPlural("queues_keep_title", 1, "1")).assertExists()
+        compose.onNodeWithText(sharedPlural("queues_keep_text", 2, "2")).assertExists()
+        assertEquals("asked first", all, left())
+        tap(compose.onNodeWithText(sharedPlural("queues_delete_others", 2, "2")))
+        assertEquals(setOf("Old songs"), left())
+        undoIt(sharedPlural("queues_deleted", 2, "2"))
+        assertEquals(all, left())
     }
 
     @Test
@@ -545,7 +596,17 @@ class QueueUndoTest {
         compose.waitForIdle()
     }
 
-    private fun undoIt() {
+    /** Waits for the message saying [words]: it reads them after the change. */
+    private fun says(words: String) {
+        runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() } }
+        compose.waitForIdle()
+        compose.onNodeWithText(words).assertExists()
+    }
+
+    /** Undo on the message shown, which says [said] where the test names it. */
+    private fun undoIt(said: String? = null) {
+        if (said != null) says(said)
+        says(undo)
         compose.onNodeWithText(undo).performClick()
         compose.waitForIdle()
     }
