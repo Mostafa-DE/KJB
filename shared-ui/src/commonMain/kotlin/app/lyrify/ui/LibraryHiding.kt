@@ -256,8 +256,8 @@ fun HiddenRow(
 /**
  * A folder row's "⋯" on the Folders tab and a folder page: Hide folder, which adds it to Folders to skip (with Undo);
  * [onHidden] after it is stored (a folder page goes back, its folder gone from the library). [more]: rows above it, given
- * what shuts the menu (a folder page's Mark as book). No Hide folder on a phone without Settings to take it back in
- * ([UiFeatures.tools]), and no "⋯" with no row in it.
+ * what shuts the menu (a folder page's Mark as book, only when the folder has songs of its own). No Hide folder on a phone
+ * without Settings to take it back in ([UiFeatures.tools]), and no "⋯" with no row in it.
  */
 @Composable
 fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: (@Composable (close: () -> Unit) -> Unit)? = null) {
