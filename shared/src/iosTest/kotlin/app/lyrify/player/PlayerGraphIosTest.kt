@@ -25,6 +25,7 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
+import app.lyrify.sinceBootNanos
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -179,8 +180,14 @@ class PlayerGraphIosTest {
     /** What each of iOS's buttons does now, for a test to press. */
     private val pressed = mutableMapOf<MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus>()
 
+    /** The buttons that got a second listener: iOS would call both. */
+    private val twice = mutableListOf<MPRemoteCommand>()
+
     /** iOS gives KJB no sound. */
     private var refuses = false
+
+    /** Whether the graph starts for a Play. */
+    private var starts = true
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged else fixture(it) }
 
@@ -268,7 +275,7 @@ class PlayerGraphIosTest {
                 object : NodeGraph by graph {
                     override val nowNs: Long get() = stillAt?.also { clockAsked = true } ?: graph.nowNs
 
-                    override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
+                    override fun play(slot: Int, atNodeFrame: Long?): Long = if (starts) graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame } else 0
 
                     override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
@@ -288,7 +295,11 @@ class PlayerGraphIosTest {
                 }
                 told.update { it + plays }
             },
-            listen = { button, does -> { pressed.remove(button); Unit }.also { pressed[button] = does } },
+            listen = { button, does ->
+                if (button in pressed) twice += button
+                pressed[button] = does
+                { pressed -= button }
+            },
         ).also {
             player = it
             if (attached) it.attach(camp)
@@ -1598,6 +1609,11 @@ class PlayerGraphIosTest {
 
     private fun press(button: MPRemoteCommand, seconds: Double? = null): MPRemoteCommandHandlerStatus = pressed.getValue(button)(seconds)
 
+    /** As iOS may show the song from the tap on Play. */
+    private fun shownAsPlaying() {
+        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = assertNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
+    }
+
     /** A queue of [songs] loaded, nothing asked to play. */
     private fun paused(source: QueueSource = QueueSource(SourceKind.PICKED, "picked", "")): IosPlayerGraph = player().also { player ->
         until("the queues read") { player.core.ready.value }
@@ -1745,6 +1761,14 @@ class PlayerGraphIosTest {
             player.engine.index to player.engine.positionMs
         }
         assertEquals(listOf(30_000L, 60_000L, 30_000L, 0L, 0L).map { 0 to it }, places)
+
+        // While it plays, from where it is by now and not from the place last told.
+        player.setPlayWhenReady(true)
+        fun sinceTold() = sinceBootNanos() / 1_000_000 - player.transport.value.at
+        until("2 s past the place told") { player.transport.value.playing && sinceTold() > 2_000 }
+        val at = player.transport.value.positionMs + sinceTold()
+        press(buttons.skipForwardCommand)
+        assertEquals(at + 30_000.0, player.engine.positionMs.toDouble(), 500.0)
     }
 
     @Test
@@ -1760,6 +1784,10 @@ class PlayerGraphIosTest {
         assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
         val cover = shown?.get(MPMediaItemPropertyArtwork) as MPMediaItemArtwork
         assertNotNull(cover.imageWithSize(cover.bounds.useContents { CGSizeMake(size.width, size.height) }))
+        player.setPlayWhenReady(true)
+        until("told it plays") { player.transport.value.playing }
+        player.setPlayWhenReady(false)
+        assertEquals<Any?>(cover, shown?.get(MPMediaItemPropertyArtwork), "another cover for the same song")
         player.next()
         assertNull(shown?.get(MPMediaItemPropertyArtwork), "the cover of the song before")
     }
@@ -1786,14 +1814,59 @@ class PlayerGraphIosTest {
         val player = paused()
         refuses = true
         for (button in listOf(buttons.playCommand, buttons.togglePlayPauseCommand)) {
-            // As iOS may show it from the tap on.
-            MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = assertNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
+            shownAsPlaying()
             assertEquals(MPRemoteCommandHandlerStatusCommandFailed, press(button))
             assertEquals(false to 0.0, player.engine.playWhenReady to shownRate())
         }
         refuses = false
         assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand))
         assertTrue(player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a Play the player gives up on later shows paused again`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        starts = false
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand))
+        shownAsPlaying()
+        until("given up") { !player.engine.playWhenReady }
+        assertEquals(PausedBy.PHONE to 0.0, player.states.pausedFor to shownRate())
+    }
+
+    @Test
+    fun `a Play while a live Camp waits at a song's end is no failed one but where iOS gives no sound`() {
+        songs = listOf(song("Music/first-48-mono.wav"))
+        val player = paused()
+        player.engine.setPauseAtEndOfItems(true)
+        player.engine.campWaits = true
+        player.setPlayWhenReady(true)
+        until("at the song's end") { player.engine.atItemEnd }
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand))
+        refuses = true
+        assertEquals(MPRemoteCommandHandlerStatusCommandFailed, press(buttons.playCommand))
+    }
+
+    @Test
+    fun `the lock screen shows a call's hold as paused and plays on with its end`() {
+        playingPast(1_000)
+        assertEquals(1.0, shownRate())
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player!!.states.suppressed }
+        output.engine.stop()
+        assertTrue(mainUntil(each = { output.render() }) { shownRate() == 0.0 }, "in the call: $shown")
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        assertTrue(mainUntil(each = { output.render() }) { shownRate() == 1.0 }, "after it: $shown")
+    }
+
+    @Test
+    fun `a services reset in a live Camp's held start shows paused`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        until("told as playing") { player.transport.value.playing }
+        player.rebuild()
+        assertEquals(false to 0.0, player.transport.value.playing to shownRate())
     }
 
     @Test
@@ -1815,6 +1888,7 @@ class PlayerGraphIosTest {
         player.rebuild()
         assertEquals(before.keys, pressed.keys)
         assertTrue(before.all { (button, does) -> pressed[button] !== does }, "not listened to anew")
+        assertEquals(emptyList(), twice)
         assertEquals(0.0, shownRate())
         assertEquals(player.engine.positionMs / 1_000.0, shownSeconds(), 0.05)
         press(buttons.playCommand)
