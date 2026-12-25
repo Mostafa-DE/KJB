@@ -243,7 +243,11 @@ class SlotCamp(
         if (camp.view.value.phase == CampPhase.HOSTING) {
             if (camp.idleNow()) camp.end(whenIdle = true)
             if (camp.view.value.phase == CampPhase.HOSTING) camp.handOver()
-            if (camp.view.value.phase !in Camp.LIVE) return phone().emptied()
+            if (camp.view.value.phase !in Camp.LIVE) {
+                // The link's close asks iOS for time of its own before the player's ends.
+                camp.rest()
+                return phone().emptied()
+            }
         }
         if (front || camp.view.value.phase !in Camp.LIVE) return
         rested = true
