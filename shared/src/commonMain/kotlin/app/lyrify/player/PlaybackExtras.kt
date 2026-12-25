@@ -4,7 +4,6 @@ package app.lyrify.player
 
 import app.lyrify.books.Book
 import app.lyrify.data.ReadAgain
-import app.lyrify.data.asIOException
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
@@ -414,7 +413,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             } catch (e: Exception) {
                 // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
                 log("song state not read: ${e::class.simpleName}")
-                refused = e.asIOException() != null
+                refused = e is okio.IOException
                 null
             }
             readable = read != null
