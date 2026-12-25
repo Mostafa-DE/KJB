@@ -328,7 +328,7 @@ class LibraryIosTest {
             val ledger = remember { mutableStateOf(LedgerState()) }
             CompositionLocalProvider(
                 LocalToasts provides rememberToastState(null),
-                LocalUiGraph provides IosUiGraph,
+                LocalUiGraph provides offline,
                 LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides ledger,
             ) {
@@ -388,7 +388,7 @@ class LibraryIosTest {
         val made = Library.of(listOf(song), Settings())
         // Sorted by plays, as a backup of a phone that keeps them brings.
         own.start(SettingsJson.encode(Settings(library = LibrarySettings(albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true))))
-        val graph = object : UiGraph by IosUiGraph {
+        val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
         }
         var artists by mutableStateOf(false)
