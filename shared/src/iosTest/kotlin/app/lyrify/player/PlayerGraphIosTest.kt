@@ -22,10 +22,13 @@ import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOverride
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonUnknown
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
@@ -57,6 +60,15 @@ class PlayerGraphIosTest {
     private val asked = mutableListOf<String>()
     private var expired: () -> Unit = {}
 
+    /** The output the session tells. */
+    private var route = OutputKey(OutputKind.WIRED)
+
+    /** Whether each question for [route] came on the main thread. */
+    private val routeAskedOnMain = mutableListOf<Boolean>()
+
+    /** Whether each task began on the main thread. */
+    private val tasksOnMain = mutableListOf<Boolean>()
+
     /** Whether the graph's dones reach the engine. */
     private var dones = true
     private var player: IosPlayerGraph? = null
@@ -67,7 +79,7 @@ class PlayerGraphIosTest {
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
     private inner class FakePhone : Phone {
-        override val output = OutputKey(OutputKind.WIRED)
+        override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
         override val taskLeftMs = 30_000L
         override val othersSound = false
 
@@ -78,6 +90,7 @@ class PlayerGraphIosTest {
         }
 
         override fun beginTask() {
+            tasksOnMain += NSThread.isMainThread
             asked += "task begins"
         }
 
@@ -378,10 +391,12 @@ class PlayerGraphIosTest {
     @Test
     fun `headphones out told on a thread of iOS's own pauses and so does an interruption that tells it`() {
         val player = playingPast(1_000)
+        routeAskedOnMain.clear()
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
             post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
         }
         until("paused") { !player.engine.playWhenReady }
+        assertEquals(listOf(true), routeAskedOnMain, "headphones out handled off the main thread")
         assertEquals(PausedBy.USER, player.states.pausedFor)
 
         player.setPlayWhenReady(true)
@@ -394,6 +409,23 @@ class PlayerGraphIosTest {
         post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to AVAudioSessionRouteChangeReasonOverride)
         pump()
         assertTrue(player.engine.playWhenReady, "paused by an output chosen")
+    }
+
+    @Test
+    fun `a song that falls back to the speaker for a reason nobody chose pauses and one sent there plays on`() {
+        val player = playingPast(1_000)
+        for ((reason, playsOn) in listOf(AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory to false, AVAudioSessionRouteChangeReasonUnknown to false, AVAudioSessionRouteChangeReasonOverride to true)) {
+            route = OutputKey(OutputKind.WIRED)
+            player.setPlayWhenReady(true)
+            until("playing") { player.playing.value }
+            route = OutputKey.SPEAKER
+            post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to reason)
+            output.engine.stop()
+            post(AVAudioEngineConfigurationChangeNotification)
+            until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
+            assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
+            if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
+        }
     }
 
     @Test
@@ -465,6 +497,17 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `the front lost told on another thread reaches the player on the main one`() {
+        val player = playingPast(1_000)
+        player.setPlayWhenReady(false)
+        asked.clear()
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { post(UIApplicationDidEnterBackgroundNotification) }
+        until("given back") { "task ends" in asked }
+        assertEquals(listOf(true), tasksOnMain, "the front handled off the main thread")
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
     fun `a queue that ends in the background gives the session back and so does one with no song to read`() {
         front = false
         val player = player()
@@ -494,6 +537,28 @@ class PlayerGraphIosTest {
         expired()
         assertEquals(PausedBy.PHONE to false, player.states.pausedFor to player.engine.playWhenReady)
         assertEquals("task ends", asked.last())
+    }
+
+    @Test
+    fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile`() {
+        val first = player()
+        first.playAll()
+        first.setPlayWhenReady(false)
+        until("the queue stored") { FileSystem.SYSTEM.exists(folder / "queues.json") }
+        closed()
+
+        asked.clear()
+        val player = player(read = false)
+        until("the queues read") { player.core.ready.value }
+        player.setPlayWhenReady(true)
+        post(UIApplicationDidEnterBackgroundNotification)
+        pump()
+        assertEquals(listOf("task begins", "deactivate, engine running false"), asked)
+        assertEquals(false, player.engine.playWhenReady)
+        library.value = Library.of(songs, Settings())
+        until("playing") { player.playing.value }
+        assertEquals(songs.size, player.engine.loaded.size)
+        assertEquals(listOf("activate", "task ends"), asked.drop(2))
     }
 
     @Test
