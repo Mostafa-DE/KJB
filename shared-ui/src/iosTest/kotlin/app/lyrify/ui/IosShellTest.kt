@@ -639,19 +639,30 @@ class IosShellTest {
     }
 
     @Test
-    fun theIphoneHasNoSongFilesYetSoAFriendsSongAsksNoOneAndSaysSo() = runComposeUiTest {
-        // u-plan.md D4: the iPhone's song files go nowhere until U2h-b. The wait ends in an assertion. Changed on purpose
-        // (U2h-a): its Huddle and Camp are read now, so no longer fail; (U3h) its matcher is made.
+    fun theIphoneHasNoSongFilesYetSoAFriendsSongNotHereOffersNothingAndTheirSwitchBringsTheButton() = runComposeUiTest {
+        // u-plan.md D4: the iPhone's song files go nowhere until U2h-b, whose switch is all the button waits for. Changed on
+        // purpose (U2h-a): its Huddle and Camp are read now, so no longer fail; (U3h) its matcher is made, so a song is known
+        // not to be here, and nothing is offered for it, where a tap said Huddle can't be reached.
         val toasts = ToastState()
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
+        var graph by mutableStateOf<UiGraph>(offline)
         setContent {
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides offline) {
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
                 LyrifyTheme {
                     FriendSongButton(wren, CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), PeekOffer.Missing, CopyState.Offer, onPlay = {})
                 }
             }
         }
+        waitForIdle()
+        onNodeWithText("Get Wren's copy").assertDoesNotExist()
+        runOnUiThread {
+            graph = object : UiGraph by offline {
+                override val features = offline.features.copy(songFiles = true)
+            }
+        }
+        waitForIdle()
         onNodeWithText("Get Wren's copy").performClick()
+        // The wait ends in an assertion.
         runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
         assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
     }
