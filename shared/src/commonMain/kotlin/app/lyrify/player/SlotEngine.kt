@@ -92,7 +92,10 @@ interface SlotListener {
 
     fun onPlayingChanged(playing: Boolean) {}
 
-    /** The last song ended with Repeat off. The owner parks (at the first song, paused, but for a Camp's follower), as on Android. */
+    /**
+     * The last song ended with Repeat off, or the queue was emptied, as on Media3. The owner parks (at the first song,
+     * paused, but for a Camp's follower), as on Android.
+     */
     fun onEnded() {}
 
     /** The song could not be played; [next] is the song it would play after it, -1 for none. */
@@ -135,6 +138,9 @@ class SlotEngine(
     private var items: List<Projected> = emptyList()
     private var current: Segment? = null
     private var next: Segment? = null
+
+    /** The song last opened: its length stays known while it is paused. */
+    private var opened: Segment? = null
     private var currentIndex = -1
 
     /**
@@ -187,11 +193,12 @@ class SlotEngine(
     /** How fast it plays; 1 as recorded. */
     val speed: Float get() = rate
 
-    /** The length of the song playing, as its file has it; 0 while none is open (paused). */
+    /** The length of the song playing or paused, as its file has it; 0 till it was opened. */
     val durationMs: Long
         get() {
             entry(::promoteIfStarted)
-            return current?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
+            val segment = current ?: opened?.takeIf { items.getOrNull(currentIndex)?.run { uid == it.uid && song.path == it.path } == true }
+            return segment?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
         }
 
     var volume: Float = 1f
@@ -220,6 +227,7 @@ class SlotEngine(
             currentIndex = -1
             heldMs = 0
             silence()
+            if (before != null) tell { onEnded() }
             return@entry
         }
         start(index, positionMs, before)
@@ -463,6 +471,7 @@ class SlotEngine(
         }
         val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
         current = segment
+        opened = segment
         if (segment.fromFrame == format.frames) return ended(segment)
         // Till [playAgain]: no render from before places it.
         if (suppressed) return playedAtNs.set(0, graph.nowNs)
@@ -517,6 +526,7 @@ class SlotEngine(
         val lap = at == currentIndex
         current?.let { graph.stop(it.slot) }
         current = waiting
+        opened = waiting
         next = null
         currentIndex = at
         heldMs = 0

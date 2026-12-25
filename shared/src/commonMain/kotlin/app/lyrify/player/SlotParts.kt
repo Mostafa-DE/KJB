@@ -14,9 +14,10 @@ import kotlinx.coroutines.launch
 
 /**
  * What the sleep timer, the extras and book mode do in Android's service (SleepPart, ExtrasPart and BookPart), on the
- * iPhone's [engine]. Its owner passes the engine's calls on once it did its own work for them. [play] is the owner's Play
- * or Pause, so the phone's states know of the timer's pause; [speedChanged] tells that the place moves on at another
- * speed. [ticks] is elapsed realtime in ms. Main thread.
+ * iPhone's [engine], but for reading a one-file book's chapters, which nothing on the iPhone does yet. Its owner passes
+ * the engine's calls on once it did its own work for them. [play] is the owner's Play or Pause, so the phone's states know
+ * of the timer's pause; [speedChanged] tells that the place moves on at another speed. [ticks] is elapsed realtime in ms.
+ * Main thread.
  */
 internal class SlotParts(
     private val engine: SlotEngine,
@@ -51,14 +52,17 @@ internal class SlotParts(
     }
 
     private val sleep = SleepDriver(port, extras.sleep, ticks, stopped = { extras.say(ExtrasSaid.SleepEnded) }, parked = { extras.parked = playingUid() })
-    private val driver = ExtrasDriver(port, extras, { uid -> playingOf(uid, core, library, port) }, bookSpeeds(core, library, books), campSpeed, mode)
+    private val driver = ExtrasDriver(port, extras, { uid -> playingOf(uid, core, library, port)?.takeIf { uid == playingUid() } }, bookSpeeds(core, library, books), campSpeed, mode)
     private val book = BookDriver(
         port,
-        { playingBook(core.book.value.current, songs(), playingUid()) },
+        { playingBook(core.book.value.current, songs(), started ?: playingUid()) },
         books,
         goTo = { start -> core.upkeep { it.toPlace(start, songs(), core.now()).book } },
         core::now,
     )
+
+    /** The song told to [book] as started, which the engine may have passed already. */
+    private var started: Long? = null
 
     private fun songs(): Library? = (library.value as? LibraryState.Ready)?.library
 
@@ -73,10 +77,19 @@ internal class SlotParts(
 
     // In the order of the service's parts: the timer may stop a song that has just started.
 
+    /**
+     * A song whose file is gone is told once the engine is on the one after it: it ends the song before it and is the
+     * book's part tapped, as on Android, but takes no place and unparks nothing, which would be the next song's.
+     */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
+        val passed = uid != playingUid()
         if (natural) sleep.songEnded()
+        val parked = extras.parked
         driver.songStarted(uid, lap, natural)
+        if (passed) extras.parked = parked
+        started = uid
         book.songStarted(uid, lap, natural)
+        started = null
     }
 
     fun playingChanged(playing: Boolean) {
