@@ -664,6 +664,29 @@ class ReorderHandleTest {
         return message.height
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun theQueueSheetsLastButtonsStandClearOfAMessage() {
+        queueSheetsLastButtonsClearOfAMessage()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun theQueueSheetsLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(queueSheetsLastButtonsClearOfAMessage() > TOAST_HEIGHT)
+    }
+
+    /** The player's Queue sheet of 30 songs: its last song's "⋯" under a message. Gives the message's height. */
+    private fun queueSheetsLastButtonsClearOfAMessage(): Dp {
+        queue(30, page = false)
+        val more = compose.activity.getString(R.string.queue_song_more, "Lantern Moss 30.mp3")
+        // Its head, then the songs.
+        val message = messageOverTheEnd(30, more)
+        compose.onNodeWithContentDescription(more).performClick()
+        settle()
+        compose.onNodeWithText(compose.activity.getString(R.string.queue_remove)).assertExists()
+        return message.height
+    }
+
     /**
      * The open list scrolled to its [last] row, then a message over it: [button], one of that row's, stays where it was and
      * ends above the message, so a tap meant for it never lands on Undo. Gives where the message is.

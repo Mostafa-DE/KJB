@@ -702,7 +702,7 @@ private val TOAST_ACTION_PADDING = 8.dp
 
 /** What a message over a sheet takes of the sheet's end, its gap too: the room a sheet leaves under its last row. */
 @Composable
-internal fun toastRoom(): Dp {
+fun toastRoom(): Dp {
     // Measured, as Android lets small words grow by a larger share than a line height given in sp.
     val line = rememberTextMeasurer().measure(" ", MaterialTheme.typography.labelLarge).size.height
     return maxOf(TOAST_HEIGHT, with(LocalDensity.current) { line.toDp() } + TOAST_ACTION_PADDING * 2) + SHEET_TOAST_GAP
