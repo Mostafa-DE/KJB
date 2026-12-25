@@ -279,7 +279,7 @@ class ExtrasDriverTest {
 
     @Test
     fun `a place a full disk refused is written once the song is paused there again, read at the start or only later`() = runTest {
-        for (reads in listOf(true, false)) {
+        val after = listOf(true, false).map { reads ->
             val storage = MemoryStorage(SongState(places = mapOf(other.path to 10_000L))).apply {
                 this.reads = reads
                 writes = false
@@ -301,11 +301,11 @@ class ExtrasDriverTest {
             assertEquals("tried with nothing said, read at the start: $reads", 0, storage.saves)
             run.driver.playingChanged(false)
             runCurrent()
-            assertEquals("read at the start: $reads", extras.state.value, storage.stored)
             run.driver.playingChanged(false)
             runCurrent()
-            assertEquals("written again though it is in the file", 1, storage.saves)
+            Triple(reads, storage.stored == extras.state.value, storage.saves)
         }
+        assertEquals("read at the start, in the file, writes", listOf(Triple(true, true, 1), Triple(false, true, 1)), after)
     }
 
     @Test
