@@ -4,27 +4,35 @@
 <dict>
 	<key>NSPrivacyTracking</key>
 	<false/>
-	<key>NSPrivacyTrackingDomains</key>
-	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
 		<dict>
-			<!-- C617.1: files in KJB's own folders. 3B52.1: files picked in the Files app. -->
+			<!-- C617.1: files in KJB's own folders. 3B52.1: files picked in the Files app. DDA9.1: a song's "Added" date, shown. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>C617.1</string>
 				<string>3B52.1</string>
+				<string>DDA9.1</string>
 			</array>
 		</dict>
 		<dict>
-			<!-- E174.1: whether a friend's song fits. SQLite asks too. -->
+			<!-- E174.1: whether a friend's song fits, once song files are in. SQLite calls statfs today, for the kind of disk. -->
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryDiskSpace</string>
 			<key>NSPrivacyAccessedAPITypeReasons</key>
 			<array>
 				<string>E174.1</string>
+			</array>
+		</dict>
+		<dict>
+			<!-- CA92.1: Firebase's own settings. It is linked into KJB itself, so it is named here. -->
+			<key>NSPrivacyAccessedAPIType</key>
+			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+			<key>NSPrivacyAccessedAPITypeReasons</key>
+			<array>
+				<string>CA92.1</string>
 			</array>
 		</dict>
 	</array>
