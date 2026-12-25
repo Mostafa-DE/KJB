@@ -1061,7 +1061,7 @@ class ReorderHandleTest {
             val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedWords("camp_added", "Jar of Moonlight"), sharedPlural("camp_added_songs", max, "$max"))
             queues.zip(said) { (name, _), words ->
                 toasts.current?.dismiss()
-                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(activity.getString(R.string.lib_more))
+                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
                 settle()
                 compose.onNodeWithText(activity.getString(R.string.lib_play_next)).performClick()
                 runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); toasts.current != null } }
@@ -1318,7 +1318,7 @@ class ReorderHandleTest {
                 queues = true
                 settle()
                 try {
-                    compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(words(R.string.lib_more))
+                    compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
                     settle()
                     compose.onNodeWithText(sharedWords("queue_rename")).assertExists()
                     absent(words(R.string.lib_play_next))

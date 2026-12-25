@@ -1,9 +1,12 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
@@ -28,15 +31,26 @@ import app.lyrify.settings.DockTab
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A queue's names, place, buttons and dialogs on the iPhone. The Queue sheet and a queue's page read the player's
- * Camp, which the iPhone has none of yet, so they are asked on Android only, with the iPhone's switches (QueueUndoTest).
+ * A queue's names, place, buttons and dialogs, and the Queues page's list, Clear all and its Undo on the iPhone. The
+ * Queue sheet, a queue's page and a queue's More on the Queues page read the player's Camp, which the iPhone has none of
+ * yet, so they are asked on Android only, with the iPhone's switches (QueueUndoTest).
  */
 @OptIn(ExperimentalTestApi::class)
 class QueueScreensIosTest {
+    private val own = OwnSettings()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
+
     private val asked = mutableListOf<String>()
     private val player = object : PlayerUiPort by FakePlayer() {
         override fun rename(queueId: String, name: String): Boolean {
@@ -49,9 +63,9 @@ class QueueScreensIosTest {
             return null
         }
 
-        override fun deleteAll(ids: Collection<String>): Undo? {
+        override fun deleteAll(ids: Collection<String>): Undo {
             asked += "delete all $ids"
-            return null
+            return Undo { asked += "undone" }
         }
     }
 
@@ -119,7 +133,7 @@ class QueueScreensIosTest {
     }
 
     @Test
-    fun theQueuesPageShowsTheGraphsQueuesAndClearAllAsksFirst() = runComposeUiTest {
+    fun theQueuesPageShowsTheGraphsQueuesAndClearAllAsksFirstAndSaysHowManyWithUndo() = runComposeUiTest {
         coverPort = IosCovers
         val graph = object : UiGraph by IosUiGraph {
             override val player = object : PlayerUiPort by this@QueueScreensIosTest.player {
@@ -127,7 +141,7 @@ class QueueScreensIosTest {
             }
         }
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
-        show { CompositionLocalProvider(LocalUiGraph provides graph, LocalNavigator provides nav) { QueuePage(Page.Queues) } }
+        show { CompositionLocalProvider(LocalUiGraph provides graph, LocalNavigator provides nav) { Box { QueuePage(Page.Queues); ToastSlot(Modifier.align(Alignment.BottomCenter)) } } }
         onNodeWithText("Playing now").assertExists()
         onNodeWithText("2 of 12").assertExists()
         onNodeWithText("2 songs · Song 2 of 2 · 1:42").assertExists()
@@ -135,8 +149,11 @@ class QueueScreensIosTest {
         onNodeWithText("2 queues go. The queue playing and pinned queues stay. Your songs stay on your phone.").assertExists()
         assertEquals(emptyList<String>(), asked)
         onAllNodesWithText("Clear all").onLast().performClick()
-        waitForIdle()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("2 queues deleted").fetchSemanticsNodes().size == 1 }
         assertEquals(listOf("delete all [q2, q3]"), asked)
+        onNodeWithText("Undo").performClick()
+        waitUntil(timeoutMillis = 10_000) { asked.size == 2 }
+        assertEquals("undone", asked.last())
         onNodeWithText("Night Ferry").performClick()
         waitForIdle()
         assertEquals(Page.Queue("q3"), nav.state.stacks[DockTab.LIBRARY]?.lastOrNull()?.page)

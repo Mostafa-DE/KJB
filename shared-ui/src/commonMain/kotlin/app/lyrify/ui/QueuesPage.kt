@@ -349,6 +349,7 @@ fun QueuesList(
         }
         return
     }
+    val labels = queueLabels(book)
     // The row swiped open, by its queue's id; Select shuts it.
     var open by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(picked != null) { if (picked != null) open = null }
@@ -365,7 +366,7 @@ fun QueuesList(
             item(key = "playing title") { SectionTitle(stringResource(Res.string.queues_playing), Modifier.padding(vertical = 8.dp)) }
             item(key = "playing") {
                 SwipeRow(playing.id, open, { open = it }, enabled = picked == null, onMore = { onMore(playing) }, onDelete = null) { actions ->
-                    PlayingCard(playing, book, ui, library, names, selecting = picked != null, actions) { tap(playing) }
+                    PlayingCard(playing, labels.getValue(playing.id), ui, library, names, selecting = picked != null, actions) { tap(playing) }
                 }
             }
             if (picked != null) item(key = "playing kept") { Fact(glyph(Glyph.LOCK), stringResource(Res.string.queue_playing_kept), Modifier.padding(top = 8.dp)) }
@@ -391,7 +392,7 @@ fun QueuesList(
                         fadeOutSpec = tween(if (reduced) Motion.REDUCED_MS else Motion.FADE_OUT_MS),
                     ),
                 ) { actions ->
-                    QueueLine(queue, book, picked?.contains(queue.id), actions, onHold = { onPick(setOf(queue.id)) }.takeIf { picked == null }) { tap(queue) }
+                    QueueLine(queue, labels.getValue(queue.id), picked?.contains(queue.id), actions, onHold = { onPick(setOf(queue.id)) }.takeIf { picked == null }) { tap(queue) }
                 }
             }
         }
@@ -480,17 +481,16 @@ private fun SwipeAction(icon: Int, label: String, ground: Color, ink: Color, onC
 
 /**
  * The queue playing, first on the Queues page, on the fill its song has in a queue's list: that song's cover, the
- * queue's name, the song, and where it is ("12 of 48"), live while it plays. One TalkBack stop, which says "Playing now"
+ * queue's [name], the song, and where it is ("12 of 48"), live while it plays. One TalkBack stop, which says "Playing now"
  * while the song plays (the equalizer; paused, the chevron); a tap opens the queue's page at the song. While the page
  * [selecting], a lock stands where the others' boxes are: it is never deleted. [actions] are its swipe's, for TalkBack.
  */
 @Composable
-private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: Library?, names: LibrarySettings, selecting: Boolean, actions: List<CustomAccessibilityAction>, onOpen: () -> Unit) {
+private fun PlayingCard(queue: Queue, name: String, ui: PlayerUi?, library: Library?, names: LibrarySettings, selecting: Boolean, actions: List<CustomAccessibilityAction>, onOpen: () -> Unit) {
     val brand = LocalBrandColors.current
     val live = ui?.takeIf { it.queue.id == queue.id }
     val item = live?.item ?: queue.current
     val title = playingTitle(item, live, library, names)
-    val name = queueLabel(book, queue)
     val at = stringResource(Res.string.queue_position, plainNumber((live?.queue?.index ?: queue.index) + 1L), plainNumber(queue.items.size.toLong()))
     val on = live?.playing == true
     val playingNow = stringResource(Res.string.queues_playing)
@@ -531,14 +531,13 @@ private fun PlayingCard(queue: Queue, book: QueueBook, ui: PlayerUi?, library: L
 }
 
 /**
- * A queue's row: its current song's cover, its name, its size and place, and the chevron. While the page selects
+ * A queue's row: its current song's cover, its [name], its size and place, and the chevron. While the page selects
  * ([ticked] not null) a tap ticks it, its box at the end where the chevron was, the two fading through each other as a
  * song row's "⋯" and box do; held ([onHold]), it starts Select with itself ticked. [actions] are its swipe's, for
  * TalkBack.
  */
 @Composable
-private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: List<CustomAccessibilityAction>, onHold: (() -> Unit)?, onOpen: () -> Unit) {
-    val name = queueLabel(book, queue)
+private fun QueueLine(queue: Queue, name: String, ticked: Boolean?, actions: List<CustomAccessibilityAction>, onHold: (() -> Unit)?, onOpen: () -> Unit) {
     val size = pluralStringResource(Res.plurals.lib_songs, queue.items.size, plainNumber(queue.items.size.toLong()))
     val line = stringResource(Res.string.queue_line, size, place(queue, ui = null))
     val reduced = LocalReducedMotion.current
