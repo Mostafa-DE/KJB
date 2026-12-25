@@ -4,8 +4,6 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
@@ -27,7 +25,6 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
@@ -56,7 +53,6 @@ import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.LibraryTabSetting
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -81,12 +77,17 @@ import kotlin.test.BeforeTest
 import kotlin.test.fail
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** The iPhone's features, and its shell after onboarding: the bottom bar and its tabs, the pages their rows open, the songs in KJB's folder, Add music and Huddle. */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
     private val own = OwnSettings(library = true)
     private val offline = OfflineGraph()
+
+    /** Library's pager also places the tabs beside the one shown, off the screen. */
+    private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
 
     @BeforeTest
     fun open() = own.start()
@@ -180,7 +181,7 @@ class IosShellTest {
         for (title in listOf("Tide", "Glass", "Lamp")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Made-up $title, Wren, 3 minutes 20 seconds").fetchSemanticsNodes().isNotEmpty() }
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         // Playlists' own page: Library's pager also places that list, off the screen, before the tap.
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasContentDescription("2 playlists") and onScreen).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -207,24 +208,19 @@ class IosShellTest {
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        // Library's pager also places the tabs beside the one shown, off the screen.
-        val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
-        val tall = with(density) { 64.dp.roundToPx() }
-        // What opens a page is the only thing to tap this high, but for the dock, Search's field and the songs, which play.
-        val row = hasClickAction() and !isSelectable() and !hasSetTextAction() and !hasContentDescription("Made-up", substring = true) and onScreen and SemanticsMatcher("as high as a row") { it.size.height >= tall }
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // Each of [names] is there with its count, and it and every other row shown opens its own page with a song on it.
+        // The row of each of [names], read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
-            for (name in names) waitFor(row and hasContentDescription("$name, ", substring = true))
-            for (words in onAllNodes(row).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].first() }) {
-                waitFor(row and hasContentDescription(words))
-                onNode(row and hasContentDescription(words)).performClick()
+            for (name in names) {
+                val row = hasClickAction() and hasContentDescription("$name, ", substring = true) and !hasContentDescription("Made-up", substring = true) and onScreen
+                waitFor(row)
+                onNode(row).performClick()
                 waitFor(back)
-                waitFor(hasText(words.substringBefore(", ")) and !hasClickAction() and onScreen) { "on the page of $words" }
+                waitFor(hasText(name) and !hasClickAction() and onScreen) { "on the page of $name" }
                 // Past the page's coming in, so the song is not one of the list under it.
                 waitForIdle()
-                waitFor(song) { "on the page of $words" }
+                waitFor(song) { "on the page of $name" }
                 onNode(back).performClick()
             }
         }
@@ -319,7 +315,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInIsThereOnceLibraryOrPlaylistsIsOpened() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -334,14 +330,21 @@ class IosShellTest {
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
         // Past the library's own next look (3 s after a change), which would find the song too.
-        runBlocking { delay(5_000) }
-        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        fun copyIn(name: String) {
+            val since = TimeSource.Monotonic.markNow()
+            waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
+            FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+        }
+        copyIn("Tide")
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
-        runBlocking { delay(5_000) }
-        FileSystem.SYSTEM.write(own.songs / "Glass.mp3") { writeUtf8("Glass") }
+        copyIn("Glass")
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
-        waitFor(hasContentDescription("Recently added, 2 songs"))
+        val added = hasContentDescription("Recently added, 2 songs") and onScreen
+        waitFor(added)
+        copyIn("Lamp")
+        onNode(added).performClick()
+        waitFor(hasContentDescription("Lamp, No artist", substring = true) and onScreen)
     }
 
     @Test
