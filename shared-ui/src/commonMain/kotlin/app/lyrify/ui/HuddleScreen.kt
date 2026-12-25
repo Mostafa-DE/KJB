@@ -135,6 +135,7 @@ import app.lyrify.sharedui.huddle_privacy_camp
 import app.lyrify.sharedui.huddle_privacy_camp_files
 import app.lyrify.sharedui.huddle_privacy_camp_open
 import app.lyrify.sharedui.huddle_privacy_camp_requests
+import app.lyrify.sharedui.huddle_privacy_camp_songs
 import app.lyrify.sharedui.huddle_privacy_copy
 import app.lyrify.sharedui.huddle_privacy_files
 import app.lyrify.sharedui.huddle_privacy_invite
