@@ -228,6 +228,6 @@ class SwiftTokensTest {
         checkNotNull(registered)(true)
         runCurrent()
         assertEquals("wren-4", held.value.push, "Kit knows the address before")
-        assertEquals(0, sent.count { "wren-3" in it })
+        assertEquals(1, sent.count { "out-Rook" in it })
     }
 }

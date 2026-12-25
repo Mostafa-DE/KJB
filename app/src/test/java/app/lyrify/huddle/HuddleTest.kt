@@ -3428,6 +3428,9 @@ class HuddleTest {
         assertEquals(push(), juniperState.now.friends.single().push)
         val sends = server.requests.count { it == "send" }
         assertTrue("the same address again tells nobody", wren.setPush(push()))
+        assertTrue("kept meanwhile, as Firebase told it by itself", wren.setPush(push(), over = HuddleState()))
+        assertFalse("another kept since it was asked for", wren.setPush(push(2), over = HuddleState()))
+        assertEquals(push(), wrenState.now.push)
         assertEquals(sends, server.requests.count { it == "send" })
 
         juniper.send(wrenOnJuniper.id, song)
