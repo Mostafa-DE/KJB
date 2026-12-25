@@ -1568,6 +1568,38 @@ class HuddleGraphIosTest {
         assertContentEquals(junk, FileSystem.SYSTEM.read(folder / names.first()) { readByteArray() })
     }
 
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a plays db locked at launch is left as it is while a Camp goes on and a later play and its recap reach it without a restart`() = runBlocking {
+        val before = FriendPlay("f-kit", 1_000, CardSong("Paper Lantern", "Rook", null, 200_000))
+        val first = graph()
+        assertTrue(first.history.keep(plays = listOf(before), playsFrom = 0))
+        first.close()
+        val file = (folder / "plays.db").toString()
+        val names = { FileSystem.SYSTEM.list(folder).map { it.name }.filter { it.startsWith("plays") } }
+        assertEquals(listOf("plays.db"), names())
+
+        chmod(file, 0u)
+        val made = camped { graph(http = SongServer(1)) }
+        assertNull(made.history.plays(null, 0, 10), "locked")
+        assertTrue(made.huddle.setName("Auk"))
+        assertEquals(listOf("plays.db"), names())
+
+        chmod(file, 0x180u) // 0600
+        val campId = checkNotNull(made.camp.view.value.campId)
+        made.camp.end()
+        assertNotNull(
+            withTimeoutOrNull(20_000) {
+                while (made.history.recapOf(campId)?.endedAt == null) delay(200)
+            },
+            "the Camp in the history: ${made.history.recapOf(campId)}",
+        )
+        val after = FriendPlay("f-auk", 2_000, CardSong("Brass Bell", "Kit Calloway", null, 187_500))
+        assertTrue(made.history.keep(plays = listOf(after), playsFrom = 0))
+        assertEquals(listOf(after, before), made.history.plays(null, 0, 10))
+        assertEquals(setOf("plays.db", "plays.db-shm", "plays.db-wal"), names().toSet(), "nothing put aside")
+    }
+
     private companion object {
         /** A song file's id, as long as the server's: a card with another is one with no file. */
         const val FILE = "song-file-paperlantern"
