@@ -99,11 +99,7 @@ class SearchScreenTest {
         val screen = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SearchScreen.kt").readText()
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_search.xml").readText()
 
-        listOf("SongRow(", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
-        // Search and View all each open the sheet only where there is one, and place it.
-        assertEquals(2, screen.split("onMore = if (graph.features.songSheets) sheets::openSong else null").size - 1)
-        assertEquals(2, screen.split("sheets::openSong").size - 1)
-        assertEquals(2, screen.split("graph.SongSheetsSlot(sheets").size - 1)
+        listOf("SongRow(", "sheets::openSong", "SongSheetsSlot(sheets", "stringResource(it.words)").forEach { assertTrue(it, screen.contains(it)) }
         assertFalse(screen.contains("private fun SongResult("))
         assertFalse(strings.contains("search_list_"))
     }

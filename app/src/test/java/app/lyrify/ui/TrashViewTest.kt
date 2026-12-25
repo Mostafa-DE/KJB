@@ -66,7 +66,7 @@ class TrashViewTest {
         val trash = File("src/main/res/values/strings_trash.xml").readText()
         assertTrue("""<string name="trash_delete_text">This frees %1${'$'}s. You can\'t undo this.</string>""" in trash)
         assertTrue("doesn\\'t go back into its playlists or queues" in trash)
-        val library = File("src/main/res/values/strings_library.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_library.xml").readText()
+        val library = File("src/main/res/values/strings_library.xml").readText()
         assertTrue("its playlists and queues. You can restore them in Tools, Trash for about 30 days." in library)
         assertFalse("Tools, Duplicates" in library)
         assertFalse('\u2014' in trash)

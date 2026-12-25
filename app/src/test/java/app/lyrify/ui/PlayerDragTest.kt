@@ -242,10 +242,9 @@ class PlayerDragTest {
     @Test
     fun `KJB never takes the bottom edge from Android, with no gesture exclusion, and the strip sits above both insets`() {
         val player = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        val frame = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerFrame.kt").readText()
-        assertFalse((player + frame).contains("systemGestureExclusion"))
-        assertTrue(frame.contains("WindowInsets.mandatorySystemGestures"))
-        assertTrue(frame.contains("WindowInsets.navigationBars"))
+        assertFalse(player.contains("systemGestureExclusion"))
+        assertTrue(player.contains("WindowInsets.mandatorySystemGestures"))
+        assertTrue(player.contains("WindowInsets.navigationBars"))
     }
 
     // Review 2026-11-17: a drag down that starts on a seek button, the seek bar or an A-B handle is the player's

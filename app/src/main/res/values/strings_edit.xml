@@ -168,6 +168,7 @@
 
     <!-- Rename and merge -->
     <string name="edit_rename_artist">Rename artist</string>
+    <string name="edit_merge_with">Merge with…</string>
     <string name="edit_next">Next</string>
     <string name="edit_merge_artists">Merge artists</string>
     <string name="edit_merge_albums">Merge albums</string>

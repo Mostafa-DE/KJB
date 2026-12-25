@@ -6,7 +6,11 @@ import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /** The car's search over Search's names and lyrics ([SearchSongs]). Made-up names only. */
 class SearchGraphTest {
@@ -23,5 +27,17 @@ class SearchGraphTest {
         // Word starts first, each by name, then inside a word; then the lyrics' songs not found by name.
         assertEquals(listOf(lanterns, lantern, keeper, glow, cafe), search.songs("lantern", library, LibrarySettings()))
         assertEquals(searchSource("Lantern"), search.source("Lantern"))
+    }
+
+    @Test
+    fun `the name index is built without SearchGraph's lock, which Compose takes on the main thread`() {
+        val library = Library.of(listOf(lantern, glow, cafe), Settings())
+        val built = CountDownLatch(1)
+        // What lyrics() and recent() wait on while the main thread asks for them.
+        synchronized(SearchGraph) {
+            thread { SearchIndex.kept(library, LibrarySettings()).also { built.countDown() } }
+            assertTrue(built.await(5, TimeUnit.SECONDS))
+        }
+        assertEquals(listOf(lantern), SearchIndex.kept(library, LibrarySettings()).find("paper").songs.map { it.item })
     }
 }

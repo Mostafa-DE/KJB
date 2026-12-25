@@ -77,7 +77,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
     )
 
@@ -313,7 +313,4 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
-
-    @Composable
-    override fun backdropReady(art: SongArt): Boolean = false
 }

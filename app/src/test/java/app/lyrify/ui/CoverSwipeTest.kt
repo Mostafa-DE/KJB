@@ -199,10 +199,9 @@ class CoverSwipeTest {
 
     @Test
     fun `the backdrop's cross-fade is a snap for a song whose small cover is in memory, and the shell reads them ahead`() {
-        // Compose's cross-fade, from song to song, decided as the song changes: PlayerViewTest draws both cases.
+        // Compose's cross-fade, from song to song, decided as the song changes: CoversAheadDeviceTest draws both cases.
         val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().contains("animationSpec = if (coverPort.backdropReady(art)) snap() else tween("))
-        assertTrue(File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText().contains("fun backdropReady(art: SongArt): Boolean = LocalContext.current.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null"))
+        assertTrue(player.contains("animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween("))
         // Read ahead from the shell, the player open or not (the Now bar is not drawn under the player).
         assertTrue(player.contains("coversAhead(it, versions)"))
         assertTrue("PrewarmCover" !in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/NowBar.kt").readText())

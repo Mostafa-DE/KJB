@@ -65,7 +65,7 @@ fun BottomBarScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Un
     LaunchedEffect(lit) { if (lit != null) list.scrollToItem(2) }
     val bar = LocalDockBar.current
     val features = LocalUiGraph.current.features
-    val offered = { tab: DockTab -> features.offers(tab) && bar.offers(tab) }
+    val offered = { tab: DockTab -> bar.offers(tab) }
     val display = settings.display
     val listed = display.dock.filter { offered(it.tab) }
     val room = dockHasRoom(display.dock, offered)

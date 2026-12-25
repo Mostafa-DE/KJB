@@ -28,11 +28,6 @@ data class PlaylistsState(
     val unknownPlaylists: List<JsonElement> = emptyList(),
     /** Favourite collections of a kind this version does not know, kept the same way. */
     val unknownCollections: List<JsonElement> = emptyList(),
-    /**
-     * False only for [UNREADABLE]: the file could not be read, so nothing is known of the playlists and hearts. What
-     * compares two states starts from a readable one, or every kept heart looks new. Never stored.
-     */
-    val readable: Boolean = true,
 ) {
     fun playlist(id: String): Playlist? = playlists.firstOrNull { it.id == id }
 
@@ -88,11 +83,6 @@ data class PlaylistsState(
     )
 
     private fun edit(id: String, change: (Playlist) -> Playlist): PlaylistsState = copy(playlists = playlists.map { if (it.id == id) change(it) else it })
-
-    companion object {
-        /** What the app sees until the playlists file can be read: no playlists and no hearts to show. */
-        val UNREADABLE: PlaylistsState = PlaylistsState(readable = false)
-    }
 }
 
 /**
@@ -122,7 +112,7 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
 
 /** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
-    /** The playlists and Favourites now and after every change; [PlaylistsState.UNREADABLE], which is empty, until the file can be read. */
+    /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
     val state: Flow<PlaylistsState>
 
     /** A new playlist named [name] (trimmed) holding [songs]; null when the name is blank or it could not be stored. */

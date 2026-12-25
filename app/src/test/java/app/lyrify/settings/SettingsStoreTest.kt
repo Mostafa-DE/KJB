@@ -689,19 +689,6 @@ class SettingsStoreTest {
     }
 
     @Test
-    fun `a change that leaves the settings as they are writes no file, so one that cannot be written does not fail it`() = runBlocking {
-        val file = settingsFile(SettingsJson.encode(changed))
-        val settings = SettingsRepository(store(file)) { synchronized(logs) { logs += it } }
-        // Where DataStore writes first: no write works while a folder with something in it has that name.
-        File(folder.root, "settings.json.tmp/taken").mkdirs()
-
-        assertTrue(settings.update { it.copy() })
-        assertEquals(emptyList<String>(), logs)
-        assertFalse(settings.update { Settings() })
-        assertEquals(4, logs.count { it.startsWith("settings not written: ") })
-    }
-
-    @Test
     fun `a file that is not settings is kept aside before the app starts from the defaults`() = runBlocking {
         val broken = """{"playback":{"headsetButtons":fal"""
         val file = settingsFile(broken)

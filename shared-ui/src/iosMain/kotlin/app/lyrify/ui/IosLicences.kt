@@ -39,6 +39,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     ),
     Shipped("Okio", "com.squareup.okio: okio 3.18.2", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("Ktor", "io.ktor 3.6.2: ktor-client-darwin and what it brings, Huddle's requests and its live link", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("cryptography-kotlin", "dev.whyoleg.cryptography 0.6.0, Huddle's keys", APACHE, "Oleg Yukhnevich and contributors", listOf(APACHE_TEXT)),
     Shipped(
         "Firebase",
@@ -47,7 +48,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     ),
     Shipped("nanopb", "nanopb, brought in by Firebase", "zlib", "Petteri Aimonen", listOf("zlib-nanopb.txt")),
     Shipped("Skiko", "org.jetbrains.skiko: skiko 0.156.1, brought in by Compose Multiplatform", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
-    Shipped("Skia", "Skia m156, in Skiko", "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-skia.txt")),
+    Shipped("Skia", "Skia m156 with its Spider Symbol font, in Skiko", "BSD 3-Clause and OFL 1.1", "Google Inc.", listOf("bsd-3-clause-skia.txt", "ofl-1.1.txt")),
     Shipped("HarfBuzz", "HarfBuzz, in Skiko, its tables made from Unicode's and Microsoft's data", "Old MIT, MIT and Unicode License V3", "The HarfBuzz authors, Microsoft Corporation and Unicode, Inc.", listOf("old-mit-harfbuzz.txt", "mit-harfbuzz-use.txt", "unicode-icu.txt")),
     Shipped("ICU", "International Components for Unicode, in Skiko", "Unicode License V3", "Unicode, Inc. and others", listOf("unicode-icu.txt")),
     Shipped("libjpeg-turbo", "libjpeg-turbo, in Skiko", "IJG and BSD 3-Clause", "D. R. Commander, the Independent JPEG Group and others", listOf("libjpeg-turbo.txt", "ijg-libjpeg.txt")),
@@ -58,7 +59,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped("Wuffs", "Wuffs 0.3, Skia's GIF decoder, in Skiko", APACHE, "The Wuffs Authors", listOf(APACHE_TEXT)),
     Shipped("Expat", "Expat, in Skiko", "MIT", "Thai Open Source Software Center Ltd, Clark Cooper and the Expat maintainers", listOf("mit-expat.txt")),
     Shipped("piex", "Google's preview image extractor, in Skiko", APACHE, "Google Inc.", listOf(APACHE_TEXT)),
-    Shipped("DNG SDK", "Adobe's DNG SDK, in Skiko", "DNG SDK License Agreement", "Adobe Systems Incorporated", listOf("dng-sdk.txt")),
+    Shipped("DNG SDK", "Adobe's DNG SDK, in Skiko", "DNG SDK License Agreement", "Adobe Systems Incorporated", listOf("zlib.txt")),
 ) + ART_SHIPPED
 
 /** The rows of the iPhone's Licences page. */

@@ -242,4 +242,5 @@ fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
 fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: "past the keys $at"
 
 /** The longest Library waits for what leads its list before it shows the songs without it. */
-internal const val HEAD_WAIT_MS: Long = 250
+@HiddenFromObjC
+const val HEAD_WAIT_MS: Long = 250

@@ -136,8 +136,8 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `once the iPhone sends songs, Huddle's rows for friends' song files are there and found`() {
-        show(iphone.copy(sendSongs = true)) { IphonePage(all) }
+    fun `once the iPhone has friends' song files, Huddle's rows for them are there and found, before its song picker is`() {
+        show(iphone.copy(songFiles = true, sendSongs = false)) { IphonePage(all) }
         val added = listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK)
         assertEquals(added, drawn().filter { it.section == SettingsSection.HUDDLE })
         assertUnderTheirSections()
@@ -161,12 +161,17 @@ class SettingsPageTest {
         search("pure black")
         compose.onNodeWithText(sharedWords(SettingItem.PURE_BLACK.title)).performClick()
         compose.onNodeWithText(sharedWords(SettingItem.PURE_BLACK.title)).assertIsDisplayed()
+        // The search is over: the row above it on the page, which it did not find.
+        compose.onNodeWithText(sharedWords(SettingItem.THEME.title)).assertIsDisplayed()
         compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).assertIsNotDisplayed()
     }
 
     @Test
     fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
-        show(iphone) { BottomBarScreen(Settings(), onChange = {}) {} }
+        // The phone has Downloads and a book, so only what its KJB does keeps their tabs out.
+        show(iphone) {
+            CompositionLocalProvider(LocalDockBar provides DockBar(offered = DockOffers(downloads = true, books = true))) { BottomBarScreen(Settings(), onChange = {}) {} }
+        }
         val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
         assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
     }
@@ -218,12 +223,12 @@ class SettingsPageTest {
 
     private fun drawn(): List<SettingItem> = places().map { it.first }
 
-    /** The title above each row is its section's; the rows of no section are Advanced's, after About's. */
+    /** The title above each row is its section's; the rows of no section are Advanced's. */
     private fun assertUnderTheirSections() {
-        val titles = SettingsSection.entries.flatMap { section ->
+        val titles: List<Pair<SettingsSection?, Float>> = SettingsSection.entries.flatMap { section ->
             compose.onAllNodes(hasText(sharedWords(section.title)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes().map { section to it.positionInRoot.y }
-        }
-        for ((item, y) in places()) assertEquals(item.name, item.section ?: SettingsSection.ABOUT, titles.last { it.second < y }.first)
+        } + compose.onAllNodesWithText("Advanced").fetchSemanticsNodes().map { null to it.positionInRoot.y }
+        for ((item, y) in places()) assertEquals(item.name, item.section, titles.last { it.second < y }.first)
     }
 
     private fun search(words: String) = compose.onNode(hasSetTextAction()).performTextReplacement(words)

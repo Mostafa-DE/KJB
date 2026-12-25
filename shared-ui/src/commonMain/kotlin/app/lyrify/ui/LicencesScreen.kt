@@ -83,7 +83,7 @@ val ART_SHIPPED: List<Shipped> = listOf(
 @HiddenFromObjC
 fun noticesOf(thirdParty: List<Shipped>, trademarks: Boolean): Shipped = Shipped(
     "Notices",
-    "Credits, ${if (trademarks) "" else "trademarks, "}the Apache 2.0 NOTICE files, and the full text of every licence named",
+    "Credits, ${if (trademarks) "trademarks, " else ""}the Apache 2.0 NOTICE files, and the full text of every licence named",
     "Credits and licences",
     "KJB contributors",
     listOf("NOTICE.txt") + thirdParty.flatMap { it.texts }.distinct(),

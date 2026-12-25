@@ -199,7 +199,7 @@ fun SettingsScreen(
     val drawn = SettingsSection.entries.filter { at -> at == SettingsSection.ABOUT || shown.any { it.section == at && it.page == null } }
     fun first(item: SettingItem) = item == shown.first { it.section == item.section }
     // Each section is one item, in SettingsSection's order: a link starts at its section.
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = section?.ordinal ?: 0)
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = drawn.indexOf(section).coerceAtLeast(0))
     // The link again while this page is on top: its section opens again (the user may have closed it) and the list goes there.
     val opened = LocalNavigator.current.opened
     LaunchedEffect(opened) {
@@ -214,7 +214,6 @@ fun SettingsScreen(
     fun setAudio(change: (AudioSettings) -> AudioSettings) = onChange { it.copy(audio = change(it.audio)) }
     fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) = onChange { it.copy(advanced = change(it.advanced)) }
     fun go(item: SettingItem) {
-        words = ""
         keyboard?.hide()
         item.page?.let { return onOpen(it(item)) }
         val section = item.section
@@ -437,7 +436,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     -> true
     SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS -> features.player
     SettingItem.BOOST -> features.player && settings.audio.levelling != Levelling.OFF
-    SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.player
+    SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
     // A song is hidden from its sheet.
@@ -448,8 +447,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.SOUND_PAUSE, SettingItem.NEVER, SettingItem.HEALTH, SettingItem.SIMILAR,
     -> features.suggestions
     SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> features.suggestions && settings.suggestions.weeklyMix
-    SettingItem.WIDGET -> features.widgets
-    SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> true
+    SettingItem.WIDGET, SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> features.widgets
     SettingItem.NOTIFICATIONS, SettingItem.FILES, SettingItem.BATTERY -> features.phoneAccess
     SettingItem.LOCK -> features.lockLyrics
     SettingItem.AI, SettingItem.AI_DOWNLOAD -> features.ai
@@ -457,7 +455,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
     // What becomes of the song files friends send and ask for.
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
@@ -473,7 +471,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
 fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val features = LocalUiGraph.current.features
-    val tabs = settings.library.tabs
+    val tabs = settings.library.tabs.filter { features.offers(it.tab) }
     val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, features.books)
     val opensOn = libraryOpensOn(shown, settings.library.opensOn)
     val chosen = settings.library.opensOn in shown

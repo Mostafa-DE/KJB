@@ -68,6 +68,11 @@
     <string name="dupes_changed">This song changed since the scan. Scan again.</string>
 
     <!-- Moving to the trash -->
+    <plurals name="dupes_trash_title">
+        <item quantity="one">Move %d song to trash?</item>
+        <item quantity="other">Move %d songs to trash?</item>
+    </plurals>
+    <string name="dupes_trash_confirm">Move to trash</string>
     <plurals name="dupes_moved">
         <item quantity="one">%d song moved to trash</item>
         <item quantity="other">%d songs moved to trash</item>

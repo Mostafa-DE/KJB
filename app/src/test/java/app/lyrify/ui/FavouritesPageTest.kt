@@ -291,9 +291,9 @@ class FavouritesPageTest {
         val third = songRowKey(keys, 2)
         assertFalse(third in keys)
         assertEquals(third, songRowKey(keys, 2))
-        // One per row, and a String, which a lazy list can save on both phones.
+        // One per row, and saveable on the phone as a lazy list's key must be.
         assertTrue(third != songRowKey(keys, 3))
-        assertTrue(third is String)
+        assertTrue(third is java.io.Serializable)
     }
 
     @Test

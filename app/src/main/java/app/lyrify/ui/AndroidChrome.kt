@@ -43,7 +43,6 @@ import coil3.decode.DataSource
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
-import coil3.imageLoader
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
@@ -61,9 +60,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
-// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and LibraryUnavailable:
-// the parts of Chrome.kt, Components.kt, BottomBar.kt and LibraryScreen.kt that still need :app. say moves with the
-// screens that call it; SongCover is shared, its Android loader stays here.
+// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and OffBarButtons: the
+// parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. say moves with the screens that call it;
+// SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -294,8 +293,5 @@ object AndroidCovers : CoverPort {
         val request = remember(model, context, at) { songCoverRequest(context, model, at) }
         AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
     }
-
-    @Composable
-    override fun backdropReady(art: SongArt): Boolean = LocalContext.current.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null
 }
 
