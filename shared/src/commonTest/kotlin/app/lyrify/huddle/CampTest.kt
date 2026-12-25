@@ -6812,8 +6812,9 @@ class CampTest {
 
     @Test
     fun `a Camp that goes on after an iPhone was frozen counts on without the time frozen and ends when it ends`() = runTest {
-        // Left by the person before and after the first look, then ended by its host once it is known to go on.
-        for ((afterMs, inMs) in listOf(10_000L to 90_000L, 40_000L to 100_000L, 130_000L to 190_000L)) {
+        // Left by the person before the first look, which comes with Wren's state 1 s after the thaw, and after it, then ended by
+        // its host once it is known to go on.
+        for ((afterMs, inMs) in listOf(500L to 90_000L, 10_000L to 99_000L, 130_000L to 219_000L)) {
             val (net, log) = loggedFrozen(240_000, lookMs = 30_000)
             val kit = net["kit"]
             wait(afterMs)
@@ -6842,7 +6843,9 @@ class CampTest {
         assertEquals(CampPhase.LISTENING to bell, kit.view.phase to kit.view.state?.song)
         wait(15_000)
         assertEquals(CampPhase.ENDED, kit.view.phase)
-        assertEquals(listOf("h-lantern" to 90_000L), log.recapOf(camp(net))?.songs?.map { it.hash to it.heardMs })
+        val kept = checkNotNull(log.recapOf(camp(net)))
+        assertEquals(listOf("h-lantern" to 90_000L), kept.songs.map { it.hash to it.heardMs })
+        assertEquals(90_000L, kept.inMs, "with a look in between")
     }
 
     /** Kit, first of Wren's members on an iPhone, its host gone silent [quietMs] ago. */

@@ -356,13 +356,15 @@ fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  *
  * On iPhone a look overdue by [resumeGapMs] ([Camp.resumeGapMs]) means a freeze since the look before, which counts as a kill
  * does: none of its time is kept. A Camp that ended in it shows so only once the server answered, so for [LOOK_MS] after that
- * look its end, if the person did not leave it, is the look before the freeze, and no new song is kept. Null on Android.
+ * look its end, if the person did not leave it, is the look before the freeze, no new song is kept, and the time since that
+ * look is counted once the Camp is known to go on. Null on Android.
  */
 fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, clock: () -> Long) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
     var kept: KeptCampSong? = null
     var lookedAt = 0L
+    var countedAt = 0L
     var startedAt = 0L
     // The look before a freeze, while the Camp may have ended in it, and the first look after.
     var before: Long? = null
@@ -405,11 +407,13 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     } else if (now - backAt >= LOOK_MS) {
                         before = null
                     }
-                    val ms = if (frozen) 0 else (now - lookedAt).coerceAtLeast(0)
                     val same = last != null && next?.campId == last.campId
+                    val endedBefore = before?.takeIf { !same && views.first().phase != CampPhase.LEFT }
+                    val waits = same && before != null && !frozen
+                    val ms = if (frozen || waits || endedBefore != null) 0 else (now - countedAt).coerceAtLeast(0)
                     // The time since the last look was with the friends in then; a Camp gone ends now, or where a freeze it may have ended in began.
                     if (last != null && !same) {
-                        val end = before?.takeIf { views.first().phase != CampPhase.LEFT } ?: now
+                        val end = endedBefore ?: now
                         log.keepCamp(CampVisit(last.campId, startedAt, last.hosts, end, end, if (last.together.isEmpty()) 0 else ms, last.together.filter(friends::contains).associateWith { ms }, last.host?.takeIf(friends::contains), last.others, inMs = ms))
                         work.trySend(fold)
                         scope.launch {
@@ -430,6 +434,7 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
                     }
                     seen = next
                     lookedAt = now
+                    if (!waits) countedAt = now
                 }
                 if (next == null) break
                 delay(LOOK_MS)
