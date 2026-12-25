@@ -39,14 +39,19 @@ import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.LibraryState
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.tour_open_player
+import app.lyrify.sharedui.tour_play_song
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSLog
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
@@ -84,7 +89,10 @@ fun MainViewController(): UIViewController {
     }
 }
 
-/** Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell ([IosShell]), in the theme Settings has. */
+/**
+ * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell ([IosShell]) with the
+ * tour over it: once, by itself after Take the tour, and again from Settings. All of it in the theme Settings has.
+ */
 @Composable
 internal fun IosApp() {
     // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
@@ -95,6 +103,10 @@ internal fun IosApp() {
         var finished by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(finished) {
             if (finished) store.update { it.copy(nav = it.nav.copy(setupDone = true)) }
+        }
+        val tour = rememberSaveable(saver = Tour.Saver) { Tour() }
+        LaunchedEffect(tour.ended) {
+            if (tour.ended) store.update { it.copy(nav = it.nav.copy(tourSeen = true)) }
         }
         if (settings == null) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
@@ -108,10 +120,18 @@ internal fun IosApp() {
                 onOpenNotificationAccess = {},
                 onOpenAppInfo = {},
                 onLeave = null,
-                onFinish = { finished = true },
+                onFinish = { declinesTour ->
+                    if (declinesTour) tour.decline()
+                    finished = true
+                },
             )
         } else {
-            IosShell(settings)
+            // It opens by itself once the library has been read, so it points at real songs.
+            val libraryRead = LocalUiGraph.current.library.collectAsState().value !is LibraryState.Loading
+            LaunchedEffect(settings.nav.tourSeen, tour.ended, libraryRead) {
+                if (tourStarts(settings.nav.tourSeen, tour.ended, tour.state != null, libraryRead)) tour.start()
+            }
+            CompositionLocalProvider(LocalTour provides tour) { TourHost { IosShell(settings) } }
         }
     }
 }
@@ -148,13 +168,15 @@ private fun IosShell(settings: Settings) {
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
     val huddleLive = rememberHuddleLive()
-    // Hide while scrolling, as on Android: never for VoiceOver.
+    // Hide while scrolling, as on Android: never during the tour or for VoiceOver.
     val hide = rememberDockHide()
-    val hides = display.hideDockOnScroll && !rememberTouchExploring()
+    val hides = display.hideDockOnScroll && LocalTour.current?.state == null && !rememberTouchExploring()
     SideEffect { hide.on = hides }
     LaunchedEffect(nav.state.tab, nav.state.pages, nav.state.libraryTab, nav.selectionBar != null, ime, hides) { hide.show() }
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
     PagesBack(nav, pages, swipe, reduced)
+    // The tour walks round the shell once its pages rest.
+    TourShell(nav, bar) { pages.currentState.takeIf { it == pages.targetState } }
     CompositionLocalProvider(
         LocalNavigator provides nav,
         LocalLedger provides ledger,
@@ -177,7 +199,12 @@ private fun IosShell(settings: Settings) {
                                 LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                 val page = shown.stack.lastOrNull()
                                 if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
-                                    DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                    DockTab.LIBRARY -> LibraryPage(
+                                        tabsMark = Modifier.tourTarget(TourStop.TABS),
+                                        barMark = { tab -> Modifier.tourTarget(dockStop(tab)) },
+                                        songMark = { title, tap -> Modifier.tourTarget(TourStop.SONG, stringResource(Res.string.tour_play_song, title), tap) },
+                                        onAddMusic = { addMusic = true },
+                                    )
                                     DockTab.PLAYLISTS -> PlaylistsPage()
                                     DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
                                     DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)
@@ -197,22 +224,23 @@ private fun IosShell(settings: Settings) {
                     hidden = hides && hide.hidden,
                     selection = nav.selectionBar,
                     bar = {
+                        val openBar = { nav.show(FullScreen.Player) }
                         Column {
                             CampBars()
                             NowBar(
                                 shows = bar,
                                 ledger = ledger.value,
                                 other = null,
-                                onOpen = { nav.show(FullScreen.Player) },
+                                onOpen = openBar,
                                 onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
                                 progress = { own.progress },
                                 friend = { NowBarFriend(it.title, it.artist) },
-                                tour = Modifier,
+                                tour = Modifier.tourTarget(TourStop.NOW_BAR, stringResource(Res.string.tour_open_player), openBar),
                             )
                         }
                     },
                     // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
-                    dock = { Dock(items, nav.state.tab, display.dockStyle, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }, live = huddleLive.value.playing.isNotEmpty()) },
+                    dock = { Dock(items, nav.state.tab, display.dockStyle, dot = false, onSelect = nav::select, capsule = Modifier.tourChrome(), itemTarget = { Modifier.testTag("bar ${it.name}").tourTarget(dockStop(it)) }, live = huddleLive.value.playing.isNotEmpty()) },
                 )
             }
             if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })

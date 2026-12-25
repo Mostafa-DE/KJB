@@ -57,6 +57,9 @@
     <string name="tour_back">Back</string>
     <string name="tour_next">Next</string>
     <string name="tour_done">Done</string>
+    <!-- A screen reader's names of what the tour points at: a tap does it for real. -->
+    <string name="tour_play_song">Play %1$s</string>
+    <string name="tour_open_player">Open the player</string>
 
     <!-- What's new (WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
     <string name="whats_new_eyebrow">New in KJB %1$s</string>

@@ -272,8 +272,9 @@ class IosShellTest {
             }
         }
         skipSetup()
-        runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.setupDone == true } }
-        assertEquals(true, kept()?.nav?.setupDone)
+        // Changed on purpose (U4e): Skip tour is kept too, so the next launch has no tour either.
+        runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.run { setupDone && tourSeen } == true } }
+        assertEquals(true to true, kept()?.nav?.run { setupDone to tourSeen }, "setup done, tour seen")
 
         // KJB quit (its screens gone, then its store), then started again.
         runOnUiThread { launch = -1 }
@@ -282,12 +283,57 @@ class IosShellTest {
         runOnUiThread { launch = 1 }
         waitFor(hasContentDescription("Library") and isSelectable())
         onNodeWithText("Get started").assertDoesNotExist()
+        onNodeWithContentDescription("Skip tour").assertDoesNotExist()
+    }
+
+    @Test
+    fun takeTheTourStartsItOverTheShellOnceTheSongsAreReadAndSkipEndsItForGood() = runComposeUiTest {
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasText("Get started"))
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Take the tour").performClick()
+        val library = hasContentDescription("Library") and isSelectable()
+        waitFor(library)
+        val card = hasText("Your music")
+        onNode(card).assertDoesNotExist()
+
+        // Held from here: the tour asks for a frame for as long as it shows, so nothing is idle under it.
+        mainClock.autoAdvance = false
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        fun tourWaits(what: String, done: () -> Boolean) = assertTrue(
+            runCatching {
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    done()
+                }
+            }.isSuccess,
+            what,
+        )
+        tourWaits("the tour never came") { onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Every song in KJB's folder on your phone is here. Swipe sideways to move between tabs.").assertExists()
+        onNode(library).assertDoesNotExist()
+        assertFalse(kept()?.nav?.tourSeen == true, "seen before it ended")
+        onNodeWithContentDescription("Skip tour").performClick()
+        tourWaits("the tour seen is not kept") { kept()?.nav?.tourSeen == true }
+        mainClock.autoAdvance = true
+        waitFor(library)
+        onNode(card).assertDoesNotExist()
     }
 
     @Test
     fun settingsJsonRestoredWithSetupDoneOpensOnTheShell() = runComposeUiTest {
         // U1g: an iCloud restore brings setupDone; the iPhone's onboarding asks nothing, so nothing is left to ask.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 IosApp()
@@ -301,7 +347,7 @@ class IosShellTest {
     @Test
     fun settingsJsonTheIphoneCannotReadYetShowsNeitherWelcomeNorTheShellUntilItCan() = runComposeUiTest {
         // U1g: as before the first unlock, where the store's defaults stand in and would say setup was never done.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
         chmod(own.file.toString(), 0u)
         own.start()
         setContent {
@@ -544,7 +590,7 @@ class IosShellTest {
 
     @Test
     fun addMusicOpensFromTheMenuOnEveryTabOfLibrary() {
-        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
         val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, "Sea songs", "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
             override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))

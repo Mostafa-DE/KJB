@@ -150,9 +150,9 @@ class PlayerShellIosTest {
         start()
     }
 
-    /** Past onboarding, with the player's hints said, which would come over what is looked at. */
+    /** Past onboarding and the tour, with the player's hints said, which would come over what is looked at. */
     private fun start(display: DisplaySettings = DisplaySettings()) =
-        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
 
     @AfterTest
     fun close() {

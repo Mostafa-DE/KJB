@@ -813,9 +813,14 @@ class AppShellTest {
     fun theTourOnTheRealShellNamesOnlyWhatThisPhonesKjbHas() {
         val stops = mapOf(TourStop.TABS to "tour_tabs_body_folder", TourStop.SEARCH to "tour_search_body_names", TourStop.TOOLS to "tour_tools_body_few")
         val tour = Tour(TourState(plan = stops.keys.toList()))
+        // Held: the tour asks for a frame for as long as it shows, so nothing here is ever idle.
+        compose.mainClock.autoAdvance = false
         showShell(tour, track = null) { it.copy(phoneAccess = false, lyricsSearch = false, coversTags = false, tones = false, ai = false) }
         for ((stop, words) in stops) {
-            compose.waitUntil("the tour's $stop says $words", 10_000) { compose.onAllNodes(hasText(sharedWords(words))).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil("the tour's $stop says $words", 10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodes(hasText(sharedWords(words))).fetchSemanticsNodes().isNotEmpty()
+            }
             compose.runOnUiThread { tour.next() }
         }
     }
