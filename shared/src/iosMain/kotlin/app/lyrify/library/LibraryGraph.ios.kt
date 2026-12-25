@@ -4,8 +4,8 @@ package app.lyrify.library
 
 import app.lyrify.books.BookMarks
 import app.lyrify.books.IosBooks
-import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.downloads.safeStem
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
@@ -17,6 +17,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -80,7 +81,7 @@ class IosLibraryGraph internal constructor(
     marks: Flow<BookMarks> = flowOf(BookMarks()),
     nextLook: Duration = NEXT_LOOK,
 ) {
-    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> phoneLog("library work failed: ${e::class.simpleName}") })
 
     val source = FolderSource(
         FileSystem.SYSTEM,
@@ -167,7 +168,7 @@ class IosLibraryGraph internal constructor(
                     writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
                 }
             } catch (_: IOException) {
-                // safe: a folder that can't be listed or a full phone, and the next start tries again
+                // safe: the next start tries again, but on a full phone the file may stay, empty; its name says it all
             }
         }
 
