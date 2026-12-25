@@ -971,13 +971,14 @@ class SlotEngineTest {
     fun `a queue none of whose songs was found at first is loaded at its kept place once they are and plays from there`() {
         val bridge = QueueBridge(engine) { engine.setPlayWhenReady(false) }
         val book = QueueBook().play(songs.map { it.ref }, 1, QueueSource(SourceKind.ALBUM, "album:harbour", "Harbour Glass"), now = 1).book.place(1, 30_000)
+        val kept = book.current!!.current!!.song.path.substringAfterLast('/').take(2)
         bridge.sync(book) { null }
         engine.setPlayWhenReady(true)
         bridge.sync(book) { null }
         assertTrue(engine.playWhenReady, "still asked to play")
         bridge.sync(book) { ref -> songs.firstOrNull { it.path == ref.path } }
         assertEquals(1 to 30_000L, engine.index to engine.positionMs)
-        assertEquals(listOf("schedule 0 02 from ${frames(30)}", "play 0 now"), graph.calls)
+        assertEquals(listOf("schedule 0 $kept from ${frames(30)}", "play 0 now"), graph.calls)
     }
 
     @Test
