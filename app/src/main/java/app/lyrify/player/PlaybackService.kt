@@ -130,9 +130,6 @@ interface ServicePart {
      * onEnded).
      */
     fun queueStopped() {}
-
-    /** The song playing could not be played: told before the player skips it, so the next start is known for its own move. */
-    fun songFailed() {}
 }
 
 /**
@@ -494,7 +491,6 @@ class PlaybackService : MediaLibraryService() {
          */
         override fun onError(error: PlaybackException, next: Int) {
             failedInARow++
-            parts.forEach(ServicePart::songFailed)
             val step = skipAfterError(engine, next, failedInARow, CampPart.following.value)
             val then = when (step) {
                 is AfterError.Skip -> "skipped"

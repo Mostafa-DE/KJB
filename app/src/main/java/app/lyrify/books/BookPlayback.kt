@@ -49,7 +49,10 @@ suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf
     // Play pressed meanwhile: it goes on as it is, and becomes the book at its next pause.
     if (!paused()) return
     val was = book.value.currentId
-    switch { it.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()) }
+    switch { queues ->
+        queues.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now())
+            .also { made -> playingBook(made?.book?.current, library)?.let { books.opened(it.book, queues.current!!.updatedAt) } }
+    }
     if (book.value.currentId != was) books.change { it.keptFor(book.value, library, now()) }
 }
 
@@ -110,8 +113,8 @@ class BookDriver(
     private var current: PlayingBook? = null
     private var lastMs: Long = 0
 
-    /** The part playing could not be played: the next start is the player's own skip. */
-    private var failed = false
+    /** Where the book playing started ([BookStore.heard]). */
+    private var from = BookPlace()
 
     /** Runs until cancelled. */
     suspend fun run(): Unit = coroutineScope {
@@ -139,10 +142,9 @@ class BookDriver(
         current = now
         lastMs = port.positionMs
         if (now != null) {
-            if (left?.book?.id == now.book.id && left.partIndex != now.partIndex && !natural && !failed) store.tapped(now)
-            store.heard(now.book)
+            if (left?.book?.id != now.book.id) from = BookPlace(now.partIndex, lastMs)
+            store.heard(now.book, from)
         }
-        failed = false
         if (left != null && left.book.id != now?.book?.id) {
             leave(left, leftMs, natural)
         } else if (natural && !lap) {
@@ -165,11 +167,6 @@ class BookDriver(
         store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
     }
 
-    /** The part playing could not be played, told before the player skips it ([ServicePart.songFailed]). */
-    fun failed() {
-        failed = true
-    }
-
     /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
     fun ended() {
         val now = playing() ?: return
@@ -188,9 +185,10 @@ class BookDriver(
     /** Notes the part playing and where. */
     private fun look() {
         val now = seen() ?: return
-        current = now
         lastMs = port.positionMs
-        store.heard(now.book)
+        if (current == null) from = BookPlace(now.partIndex, lastMs)
+        current = now
+        store.heard(now.book, from)
     }
 
     /** The player goes to the kept place of the book playing, when that was read only after it started; false when it stays. */
@@ -279,10 +277,6 @@ class BookPart : ServicePart {
                 .distinctUntilChanged()
                 .collect { book -> book?.let(chapters::ensure) }
         }
-    }
-
-    override fun songFailed() {
-        driver?.failed()
     }
 
     override fun stop() {
