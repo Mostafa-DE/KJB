@@ -325,6 +325,21 @@ class SlotFollowTest {
     }
 
     @Test
+    fun `a filler the listener paused and played again is heard as on Android`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit"), now = notHere()))
+        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except } }
+        wait(5_000)
+        assertEquals(1f, kit.heard.last().gain)
+        kit.states.pause()
+        wait(2_000)
+        kit.states.play()
+        wait(5_000)
+        assertEquals(refs[2].path, kit.playing)
+        assertTrue(kit.engine.isPlaying)
+        assertEquals(1f, kit.engine.campGain)
+    }
+
+    @Test
     fun `a Camp that moved on to another song while the listener paused comes back in over its fade from the first note`() = runTest {
         val kit = listening()
         kit.states.pause()
