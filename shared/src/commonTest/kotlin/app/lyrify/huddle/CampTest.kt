@@ -7039,26 +7039,23 @@ class CampTest {
         net.freeze("kit")
         wait(Camp.WAITING_MS + 5_000)
         wren.link.online = true
-        // Newer than Kit's own by the time its gate opens.
-        repeat(4) {
-            wren.camp.changed(player = false)
-            wait(1_000)
-        }
+        wren.camp.changed(player = false)
+        wait(1_000)
         wren.link.online = false
-        // The first gate's sync hands the last of them on 56.5 s after it; the second gate has waited for a late invite and is open.
+        // The first gate's sync hands that state on 57 s after it; the second gate has waited for a late invite and is open.
         kit.link.handMs += 55_500
         net.thaw("kit")
-        wait(500)
+        wait(1_000)
         net.freeze("kit")
         wait(8_000)
         net.thaw("kit")
         wait(1_000)
         assertEquals(listOf("drop", "sync", "drop", "sync"), kit.link.thawCalls)
         assertEquals(CampPhase.HOSTING to true, kit.view.phase to kit.view.thawing)
-        wait(45_500)
+        wait(45_250)
         assertEquals(CampPhase.HOSTING to false, kit.view.phase to kit.view.thawing, "its gate open")
-        // 57 s after that state, then 59 s.
-        for (ms in listOf(1_000L, 2_000L)) {
+        // Handed on by now, then 59 s after that state.
+        for (ms in listOf(1_500L, 1_250L)) {
             wait(ms)
             assertEquals(CampPhase.LISTENING to false, kit.view.phase to kit.view.thawing, "$ms ms on")
         }
