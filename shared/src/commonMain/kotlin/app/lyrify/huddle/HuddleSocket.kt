@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import okio.utf8Size
-import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
@@ -191,13 +190,20 @@ class HuddleSocket(
      */
     val lingered: StateFlow<Long> = _lingered.asStateFlow()
 
+    private val _held = MutableStateFlow(false)
+
+    /** [wanted], as it changes. */
+    val held: StateFlow<Boolean> = _held.asStateFlow()
+
     /**
      * Held open: between [open] and [close]. Set under [lock]; once false (KJB left) Huddle holds no HTTP read either, as
      * it would not see a play this link took (Grok review, c2fix round 3).
      */
-    @Volatile
-    var wanted = false
-        private set
+    var wanted: Boolean
+        get() = _held.value
+        private set(on) {
+            _held.value = on
+        }
 
     /** The socket open or opening; null between sockets. */
     private var socket: SocketLink? = null

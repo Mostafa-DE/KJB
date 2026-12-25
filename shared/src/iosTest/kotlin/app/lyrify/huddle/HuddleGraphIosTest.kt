@@ -1515,6 +1515,32 @@ class HuddleGraphIosTest {
         assertEquals(CampPhase.ENDED, made.camp.view.value.phase)
     }
 
+    @Test
+    fun `a Camp in a call that outlives KJB's time closes the live link in time asked of iOS and has a new one once it is back`() = runBlocking {
+        val links = LiveLinks()
+        val made = camped { launch(started = true, http = SongServer(1), sockets = links) }
+        assertTrue(mainUntil { made.front.value && links.opened.value > 0 }, "no live link")
+        val opened = links.opened.value
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertFalse(mainUntil(500.milliseconds) { "close 1000" in calls.value }, "closed under a live Camp")
+
+        val asked = scope.async {
+            made.camp.rest()
+            tasks
+        }
+        assertTrue(mainUntil { asked.isCompleted }, "let go")
+        assertEquals(listOf("asked"), asked.await(), "before the player gives its own time back")
+        links.closes.value = true
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue("close 1000" in calls.value)
+        checkNotNull(made.socket).networkChanged()
+        assertFalse(mainUntil(1.seconds) { links.opened.value > opened }, "a new network alone opens none")
+
+        val back = scope.launch { made.camp.resumed() }
+        assertTrue(mainUntil { back.isCompleted && links.opened.value > opened }, "no new link")
+        assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+    }
+
     /** What Kit's KJB got, in order. */
     private val told = MutableStateFlow<List<Message>>(emptyList())
     private val nows: List<Message.Now> get() = told.value.filterIsInstance<Message.Now>()

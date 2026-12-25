@@ -523,11 +523,11 @@ class IosHuddleGraph(
     }
 
     /**
-     * Behind the front with no live Camp the live link closes (F-10): under way till that is done, [LINK_CLOSE_MS] at most,
-     * so friends' cards wake this phone again. Main queue only.
+     * The live link let go behind the front closes (F-10): under way till that is done, [LINK_CLOSE_MS] at most, so friends'
+     * cards wake this phone again. Main queue only.
      */
     private fun closeLink() {
-        if (front.value || camp.view.value.phase in Camp.LIVE || link.value == null) return
+        if (front.value || link.value == null) return
         val share = Share().apply { take() }
         scope.launch {
             try {
@@ -578,7 +578,7 @@ class IosHuddleGraph(
                 sync = null
                 front.value = false
                 // Here, not as the flows tell it: iOS may stop KJB soon after this returns.
-                closeLink()
+                if (camp.view.value.phase !in Camp.LIVE) closeLink()
                 finishParts()
             },
         )
@@ -590,10 +590,10 @@ class IosHuddleGraph(
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
-        // A Camp over behind the front let the link go.
+        // A Camp behind the front held it, till it was over or a call outlived KJB's time.
         scope.launch(Dispatchers.Main.immediate) {
-            camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collect {
-                closeLink()
+            socket?.held?.collect { held ->
+                if (!held) closeLink()
                 finishParts()
             }
         }

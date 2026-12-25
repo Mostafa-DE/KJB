@@ -207,7 +207,10 @@ class PhoneStates(
         pause(PausedBy.USER)
     }
 
-    /** The queue was emptied, and no Camp's follower puts another on: a call's end plays nothing put on since. A Play's wait for its songs stays. */
+    /**
+     * The queue was emptied, and no Camp's follower puts another on, or a call outlived this host's Camp: the call's end plays
+     * nothing put on since. A Play's wait for its songs stays.
+     */
     fun emptied() {
         resumes = false
     }
