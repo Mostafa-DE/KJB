@@ -229,7 +229,7 @@ class SongSheetsIosTest {
             when (shown.value) {
                 0 -> CollectionMenuSheet("Harbour Glass", "Wren", art = { Text("cover") }, albumRows(artistPage = true, coversTags = false), onDismiss = {}) { done += it.name }
                 1 -> SelectionMoreSheet(2, onInfo = null, onEditTags = {}, onHide = { done += "hide" }, onTrash = {}, onDismiss = {})
-                else -> SongTrashDialog(1, onCancel = {}) { done += "trash" }
+                else -> SongTrashDialog(2, onCancel = {}) { done += "trash" }
             }
         }
         onNodeWithText("Go to artist").performClick()
@@ -240,7 +240,7 @@ class SongSheetsIosTest {
         onNodeWithText("Hide").performClick()
         shown.value = 2
         waitForIdle()
-        onNodeWithText("Delete 1 song?").assertExists()
+        onNodeWithText("Delete 2 songs?").assertExists()
         onNodeWithText("Delete from phone").performClick()
         waitForIdle()
         assertEquals(listOf("GO_TO_ARTIST", "hide", "trash"), done)
@@ -342,7 +342,7 @@ class SongSheetsIosTest {
         val own = OwnSettings(library = true)
         own.start()
         val offline = OfflineGraph()
-        // The iPhone's own player asks UIKit's app for its scenes, and a test binary has none.
+        // The iPhone's own player asks UIKit's app for its scenes, and a test binary has none: PlayerStartTest.swift deletes with it.
         val core = PlayerCore(
             object : QueueStorage {
                 override suspend fun load() = QueueBook() to Repeat.OFF
@@ -357,10 +357,11 @@ class SongSheetsIosTest {
         }
         val sheets = SongSheets()
         lateinit var toasts: ToastState
-        fun files() = FileSystem.SYSTEM.list(own.songs).map { it.name }.filter { it.endsWith(".mp3") }
+        fun files() = FileSystem.SYSTEM.list(own.songs).map { it.name }.filter { it.endsWith(".mp3") || it.endsWith(".lrc") }
         fun listed() = (graph.library.value as? LibraryState.Ready)?.library?.all.orEmpty().map { it.ref }.sortedBy { it.path }
         try {
-            listOf("Paper Lantern.mp3", "Tide Bell.mp3").forEach { name -> FileSystem.SYSTEM.write(own.songs / name) { writeUtf8("made-up song") } }
+            // The last is the person's own.
+            listOf("Paper Lantern.mp3", "Tide Bell.mp3", "Tide Bell.lrc").forEach { name -> FileSystem.SYSTEM.write(own.songs / name) { writeUtf8("made-up song") } }
             val (kept, bell) = listOf("Paper Lantern", "Tide Bell").map { SongRef("kjb-docs:/$it.mp3") }
             IosLibraryGraph.graph().repository.refresh()
             assertTrue(mainUntil(10.seconds) { listed() == listOf(kept, bell) }, "listed ${listed()}")
@@ -386,18 +387,17 @@ class SongSheetsIosTest {
                 assertTrue(mainUntil(10.seconds) { shows("Song info") }, "the sheet: ${lines()}")
                 assertTrue(shows("Delete from phone"), "no way to delete: ${lines()}")
                 onNodeWithText("Delete from phone").performScrollTo().performClick()
-                assertTrue(mainUntil(10.seconds) { shows("Delete 1 song?") }, "the question: ${lines()}")
-                assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.mp3"), files(), "before the yes")
+                assertTrue(mainUntil(10.seconds) { shows("Delete “Tide Bell”?") }, "the question: ${lines()}")
+                assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), files(), "before the yes")
                 onNodeWithText("Delete from phone").performClick()
                 assertTrue(mainUntil(10.seconds) { waitForIdle(); toasts.current?.toast?.text == "Song deleted" }, "said ${toasts.current?.toast?.text}")
                 assertNull(sheets.open)
             }
-            assertEquals(listOf("Paper Lantern.mp3"), files())
+            assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.lrc"), files())
             assertEquals(listOf(kept), core.book.value.queues.single().items.map { it.song })
             assertTrue(mainUntil(10.seconds) { listed() == listOf(kept) }, "listed ${listed()}")
             val lists = runBlocking { graph.playlists.state.first { it.playlists.isNotEmpty() } }
             assertEquals(listOf(kept) to emptyList(), lists.playlists.single().songs to lists.favouriteSongs)
-            assertNotNull(IosUiGraph.deleteSongs, "the iPhone's own graph deletes")
         } finally {
             offline.close()
             own.close()

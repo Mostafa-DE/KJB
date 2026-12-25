@@ -121,6 +121,7 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.SongFile
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.LibrarySettings
@@ -5179,6 +5180,41 @@ class CampPlayerLayoutTest {
             compose.waitUntil("the app says the song wasn't moved", 5_000) { toasts.current != null }
             assertEquals(compose.activity.getString(R.string.dupes_trash_failed), toasts.current?.toast?.text)
             assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
+        }
+    }
+
+    @Test
+    fun deleteMineForGoodSettlesItsOwnSongAloneAndAsksAgainAboutOneNotDeleted() {
+        val bell = SongRef("/storage/emulated/0/Music/Made up/Brass Bell.mp3")
+        val answers = mapOf(SongRef(own) to CompletableDeferred<Deleted?>(), bell to CompletableDeferred<Deleted?>())
+        val graph = { app: UiGraph ->
+            object : UiGraph by app {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(answers.keys.map { song(it.path.removePrefix("/storage/emulated/0/")) }, Settings())))
+                override val deleteSongs: suspend (List<Song>) -> Deleted? = { answers.getValue(it.single().ref).await() }
+            }
+        }
+        fun asked() = compose.onAllNodes(hasText(sharedWords("camp_delete_mine"))).fetchSemanticsNodes().size
+        fun duplicates() = HuddleGraph.camp(compose.activity).view.value.duplicates.keys
+        anotherVersion(graph) {
+            repeat(2) {
+                compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
+                compose.waitForIdle()
+                compose.onNodeWithText(sharedWords("lib_song_delete")).performClick()
+                compose.waitForIdle()
+            }
+            assertEquals("both are being deleted", 0 to setOf("h-lantern", "h-bell"), asked() to duplicates())
+            answers.getValue(SongRef(own)).complete(Deleted(listOf(SongRef(own)), left = 0))
+            compose.waitUntil("Paper Lantern alone is settled", 5_000) { duplicates() == setOf("h-bell") }
+            assertEquals(0, asked())
+            answers.getValue(bell).complete(null)
+            compose.waitUntil("the Camp asks about Brass Bell again", 5_000) { asked() == 1 }
+            assertEquals(setOf("h-bell"), duplicates())
+            // Put away by the person, it waits for the Camp's end.
+            compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords("remove_cancel")).performClick()
+            compose.waitForIdle()
+            assertEquals(0 to setOf("h-bell"), asked() to duplicates())
         }
     }
 

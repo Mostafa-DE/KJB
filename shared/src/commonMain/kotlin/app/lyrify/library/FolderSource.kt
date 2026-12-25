@@ -110,6 +110,8 @@ class FolderSource(
     private val originOf: (Path) -> String? = { null },
     /** Keeps with a file, through moves and new names, what it is given: its [Picked.origin] and its size. What it can't keep is no failure. */
     private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
+    /** What a delete that left a song did, without its name. */
+    private val log: (String) -> Unit = {},
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
