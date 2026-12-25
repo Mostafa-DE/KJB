@@ -2429,7 +2429,7 @@ class Camp(
             postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
         }
         h.done.await()
-        // Told first thing in [stop], maybe on another thread: the Camp is over once the lock is free.
+        // [stop] completes it before the phase is told, maybe on another thread: the Camp is over once the lock is free.
         lock.withLock { }
         return true
     }

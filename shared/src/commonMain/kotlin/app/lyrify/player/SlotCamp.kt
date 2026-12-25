@@ -236,8 +236,8 @@ class SlotCamp(
     override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS + if (camp.view.value.phase == CampPhase.HOSTING) Camp.ACK_WAIT_MS else 0
 
     /**
-     * Rule D for a host (state table 2c, with no step 0); a member is only quiet, no step-out. Then whoever is still in the
-     * Camp lets the live link go, unless KJB was opened meanwhile.
+     * Rule D for a host (state table 2c, with no step 0); a member is only quiet, no step-out. Then the live link
+     * is let go: a host's whose Camp is over, and that of whoever is still in it unless KJB was opened meanwhile.
      */
     override suspend fun lastJobs() {
         if (camp.view.value.phase == CampPhase.HOSTING) {
