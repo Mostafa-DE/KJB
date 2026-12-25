@@ -967,7 +967,9 @@ class HuddleHostTest {
         val file = SongFile("h-tide", "opus", "Zm9vYmFyYmF6cXV4MTIzNA", "host", 4_000_000, 4, Long.MAX_VALUE)
         val now = System.currentTimeMillis()
         val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file))
-        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up Reef"))))
+        // The album's other song is here, so the one Get it a row can show is the first song's.
+        val here = song("Music/Auk/Harbour.mp3", title = "Harbour", artist = "Auk", album = "Lights", durationMs = 200_000)
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, CardSong("Harbour", "Auk", "Lights", 200_000))))
         val incoming = MutableStateFlow(emptyMap<String, IncomingFile>())
         val done = mutableListOf<String>()
         var at by mutableStateOf("postcard")
@@ -980,7 +982,7 @@ class HuddleHostTest {
             Shell(
                 graph = { app ->
                     object : UiGraph by app {
-                        override val cardMatcher = MutableStateFlow(cardMatcher(emptyList()))
+                        override val cardMatcher = MutableStateFlow(cardMatcher(listOf(here)))
                         override fun plays(ending: String) = if (iphone) ending != "opus" else app.plays(ending)
                         override val songFiles = object : SongFilesPort by app.songFiles {
                             override val cards = incoming
