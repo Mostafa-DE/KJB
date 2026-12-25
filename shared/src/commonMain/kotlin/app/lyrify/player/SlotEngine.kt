@@ -62,6 +62,15 @@ interface NodeGraph {
     /** The host clock in ns (mach host time), monotonic: [Render.hostNs]'s, so a render after a [play] reads later than it did then. */
     val nowNs: Long
 
+    /** Whether it renders: not before the first [play], at [rest], nor once the phone stopped it (a call, a new output). */
+    val running: Boolean
+
+    /** Renders nothing till the next [play], which starts it again. */
+    fun rest()
+
+    /** Stopped for good: no done of it is told any more. */
+    fun release()
+
     /** Drops every decoded buffer but those of [paths] (F-14). */
     fun keepBuffers(paths: Set<String>)
 }
@@ -102,6 +111,9 @@ private const val NEXT_AHEAD_MS: Long = 5_000
  */
 private const val END_MARGIN_US: Long = 100_000
 
+/** How long a start may give no render before it reads as stopped. */
+private const val START_WITHIN_NS: Long = 1_000_000_000
+
 /**
  * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
  * slot and the next one on the other slot, started on the sample after the boundary, gapless whatever its format. A queue
@@ -112,7 +124,7 @@ private const val END_MARGIN_US: Long = 100_000
  */
 @HiddenFromObjC
 class SlotEngine(
-    private val graph: NodeGraph,
+    private var graph: NodeGraph,
     private val listener: SlotListener,
     private val log: (String) -> Unit = {},
     private val following: () -> Boolean = { false },
@@ -125,7 +137,10 @@ class SlotEngine(
     private var next: Segment? = null
     private var currentIndex = -1
 
-    /** Where the song is while no render places it: paused, or since a seek or a load till the slot renders. */
+    /**
+     * Where the song is while no render places it: paused, since a seek or a load till the slot renders, or, as last heard,
+     * once the phone stopped the graph.
+     */
     private var heldMs = 0L
 
     /** Per slot, when its last play was asked: a render from before it is an older song's. */
@@ -137,6 +152,8 @@ class SlotEngine(
     private var failedInARow = 0
     private var repeat = Repeat.OFF
     private var rate = 1f
+    private var pitch = 1f
+    private var keepPitch = true
 
     /** A next song that could not be opened, and the song playing it was to follow: not opened again till either changes. */
     private var unreadable: Pair<Segment, Projected>? = null
@@ -179,7 +196,8 @@ class SlotEngine(
             entry(::promoteIfStarted)
             val segment = current ?: return heldMs
             val render = rendered(segment) ?: return heldMs
-            return heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
+            heldMs = heard(segment, render, graph.pathDelayUs).coerceIn(segment.fromFrame, segment.format.frames) * 1000 / segment.format.sampleRate
+            return heldMs
         }
 
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = entry {
@@ -232,9 +250,10 @@ class SlotEngine(
         if (index != currentIndex || current == null) seek(index, 0)
     }
 
+    /** Play or pause. A Play while asked to play starts a graph that stopped again ([playAgain]). */
     fun setPlayWhenReady(play: Boolean) = entry {
         promoteIfStarted()
-        if (play == playWhenReady) return@entry
+        if (play == playWhenReady) return@entry if (play && !graph.running) playAgain() else Unit
         if (!play) heldMs = positionMs
         playWhenReady = play
         if (play) {
@@ -243,6 +262,50 @@ class SlotEngine(
             drop()
             silence()
         }
+    }
+
+    /**
+     * The song goes on from the place last heard, after the phone stopped the graph (a call, a new output): up to a tick's
+     * time of it is heard twice, none is skipped; just after a gapless start, the last of the song before may be, no more than
+     * the path's delay. Nothing while paused, or once the queue ended.
+     */
+    fun playAgain() = entry {
+        promoteIfStarted()
+        if (!playWhenReady || current == null) return@entry
+        heldMs = positionMs
+        drop()
+        begin()
+    }
+
+    /** Whether the graph renders ([NodeGraph.running]). */
+    val running: Boolean get() = graph.running
+
+    /** Just after a start: asked to play a song it opened, and the graph did not start. */
+    val stalled: Boolean get() = playWhenReady && current != null && !graph.running
+
+    /** While the phone holds the sound (a call), nothing starts: a seek, a song chosen or an edit moves the place alone. */
+    var suppressed: Boolean = false
+
+    /** How long after a pause its last sound is out, and [rest] cuts nothing. */
+    val restInMs: Long get() = (graph.pathDelayUs + END_MARGIN_US) / 1000
+
+    /** The graph rests till the next play, unless it is asked to play. */
+    fun rest() {
+        if (!playWhenReady && graph.running) graph.rest()
+    }
+
+    /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */
+    fun replace(graph: NodeGraph) {
+        setPlayWhenReady(false)
+        release()
+        this.graph = graph
+        graph.setRate(rate, pitch, keepPitch)
+    }
+
+    /** Stopped for good, its [graph] too. */
+    fun release() {
+        drop()
+        graph.release()
     }
 
     fun setRepeat(repeat: Repeat) = entry {
@@ -255,6 +318,8 @@ class SlotEngine(
     fun setSpeed(speed: Float, pitch: Float, keepPitch: Boolean) = entry {
         promoteIfStarted()
         rate = speed
+        this.pitch = pitch
+        this.keepPitch = keepPitch
         graph.setRate(speed, pitch, keepPitch)
     }
 
@@ -263,13 +328,16 @@ class SlotEngine(
      * a song heard to its end whose done has not come: AVAudioPlayerNode's was seen missing for 10 s.
      */
     fun tick() = entry {
-        val playing = isPlaying
+        // From a seek till its first render it is not playing, and has not stopped.
+        val playing = isPlaying || sounded && starting()
         if (playing != sounded) {
             sounded = playing
             tell { onPlayingChanged(playing) }
         }
         val segment = current ?: return@entry
         val render = rendered(segment) ?: return@entry
+        // The phone may stop the graph before the next tick.
+        heldMs = positionMs
         failedInARow = 0
         if (heard(segment, render, graph.pathDelayUs + END_MARGIN_US) > segment.format.frames) {
             log("no done for song ${segment.uid}, ended by the tick")
@@ -313,6 +381,8 @@ class SlotEngine(
     /** [segment]'s slot's last render when it is of the slot's last play and past the segment's start. */
     private fun rendered(segment: Segment): Render? =
         graph.lastRender(segment.slot)?.takeIf { playWhenReady && it.hostNs > playedAtNs[segment.slot] && it.frame >= 0 }
+
+    private fun starting(): Boolean = current?.let { graph.running && !suppressed && graph.nowNs - playedAtNs[it.slot] < START_WITHIN_NS } == true
 
     /** The frame of its song [segment] was at [agoUs] before [render], at [rate]. */
     private fun heard(segment: Segment, render: Render, agoUs: Long): Long =
@@ -383,6 +453,8 @@ class SlotEngine(
         val segment = Segment(0, item.uid, item.song.path, format, (heldMs * format.sampleRate / 1000).coerceIn(0, format.frames))
         current = segment
         if (segment.fromFrame == format.frames) return ended(segment)
+        // Till [playAgain]: no render from before places it.
+        if (suppressed) return playedAtNs.set(0, graph.nowNs)
         graph.setGain(0, volume)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
         play(0, null)
@@ -401,7 +473,7 @@ class SlotEngine(
      */
     private fun lookAhead() {
         val segment = current ?: return
-        if (next != null) return
+        if (next != null || suppressed) return
         val at = nextIndex().takeIf { it >= 0 } ?: return
         val render = rendered(segment) ?: Render(0, startNode[segment.slot], 0)
         val sampleRate = segment.format.sampleRate

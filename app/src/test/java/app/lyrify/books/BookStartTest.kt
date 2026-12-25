@@ -297,7 +297,7 @@ class BookStartTest {
         val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
         val controls = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText()
         assertTrue(controls.contains("if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)"))
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         assertTrue(connection.contains("core.switch { it.toChapter(book, index, library(), core.now()) }"))
         // The chapter buttons and the cover's swipe step through goToChapter, a chapter's tap too.
         assertTrue(controls.contains("if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)"))
@@ -474,8 +474,9 @@ class BookStartTest {
         assertSame(state, state.keptFor(musicPlaying, library, now = 300))
         assertSame(state, state.keptFor(converted, null, now = 300))
         // Resume on the queues pages writes it too.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
-        assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { OpenedFiles.libraryCopyOf(context, path, it.all) } }) send { it.play() }"))
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
+        assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { copyOf(path, it) } }) play()"))
+        assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("override suspend fun copyOf(path: String, library: Library): Song? = OpenedFiles.libraryCopyOf(context, path, library.all)"))
     }
 
     @Test
@@ -682,7 +683,7 @@ class BookStartTest {
     @Test
     fun `every list, queue and car start goes through the book check, the Books tab's own start and Shuffle do not`() {
         // Unit tests run in the module's folder.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         // Play from start and Shuffle note a queue started for the play counter (LG1), the others a pick.
         listOf(
             "switchAsBook { it.play(songs, start, source, core.now()) }",

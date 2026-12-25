@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -14,16 +15,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import app.lyrify.R
@@ -34,6 +38,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Message
 import app.lyrify.library.Library
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlayerGraph
@@ -45,6 +50,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Suggested
 import app.lyrify.player.Switched
 import app.lyrify.player.Transport
 import app.lyrify.player.Undo
@@ -148,8 +154,8 @@ class QueueUndoTest {
     @Test
     fun removeFromQueueInTheRowsMenuComesBackOnUndo() {
         val before = queue(current = 0, positionMs = 0)
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.queue_song_more, "Lantern Moss 3.mp3")).performClick()
-        compose.onNodeWithText(compose.activity.getString(R.string.queue_remove)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("queue_song_more", "Lantern Moss 3.mp3")).performClick()
+        compose.onNodeWithText(sharedWords("queue_remove")).performClick()
         compose.waitForIdle()
         assertEquals(before.items.map { it.uid } - before.items[2].uid, uids())
         undoIt()
@@ -261,13 +267,28 @@ class QueueUndoTest {
                         }
 
                         override fun playNext(songs: List<SongRef>): Undo {
-                            asked += "next ${songs.size}"
+                            asked += "next ${songs.map { it.path.substringAfterLast('/') }}"
                             return Undo { asked += "next undone" }
                         }
 
                         override fun delete(queueId: String): Undo {
                             asked += "delete $queueId"
                             return Undo { asked += "delete undone" }
+                        }
+
+                        override fun deleteAll(ids: Collection<String>): Undo {
+                            asked += "all $ids"
+                            return Undo { asked += "all undone" }
+                        }
+
+                        override fun pin(queueId: String, on: Boolean): Boolean {
+                            asked += "pin $queueId $on"
+                            return true
+                        }
+
+                        override fun rename(queueId: String, name: String): Boolean {
+                            asked += "rename $queueId $name"
+                            return true
                         }
                     }
                 }
@@ -276,8 +297,8 @@ class QueueUndoTest {
         compose.onNodeWithText("Lantern Moss 4.mp3").performClick()
         compose.waitForIdle()
         val handle = compose.onNodeWithContentDescription(sharedWords("queue_move", "Lantern Moss 2.mp3"))
-        for (move in listOf(R.string.queue_move_up, R.string.queue_move_down)) {
-            handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(move))
+        for (move in listOf("queue_move_up", "queue_move_down")) {
+            handle.onParent().performCustomAccessibilityActionWithLabel(sharedWords(move))
             compose.waitForIdle()
         }
         val row = handle.onParent().fetchSemanticsNode().size.height
@@ -287,13 +308,13 @@ class QueueUndoTest {
             up()
         }
         compose.waitForIdle()
-        handle.onParent().performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_remove))
+        handle.onParent().performCustomAccessibilityActionWithLabel(sharedWords("queue_remove"))
         compose.waitForIdle()
         undoIt()
         page = Page.Queue(playing.id)
         compose.waitForIdle()
         // The button is measured with its word and without; the first is the one placed.
-        compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.queue_from_start)).onFirst().performClick()
+        compose.onAllNodesWithContentDescription(sharedWords("queue_from_start")).onFirst().performClick()
         compose.waitForIdle()
         // Made up goes to Recent, where a queue can be deleted.
         compose.runOnUiThread { PlayerGraph.core(compose.activity).change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
@@ -304,14 +325,36 @@ class QueueUndoTest {
         compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
         compose.waitForIdle()
         undoIt()
+        for (row in listOf(R.string.queue_pin, R.string.queue_rename)) {
+            compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
+            compose.waitForIdle()
+            compose.onNodeWithText(compose.activity.getString(row)).performClick()
+            compose.waitForIdle()
+        }
+        compose.onNode(hasSetTextAction()).performTextReplacement("Made up songs")
+        compose.onNodeWithText(compose.activity.getString(R.string.queue_rename)).performClick()
+        compose.waitForIdle()
         compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_delete))
+        compose.waitForIdle()
+        undoIt()
+        compose.onNodeWithText(compose.activity.getString(R.string.queues_clear_all)).performClick()
+        compose.waitForIdle()
+        compose.onAllNodesWithText(compose.activity.getString(R.string.queues_clear_all)).onLast().performClick()
+        compose.waitForIdle()
+        undoIt()
+        page = Page.Queue(playing.id)
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(sharedWords("queue_delete_button")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(compose.activity.getString(R.string.queue_delete)).performClick()
         compose.waitForIdle()
         undoIt()
         val id = playing.id
         assertEquals(
             listOf(
                 "jump $id 3", "move $id 1 0", "move $id 1 2", "move $id 1 3", "remove $id ${playing.items[1].uid}", "remove undone",
-                "start $id", "next ${songs.size}", "next undone", "delete $id", "delete undone",
+                "start $id", "next ${songs.map { it.path.substringAfterLast('/') }}", "next undone", "pin $id true", "rename $id Made up songs",
+                "delete $id", "delete undone", "all [$id]", "all undone", "delete $id", "delete undone",
             ),
             asked,
         )
@@ -380,8 +423,84 @@ class QueueUndoTest {
             }
             uis.value = ui(later, playing = true)
             books.value = later
-            assertTrue("$screen, another queue on", seen(if (screen is Page.Queue) compose.activity.getString(R.string.queue_resume) else "Paper Lantern.mp3"))
+            assertTrue("$screen, another queue on", seen(if (screen is Page.Queue) sharedWords("queue_resume") else "Paper Lantern.mp3"))
         }
+    }
+
+    @Test
+    fun aPhoneWithoutTheSongSheetsAndSuggestionsKeepsRemoveAndAsksForNeither() {
+        // The iPhone's switches: a song in the library, a suggested one and the last ones near would ask for each.
+        val book = QueueBook().play(songs.take(2), 0, source, now = 1).book.let { made ->
+            made.copy(queues = made.queues.map { it.copy(items = it.items.map { item -> item.copy(suggested = Suggested.AUTOPLAY) }, unshuffled = it.items.map { item -> item.uid }, smart = true) })
+        }
+        val read = Library.of(songs.map { song(it.path.removePrefix("/storage/emulated/0/")) }, Settings())
+        val removed = mutableListOf<Long>()
+        var on by mutableStateOf(false)
+        var page by mutableStateOf(false)
+        val asked = mutableSetOf<String>()
+        queue(
+            current = 0,
+            positionMs = 0,
+            graph = { app ->
+                object : UiGraph by app {
+                    override val features get() = app.features.copy(songSheets = on, suggestions = on)
+                    override val player = object : PlayerUiPort by app.player {
+                        override val book = MutableStateFlow(book)
+                        override val ui = MutableStateFlow<PlayerUi?>(null)
+                        override val library = MutableStateFlow<Library?>(read)
+                        override fun remove(queueId: String, uid: Long): Undo? {
+                            removed += uid
+                            return null
+                        }
+                    }
+
+                    @Composable
+                    override fun rememberReason(song: Song, after: Song?): String? {
+                        asked += "reason"
+                        return null
+                    }
+
+                    @Composable
+                    override fun SmartShuffleCard() {
+                        asked += "smart"
+                    }
+
+                    @Composable
+                    override fun AutoplayCard(queue: Queue) {
+                        asked += "autoplay"
+                    }
+
+                    @Composable
+                    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) {
+                        if (sheets.open != null) asked += "sheet"
+                    }
+                }
+            },
+        ) { key(on, page) { if (page) OneQueuePage(book.currentId!!) else QueueSheet(onClose = {}) } }
+        val more = sharedWords("queue_song_more", "Lantern Moss 2")
+        val addAll = sharedWords("queue_add_all", sharedPlural("lib_songs", 2, "2"))
+        for (shown in listOf(false, true)) {
+            page = shown
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(addAll).assertDoesNotExist()
+            compose.onNodeWithContentDescription(more).performClick()
+            compose.onNodeWithText(sharedWords("queue_remove")).performClick()
+            compose.waitForIdle()
+        }
+        assertEquals(List(2) { book.current!!.items[1].uid }, removed)
+        assertEquals(emptySet<String>(), asked)
+        // With both on, as Android has them, each is asked, the page offers Add all, and "⋯" opens the song sheet.
+        on = true
+        for (shown in listOf(true, false)) {
+            page = shown
+            compose.waitForIdle()
+            if (shown) compose.onNodeWithContentDescription(addAll).assertExists()
+            assertEquals(setOf("reason", "smart", "autoplay"), asked)
+            compose.onNodeWithContentDescription(more).performClick()
+            compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); "sheet" in asked }
+            asked.clear()
+        }
+        assertEquals("nothing more removed", 2, removed.size)
     }
 
     /** The app's Camp as this phone sees it (ReorderHandleTest's). */

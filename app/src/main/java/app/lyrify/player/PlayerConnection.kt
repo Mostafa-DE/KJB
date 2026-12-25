@@ -13,66 +13,19 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.lyrify.LOG_TAG
 import app.lyrify.R
-import app.lyrify.books.BookNow
-import app.lyrify.books.BookState
 import app.lyrify.books.BookStore
-import app.lyrify.books.asBook
-import app.lyrify.books.resumeIntoBook
-import app.lyrify.books.toChapter
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
-import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
-import app.lyrify.library.SongRef
-import app.lyrify.ui.campAsks
+import app.lyrify.ui.OwnPlayerPort
 import com.google.common.util.concurrent.ListenableFuture
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.SharingStarted
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import java.util.Date
 import java.util.concurrent.ExecutionException
-
-/**
- * What the screens show for KJB's own player: the queue playing from the model, the song from the library (else the tags
- * of the [opened] copy it is, by path), and the transport from the session's player while the screens are connected to it
- * ([transport] for that song), else the place saved ([place], or the queue's own). Null when nothing is loaded. While
- * the transport is live the place saved every [PLACE_EVERY_MS] picks the song only: its position moves no field the
- * screens show, so the player is not recomposed for it (u2fix).
- */
-fun playerUi(book: QueueBook, repeat: Repeat, place: PlaybackPlace?, transport: Transport, library: Library?, now: Long, opened: Map<String, Song> = emptyMap()): PlayerUi? {
-    val queue = book.current ?: return null
-    val placed = if (place != null && place.queueId == queue.id) withPlace(book, place).current ?: queue else queue
-    val item = placed.current ?: return null
-    val song = library?.resolver?.find(item.song)
-    val copy = if (song == null) opened[item.song.path] else null
-    val live = transport.connected && transport.uid == item.uid
-    val length = if (live && transport.durationMs > 0) transport.durationMs else (song ?: copy)?.durationMs ?: 0
-    return PlayerUi(
-        book = book,
-        queue = if (live) placed.copy(positionMs = queue.positionMs, updatedAt = queue.updatedAt) else placed,
-        item = item,
-        song = song,
-        playing = live && transport.playing,
-        positionMs = if (live) transport.positionMs else placed.positionMs,
-        at = if (live) transport.at else now,
-        speed = if (live) transport.speed else 1f,
-        durationMs = length,
-        repeat = repeat,
-        library = library,
-        opened = copy,
-    )
-}
 
 /**
  * [queue]'s name as the app shows it, the same in every list: the user's name, else its source and the time it started
@@ -115,49 +68,29 @@ fun sourceLabel(context: Context, source: QueueSource, songs: Int): String {
 /**
  * The screens' side of KJB's player, one per process ([PlayerGraph.connection]): [ui] for the player, the Now bar and
  * the queue pages; transport through a MediaController to [PlaybackService] (which starts the service, and keeps it in
- * the foreground while it plays); queue changes straight into the model ([PlayerCore]), which the service applies.
- * Implements the lists' [PlaybackCommands], the Add to sheet's queues included; a book's file started from a list or a
- * queue plays its book ([asBook], by the [repository]'s library and [books], `books.json`). Connected while a screen is
+ * the foreground while it plays); queue changes as [OwnPlayerPort] makes them. Connected while a screen is
  * shown ([attach], [detach]), or on demand for a command. Main thread only.
  */
 @OptIn(UnstableApi::class)
 class PlayerConnection(
     private val context: Context,
-    private val core: PlayerCore,
-    private val repository: LibraryRepository,
-    private val scope: CoroutineScope,
-    /** `books.json`: where a book started from a list or a queue plays from, and an Opened file queue's place kept. */
-    private val bookStore: BookStore,
-) : PlayerUiPort {
-    private val books: StateFlow<BookState> get() = bookStore.state
-    private val transport = MutableStateFlow(Transport())
+    core: PlayerCore,
+    repository: LibraryRepository,
+    scope: CoroutineScope,
+    bookStore: BookStore,
+) : OwnPlayerPort(
+    core, repository.state, scope, bookStore,
+    camp = { HuddleGraph.camp(context).view.value },
+    liveCamp = CampPart.liveCamp,
+    opened = combine(OpenedFiles.songs, HuddleGraph.files(context).arriving, Map<String, Song>::plus),
+    names = { queueLabels(context, it) },
+    ticks = SystemClock::elapsedRealtime,
+    suggests = true,
+) {
     private var controller: MediaController? = null
     private var connecting: ListenableFuture<MediaController>? = null
     private val waiting = mutableListOf<(MediaController) -> Unit>()
     private var users = 0
-
-    /** A Resume waiting on a cache copy's lookup. */
-    private var resuming: Job? = null
-    override val library: StateFlow<Library?> = repository.state.map { (it as? LibraryState.Ready)?.library }.stateIn(scope, SharingStarted.Eagerly, null)
-
-    override val book: StateFlow<QueueBook> get() = core.book
-
-    override val ui: StateFlow<PlayerUi?> = combine(core.book, core.repeat, core.place, transport, combine(this.library, combine(OpenedFiles.songs, HuddleGraph.files(context).arriving, Map<String, Song>::plus), ::Pair)) { book, repeat, place, transport, (songs, opened) ->
-        playerUi(book, repeat, place, transport, songs, SystemClock.elapsedRealtime(), opened)
-    }.stateIn(scope, SharingStarted.Eagerly, null)
-
-    override val toRecent: SharedFlow<Unit> get() = core.toRecent
-
-    private val _campPick = MutableStateFlow<CampPicked?>(null)
-
-    override val campPick: StateFlow<CampPicked?> = _campPick.asStateFlow()
-
-    override suspend fun awaitNothingLoaded() = core.awaitNothingLoaded()
-
-    override val queues: StateFlow<List<QueueTarget>> = core.book.map { book ->
-        val names = queueLabels(context, book)
-        book.listed.map { queue -> QueueTarget(queue.id, names.getValue(queue.id), queue.items.size, playing = queue.id == book.currentId, camp = queue.source.key.takeIf { queue.source.kind == SourceKind.CAMP }) }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) = read(player)
@@ -175,15 +108,9 @@ class PlayerConnection(
         if (users == 0 && waiting.isEmpty()) release()
     }
 
-    // Transport
-
-    override val liveCamp: StateFlow<String?> get() = CampPart.liveCamp
-
-    override fun playPause() {
-        if (ui.value?.playing == true) send { it.pause() } else send { it.play() }
-    }
-
     override fun play() = send { it.play() }
+
+    override fun pause() = send { it.pause() }
 
     override fun next() = send { it.seekToNext() }
 
@@ -191,186 +118,13 @@ class PlayerConnection(
 
     override fun seekTo(positionMs: Long) = send { it.seekTo(positionMs.coerceAtLeast(0)) }
 
-    override fun seekBy(deltaMs: Long) {
-        val now = ui.value ?: return
-        seekTo(seekTarget(now.positionAt(SystemClock.elapsedRealtime()), now.durationMs, deltaMs))
-    }
+    override fun sourceName(source: QueueSource, songs: Int): String = sourceLabel(context, source, songs)
 
-    override fun cycleRepeat(): Repeat {
-        if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value
-        val next = Repeat.entries[(core.repeat.value.ordinal + 1) % Repeat.entries.size]
-        core.setRepeat(next)
-        return next
-    }
+    override suspend fun copyOf(path: String, library: Library): Song? = OpenedFiles.libraryCopyOf(context, path, library.all)
 
-    override fun cycleShuffle(): ShuffleStep {
-        core.change { it.cycleShuffle(core.shuffleRandom(), CampPart.liveCamp.value) }
-        return core.book.value.current?.shuffleStep ?: ShuffleStep.OFF
-    }
+    override fun extras(): PlayerExtras = PlayerGraph.extras(context)
 
-    override fun plainShuffle() = core.change { it.plainShuffle() }
-
-    override fun keepMood(on: Boolean) = core.change { if (on) it.moodOn(CampPart.liveCamp.value) else it.moodOff() }
-
-    // The lists' commands
-
-    override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {
-        if (campAsks(HuddleGraph.camp(context).view.value, source)) {
-            _campPick.value = CampPicked(songs, start, source)
-            return
-        }
-        if (switchAsBook { it.play(songs, start, source, core.now()) }) send { it.play() }
-    }
-
-    override fun picked(play: Boolean): CampPicked? {
-        val pick = _campPick.value ?: return null
-        _campPick.value = null
-        if (!play) return pick
-        val own = pick.own
-        if (own != null) own.invoke() else if (switchAsBook { it.play(pick.songs, pick.start, pick.source, core.now()) }) send { it.play() }
-        return pick
-    }
-
-    override fun campPickAhead(note: String?, ahead: suspend (List<SongRef>) -> Unit) = _campPick.update { it?.copy(note = note, ahead = ahead) }
-
-    override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) {
-        if (core.book.value.current?.from(source) != true) {
-            core.switch { book -> book.play(songs, start, source, core.now()).let { it.copy(book = it.book.place(start, positionMs)) } }
-        }
-        send { it.play() }
-    }
-
-    override fun markAlone(song: SongRef, positionMs: Long) = orCamp(picked(), { listOf(song) }) {
-        PlayerGraph.extras(context).jumpingTo = song.path
-        playFrom(listOf(song), 0, positionMs, picked())
-    }
-
-    override fun playAlong(song: SongRef, positionMs: Long, source: QueueSource) = orCamp(source, { listOf(song) }) {
-        core.switch { it.playAlong(song, positionMs, source, core.now()) }
-        send { it.play() }
-    }
-
-    override fun shuffle(songs: List<SongRef>, source: QueueSource) = orCamp(source, { songs.shuffled(core.shuffleRandom()) }) {
-        core.switch(Move.START) { it.shuffle(songs, source, core.shuffleRandom(), core.now()) }
-        send { it.play() }
-    }
-
-    override fun playNext(songs: List<SongRef>): Undo? = core.edit { book ->
-        book.playNext(songs, picked(), core.now())?.let { edited ->
-            val made = edited.before.isEmpty()
-            val uids = edited.book.queue(edited.queueId)?.items?.map { it.uid }.orEmpty()
-            edited.book to Undo { core.change { if (made) it.removeUids(edited.queueId, uids) else it.restore(edited.queueId, edited.before) } }
-        }
-    }
-
-    override fun addToQueue(songs: List<SongRef>): Undo? = core.edit { book ->
-        book.addToCurrent(songs, picked(), core.now())?.takeIf { it.added > 0 }?.let { added ->
-            added.book to Undo { core.change { it.removeUids(added.queueId, added.uids) } }
-        }
-    }
-
-    // The Add to sheet's queues
-
-    override fun addToQueue(id: String, songs: List<SongRef>): QueueAdded? = core.edit { book ->
-        book.addTo(id, songs)?.let { added ->
-            val undo = if (added.added > 0) Undo { core.change { it.removeUids(added.queueId, added.uids) } } else null
-            added.book to QueueAdded(added.added, added.already, undo)
-        }
-    }
-
-    override fun keepMood(song: SongRef, source: QueueSource) = orCamp(source, { listOf(song) }) {
-        core.switch { it.keepMood(song, source, core.now()) }
-        send { it.play() }
-    }
-
-    override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->
-        val from = source ?: picked()
-        // The source's own name as the name keeps the queue named after its source, as Rename can change later.
-        val own = name.trim().takeUnless { it == sourceLabel(context, from, songs.distinctBy { song -> song.path }.size) }
-        book.newQueue(own, songs, from, core.now())?.let { made ->
-            val id = made.book.saved.first()
-            made.book to Undo { core.change { it.delete(id) } }
-        }
-    }
-
-    // The queue pages
-
-    override fun rename(queueId: String, name: String) = core.change { it.rename(queueId, name) }
-
-    override fun ownCopy() = core.ownCopy()
-
-    override fun delete(queueId: String): Undo? = core.edit { book ->
-        book.deleted(queueId)?.let { gone -> gone.book to Undo { core.change { it.undelete(gone) } } }
-    }
-
-    override fun deleteAll(ids: Collection<String>): Undo? = core.edit { book ->
-        book.deletedAll(ids)?.let { cleared -> cleared.book to Undo { core.change { it.undeleteAll(cleared) } } }
-    }
-
-    override fun pin(queueId: String, on: Boolean) = core.change { if (on) it.pin(queueId) else it.unpin(queueId) }
-
-    override fun resume(queueId: String) = playQueue(queueId, { it.items.drop(it.index) }) {
-        resuming?.cancel()
-        resuming = scope.launch {
-            if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { OpenedFiles.libraryCopyOf(context, path, it.all) } }) send { it.play() }
-        }
-    }
-
-    override fun playFromStart(queueId: String) = playQueue(queueId, Queue::items) {
-        if (switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }) send { it.play() }
-    }
-
-    override fun jump(queueId: String, index: Int) = playQueue(queueId, { listOfNotNull(it.items.getOrNull(index)) }) {
-        if (switchAsBook { it.jump(queueId, index, core.now()) }) send { it.play() }
-    }
-
-    override fun toChapter(book: BookNow, index: Int) {
-        core.switch { it.toChapter(book, index, library(), core.now()) }
-        send { it.play() }
-    }
-
-    override fun move(queueId: String, from: Int, to: Int) = core.change { it.move(queueId, from, to) }
-
-    override fun remove(queueId: String, uid: Long): Undo? = core.edit { book ->
-        book.remove(queueId, uid)?.let { removed ->
-            removed.book to if (removed.queueGone) null else Undo { core.change { it.putBack(removed.queueId, removed.item, removed.at, removed.order) } }
-        }
-    }
-
-    override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) {
-        if (songs.isEmpty()) return done(null)
-        scope.launch { done(LibraryGraph.playlists(context).create(name, songs)?.name) }
-    }
-
-    private fun picked(): QueueSource = pickedSource("")
-
-    private fun isCampCopy(book: QueueBook, queueId: String): Boolean =
-        campCopy(HuddleGraph.camp(context).view.value, book.queue(queueId), playing = queueId == book.currentId)
-
-    /**
-     * [own] plays queue [queueId]: the queue playing at once, another as [orCamp] has it ([songs] of it what the Camp would
-     * take); never this phone's copy of its Camp queue (a host's or a member's).
-     */
-    private fun playQueue(queueId: String, songs: (Queue) -> List<QueueItem>, own: () -> Unit) {
-        val book = core.book.value
-        val queue = book.queue(queueId)?.takeUnless { isCampCopy(book, queueId) } ?: return
-        if (queueId == book.currentId) own() else orCamp(queue.source, { songs(queue).map { it.song } }, own)
-    }
-
-    /** [own] plays at once, or, while this phone's Camp asks first ([campAsks]), waits for the Camp's sheet with [songs]. */
-    private fun orCamp(source: QueueSource, songs: () -> List<SongRef>, own: () -> Unit) {
-        if (campAsks(HuddleGraph.camp(context).view.value, source)) _campPick.value = CampPicked(songs(), 0, source, own) else own()
-    }
-
-    /**
-     * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.
-     * The user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
-     */
-    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
-        core.switch(move) { book -> book.asBook(change(book), library(), books.value, core.now()) }
-
-    /** The library as read now, not as [library] last passed it on: a book started right after the read is known. */
-    private fun library(): Library? = (repository.state.value as? LibraryState.Ready)?.library
+    override fun playlists(): PlaylistStore = LibraryGraph.playlists(context)
 
     // The controller
 
@@ -424,10 +178,4 @@ class PlayerConnection(
             durationMs = player.duration,
         )
     }
-}
-
-/** Where a seek button's jump of [deltaMs] lands from [positionMs]: never before the start, nor past the end of a known length. */
-fun seekTarget(positionMs: Long, durationMs: Long, deltaMs: Long): Long {
-    val target = (positionMs + deltaMs).coerceAtLeast(0)
-    return if (durationMs > 0) target.coerceAtMost(durationMs) else target
 }

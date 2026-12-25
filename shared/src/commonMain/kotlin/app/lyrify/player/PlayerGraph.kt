@@ -12,11 +12,13 @@ import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
+import app.lyrify.library.LibraryState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -303,6 +305,19 @@ class PlayerCore(
      * user's edit, so a member's Camp copy is not made its own by it ([split]).
      */
     fun upkeep(change: (QueueBook) -> QueueBook): Boolean = changed(own = false, change)
+
+    /** Each library read of [libraries], once the queues are read: moved songs take their new path, and songs gone leave the saved queues. */
+    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+        _ready.first { it }
+        libraries.collect { state ->
+            val library = (state as? LibraryState.Ready)?.library ?: return@collect
+            // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the answers
+            // are taken, and a song queued meanwhile is looked up there.
+            val queued = _book.value
+            val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
+            upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
+        }
+    }
 
     private fun changed(own: Boolean, change: (QueueBook) -> QueueBook): Boolean = whenReady {
         val before = folded()

@@ -18,10 +18,12 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.StateFlow
@@ -87,6 +89,13 @@ interface UiGraph {
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /**
+     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
+     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     */
+    @Composable
+    fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
+
+    /**
      * The song picker, full screen, for a song to send a friend (Huddle's Send <name> a song); [onPick] gets the song's
      * path. A slot (u-plan.md 8.1's Slots rule): Android's is TonesScreen.kt's SongPickerScreen, till U4b moves it and
      * drops this; the iPhone draws none.
@@ -109,6 +118,20 @@ interface UiGraph {
      */
     @Composable
     fun rememberWhyThis(ui: PlayerUi): WhyThis
+
+    /**
+     * A queue's suggestions (QueueScreens.kt), asked only while [UiFeatures.suggestions] is on: why [song] is suggested
+     * [after] another, null while it is worked out or with reasons off, and the cards of Smart shuffle and Autoplay.
+     * Slots (u-plan.md 8.1's Slots rule): Android's are SuggestionSheets.kt's, which stays in :app with the suggestions.
+     */
+    @Composable
+    fun rememberReason(song: Song, after: Song?): String?
+
+    @Composable
+    fun SmartShuffleCard()
+
+    @Composable
+    fun AutoplayCard(queue: Queue)
 
     /**
      * About one song in how many Smart shuffle now makes a suggestion, for its message; asked only as Shuffle turns to it
@@ -182,6 +205,8 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
+    /** The song sheet, Add to and a selection's verbs: off on the iPhone till U4c brings them. */
+    val songSheets: Boolean,
     val suggestions: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */

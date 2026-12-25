@@ -383,7 +383,7 @@ class CampScreenTest {
     @Test
     fun `the host's copy's page adds and saves the Camp queue's songs as it shows them, not the copy's (u3-24)`() {
         // The songs themselves: campSongs (:shared-ui's CampSheetsTest), a member's copy's page too (PR #5).
-        val page = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun OneQueuePage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("fun OneQueuePage(").substringBefore("\n}\n")
         assertTrue(page.contains("val shown = queue?.let { if (campCopy(view, it, playing = id == book.currentId)) it.copy(items = rememberCampSongs()"))
         assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }"))
         assertTrue(page.contains("QueueDialogs(dialog, if (dialog == QueueDialog.SAVE_AS_PLAYLIST) saving ?: shown else queue,"))
@@ -427,8 +427,8 @@ class CampScreenTest {
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("CampBars("))
         // Every list's tap goes through PlaybackCommands.play: in a Camp it waits there for the Camp's sheet.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
-        assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText().contains("if (campAsks(camp(), source)) {"))
+        assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("camp = { HuddleGraph.camp(context).view.value },"))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("        CampHost()\n"))
     }
 

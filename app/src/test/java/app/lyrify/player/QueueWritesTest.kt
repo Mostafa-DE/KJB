@@ -361,7 +361,7 @@ class QueueWritesTest {
             "QueueBook.delete(String)" to { allow(away) { core.change { it.delete(copy) } } },
             "QueueBook.deleted(String)" to { allow(away) { core.edit { b -> b.deleted(copy)?.let { it.book to it } } } },
             // A read for the player's screen and its controller, not a write.
-            "PlayerConnectionKt.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
+            "PlayerConnectionShared.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
             "QueueBook.deletedAll(Collection)" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
             // A restore of a backup without this Camp's copy, and an import's queues put in and taken back.
             "RestorePlan.Companion.mergeQueues(QueueBook, QueueBook)" to { allow(hosted) { core.change { RestorePlan.mergeQueues(it, QueueBook().play(songs, 0, songsTab, currentTime).book) } } },
