@@ -856,6 +856,7 @@ class HuddleHostTest {
         val cards = MutableStateFlow(emptyMap<String, IncomingFile>())
         val done = mutableListOf<String>()
         var plays by mutableStateOf(true)
+        var player by mutableStateOf(false)
         runBlocking {
             HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
             assertTrue(history().keep(listOf(Received("c-tide", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard), file = file))), playsFrom = 0))
@@ -864,7 +865,7 @@ class HuddleHostTest {
             Shell(
                 graph = { app ->
                     object : UiGraph by app {
-                        override val features = app.features.copy(player = false, sendSongs = false)
+                        override val features get() = app.features.copy(player = player, sendSongs = false)
                         override val cardMatcher = matcher
                         override fun plays(ending: String) = plays
                         override val songFiles = object : SongFilesPort by app.songFiles {
@@ -900,6 +901,13 @@ class HuddleHostTest {
         assertTrue(shown(sharedWords("huddle_found")))
         matcher.value = cardMatcher(emptyList())
         showing(sharedWords("huddle_file_never_plays"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        // The song here on another album: maybe it, and with the player that is what is asked.
+        matcher.value = cardMatcher(listOf(tide.copy(album = "Another Album")))
+        showing(sharedWords("huddle_maybe"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        player = true
+        showing(sharedWords("huddle_maybe_title"))
         assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
     }
 

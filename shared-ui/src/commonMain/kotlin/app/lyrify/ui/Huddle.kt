@@ -219,7 +219,7 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
 /** A song saved in a format this phone can't play (on the iPhone, any [FolderSource] does not list): its library never lists it. */
 private val IncomingFile.savedInVain: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
 
-/** One this phone can't play ([UiGraph.plays]): [savedInVain], or not come and not on its way, where it is not offered. */
+/** One this phone can't play ([UiGraph.plays]): [savedInVain], or its file neither here nor on its way, so nothing gets it. */
 internal fun IncomingFile.cannotPlay(plays: (String) -> Boolean): Boolean = savedInVain || stage !in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) && !plays(file.ext)
 
 /** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
@@ -405,9 +405,10 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
 /**
  * A friend's song's one main button (fx13), on their sheet, the card they sent and their card on the Huddle page: Play
  * for a song you have ([offer]); for one you lack, where their copy stands ([copy], [copyState]): Get <name>'s copy, each
- * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, or Download for a
- * file left on the server; a friend on a KJB before 4.2 ([copy] null) needs it to send songs. Not matched yet: a blank of
- * its size, so nothing moves once it is (fx5, item 16). A loose match asks "Is this the song?" in its own place.
+ * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, Download for a
+ * file left on the server, or that this phone can't play it, with no tap ([cannotPlay]); a friend on a KJB before 4.2
+ * ([copy] null) needs it to send songs. Not matched yet: a blank of its size, so nothing moves once it is (fx5, item 16).
+ * A loose match asks "Is this the song?" in its own place.
  * [compact]: the Huddle page's card.
  */
 @Composable

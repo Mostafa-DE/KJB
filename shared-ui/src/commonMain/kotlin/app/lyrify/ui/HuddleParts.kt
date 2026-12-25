@@ -475,9 +475,9 @@ fun NewMark(text: String = stringResource(Res.string.huddle_new)) {
 /**
  * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
  * list. [file]: the song's own file, the stage to show ([shown]) and its words ([copyWords]), said instead of Not in your
- * library: on its way or saved (as maybe), or not to be had, as one saved that this phone can't play (coral). [had]: its
- * audio was on this phone already (u6) in a file it can play ([hadHere]), In your library as any song you have (the
- * owner's pick A) while the library lists that copy.
+ * library: on its way or saved (as maybe), or not to be had, as one this phone can't play, saved or still to get (coral).
+ * [had]: its audio was on this phone already (u6) in a file it can play ([hadHere]), In your library as any song you have
+ * (the owner's pick A) while the library lists that copy.
  */
 @Composable
 fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
