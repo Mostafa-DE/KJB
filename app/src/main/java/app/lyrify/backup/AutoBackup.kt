@@ -187,8 +187,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
-     * `queues.json` could not be read (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
-     * leaves the queues out rather than save none.
+     * `queues.json` could not be read, or not written since (PlayerCore.stored), or the queues started over from it
+     * ([startedOver]): a backup leaves the queues out rather than save none.
      */
     override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
@@ -198,8 +198,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The merge off the main thread ([app.lyrify.player.PlayerCore.changeNow]). False while `queues.json` could not be
-     * read (the change would live in memory only, and be lost), or when it was not written: the restore waits for the
-     * file, so the queues' note goes only once they are in it.
+     * read, or not written since (the change would live in memory only, and be lost), or when this was not written: the
+     * restore waits for the file, so the queues' note goes only once they are in it.
      */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) { PlayerGraph.core(app).changeNow(MERGE_TRIES, change = change) }
 

@@ -4,6 +4,7 @@ import androidx.datastore.core.IOException as DataStoreIOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
@@ -97,6 +98,9 @@ internal class ReadAgain {
             },
         )
     }
+
+    /** What [load] gives, once it can. */
+    suspend fun <T : Any> read(load: suspend () -> T): T = reading<T?>(flow { emit(load()) }) { null }.filterNotNull().first()
 
     private companion object {
         const val FIRST_WAIT_MS: Long = 1_000

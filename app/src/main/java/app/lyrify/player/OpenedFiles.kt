@@ -440,15 +440,14 @@ object OpenedFiles {
     }
 
     /**
-     * Sweeps the copies no queue holds any more, whenever the queues change ([core]'s book) once they are read, in [scope]
+     * Sweeps the copies no queue holds any more, whenever the queues change ([core]'s book) once they are in their file, in [scope]
      * (the playback service's): what the player left goes, never what it plays or keeps, even on a cold start. Queues
-     * that could not be read sweep nothing.
+     * that could not be read, or not written once they were, sweep nothing till they are ([PlayerCore.awaitStored]).
      */
     fun watch(context: Context, core: PlayerCore, scope: CoroutineScope) {
         val root = folder(context)
         scope.launch(Dispatchers.Default) {
-            core.ready.first { it }
-            if (!core.stored) return@launch
+            core.awaitStored()
             core.book.map { it.queuedPaths().filterTo(HashSet()) { path -> path.startsWith(root.path + "/") } }.distinctUntilChanged().collect { queued ->
                 one.withLock {
                     withContext(Dispatchers.IO) {
