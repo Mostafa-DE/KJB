@@ -857,6 +857,29 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a list's tap on the kept part goes to its place after the queue's own place or its chapter, till one of those is kept`() = runTest {
+        for (first in listOf("chapter", "queue, left", "queue, playing")) {
+            val run = Late(this, keptAt(1, 300_000), queues = if (first == "chapter") QueueBook() else bookQueue(1).place(1, 300_000))
+            if (first != "queue, left") run.goOn()
+            if (first == "chapter") run.page.toChapter(bookNow(book, run.index, run.positionMs, run.store.state.value), 1)
+            if (first == "queue, left") run.playMusic()
+            run.hear(5)
+            if (first == "chapter") run.tap(2)
+            run.tap(1)
+            run.hear(5)
+            run.readAt()
+            assertEquals(first, 1, run.at.partIndex)
+            // At its place already, the queue's plays on.
+            val since = when (first) {
+                "chapter" -> 300_000L..331_000L
+                "queue, left" -> 336_000L..336_000L
+                else -> 341_000L..341_000L
+            }
+            assertTrue("$first: ${run.at}", run.at.positionMs in since)
+        }
+    }
+
+    @Test
     fun `a list's tap on the kept part some time after its chapter was tapped goes on from there, the place read late or at once`() = runTest {
         for (late in listOf(true, false)) {
             val run = Late(this, keptAt(1, 300_000), firstReadMs = if (late) 0 else 1)
@@ -867,6 +890,7 @@ class BookPlaybackTest {
             run.page.toChapter(bookNow(book, run.index, run.positionMs, run.store.state.value), 1)
             // Past a save of the place: the kept one is this one now.
             run.hear(20)
+            run.tap(2)
             run.tap(1)
             run.hear(5)
             run.readAt()
