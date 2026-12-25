@@ -100,7 +100,6 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.time.TimeSource
 import kotlin.time.measureTime
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -113,11 +112,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.ExperimentalResourceApi
-import org.jetbrains.compose.resources.ResourceReader
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
-import org.jetbrains.compose.resources.getSystemResourceEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -133,7 +129,6 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
-import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import app.lyrify.settings.SettingsStore
 import app.lyrify.tags.CoverVersions
 import app.lyrify.stats.InteractionsPort
@@ -1087,29 +1082,6 @@ class PlayerViewTest {
     private fun KeepSaid(says: MutableList<String>) {
         val toasts = LocalToasts.current
         LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
-    }
-
-    /**
-     * Holds the read of :shared-ui's string [name] till what it gives completes, as when another thread is still at it: the
-     * resources share one read of a string among all who ask for it. By reflection, as they offer no reader of one's own to
-     * [org.jetbrains.compose.resources.getString].
-     */
-    @OptIn(ExperimentalResourceApi::class)
-    private fun holdWords(name: String): CompletableDeferred<Unit> {
-        val gate = CompletableDeferred<Unit>()
-        val library = "org.jetbrains.compose.resources"
-        Class.forName("$library.ResourceCaches").run { getMethod("clear\$components_resources_library").invoke(getField("INSTANCE").get(null)) }
-        val reader = Class.forName("$library.ResourceReaderKt").getMethod("getDefaultResourceReader").invoke(null) as ResourceReader
-        val held = object : ResourceReader by reader {
-            override suspend fun readPart(path: String, offset: Long, size: Long): ByteArray {
-                gate.await()
-                return reader.readPart(path, offset, size)
-            }
-        }
-        val load = Class.forName("$library.StringResourcesKt").declaredMethods.single { it.name == "loadString" && it.parameterCount == 4 }.apply { isAccessible = true }
-        val words = sharedResources<StringResource>("getAllStringResources").getValue(name)
-        CoroutineScope(Dispatchers.Unconfined).launch { suspendCoroutineUninterceptedOrReturn<Any?> { load.invoke(null, words, held, getSystemResourceEnvironment(), it) } }
-        return gate
     }
 
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure

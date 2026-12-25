@@ -411,6 +411,23 @@ class QueueUndoTest {
         assertEquals(all, left())
     }
 
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aQueueDeletedAsItsWordsFailToReadStillComesBackOnUndo() {
+        val core = PlayerGraph.core(compose.activity)
+        val deleted = queue(current = 0, positionMs = 0) { QueuePage(Page.Queues) }.id
+        compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
+        compose.waitForIdle()
+        val delete = sharedWords("queue_delete")
+        val read = holdWords("queue_deleted")
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(delete)
+        read.completeExceptionally(IllegalStateException("no words"))
+        compose.waitForIdle()
+        assertEquals(emptyList<String>(), core.book.value.others.map { it.id })
+        undoIt()
+        assertEquals(listOf(deleted), core.book.value.others.map { it.id })
+    }
+
     @Test
     fun aChangeOfQueueAPauseTheLibraryAndASettingShowAtOnceOnEachQueueScreen() {
         val moss = QueueBook().play(songs, 1, source, now = 1).book
@@ -596,7 +613,7 @@ class QueueUndoTest {
         compose.waitForIdle()
     }
 
-    /** Waits for the message saying [words]: it reads them after the change. */
+    /** Waits for the message saying [words]: the Queue sheet reads its own after the change. */
     private fun says(words: String) {
         runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() } }
         compose.waitForIdle()
