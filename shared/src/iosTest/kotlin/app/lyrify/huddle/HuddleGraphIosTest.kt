@@ -1204,7 +1204,7 @@ class HuddleGraphIosTest {
         answer.value = SENT
         assertTrue(mainUntil { nows.map { it.state } == listOf(NowState.PLAYING, NowState.PAUSED, NowState.PAUSED) }, "Kit heard ${told.value}")
         assertEquals(listOf("asked", "given back", "asked"), tasks, "given back with parts under way")
-        server.let.value = 5
+        server.let.value = 6
         assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
     }
 
@@ -2884,7 +2884,7 @@ class HuddleGraphIosTest {
 
         val SENT = HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
 
-        /** A song of a minute, made once: [mainUntil] plays half of what it waits at most, so no test's waits reach its end. */
+        /** A song of a minute, made once: [mainUntil] plays a bit over half of what it waits, so no test's waits reach its end. */
         val MINUTE: ByteArray by lazy {
             val tones = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-minute-${Random.nextLong().toULong()}"
             FileSystem.SYSTEM.read(longSong(tones, "long-48000-0.wav", seconds = 60.0)) { readByteArray() }.also { FileSystem.SYSTEM.deleteRecursively(tones) }
