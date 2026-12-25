@@ -317,7 +317,8 @@ class PlayerPortIosTest {
     /** A Camp is started from its sheet while paused, and iOS gives no sound, or, [late], gives it to an engine that never starts. */
     private fun refusedCamp(late: Boolean) {
         val own = OwnSettings(library = true)
-        own.start(SettingsJson.encode(Settings().let { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }))
+        // The queue's hint was said before: the Camp's queue sends the one before it to Recent, and the hint would take the Camp's message's place.
+        own.start(SettingsJson.encode(Settings().let { it.copy(huddle = it.huddle.copy(sendNoteSeen = true), playerUi = it.playerUi.copy(recentQueueHintShown = true)) }))
         coverPort = IosCovers
         befriend(own)
         val offline = OfflineGraph()
