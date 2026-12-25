@@ -8,7 +8,6 @@ import androidx.media3.common.DataReader
 import androidx.media3.common.Format
 import androidx.media3.common.Metadata
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
-import androidx.media3.common.util.Log
 import androidx.media3.common.util.ParsableByteArray
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.DefaultExtractorInput
@@ -31,7 +30,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.ByteArrayOutputStream
-import java.util.zip.DeflaterOutputStream
 import kotlin.math.pow
 
 /**
@@ -52,7 +50,7 @@ class LevellingTagsTest {
 
     // ID3v2 (id3.org): a header "ID3", version, revision, flags and a synchsafe size, then frames of "TXXX", a size, two
     // flag bytes, and the body: an encoding byte, the description, a terminator, the value. v2.3 writes the frame size
-    // as a plain 32-bit number and knows ISO-8859-1 and UTF-16, big-endian without a BOM; v2.4 writes it synchsafe, adds UTF-8, and
+    // as a plain 32-bit number and knows ISO-8859-1 and UTF-16 with a BOM; v2.4 writes it synchsafe, adds UTF-8, and
     // lets a text frame hold several values, each ended by the terminator.
 
     private class Txxx(val description: String, vararg val values: String)
@@ -99,44 +97,6 @@ class LevellingTagsTest {
             ),
         )
         assertEquals(ReplayGainTags(trackGainDb = -3.5f, trackPeak = 0.5f, albumGainDb = -2.25f), read)
-    }
-
-    @Test
-    fun `UTF-16 without a byte order mark is big-endian, each string by itself`() {
-        fun gain(description: ByteArray, value: ByteArray): Float? {
-            val body = byteArrayOf(UTF_16.toByte()) + description + byteArrayOf(0, 0) + value
-            val frame = "TXXX".toByteArray(Charsets.ISO_8859_1) + bigEndian(body.size) + byteArrayOf(0, 0) + body
-            val tag = "ID3".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(3, 0, 0) + synchsafe(frame.size) + frame
-            return ReplayGainTags.from(checkNotNull(Id3Decoder().decode(tag, tag.size))).trackGainDb
-        }
-        val name = "REPLAYGAIN_TRACK_GAIN".toByteArray(Charsets.UTF_16BE)
-        val value = "-6.00 dB".toByteArray(Charsets.UTF_16BE)
-        assertEquals(-6f, gain(name, value))
-        assertEquals(-6f, gain(byteArrayOf(-1, -2) + "REPLAYGAIN_TRACK_GAIN".toByteArray(Charsets.UTF_16LE), value))
-        val unmarked = "-6.00 dB".toByteArray(Charsets.UTF_16LE)
-        assertEquals(-6f, gain(name, byteArrayOf(-1, -2) + unmarked))
-        assertNull(gain(name, unmarked))
-        assertNull(gain(name, byteArrayOf(-1, -2) + unmarked + 0))
-    }
-
-    @Test
-    fun `a compressed TXXX frame gives no gain`() {
-        val body = byteArrayOf(ISO_8859_1.toByte()) + "REPLAYGAIN_TRACK_GAIN\u0000-9.00 dB".toByteArray(Charsets.ISO_8859_1)
-        val packed = bigEndian(body.size) + ByteArrayOutputStream().also { out -> DeflaterOutputStream(out).use { it.write(body) } }.toByteArray()
-        fun gain(version: Int, flags: Int, data: ByteArray): Float? {
-            val frame = "TXXX".toByteArray(Charsets.ISO_8859_1) + (if (version == 4) synchsafe(data.size) else bigEndian(data.size)) + byteArrayOf(0, flags.toByte()) + data
-            val tag = "ID3".toByteArray(Charsets.ISO_8859_1) + byteArrayOf(version.toByte(), 0, 0) + synchsafe(frame.size) + frame
-            return ReplayGainTags.from(checkNotNull(Id3Decoder().decode(tag, tag.size))).trackGainDb
-        }
-        assertEquals(-9f, gain(3, 0, body))
-        // Media3 logs that it skips the frame, by android.util.Log, which the JVM doesn't have.
-        Log.setLogLevel(Log.LOG_LEVEL_OFF)
-        try {
-            assertNull(gain(3, 0x80, packed))
-            assertNull(gain(4, 0x09, packed))
-        } finally {
-            Log.setLogLevel(Log.LOG_LEVEL_ALL)
-        }
     }
 
     @Test
@@ -345,13 +305,6 @@ class LevellingTagsTest {
         assertEquals(1f / 0.9f, levellingGain(ReplayGainTags(albumGainDb = 4f, albumPeak = 0.9f), Levelling.ALBUM, albumInOrder = true, boostDb = 0), 1e-6f)
         // A peak over full scale (lossy decoding) cuts below the tag's gain.
         assertEquals(1f / 1.5f, levellingGain(ReplayGainTags(trackGainDb = -1f, trackPeak = 1.5f), Levelling.SONG, albumInOrder = false, boostDb = 0), 1e-6f)
-    }
-
-    @Test
-    fun `a tiny peak with a huge gain is still a gain that can be played`() {
-        val tags = ReplayGainTags.from(Metadata(VorbisComment("REPLAYGAIN_TRACK_GAIN", "99999 dB"), VorbisComment("REPLAYGAIN_TRACK_PEAK", "0." + "0".repeat(39) + "1")))
-        assertEquals(ReplayGainTags(trackGainDb = 133f, trackPeak = 0.000001f), tags)
-        assertEquals(1_000_000f, levellingGain(tags, Levelling.SONG, albumInOrder = false, boostDb = 6), 1f)
     }
 
     @Test

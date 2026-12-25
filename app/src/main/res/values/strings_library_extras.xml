@@ -6,6 +6,7 @@
     <string name="lib_not_played">Not played</string>
 
     <!-- Hide a song or a folder (features 2026-11-15, item 6). -->
+    <string name="lib_hide">Hide</string>
     <string name="set_hidden_none">None</string>
     <!-- The index handle's place (items 143 and 146). :shared-ui's copy is the one shown; this one, with Android's %d, is the tests' digit oracle. -->
     <string name="index_row_state">%1$d of %2$d</string>

@@ -30,7 +30,7 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
             // No copy is kept: the note tells a backup the searches are lost, so the backups that hold them stay. The file
             // starts over too, so the note alone keeps them out and Start fresh sticks.
             try {
-                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), RecentSearchesFile.NOTE).mark()
+                StartedOver(file.absoluteFile.parentFile ?: throw IOException("no folder"), NOTE).mark()
                 log("recent searches: stored file unreadable (${text.length} chars), starting over")
                 save(emptyList())
             } catch (e: IOException) {
@@ -56,7 +56,9 @@ class RecentSearchesStore(private val file: File, private val log: (String) -> U
         }
     }
 
-    private companion object {
-        const val TMP: String = ".tmp"
+    companion object {
+        /** Its [StartedOver] note, beside the file: a backup leaves the searches out while it is there. */
+        const val NOTE: String = "search-history"
+        private const val TMP: String = ".tmp"
     }
 }

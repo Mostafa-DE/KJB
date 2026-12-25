@@ -250,7 +250,7 @@ fun SettingsScreen(
         }
         // A row search went to: the list goes to its section (or Advanced, after the sections), and the row comes into
         // view and lights up once its section has opened round it.
-        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.let(drawn::indexOf) ?: drawn.size) } }
+        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.ordinal ?: drawn.size) } }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             fun phone(at: SettingsSection) {
                 if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
@@ -267,7 +267,7 @@ fun SettingsScreen(
             }
             phone(SettingsSection.SUGGESTIONS)
             if (SettingsSection.LIBRARY in drawn) section(SettingsSection.LIBRARY, sections) {
-                val tabs = library.tabs.count { it.shown }
+                val tabs = library.tabs.count { it.shown && features.offers(it.tab) }
                 ValueRow(SettingItem.TABS, pluralStringResource(Res.plurals.set_tabs_value, tabs, plainNumber(tabs.toLong())), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
                 ValueRow(SettingItem.SKIP_FOLDERS, if (skipped > 0) pluralStringResource(Res.plurals.set_skip_value, skipped, plainNumber(skipped.toLong())) else stringResource(Res.string.set_skip_none)) {
@@ -441,13 +441,13 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
     // A song is hidden from its sheet.
-    SettingItem.HIDDEN -> true
+    SettingItem.HIDDEN -> features.songSheets
     SettingItem.CROSSFADE -> features.crossfade
     SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
     SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,
     SettingItem.SOUND_PAUSE, SettingItem.NEVER, SettingItem.HEALTH, SettingItem.SIMILAR,
     -> features.suggestions
-    SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> features.suggestions && settings.suggestions.weeklyMix
+    SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> features.suggestions
     SettingItem.WIDGET, SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> features.widgets
     SettingItem.NOTIFICATIONS, SettingItem.FILES, SettingItem.BATTERY -> features.phoneAccess
     SettingItem.LOCK -> features.lockLyrics
@@ -456,11 +456,11 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
     // What becomes of the song files friends send and ask for.
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.camp
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
-    SettingItem.CRASHES -> features.crashReports
+    SettingItem.CRASHES -> true
 }
 
 /**
@@ -478,7 +478,7 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
     val chosen = settings.library.opensOn in shown
     fun move(tab: LibraryTab, up: Boolean) = onChange { current ->
         val all = current.library.tabs
-        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { features.offers(it.tab) }))
+        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { true }))
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

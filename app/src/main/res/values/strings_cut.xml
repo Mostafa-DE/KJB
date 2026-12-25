@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The cutter: a part of a song saved as a new M4A file, with fades. The song itself never changes. -->
 <resources>
+    <!-- The song sheet's row -->
+    <string name="cut_row">Cut</string>
+
     <!-- The screen -->
     <string name="cut_title">Cut song</string>
     <string name="cut_part_cd">Cut part</string>

@@ -88,14 +88,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.knownBookPart
 import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFiles
@@ -103,8 +101,8 @@ import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.LrcLine
+import app.lyrify.lyrics.LyricsPipeline
 import app.lyrify.lyrics.PlainLyrics
-import app.lyrify.lyrics.read
 import app.lyrify.lyrics.readSidecar
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -157,6 +155,15 @@ fun LyricsLook.style(base: TextStyle, playing: Boolean, still: Boolean = false):
         else -> other
     },
 )
+
+/**
+ * The LRCLIB record whose plain lyrics stand in for a missing `.lrc`: a song LRCLIB has only plain lyrics for. They are
+ * fetched when shown ([LyricsPipeline.plainLyrics]) and kept in memory only. Null for any other song.
+ */
+fun plainRecord(entry: LedgerEntry?): Long? = entry?.takeIf { it.status == LyricsStatus.PLAIN_ONLY }?.lrclibId
+
+/** Whether [entry]'s plain lyrics (PLAIN_ONLY) are the song's own, in its file's tags ([LedgerEntry.plainInTags]). */
+fun plainInTags(entry: LedgerEntry?): Boolean = entry?.status == LyricsStatus.PLAIN_ONLY && entry.plainInTags
 
 /** The plain words the song at [path] holds in its own tags ([EmbeddedLyrics]), read when shown, never kept; null without. Blocking. */
 fun tagPlainText(path: String): String? = EmbeddedLyrics.read(File(path))?.words?.takeIf(String::isNotBlank)
@@ -409,16 +416,13 @@ fun SyncedLyrics(
     var woken by remember { mutableStateOf(0L, neverEqualPolicy()) }
     val latest by rememberUpdatedState(position)
     val at by remember(lines) { derivedStateOf { currentLine(lines, latest(maxOf(clock.value, woken))) } }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lines, at, playing, lifecycle) {
+    LaunchedEffect(lines, at, playing) {
         val next = nextStart(lines, at)
         if (!playing || next >= lines.size) return@LaunchedEffect
         // One wake a line: one that comes early (a slower speed) or never sees the song move (a test's clock, a line past
-        // the song's end) leaves it to the tick, never waits again and again. None while the app is stopped, as the clock.
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
-            woken = SystemClock.elapsedRealtime()
-        }
+        // the song's end) leaves it to the tick, never waits again and again.
+        delay(lines[next].timeMs - latest(SystemClock.elapsedRealtime()))
+        woken = SystemClock.elapsedRealtime()
     }
     // Opened at the line playing, never at the top to scroll from (u5fix).
     val list = rememberLazyListState(initialFirstVisibleItemIndex = at.coerceAtLeast(0))
@@ -484,7 +488,7 @@ fun SyncedLyrics(
             }
             return@BoxWithConstraints
         }
-        LaunchedEffect(at, follow, viewport, lifecycle) {
+        LaunchedEffect(at, follow, viewport) {
             if (last.value.at != at) {
                 val moved = followed(follow, last.value, at, lines)
                 last.value = LinePlace(lines, at)
@@ -493,20 +497,17 @@ fun SyncedLyrics(
                     return@LaunchedEffect
                 }
             }
-            // Not while the app is stopped, as the clock: the lines go back to their place as it comes back.
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                delay(follow.waitMs(SystemClock.elapsedRealtime()))
-                // A finger still on the list: its lift starts the wait again.
-                if (!follow.follows(SystemClock.elapsedRealtime())) return@repeatOnLifecycle
-                following.value = true
-                try {
-                    // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
-                    followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
-                } finally {
-                    following.value = false
-                }
-                opening.value = false
+            delay(follow.waitMs(SystemClock.elapsedRealtime()))
+            // A finger still on the list: its lift starts the wait again.
+            if (!follow.follows(SystemClock.elapsedRealtime())) return@LaunchedEffect
+            following.value = true
+            try {
+                // Left alone a while ([LyricsFollow.touched]), it glides back; anything else is a seek, a tap or the song going on.
+                followLine(LazyLines(list), at, padTop, viewport, frame.anchor, smooth = !reduced && !opening.value, seek = follow == LyricsFollow())
+            } finally {
+                following.value = false
             }
+            opening.value = false
         }
         // A scroll with no finger on the list that is not its follow (TalkBack's) is a touch, as it starts and as it ends.
         LaunchedEffect(list) {

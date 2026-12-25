@@ -244,7 +244,7 @@ internal fun LibrarySettings.withoutPlays(): LibrarySettings {
 }
 
 /**
- * These settings as a phone with [features] shows them ([rememberLibraryUi]). A list stores its way round with the key this
+ * These settings as a phone with [features] shows them ([rememberLibraryUi]). A tab stores its way round with the key this
  * has, so a stored sort by plays goes once its stand-in is turned round.
  */
 internal fun LibrarySettings.shownWith(features: UiFeatures): LibrarySettings = if (features.playCounts) this else withoutPlays()
@@ -263,34 +263,27 @@ fun <T> SortSheet(title: String, options: List<Pair<T, String>>, selected: T, on
 
 /**
  * A song page's sort sheet: its own order ([own], when [list] has one) first, then every key, and the way round of the
- * key chosen. A key chosen anew starts its first way round. [onSort] is given how to change the order the settings hold,
- * which a tap just before may have changed since [sort] was drawn.
+ * key chosen. A key chosen anew starts its first way round.
  */
 @Composable
-fun ListSortSheet(list: SongList, sort: ListSort, own: String, onSort: ((ListSort) -> ListSort) -> Unit, onDismiss: () -> Unit) {
+fun ListSortSheet(list: SongList, sort: ListSort, own: String, onSort: (ListSort) -> Unit, onDismiss: () -> Unit) {
     val keys = (if (list.own) listOf<SortSongs?>(null) else emptyList()) + songSorts()
     SortSheet(
         stringResource(Res.string.lib_sort),
         keys.map { key -> key to (key?.let { stringResource(it.words) } ?: own) },
         sort.key,
-        onSelect = { key -> onSort { if (key == it.key) it else ListSort(key) } },
+        onSelect = { key -> if (key != sort.key) onSort(ListSort(key)) },
         onDismiss = onDismiss,
     ) {
-        sort.key?.let { key -> SortWayChips(key.ways, sort.reversed) { reversed -> onSort { if (it.key == null) it else it.copy(reversed = reversed) } } }
+        sort.key?.let { key -> SortWayChips(key.ways, sort.reversed) { reversed -> onSort(sort.copy(reversed = reversed)) } }
     }
 }
 
-/** A song page's order, remembered for its kind of page in settings.json, and how its sheet changes the one stored. */
+/** A song page's order, remembered for its kind of page in settings.json, and how its sheet changes it. */
 @Composable
-fun rememberListSort(ui: LibraryUi, list: SongList): Pair<ListSort, ((ListSort) -> ListSort) -> Unit> {
+fun rememberListSort(ui: LibraryUi, list: SongList): Pair<ListSort, (ListSort) -> Unit> {
     val change = rememberSettingsChange()
-    val features = LocalUiGraph.current.features
-    return ui.settings.library.sortOf(list) to { turn ->
-        change {
-            val sort = turn(it.library.shownWith(features).sortOf(list))
-            if (sort == it.library.sortOf(list)) it else it.copy(library = it.library.copy(listSorts = it.library.listSorts + (list to sort)))
-        }
-    }
+    return ui.settings.library.sortOf(list) to { sort -> change { it.copy(library = it.library.copy(listSorts = it.library.listSorts + (list to sort))) } }
 }
 
 /**

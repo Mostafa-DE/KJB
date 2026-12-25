@@ -57,7 +57,6 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
-import app.lyrify.library.TagsRead
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
@@ -409,7 +408,7 @@ class PeekSheetTest {
         val file = "Music/Made-up Tide.mp3"
         files.createDirectories(base / "before" / "Music")
         files.write(base / "before" / file) { write(ByteArray(3)) }
-        fun source(root: String) = FolderSource(files, base / root, { _, song, _ -> TagsRead.Read(song.copy(durationMs = 300_000)) }, emptyFlow())
+        fun source(root: String) = FolderSource(files, base / root, { _, song -> song.copy(durationMs = 300_000) }, emptyFlow())
         fun read(root: String) = LibraryState.Ready(Library.of((source(root).read() as SongsRead.Songs).songs, Settings()))
         val folder = MutableStateFlow(read("before"))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))

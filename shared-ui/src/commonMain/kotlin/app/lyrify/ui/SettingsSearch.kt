@@ -263,7 +263,7 @@ val SettingItem.title: StringResource
         SettingItem.HUDDLE_OPEN_CAMPS -> Res.string.set_huddle_open_camps
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask
         SettingItem.BACKUP_NOW -> Res.string.set_backup_now
-        SettingItem.RESTORE -> Res.string.set_backup_now
+        SettingItem.RESTORE -> Res.string.set_restore
         SettingItem.IMPORT -> Res.string.import_row
         SettingItem.AUTO_BACKUP -> Res.string.set_auto_backup
         SettingItem.TOUR -> Res.string.tour_show
@@ -297,7 +297,7 @@ val SettingItem.words: StringResource?
         SettingItem.ADVENTURE -> Res.string.set_adventure_detail
         SettingItem.REASONS -> Res.string.set_reasons_detail
         SettingItem.WEEKLY_MIX -> Res.string.set_weekly_detail
-        SettingItem.WEEKLY_NOTIFY -> Res.string.set_weekly_detail
+        SettingItem.WEEKLY_NOTIFY -> Res.string.set_weekly_notify_detail
         SettingItem.NEVER -> Res.string.never_sentence
         SettingItem.HEALTH -> Res.string.health_sentence
         SettingItem.TABS -> Res.string.set_tabs_sheet

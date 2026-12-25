@@ -317,7 +317,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val (release, card) = cards[pager.currentPage]
-    val tryIt = card.tryIt?.takeIf { true }
+    val tryIt = card.tryIt?.takeIf { !it.needsSong || LocalPlayingPath.current != null }
     val last = pager.currentPage == cards.lastIndex
     val skip = stringResource(Res.string.whats_new_skip)
     val count = stringResource(Res.string.whats_new_card_count, plainNumber(pager.currentPage + 1L), plainNumber(cards.size.toLong()))

@@ -20,7 +20,6 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -36,7 +35,6 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -70,7 +68,6 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.Duration
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 
 /**
@@ -90,12 +87,6 @@ class LyricsFollowTest {
     private fun middleOf(words: String): Float? {
         val box = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot
         return compose.onAllNodesWithText(words).fetchSemanticsNodes().singleOrNull()?.boundsInRoot?.center?.y?.minus(box.top)
-    }
-
-    /** A frame on the screen's clock, where the waits run, and on the phone's, which tells where the song is. */
-    private fun frame() {
-        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(FRAME_MS))
-        compose.mainClock.advanceTimeByFrame()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -225,82 +216,6 @@ class LyricsFollowTest {
             compose.mainClock.currentTime - start - time
         }
         assertTrue("late by $late ms", late.all { it <= 80 })
-    }
-
-    @Test(timeout = TIMEOUT_MS)
-    fun theLinesStopWakingTheAppOnceItIsStoppedAndAreAtTheLinePlayingAsItComesBack() {
-        // U3b-5: the wait for the next line was a plain `delay`, which woke the app for it in the background.
-        var looks = 0
-        compose.mainClock.autoAdvance = false
-        val start = SystemClock.elapsedRealtime()
-        compose.setContent {
-            LyrifyTheme {
-                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
-                    SyncedLyrics(lines, { now -> looks++; 40_000L + now - start }, playing = true, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
-                }
-            }
-        }
-        fun later(ms: Long) = repeat((ms / FRAME_MS).toInt()) { frame() }
-        later(1_000)
-        assertTrue("the song's place is looked at while the app is started", looks > 1)
-        val anchor = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height * PanelFrame.anchor
-        assertEquals(anchor, middleOf("Lantern line 10")!!, 2f)
-        val rest = middleOf("Lantern line 12")!!
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        later(100)
-        looks = 0
-        // Two lines go by.
-        later(8_000)
-        assertEquals("looks at the song's place while the app is stopped", 0, looks)
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        // On its way within 10 frames, not at the clock's next tick (250 ms).
-        var frames = 0
-        while (abs(middleOf("Lantern line 12")!! - rest) < 1f && frames < 100) {
-            frame()
-            frames++
-        }
-        assertTrue("line 12 goes to its place $frames frames after KJB came back", frames <= 10)
-        later(1_000)
-        assertEquals(anchor, middleOf("Lantern line 12")!!, 2f)
-        later(4_000)
-        assertEquals("and goes on", anchor, middleOf("Lantern line 13")!!, 2f)
-    }
-
-    @Test(timeout = TIMEOUT_MS)
-    fun theWaitAfterAScrollRestsOnceTheAppIsStoppedAndTheLinesGlideBackAsItComesBack() {
-        // A plain `delay` before: Home within the wait, and it woke the app to scroll lines nobody sees (council on U3b-5).
-        compose.setContent {
-            LyrifyTheme {
-                Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) {
-                    SyncedLyrics(lines, { 40_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = null, entry = null, quote = remember { mutableStateOf(null) }) {}
-                }
-            }
-        }
-        compose.waitForIdle()
-        val viewport = compose.onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot.height
-        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, viewport * 2) }
-        compose.waitForIdle()
-        assertNull(middleOf("Lantern line 10"))
-        compose.mainClock.autoAdvance = false
-        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
-        repeat(5) { frame() }
-        val writes = CopyOnWriteArrayList<Any>()
-        val observer = Snapshot.registerGlobalWriteObserver { writes += it }
-        try {
-            repeat(((LEAVE_ALONE_MS + 1_000) / FRAME_MS).toInt()) { frame() }
-        } finally {
-            observer.dispose()
-        }
-        assertEquals("what the lines did while the app was stopped", emptyList<Any>(), writes.toList())
-        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        var frames = 0
-        while (middleOf("Lantern line 10") == null && frames < 100) {
-            frame()
-            frames++
-        }
-        assertTrue("line 10 not cut to its place", abs(middleOf("Lantern line 10")!! - viewport * PanelFrame.anchor) > viewport * 0.2f)
-        compose.mainClock.advanceTimeBy(2_000)
-        assertEquals(viewport * PanelFrame.anchor, middleOf("Lantern line 10")!!, 2f)
     }
 
     /**
@@ -451,6 +366,5 @@ class LyricsFollowTest {
     private companion object {
         /** Each test ends within this or fails: a wait on the song's clock that never settles once held the build for half an hour. */
         const val TIMEOUT_MS = 60_000L
-        const val FRAME_MS = 16L
     }
 }

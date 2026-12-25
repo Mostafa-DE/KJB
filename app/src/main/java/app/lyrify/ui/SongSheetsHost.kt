@@ -40,7 +40,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.Lyrify
 import app.lyrify.R
-import app.lyrify.books.Media3Chapters
 import app.lyrify.cut.CutFormats
 import app.lyrify.dupes.Confirmation
 import app.lyrify.dupes.trashFile
@@ -165,7 +164,6 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     onDismiss = sheets::close,
                     ui = ui,
                     bookmarks = SongSheetSlots.bookmarks?.let { slot -> { slot(song.ref, sheets::close) } },
-                    hasChapters = { Media3Chapters(context).read(it.path, it.durationMs)?.isNotEmpty() == true },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))
@@ -273,7 +271,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             is OpenSheet.Info -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 // The tag editor over where Song info was opened (the player too); Back comes back there.
-                SongInfoSheet(song, ui, songPlaysInfo(song.ref), onEditTags = {
+                SongInfoSheet(song, ui, onEditTags = {
                     sheets.close()
                     nav.show(FullScreen.EditTags(listOf(song.ref)))
                 }, onDismiss = sheets::close)

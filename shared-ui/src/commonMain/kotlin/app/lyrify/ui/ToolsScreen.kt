@@ -99,7 +99,7 @@ data class EntryRow(val line: EntryLine, val badge: Int?)
 fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
     state.friends.isNotEmpty() -> {
         val here = state.friends.mapTo(HashSet()) { it.id }
-        EntryRow(EntryLine.Count(Res.plurals.huddle_friends, state.friends.size), inbox.count { it.friend in here }.takeIf { it > 0 })
+        EntryRow(EntryLine.Count(Res.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
     }
     // A friend request in a Camp (F2) is not one of yours waiting.
     state.invites.any { it.forSelf == null } -> EntryRow(EntryLine.Text(Res.string.huddle_tool_waiting), null)

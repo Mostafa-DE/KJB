@@ -141,8 +141,8 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
         try {
             write()
             return true
-        } catch (e: Exception) {
-            onFailure(e.asIOException() ?: throw e)
+        } catch (e: IOException) {
+            onFailure(e)
             if (retry == Retry.LEDGER_RETRIES) return false
             delay(Retry.LEDGER_FIRST_DELAY_MS shl retry)
             retry++
@@ -346,12 +346,12 @@ interface LedgerStore {
 internal const val STARTED_OVER_SUFFIX: String = "-started-over"
 
 /**
- * The unreadable [bytes] of [store] (`huddle`, `queues`, `settings`, `playlists`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
+ * The unreadable [bytes] of [store] (`huddle`, `queues`) copied to [backupDir] as `<store>-corrupt-<epochMillis>.json`,
  * the [kept] newest copies only, and first the note Android's StartedOver reads (`<store>-started-over`), as its
  * serializers do; the copy's name. [backupDir] is made when missing. Throws an IOException when the note or the copy
  * cannot be made: the store then stays as it is.
  */
-fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit, kept: Int = 1): String {
+internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, bytes: ByteArray, clock: () -> Long, log: (String) -> Unit, kept: Int = 1): String {
     fileSystem.createDirectories(backupDir)
     writeSynced(fileSystem, backupDir / "$store$STARTED_OVER_SUFFIX", ByteArray(0))
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }

@@ -146,7 +146,7 @@ private fun LicenceRow(shipped: Shipped, first: Boolean = false) {
 fun LicencePage(name: String, shipped: Shipped?, read: suspend (Shipped) -> List<String>) {
     val nav = LocalNavigator.current
     // Null while reading.
-    val text by produceState<List<String>?>(null, shipped) { value = shipped?.let { read(it) } }
+    val text by produceState<List<String>?>(null, shipped) { value = shipped?.let { read(it) }.orEmpty() }
     PageFrame(topBar = { under, backdrop -> BackTopBar(name, under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(

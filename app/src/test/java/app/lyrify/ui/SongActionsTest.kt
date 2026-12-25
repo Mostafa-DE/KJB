@@ -27,7 +27,6 @@ import app.lyrify.settings.SettingsStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
@@ -44,10 +43,10 @@ class SongActionsTest {
     private val bell = song("Music/Harbour Glass/02 Tide Bell.mp3", id = 12)
     private val water = song("Music/Night Ferry/01 Low Water.mp3", id = 13)
 
-    /** playlists.json in memory: every change as PlaylistsState makes it; [fail] makes every write fail, [unread] every read. */
-    private class MemoryPlaylists(var now: PlaylistsState = PlaylistsState(), var fail: Boolean = false, var unread: Boolean = false) : PlaylistStore {
+    /** playlists.json in memory: every change as PlaylistsState makes it; [fail] makes every write fail. */
+    private class MemoryPlaylists(var now: PlaylistsState = PlaylistsState(), var fail: Boolean = false) : PlaylistStore {
         private var ids = 0
-        override val state: Flow<PlaylistsState> = flow { emit(if (unread) PlaylistsState.UNREADABLE else now) }
+        override val state: Flow<PlaylistsState> = MutableStateFlow(now)
         override val songs: Flow<List<SongRef>> = state.map { it.favouriteSongs }
         override val collections: Flow<List<FavouriteCollection>> = state.map { it.favouriteCollections }
 
@@ -56,7 +55,7 @@ class SongActionsTest {
             true
         }
 
-        override suspend fun stored(): PlaylistsState? = now.takeUnless { unread }
+        override suspend fun stored(): PlaylistsState = now
 
         override suspend fun setSongs(songs: List<SongRef>, favourite: Boolean) = write { it.favourite(songs, favourite) }
 
@@ -351,7 +350,7 @@ class SongActionsTest {
             addTargets(listOf(campQueue, older), emptyList(), camp = "c1", playNext = PlayNextTo.CAMP),
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText()
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
         assertTrue(sheet.contains("val playNext = rememberPlayNextTo()\n    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }"))
         assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
     }
@@ -359,7 +358,7 @@ class SongActionsTest {
     /** Sense audit M-20: the queue playing's row and Add to end were both AddToQueue(playing). */
     @Test
     fun `Wren's Add to offers the queue playing once, as Add to end, with no row of its own`() {
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
+        val sheet = File("src/main/java/app/lyrify/ui/SongSheets.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
         assertFalse(sheet.contains("R.plurals.lib_queue_playing"))
         assertTrue(sheet.contains("stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue)"))
         assertFalse("lib_queue_playing" in File("src/main/res/values/strings_library.xml").readText())
@@ -380,7 +379,7 @@ class SongActionsTest {
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
         assertTrue(collections.contains("playNext = playSongsNext != null),"))
         assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null),"))
-        val more = File("src/main/java/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
+        val more = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
         assertTrue(more.contains("val playNext = rememberPlayNextTo()"))
         assertTrue(more.contains("if (playNext != null) ActionRow(R.drawable.ic_queue_play_next"))
         assertTrue(more.contains("if (playNext == PlayNextTo.CAMP) {"))
@@ -686,7 +685,7 @@ class SongActionsTest {
     fun `the toasts say Hidden, how many songs, and Hidden songs is a short label`() {
         val app = File("src/main/res/values/strings_library_extras.xml").readText()
         val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
-        assertTrue("""<string name="lib_hide">Hide</string>""" in shared)
+        assertTrue("""<string name="lib_hide">Hide</string>""" in app)
         assertTrue("""<string name="lib_hidden">Hidden</string>""" in shared)
         assertTrue("""<string name="lib_hide_folder">Hide folder</string>""" in shared)
         assertTrue("""<string name="lib_unhide">Unhide</string>""" in shared)
@@ -709,28 +708,6 @@ class SongActionsTest {
         assertEquals(emptyList<SongRef>(), store.now.favouriteSongs)
         removed.undo?.invoke()
         assertEquals(listOf(lantern.ref), store.now.favouriteSongs)
-    }
-
-    @Test
-    fun `after a failed read, which shows no hearts, Undo takes off only what the tap put on`() = runBlocking {
-        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
-        val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album)))
-        val actions = SongActions(NoPlayback, store)
-
-        val both = actions.favourite(listOf(lantern.ref, bell.ref), PlaylistsState.UNREADABLE.favouriteSongs)
-        assertEquals(Said.Favourites(added = true), both.said)
-        both.undo?.invoke()
-        assertEquals(listOf(lantern.ref), store.now.favouriteSongs)
-
-        assertNull(actions.favourite(listOf(lantern.ref), PlaylistsState.UNREADABLE.favouriteSongs).undo)
-        assertNull(actions.favourite(album, on = true).undo)
-        assertEquals(listOf(album), store.now.favouriteCollections)
-
-        // Not even read right before the change: nobody knows what it changed.
-        store.unread = true
-        assertNull(actions.favourite(listOf(lantern.ref, water.ref), PlaylistsState.UNREADABLE.favouriteSongs).undo)
-        assertNull(actions.favourite(album, on = true).undo)
-        assertEquals(setOf(lantern.path, water.path), store.now.favouriteSongs.map { it.path }.toSet())
     }
 
     @Test

@@ -9,7 +9,6 @@ import app.lyrify.books.autoBook
 import app.lyrify.books.booksOf
 import app.lyrify.books.oldFolderBookId
 import app.lyrify.books.userMark
-import app.lyrify.cutMatches
 import app.lyrify.isLatin
 import app.lyrify.isLetterCodePoint
 import app.lyrify.newCollator
@@ -54,17 +53,6 @@ data class Artist(val name: String, val songs: List<Song>, val albums: List<Albu
 
 /** A genre, by its tag as written, with its songs in path order. */
 data class Genre(val name: String, val songs: List<Song>)
-
-/** ID3v1's genres 0 to 79, by number. */
-val ID3V1_GENRES: List<String> = listOf(
-    "Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz", "Metal", "New Age", "Oldies", "Other", "Pop", "R&B",
-    "Rap", "Reggae", "Rock", "Techno", "Industrial", "Alternative", "Ska", "Death Metal", "Pranks", "Soundtrack", "Euro-Techno", "Ambient",
-    "Trip-Hop", "Vocal", "Jazz+Funk", "Fusion", "Trance", "Classical", "Instrumental", "Acid", "House", "Game", "Sound Clip", "Gospel", "Noise",
-    "Alternative Rock", "Bass", "Soul", "Punk", "Space", "Meditative", "Instrumental Pop", "Instrumental Rock", "Ethnic", "Gothic", "Darkwave",
-    "Techno-Industrial", "Electronic", "Pop-Folk", "Eurodance", "Dream", "Southern Rock", "Comedy", "Cult", "Gangsta", "Top 40", "Christian Rap",
-    "Pop/Funk", "Jungle", "Native American", "Cabaret", "New Wave", "Psychedelic", "Rave", "Showtunes", "Trailer", "Lo-Fi", "Tribal", "Acid Punk",
-    "Acid Jazz", "Polka", "Retro", "Musical", "Rock & Roll", "Hard Rock",
-)
 
 /**
  * A folder that holds music, itself or below it. [path] is relative to its volume without the last slash ("Music/Rips",
@@ -577,6 +565,6 @@ private fun headingRank(letter: String): Int = when {
 }
 
 /** [name] from its first letter or digit. */
-private fun fromFirstLetter(name: String): String = name.cutMatches(LEADING_NON_ALPHANUMERIC)
+private fun fromFirstLetter(name: String): String = name.replace(LEADING_NON_ALPHANUMERIC, "")
 
 private val LEADING_NON_ALPHANUMERIC = Regex("""^[^\p{L}\p{N}]+""")

@@ -26,7 +26,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     ),
     Shipped(
         "AndroidX",
-        "androidx.datastore 1.3.0, androidx.sqlite 2.5.0 with SQLite (in the public domain), and what they and Compose Multiplatform bring, androidx.savedstate 1.5.0 among it",
+        "androidx.datastore 1.3.0, androidx.sqlite 2.5.0 with SQLite (in the public domain), and what they and Compose Multiplatform bring, androidx.savedstate 1.3.0 among it",
         APACHE, "The Android Open Source Project", listOf(APACHE_TEXT),
     ),
 ) + KOTLIN_SHIPPED + listOf(
@@ -47,7 +47,8 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
         "Apache 2.0 and MIT", "Google LLC and Landon J. Fuller", listOf(APACHE_TEXT, "mit-googleutilities.txt"),
     ),
     Shipped("nanopb", "nanopb, brought in by Firebase", "zlib", "Petteri Aimonen", listOf("zlib-nanopb.txt")),
-    Shipped("Skia", "Skia m156, in Skiko", "BSD 3-Clause", "Google Inc.", listOf("bsd-3-clause-skia.txt")),
+    Shipped("Skiko", "org.jetbrains.skiko: skiko 0.156.1, brought in by Compose Multiplatform", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped("Skia", "Skia m156 with its Spider Symbol font, in Skiko", "BSD 3-Clause and OFL 1.1", "Google Inc.", listOf("bsd-3-clause-skia.txt", "ofl-1.1.txt")),
     Shipped("HarfBuzz", "HarfBuzz, in Skiko, its tables made from Unicode's and Microsoft's data", "Old MIT, MIT and Unicode License V3", "The HarfBuzz authors, Microsoft Corporation and Unicode, Inc.", listOf("old-mit-harfbuzz.txt", "mit-harfbuzz-use.txt", "unicode-icu.txt")),
     Shipped("ICU", "International Components for Unicode, in Skiko", "Unicode License V3", "Unicode, Inc. and others", listOf("unicode-icu.txt")),
     Shipped("libjpeg-turbo", "libjpeg-turbo, in Skiko", "IJG and BSD 3-Clause", "D. R. Commander, the Independent JPEG Group and others", listOf("libjpeg-turbo.txt", "ijg-libjpeg.txt")),

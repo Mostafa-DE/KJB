@@ -53,7 +53,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.distinctUntilChangedBy
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.runningFold
@@ -779,8 +778,7 @@ class MoodPart : ServicePart {
             }
         }
         scope.launch {
-            // From the first state that was read: against one that could not be, every kept favourite would look just loved.
-            LibraryGraph.playlists(service).state.filter { it.readable }.map { state -> state.favouriteSongs.mapTo(HashSet()) { it.path } }.distinctUntilChanged()
+            LibraryGraph.playlists(service).state.map { state -> state.favouriteSongs.mapTo(HashSet()) { it.path } }.distinctUntilChanged()
                 .runningFold(null as Pair<Set<String>, Set<String>>?) { last, now -> (last?.second ?: now) to now }
                 .collect { pair ->
                     val (before, after) = pair ?: return@collect
