@@ -5044,6 +5044,33 @@ class CampPlayerLayoutTest {
         }
     }
 
+    @Test
+    fun anAskTheHostsGateKeepsComesBackWhenItIsPutAwayAndGoesOnceTheGateOpens() {
+        // F-26: no answer goes while the host's gate holds after a freeze, so the ask stays.
+        val hosted = HuddleGraph.camp(compose.activity)
+        val gate = Camp::class.java.getDeclaredField("gate").apply { isAccessible = true }
+        val asks = sharedWords("camp_asks_join", "Auk")
+        inTheAppsCamp(listOf(friend)) {
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            gate.set(hosted, Class.forName("app.lyrify.huddle.Camp\$Gate").declaredConstructors.single { it.parameterCount == 2 }.apply { isAccessible = true }.newInstance(0L, true))
+            try {
+                camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-auk", "Auk"))))
+                compose.waitUntil(10_000) { compose.sheetShows(asks) }
+                val kept = SHEET_WAYS.associateWith { way ->
+                    compose.putSheetAway(way, asks)
+                    compose.sheetTimeToComeBack()
+                    hosted.view.value.knocks.map { it.name } to compose.sheetShows(asks)
+                }
+                assertEquals(SHEET_WAYS.associateWith { listOf("Auk") to true }, kept)
+            } finally {
+                gate.set(hosted, null)
+            }
+            compose.putSheetAway("content", asks)
+            assertEquals(emptyList<CampKnock>(), hosted.view.value.knocks)
+            assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
+        }
+    }
+
     /** Made in [inTheAppsCamp]: a friend request's slot waits for this, the server's answer. */
     private var creating = CompletableDeferred(Unit)
 

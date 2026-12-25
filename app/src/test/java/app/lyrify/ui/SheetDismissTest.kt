@@ -14,6 +14,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -32,6 +33,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
 import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.BackupSnapshot
@@ -45,6 +47,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -84,16 +87,23 @@ internal fun ComposeTestRule.putSheetAway(way: String, text: String) {
     settle()
 }
 
+/** Well short of the second after which a sheet still asked for comes back. */
 private fun ComposeTestRule.settle() {
     repeat(3) {
         waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()
-        mainClock.advanceTimeBy(1_000)
+        mainClock.advanceTimeBy(250)
     }
     waitForIdle()
 }
 
-/** A sheet that stays up while what it asks changes, and one that stays while it works (restore, Import from app and its Undo). */
+/** The time after which a sheet put away and still asked for is back, and the screen left to settle. */
+internal fun ComposeTestRule.sheetTimeToComeBack() {
+    mainClock.advanceTimeBy(1_000)
+    settle()
+}
+
+/** A sheet that stays up while what it asks changes, one put away and still asked for, and one that stays while it works (restore, Import from app and its Undo). */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi")
 class SheetDismissTest {
@@ -156,6 +166,69 @@ class SheetDismissTest {
         }
 
         assertEquals(SHEET_WAYS.associateWith { listOf("Auk") }, answered)
+    }
+
+    @Test
+    fun aSheetStillAskedForOnceItIsPutAwayComesBackAndNoneIsLeftUnseen() {
+        var asked by mutableStateOf(true)
+        show { if (asked) LyrifySheet(onDismiss = {}) { Text("Wren asks to join") } }
+        // Twice each: one that came back once can be put away, and comes back, again.
+        val back = SHEET_WAYS.associateWith { way ->
+            List(2) {
+                compose.putSheetAway(way, "Wren asks to join")
+                compose.sheetTimeToComeBack()
+                compose.sheetShows("Wren asks to join")
+            }
+        }
+
+        assertEquals(SHEET_WAYS.associateWith { listOf(true, true) }, back)
+        asked = false
+        compose.settle()
+        assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    @Test
+    fun aSheetItsCallerClosesALittleLaterIsNotSeenAgain() {
+        // As an answer to a Camp's ask: written first, and the sheet goes once it is.
+        var asked by mutableStateOf(true)
+        show {
+            val answers = rememberCoroutineScope()
+            if (asked) {
+                LyrifySheet(
+                    onDismiss = {
+                        answers.launch {
+                            delay(700)
+                            asked = false
+                        }
+                    },
+                ) { Text("Wren asks to join") }
+            }
+        }
+        compose.settle()
+        compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+        val seen = (1..30).filter {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(100)
+            compose.sheetShows("Wren asks to join")
+        }
+
+        assertEquals("seen again, in tenths of a second", emptyList<Int>(), seen)
+        assertFalse(asked)
+        assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    @Test
+    fun aSheetWhoseScreenIsBeingLeftIsNotSeenAgainAndComesBackWithTheScreen() {
+        // Save to KJB's screen finishes by its sheet's onDismiss, and is drawn on for a while.
+        show { LyrifySheet(onDismiss = { compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED) }) { Text("Save to KJB") } }
+        compose.settle()
+        compose.putSheetAway("scrim", "Save to KJB")
+        compose.sheetTimeToComeBack()
+        assertFalse("seen on a screen being left", compose.sheetShows("Save to KJB"))
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.settle()
+        assertTrue("back with its screen", compose.sheetShows("Save to KJB"))
     }
 
     /** The app's library holds one song, and its playlists are put back after the test. */
