@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -144,10 +145,10 @@ internal open class FileCovers(
         val reading = readings.getOrPut(picture) { Reading(scope.async { read(picture) }) }
         reading.waiting++
         try {
-            val found = reading.found.await() ?: return null
-            return scaling.withLock {
+            val found = reading.found.await() ?: CoverFound.NoArt
+            return withContext(NonCancellable) { scaling.withLock {
                 ready() ?: keep(path, Kept(picture, step, (found as? CoverFound.Own)?.let { withContext(Dispatchers.IO) { songCover(it.cover, step) } }))
-            }
+            } }
         } finally {
             if (--reading.waiting == 0) {
                 readings.remove(picture)
