@@ -21,9 +21,12 @@ import app.lyrify.library.TagsRead
 import app.lyrify.player.AvNodeGraph
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.Move
+import app.lyrify.player.NodeGraph
 import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
 import app.lyrify.player.QueueSource
+import app.lyrify.player.SlotEngineTest
+import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.fixture
@@ -289,6 +292,16 @@ class HuddleGraphIosTest {
             KtorHttp().exchange(HttpRequest(request.method, request.url.replace("https://kjb-huddle.test/", "http://127.0.0.1:$port/"), request.headers, request.body, request.connectMs, request.readMs, request.maxBytes, request.readsBodyOf))
         } else {
             HttpAnswer.Unsent.also { asked += request.url }
+        }
+    }
+
+    /** [http] with a clock that goes on: in ms with a fraction, as Huddle's own, since samples in whole ms can contradict each other when an answer takes far less than one. */
+    private fun clocked(http: HttpPort) = HttpPort { request ->
+        if (request.url.endsWith("/clock")) {
+            val at = Clock.System.now()
+            HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+        } else {
+            http.exchange(request)
         }
     }
 
@@ -766,11 +779,11 @@ class HuddleGraphIosTest {
     }
 
     /** A server with [bytes], their audio [hash], as Rook's song [title], its card in the first read's inbox. */
-    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): SongServer {
+    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}", ext: String = "mp3"): SongServer {
         val size = bytes.size.toLong()
         val fileKey = ByteArray(32) { 9 }
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
-        val file = SongFile(hash, "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
+        val file = SongFile(hash, ext, FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
         val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
         return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
@@ -1140,28 +1153,35 @@ class HuddleGraphIosTest {
         return made
     }
 
-    /** The iPhone's player over [songs], heard on [output], with [made]'s Camp and song files. */
-    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput, attached: Boolean = true, settings: Settings = Settings(), route: () -> OutputKey = { OutputKey(OutputKind.WIRED) }): IosPlayerGraph {
+    /** The iPhone's player over [library], [songs] unless given, heard on [output] or through [nodes], with [made]'s Camp and song files. */
+    private fun player(
+        made: IosHuddleGraph,
+        songs: List<Song>,
+        output: OfflineOutput? = null,
+        attached: Boolean = true,
+        settings: Settings = Settings(),
+        library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings()))),
+        nodes: ((String) -> Path?) -> NodeGraph = { AvNodeGraph(it, checkNotNull(output).engine, output::render1) },
+        route: () -> OutputKey = { OutputKey(OutputKind.WIRED) },
+    ): IosPlayerGraph {
         val books = object : BookStorage {
             override suspend fun load() = BookState()
 
             override suspend fun save(state: BookState) = true
         }
-        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
-        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone(route) }).also {
+        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = nodes, newPhone = { PlayersPhone(route) }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
     }
 
-    /** A graph that a Camp brought a song this phone's library lacks, and that song. */
-    private suspend fun brought(): Pair<IosHuddleGraph, SongRef> {
+    /** A graph that a Camp brought a song this phone's library lacks, [file], and that song. */
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3")): Pair<IosHuddleGraph, SongRef> {
         befriend()
-        val file = fixture("first-44-mono.mp3")
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
-        val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
+        val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash, ext = file.name.substringAfterLast('.')))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
         val card = made.files.incoming.value.getValue(FILE)
         made.files.putIncoming(emptyList())
@@ -1210,6 +1230,128 @@ class HuddleGraphIosTest {
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
+    }
+
+    /** One more Camp song on this phone, without its file: gone from the book once a Camp's end is done with it. */
+    private suspend fun IosHuddleGraph.oneMore(): String {
+        val more = files.incoming.value.getValue(FILE).copy(fileId = FILE.dropLast(1) + "z", temporary = true)
+        files.putIncoming(files.incoming.value.values + more)
+        return more.fileId
+    }
+
+    @Test
+    fun `a Camp's song is heard in one piece while Save keeps it and past the Camp's end and the copy kept is whole`() = runBlocking {
+        val file = longSong(folder / "songs", "long-48000-0.wav")
+        val (made, song) = brought(file)
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        val kept = folder / "Documents" / "Rook - Paper Lantern.wav"
+        // No more than [samples] in all, so a slow Mac does not play the song out meanwhile.
+        fun heard(samples: Int, what: String, done: () -> Boolean = { true }) =
+            assertTrue(mainUntil(20.seconds, each = { if (output.left.size < samples) output.render() }) { output.left.size >= samples && done() }, "$what, ${output.left.size} samples: ${made.files.incoming.value}")
+
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        assertTrue(mainUntil { player.engine.loaded.size == 1 }, "not loaded")
+        player.setPlayWhenReady(true)
+        heard(48_000, "in the Camp") { player.playing.value }
+        val before = made.fileOf(song.path)
+        val saving = CoroutineScope(Dispatchers.Default).async { made.files.keep(FILE) }
+        heard(96_000, "not saved") { saving.isCompleted }
+        assertEquals(KeepAnswer.SAVED, saving.await())
+        assertEquals(kept, made.fileOf(song.path))
+        assertFalse(FileSystem.SYSTEM.exists(checkNotNull(before)), "the Camp's copy goes from under the player")
+        assertContentEquals(FileSystem.SYSTEM.read(file) { readByteArray() }, FileSystem.SYSTEM.read(kept) { readByteArray() })
+
+        val more = made.oneMore()
+        made.files.ended()
+        heard(144_000, "the Camp is not over") { more !in made.files.incoming.value }
+        heard(192_000, "after the Camp") { player.playing.value }
+        output.assertOneTone(output.span.first + 200..output.span.last - 200)
+        assertEquals(listOf(kept.name), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+
+        player.setPlayWhenReady(false)
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard after a pause")
+        player.seekTo(0)
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard after a seek")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a member's player goes on with the Camp's song while Save keeps it and once they left and reads the copy kept from then on`() = runBlocking {
+        val rook = kit.copy(level = Messages.LEVEL)
+        befriend(friends = listOf(rook))
+        val bytes = audio(300_000)
+        val library = library()
+        val made = launch(started = true, http = clocked(friendsSong(bytes)), library = library)
+        assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value && library.repository.state.value is LibraryState.Ready })
+        val card = made.files.incoming.value.getValue(FILE)
+        made.files.putIncoming(emptyList())
+        val kept = folder / "Documents" / "Rook - Paper Lantern.mp3"
+        val nodes = SlotEngineTest.FakeNodeGraph().apply { listOf("kjbfile://$FILE", "kjb-docs:/${kept.name}").forEach { formats[it] = SongFormat(48_000, 200 * 48_000) } }
+        var fileOf: (String) -> Path? = { null }
+        val player = player(made, emptyList(), library = library.repository.state, nodes = { nodes.also { _ -> fileOf = it } })
+        // The song plays by the phone's clock, as the Camp counts it.
+        val began = TimeSource.Monotonic.markNow()
+        var played = 0L
+        var stopped = false
+        fun plays() {
+            val now = began.elapsedNow().inWholeMilliseconds
+            nodes.advance(now - played)
+            played = now
+            if (!player.playing.value) stopped = true
+        }
+        fun begun() = nodes.calls.filter { it.startsWith("schedule") || it.startsWith("play") || it.startsWith("stop") }
+
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        val at = Clock.System.now().toEpochMilliseconds()
+        made.camp.received(rook, Message.CampSignal("i1", at, campId, CampSignalType.INVITE, song = card.song, startedAt = at))
+        assertTrue(made.camp.join(campId))
+        made.camp.received(rook, Message.CampState("s1", at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = card.song, hash = card.file.hash, members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren"))))
+        made.camp.received(rook, Message.Share("m2", at, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = campId))))
+        assertTrue(mainUntil(30.seconds, each = ::plays) { player.playing.value }, "not heard in the Camp: ${made.camp.view.value}, ${made.files.incoming.value}")
+        // The first look after it was put on may place it once more.
+        var last = begun()
+        var since = TimeSource.Monotonic.markNow()
+        assertTrue(
+            mainUntil(30.seconds, each = {
+                plays()
+                if (begun() != last) {
+                    last = begun()
+                    since = TimeSource.Monotonic.markNow()
+                }
+            }) { since.elapsedNow() > 4.seconds },
+            "never in step: ${nodes.calls}",
+        )
+        assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)
+        assertTrue(made.files.incoming.value.getValue(FILE).temporary)
+
+        stopped = false
+        val saving = CoroutineScope(Dispatchers.Default).async { made.files.keep(FILE) }
+        assertTrue(mainUntil(20.seconds, each = ::plays) { saving.isCompleted }, "not saved")
+        assertEquals(KeepAnswer.SAVED, saving.await())
+        assertTrue(mainUntil(20.seconds, each = ::plays) { (library.repository.state.value as? LibraryState.Ready)?.library?.songs?.size == 1 }, "the library lists it")
+        // Several of the follower's looks.
+        assertFalse(mainUntil(3.seconds, turns = 0, each = ::plays) { stopped || begun() != last }, "the song was cut by Save: ${nodes.calls}")
+        assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)
+
+        val more = made.oneMore()
+        val leaving = CoroutineScope(Dispatchers.Default).async { made.camp.leave() }
+        assertTrue(mainUntil(20.seconds, each = ::plays) { leaving.isCompleted && more !in made.files.incoming.value }, "not left: ${made.camp.view.value.phase}")
+        assertTrue(leaving.await())
+        assertFalse(mainUntil(1.seconds, turns = 0, each = ::plays) { stopped || begun() != last }, "the song was cut as they left: ${nodes.calls}")
+
+        player.setPlayWhenReady(false)
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = ::plays) { player.engine.isPlaying }, "not heard after a pause")
+        assertTrue(begun().size > last.size, "opened anew")
+        val path = checkNotNull(player.core.book.value.current?.current).song.path
+        assertEquals(kept, fileOf(path), path)
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(kept) { readByteArray() })
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
     }
 
     @Test
@@ -1773,16 +1915,7 @@ class HuddleGraphIosTest {
 
     @Test
     fun `a friend's Camp reaches this phone's Camp through Huddle and its now names it and the history keeps it once it ended`() = serve(standInHuddle()) { port ->
-        // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
-        val clocked = HttpPort { request ->
-            if (request.url.endsWith("/clock")) {
-                val at = Clock.System.now()
-                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
-            } else {
-                local(port).exchange(request)
-            }
-        }
-        val auk = graph(http = clocked, sockets = null)
+        val auk = graph(http = clocked(local(port)), sockets = null)
         val wren = graph(http = local(port), home = folder / "wren", sockets = null)
         assertTrue(auk.huddle.setName("Auk"))
         assertTrue(wren.huddle.setName("Wren"))
