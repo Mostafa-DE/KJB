@@ -830,7 +830,7 @@ private const val PAGE_SHIFT_SHARE = 10
  * The views drawn, each once: those [drawn] before, in their places (a closing one stays until it has left), then those
  * newly [shown] on top, also when Android or Back brings one back twice (the player asked for again under the lyrics).
  */
-fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = (drawn + shown).distinct()
+fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn + shown.filterNot { it in drawn }
 
 /** The views drawn that are leaving: drawn, and no longer shown. */
 fun leavingViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn.filterNot { it in shown }

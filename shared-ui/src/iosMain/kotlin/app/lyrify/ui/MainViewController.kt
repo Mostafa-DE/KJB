@@ -205,8 +205,7 @@ private fun IosShell(settings: Settings) {
                     Modifier
                         .fillMaxSize()
                         .zIndex(if (overViews) 2f else 0f)
-                        .backPeek(swipe) { swipe.taking is BackTaking.Pages }
-                        .then(if (nav.state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
+                        .backPeek(swipe) { swipe.taking is BackTaking.Pages },
                 ) {
                     CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerPlace provides if (nav.state.views.isEmpty()) LayerPlace.TOP else LayerPlace.COVERED) {
                         Box(Modifier.fillMaxSize().nestedScroll(hide)) {

@@ -314,8 +314,6 @@ fun CampRecapView(view: FullScreen.CampRecap) {
                 onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights || !graph.features.insights },
             )
         }
-        // There while the recap is read, too: a message up as it opens moves here.
-        ToastSlot(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
     }
 }
 
