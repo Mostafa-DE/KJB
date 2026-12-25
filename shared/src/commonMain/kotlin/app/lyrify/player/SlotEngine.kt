@@ -184,6 +184,16 @@ class SlotEngine(
             return current?.let { rendered(it) } != null
         }
 
+    /** How fast it plays; 1 as recorded. */
+    val speed: Float get() = rate
+
+    /** The length of the song playing, as its file has it; 0 while none is open (paused). */
+    val durationMs: Long
+        get() {
+            entry(::promoteIfStarted)
+            return current?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
+        }
+
     var volume: Float = 1f
         set(value) {
             field = value

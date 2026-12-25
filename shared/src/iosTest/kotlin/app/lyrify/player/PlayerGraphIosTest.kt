@@ -2,12 +2,20 @@ package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookPlace
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
+import app.lyrify.books.bookSource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
+import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -55,6 +63,16 @@ class PlayerGraphIosTest {
     private var following = false
     private val liveCamp = MutableStateFlow<String?>(null)
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+    private val settings = MutableStateFlow(Settings())
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+    private val books = BookStore(
+        object : BookStorage {
+            override suspend fun load() = BookState()
+
+            override suspend fun save(state: BookState) = true
+        },
+        scope,
+    )
 
     /** The player is made with KJB in front. */
     private var front = true
@@ -106,6 +124,8 @@ class PlayerGraphIosTest {
         return IosPlayerGraph(
             library,
             { file(it.path) },
+            books,
+            settings,
             folder,
             {
                 output = OfflineOutput()
@@ -150,6 +170,7 @@ class PlayerGraphIosTest {
     @AfterTest
     fun close() {
         closed()
+        scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -309,6 +330,78 @@ class PlayerGraphIosTest {
         assertEquals(1, player.engine.index)
         player.previous()
         assertEquals(1, player.engine.index)
+    }
+
+    @Test
+    fun `a speed set is the sound's and the screens hear it with the song's length`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
+        player.extras.change { it.withSpeed(null) { Speed(1.5f) } }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        assertEquals(1.5f to 8_100L, player.transport.value.let { it.speed to it.durationMs })
+        until("parked") { !player.engine.playWhenReady }
+        output.render(12)
+        assertEquals(388_800 / 1.5, output.span.count().toDouble(), 3_000.0, output.heard())
+    }
+
+    @Test
+    fun `the sleep timer's last song ends and the next one waits at its start`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(1)
+        player.playAll()
+        until("asleep") { player.extras.sleep.value == null }
+        assertEquals(Triple(false, 1, 0L), Triple(player.engine.playWhenReady, player.engine.index, player.engine.positionMs))
+        assertEquals(PausedBy.USER, player.states.pausedFor)
+    }
+
+    @Test
+    fun `a timer by songs ends when the song playing leaves the queue with none after it`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 1, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        player.extras.sleep.value = sleepAfter(5)
+        player.setPlayWhenReady(true)
+        player.core.change { it.removeUids(it.currentId!!, listOf(player.uids()[1])) }
+        until("the timer over") { player.extras.sleep.value == null }
+        assertEquals(false, player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a song left past five seconds goes on from there where the settings remember every song`() {
+        settings.value = Settings(playback = PlaybackSettings(rememberPlace = RememberPlace.ALL_SONGS))
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
+        player.playAll()
+        until("past 5 s") { player.playing.value && player.engine.positionMs > 5_200 }
+        player.setPlayWhenReady(false)
+        val at = player.engine.positionMs
+        assertEquals(at, player.extras.state.value.places[songs[0].path])
+        player.next()
+        assertEquals(1 to 0L, player.engine.index to player.engine.positionMs)
+        player.previous()
+        assertEquals(player.uids()[0] to at, player.transport.value.let { it.uid to it.positionMs })
+    }
+
+    @Test
+    fun `a book plays at its own speed and a pause keeps its place`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Audiobooks/Quiet Orchard/$it", album = "Quiet Orchard") }
+        val player = player()
+        until("the queues and the books read") { player.core.ready.value && books.ready.value }
+        val book = (library.value as LibraryState.Ready).library.books.single()
+        books.change { it.withSpeed(book, Speed(1.25f)) }
+        player.core.switch(Move.START) { it.play(book.parts.map { part -> part.ref }, 1, bookSource(book), 1) }
+        until("loaded") { player.engine.loaded.size == 2 }
+        player.setPlayWhenReady(true)
+        until("past 1 s") { player.playing.value && player.engine.positionMs > 1_000 }
+        assertEquals(1.25f, player.transport.value.speed)
+        player.setPlayWhenReady(false)
+        assertEquals(BookPlace(1, player.engine.positionMs), books.state.value.placeOf(book))
     }
 
     @Test
