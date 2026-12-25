@@ -146,6 +146,19 @@ class SheetDismissTest {
         CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
     }
 
+    /** [dismissal] begun on the sheet that says [words], and the clock held at [part] of its way down. Material takes a sheet for hidden from half of it. */
+    private fun slideTo(part: Float, words: String, row: String, dismissal: () -> Unit) {
+        fun top() = compose.onNodeWithText(words).getUnclippedBoundsInRoot().top
+        val rest = top()
+        val there = rest + (compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom - rest) * part
+        compose.mainClock.autoAdvance = false
+        dismissal()
+        var frames = 0
+        while (top() < there && frames++ < 200) compose.mainClock.advanceTimeByFrame()
+        assertTrue("$row: it slid $part of its way", top() >= there)
+        assertTrue("$row: still in sight", compose.sheetShows(words))
+    }
+
     @Test
     fun aSheetPutAwayAnswersForWhatItShowsNowAndNotForWhatItOpenedWith() {
         var asked by mutableStateOf<String?>(null)
@@ -218,8 +231,8 @@ class SheetDismissTest {
         val battery = text(R.string.setup_battery_title)
         var asks by mutableStateOf(emptyList<AiAsk>())
         show { AiAskSheets(asks.firstOrNull(), onAllow = {}, onOpenAppInfo = {}, onAllowAddon = {}, onNotNow = { asks = asks.drop(1) }) }
-        // As a double tap, while the sheet still slides away, and once it is away, when Material takes no Back.
-        val again = listOf(0L, 50L, 100L, 300L, 900L).map { "scrim" to it } + listOf(0L, 50L, 100L).map { "back" to it }
+        // As a double tap, and while the sheet still slides away; once it is away, there is nothing to tap.
+        val again = listOf("scrim", "back").flatMap { way -> listOf(0L, 50L, 100L).map { way to it } }
         val next = again.associateWith { (way, later) ->
             asks = listOf(AiAsk.BATTERY, AiAsk.ADDON)
             compose.settle()
@@ -237,6 +250,43 @@ class SheetDismissTest {
         }
 
         assertEquals(again.associateWith { listOf(AiAsk.ADDON) to true }, next)
+    }
+
+    @Test
+    fun aSecondTapOnASheetMaterialAlreadyTakesForHiddenIsNotASecondAnswer() {
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }) { Text("Wren asks to join") } }
+        compose.settle()
+        slideTo(0.9f, "Wren asks to join", "scrim") { compose.dismissSheet("scrim", "Wren asks to join") }
+        compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("answered once, and away", 1 to false, away to compose.sheetShows("Wren asks to join"))
+    }
+
+    @Test
+    fun aSheetOutOfSightIsNotAnsweredOnceTheWorkThatBeganAsItSlidIsDone() {
+        val words = "Bring back the playlists"
+        var busy by mutableStateOf(false)
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text(words) } }
+        compose.settle()
+        val answered = listOf("scrim", "back").associateWith { way ->
+            away = 0
+            slideTo(0.1f, words, way) { compose.dismissSheet("scrim", words) }
+            busy = true
+            compose.mainClock.advanceTimeBy(500)
+            busy = false
+            compose.mainClock.advanceTimeBy(50)
+            assertFalse("$way: out of sight", compose.sheetShows(words))
+            compose.dismissSheet(way, words)
+            compose.mainClock.advanceTimeBy(200)
+            val unseen = away to compose.sheetShows(words)
+            compose.mainClock.autoAdvance = true
+            compose.sheetTimeToComeBack()
+            unseen to (away to compose.sheetShows(words))
+        }
+
+        assertEquals("answered and in sight, then back", listOf("scrim", "back").associateWith { (0 to false) to (0 to true) }, answered)
     }
 
     @Test
@@ -266,20 +316,19 @@ class SheetDismissTest {
         var away = 0
         show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text(words) } }
         compose.settle()
-        fun top() = compose.onNodeWithText(words).getUnclippedBoundsInRoot().top
-        val rest = top()
-        val bottom = compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom
-        // Material takes a sheet for hidden from half of its way down. Work of half a second ends while the sheet is away.
+        // Work of half a second ends while the sheet is away.
         val slid = listOf("flick", "scrim", "back").flatMap { way -> listOf(0.1f, 0.7f).flatMap { part -> listOf(500L, 3_000L).map { Triple(way, part, it) } } }
         val seen = slid.associateWith { (way, part, work) ->
+            val row = "$way, work of $work ms from $part of its way"
             away = 0
-            compose.mainClock.autoAdvance = false
-            if (way == "flick") compose.onNodeWithText(words).performTouchInput { swipeDown(startY = centerY, endY = centerY + 90f, durationMillis = 50) } else compose.dismissSheet(way, words)
-            var frames = 0
-            while (top() < rest + (bottom - rest) * part && frames++ < 200) compose.mainClock.advanceTimeByFrame()
-            assertTrue("$way, $part of its way", top() > rest && away == 0)
+            slideTo(part, words, row) {
+                if (way == "flick") compose.onNodeWithText(words).performTouchInput { swipeDown(startY = centerY, endY = centerY + 90f, durationMillis = 50) } else compose.dismissSheet(way, words)
+            }
+            assertEquals("$row: answers before it", 0, away)
             busy = true
-            compose.mainClock.advanceTimeBy(work)
+            compose.mainClock.advanceTimeBy(500)
+            assertFalse("$row: it left", compose.sheetShows(words))
+            compose.mainClock.advanceTimeBy(work - 500)
             busy = false
             compose.mainClock.autoAdvance = true
             compose.sheetTimeToComeBack()
@@ -319,6 +368,13 @@ class SheetDismissTest {
                     down(center)
                     repeat(5) { moveBy(Offset(0f, 300f)) }
                 }
+            }
+            val left = (1..40).any {
+                compose.mainClock.advanceTimeByFrame()
+                !compose.sheetShows(words)
+            }
+            assertTrue("$drag, not to be put away from the start $fromTheStart: it left", left)
+            if (drag != "flicked") {
                 compose.mainClock.advanceTimeBy(1_500)
                 compose.onNodeWithText(words).performTouchInput { up() }
             }

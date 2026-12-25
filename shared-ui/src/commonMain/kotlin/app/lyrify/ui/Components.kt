@@ -96,11 +96,6 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.withResumed
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -126,9 +121,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
 import app.lyrify.data.LyricsStatus
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 // The sung line
 
@@ -327,7 +327,7 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
  * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
- * its buttons do. Put away and still asked for, it comes back a second later. [padding] is the content's side margin;
+ * its buttons do. Out of sight for a second and still asked for, it comes back. [padding] is the content's side margin;
  * [scroll] where the content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the
  * card has. Inside a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its
  * card's content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
@@ -402,7 +402,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // From its dismissal till it starts to come back: what it asks meanwhile, nobody has seen.
+    // Set by its dismissal, cleared by the watcher below: a second tap as it slides away answers nothing.
     var away by remember { mutableStateOf(false) }
     // By its place: Material counts one it wouldn't let go as shown, wherever that one slid.
     var inSight by remember { mutableStateOf(false) }
@@ -435,7 +435,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible && inSight, shouldDismissOnClickOutside = dismissible && inSight),
     ) {
         SheetWindowExit()
         Column(
