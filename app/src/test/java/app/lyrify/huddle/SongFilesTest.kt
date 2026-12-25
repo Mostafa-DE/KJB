@@ -833,9 +833,10 @@ class SongFilesTest {
             val files = host.files(backgroundScope)
             hostPhone.plug(files)
             val camp = Camp(campLink(hostPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(hostPhone::plug)
+            val mine = song.ref
             camp.attach(object : CampPlayer {
                 override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to song.ref))
-                override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+                override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(mine, null)
                 override suspend fun campSong(song: SongRef): CampSong? = null
                 override fun control(action: CampAction, positionMs: Long?) = Unit
                 override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
