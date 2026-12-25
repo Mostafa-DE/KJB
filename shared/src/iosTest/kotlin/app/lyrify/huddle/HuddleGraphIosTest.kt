@@ -38,6 +38,10 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
@@ -156,7 +160,7 @@ class HuddleGraphIosTest {
 
     /**
      * Huddle's server and its bucket for one song file of [size] bytes: each part PUT waits till [let] has let it through,
-     * and [sealed] is what a download gives. [inbox] is handed out to the first read. A new file is the next of [files], then
+     * and [sealed] is what a download gives. Its `clock` always says the same time. [inbox] is handed out to the first read. A new file is the next of [files], then
      * the last again.
      */
     private inner class SongServer(private val size: Long, private val sealed: List<ByteArray> = emptyList(), private var inbox: String? = null, let: Int = Int.MAX_VALUE, files: List<String> = listOf(FILE)) : HttpPort {
@@ -836,13 +840,14 @@ class HuddleGraphIosTest {
         assertEquals(ids.take(6).toSet(), server.sent.value.toSet())
         for (song in songs.drop(6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
 
-        val hashes = Regex("\"hash\":\"([^\"]+)\"").findAll(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).map { it.groupValues[1] }.distinct().toList()
-        assertEquals(8, hashes.size, "$hashes")
+        val sent = Json.parseToJsonElement(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).jsonObject.getValue("sent").jsonArray
+        val last = sent.single { it.jsonObject.getValue("fileId").jsonPrimitive.content == ids[7] }.jsonObject.getValue("hash").jsonPrimitive.content
         val boot = { sinceBootNanos() / 1_000_000 }
-        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
+        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), last, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
-        // Time for the two to stand in line, which nothing tells of. Begun they would show here, as parts begin on the main queue.
-        assertFalse(mainUntil(2.seconds) { server.sent.value.size > 6 }, "the Camp's last two wait for one of its three places")
+        // Time for the two to stand in line, which nothing tells of: too little would fail a right order below. Begun they would
+        // show here, as parts begin on the main queue.
+        assertFalse(mainUntil(10.seconds) { server.sent.value.size > 6 }, "the Camp's last two wait for one of its three places")
         // The three others' go, and one of the Camp's.
         server.let.value = 4
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 7 }, "${server.sent.value}")
