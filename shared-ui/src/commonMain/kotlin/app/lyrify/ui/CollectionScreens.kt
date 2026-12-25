@@ -196,7 +196,7 @@ fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
                         renaming = true
                     })
                     exportRow?.invoke(playlist) { menu = false }
-                    if (graph.features.sendSongs && songs.isNotEmpty()) MenuRow(stringResource(Res.string.huddle_send), glyph(Glyph.SEND), onClick = {
+                    if (graph.features.sendSongs) MenuRow(stringResource(Res.string.huddle_send), glyph(Glyph.SEND), onClick = {
                         menu = false
                         sending = true
                     })

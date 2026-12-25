@@ -373,7 +373,7 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start or join: off on the iPhone until its player plays one, so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song, an album or a playlist, from its own sheet or, a song, picked from the library. */
+    /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
     /** Get a friend's copy of a song not here, and Settings' Wi-Fi only, Download songs and Song requests: on exactly where [UiGraph.songFiles] is not `NoSongFiles`. */
     val songFiles: Boolean,

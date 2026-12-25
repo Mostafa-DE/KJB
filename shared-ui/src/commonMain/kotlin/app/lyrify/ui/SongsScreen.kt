@@ -64,7 +64,6 @@ import app.lyrify.sharedui.header_earlier
 import app.lyrify.sharedui.header_today
 import app.lyrify.sharedui.header_week
 import app.lyrify.sharedui.header_yesterday
-import app.lyrify.sharedui.lib_playlist_none_shown_title
 import app.lyrify.sharedui.search_clear
 import app.lyrify.sharedui.search_hint
 import app.lyrify.sharedui.songs_clear_all
@@ -86,24 +85,19 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * The song picker: the songs with their search, filters and covers, full screen; a tap picks one (a tone's, a song for a
  * friend). They are [ledger]'s; on a phone KJB hears no other music app on, the library's ([librarySongs]), and one that
- * can't be read says what Library says. [toSend]: only those of [ledger]'s a friend can be sent ([songsToSend]).
+ * can't be read says what Library says.
  */
 @Composable
-fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, toSend: Boolean = false, onPick: (LedgerEntry) -> Unit) {
+fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
     val graph = LocalUiGraph.current
-    val heard = graph.features.otherPlayers
-    val library = if (heard && !toSend) null else graph.library.collectAsStateWithLifecycle().value
-    val songs = if (library == null) ledger else produceState(LedgerState(readable = false), library, ledger) { value = if (heard) songsToSend(ledger, library) else librarySongs(library) }.value
+    val library = if (graph.features.otherPlayers) null else graph.library.collectAsStateWithLifecycle().value
+    val songs = if (library == null) ledger else remember(library) { librarySongs(library) }
     FullScreen(onDismiss) {
         var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
         Column(Modifier.fillMaxSize()) {
             SongSearchBar(query, { query = it }, onBack = onDismiss)
             Box(Modifier.weight(1f)) {
-                if (!heard && library == LibraryState.Unreadable) {
-                    graph.LibraryUnavailable(LibraryState.Unreadable, Modifier)
-                } else {
-                    SongsScreen(songs, leftOut = heard && toSend && ledger.entries.isNotEmpty(), query, { query = it }, onPick)
-                }
+                if (library == LibraryState.Unreadable) graph.LibraryUnavailable(LibraryState.Unreadable, Modifier) else SongsScreen(songs, query, { query = it }, onPick)
             }
             // Messages float over the end of the list, above the keyboard.
             ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
@@ -159,15 +153,13 @@ private fun SortMenu(expanded: Boolean, selected: SongSort, onDismiss: () -> Uni
 
 /**
  * The song picker's list: the four-part status bar, the status chips of a group with several statuses, the result line,
- * and the songs in sections (nothing while the song list cannot be read). A tap picks a song. [leftOut]: with no songs,
- * there are some that this list leaves out.
+ * and the songs in sections (nothing while the song list cannot be read). A tap picks a song.
  */
 @Composable
-private fun SongsScreen(ledger: LedgerState, leftOut: Boolean, query: SongQuery, onQuery: (SongQuery) -> Unit, onPick: (LedgerEntry) -> Unit) {
-    // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready, and none is made of
-    // songs not read yet: it would show as "No matches" once they are.
+private fun SongsScreen(ledger: LedgerState, query: SongQuery, onQuery: (SongQuery) -> Unit, onPick: (LedgerEntry) -> Unit) {
+    // Up to a few thousand songs: filtered off the main thread. Null until the first list is ready.
     val list by produceState<SongList?>(null, ledger, query) {
-        value = if (ledger.readable) withContext(Dispatchers.Default) { songList(ledger, query) } else null
+        value = withContext(Dispatchers.Default) { songList(ledger, query) }
     }
     val listState = rememberLazyListState()
     // A new filter or order starts at the top; a rotation keeps the place.
@@ -186,7 +178,7 @@ private fun SongsScreen(ledger: LedgerState, leftOut: Boolean, query: SongQuery,
             if (LocalUiGraph.current.features.otherPlayers) StatusBar(songs, query, onQuery, Modifier.padding(horizontal = ScreenPadding))
             if (songs.statuses.isNotEmpty()) StatusChips(songs, query, onQuery)
             ResultLine(songs.shown, query, onQuery)
-            SongSections(songs, ledger.entries.isEmpty(), leftOut, query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
+            SongSections(songs, ledger.entries.isEmpty(), query, onQuery, listState) { path -> ledger.entries[path]?.let(onPick) }
         }
     }
 }
@@ -289,7 +281,6 @@ private fun ResultLine(shown: Int, query: SongQuery, onQuery: (SongQuery) -> Uni
 private fun SongSections(
     list: SongList,
     noSongs: Boolean,
-    leftOut: Boolean,
     query: SongQuery,
     onQuery: (SongQuery) -> Unit,
     state: LazyListState,
@@ -299,9 +290,7 @@ private fun SongSections(
     LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 16.dp)) {
         if (list.sections.isEmpty()) {
             item(key = "empty", contentType = "empty") {
-                if (noSongs && leftOut) {
-                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.lib_playlist_none_shown_title), rowMotion(reduced))
-                } else if (noSongs) {
+                if (noSongs) {
                     EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(if (LocalUiGraph.current.features.otherPlayers) Res.string.songs_empty else Res.string.songs_empty_folder))
                 } else {
                     EmptyState(
