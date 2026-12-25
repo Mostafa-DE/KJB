@@ -9,7 +9,9 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -49,6 +51,7 @@ import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -168,14 +171,29 @@ class MusicImportIosTest {
         assertEquals(Imported(emptyList(), emptyList(), emptyList(), listOf("R.E.M", "S.O.S")), import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren"))))
     }
 
-    /** Keeps whoever asks iOS for [url] waiting, as a file still on its way from iCloud does. */
-    private class Holding(private val url: NSURL) : NSObject(), NSFilePresenterProtocol {
+    /** Counts who asks iOS for [url] and, unless it [lets] them have it, keeps them waiting, as a file still on its way from iCloud does. */
+    private class Holding(private val url: NSURL, private val lets: Boolean = false) : NSObject(), NSFilePresenterProtocol {
         val asked = CompletableDeferred<((() -> Unit)?) -> Unit>()
+        @Volatile var asks = 0
         private val queue = NSOperationQueue()
         override fun presentedItemURL(): NSURL? = url
         override fun presentedItemOperationQueue(): NSOperationQueue = queue
         override fun relinquishPresentedItemToReader(reader: ((() -> Unit)?) -> Unit) {
-            asked.complete(reader)
+            asks++
+            if (lets) reader(null) else asked.complete(reader)
+        }
+    }
+
+    @Test
+    fun `a file picked by itself is asked of iOS once`() = runBlocking {
+        val kite = write("files/Kite.mp3")
+        val watching = Holding(kite, lets = true)
+        NSFileCoordinator.addFilePresenter(watching)
+        try {
+            assertEquals(listOf(SongRef("kjb-docs:/Kite.mp3")), import.files(listOf(kite)).songs)
+            assertEquals(1, watching.asks)
+        } finally {
+            NSFileCoordinator.removeFilePresenter(watching)
         }
     }
 
@@ -226,9 +244,9 @@ class MusicImportIosTest {
     fun `an export that iOS says it can pass through and then fails is encoded instead`() = runBlocking {
         val to = temporary / "Tide Bell.m4a"
         val tried = mutableListOf<String>()
-        suspend fun export(works: String?) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) { session ->
+        suspend fun export(works: String?, half: Boolean = true) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), to) { session ->
             assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
-            FileSystem.SYSTEM.write(to) { writeUtf8(session.presetName) }
+            if (half || session.presetName == works) FileSystem.SYSTEM.write(to) { writeUtf8(session.presetName) }
             tried += session.presetName
             if (session.presetName == works) null else NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, mapOf<Any?, Any?>(NSUnderlyingErrorKey to NSError.errorWithDomain(NSPOSIXErrorDomain, ENOENT.toLong(), null)))
         }
@@ -238,12 +256,15 @@ class MusicImportIosTest {
         FileSystem.SYSTEM.delete(to)
 
         tried.clear()
-        export(works = AVAssetExportPresetAppleM4A)
-        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
-        assertEquals(AVAssetExportPresetAppleM4A, FileSystem.SYSTEM.read(to) { readUtf8() })
-        FileSystem.SYSTEM.delete(to)
+        // The way that fails may leave half a file, or none.
+        for (half in listOf(true, false)) {
+            export(works = AVAssetExportPresetAppleM4A, half)
+            assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried, "half $half")
+            assertEquals(AVAssetExportPresetAppleM4A, FileSystem.SYSTEM.read(to) { readUtf8() })
+            FileSystem.SYSTEM.delete(to)
+            tried.clear()
+        }
 
-        tried.clear()
         val said = assertFailsWith<IOException> { export(works = null) }.message.orEmpty()
         assertTrue("$AVFoundationErrorDomain $AVErrorOperationNotSupportedForAsset " in said && "under $NSPOSIXErrorDomain $ENOENT " in said, said)
         assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
@@ -263,6 +284,21 @@ class MusicImportIosTest {
         }
         withTimeout(10.seconds) { waiting.await() }
         withTimeout(10.seconds) { running.cancelAndJoin() }
+
+        assertEquals(1, runs)
+    }
+
+    @Test
+    fun `an export that fails just as it is stopped is not tried another way`() = runBlocking {
+        var runs = 0
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") {
+                runs++
+                currentCoroutineContext().cancel()
+                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+            }
+        }
+        withTimeout(10.seconds) { running.join() }
 
         assertEquals(1, runs)
     }

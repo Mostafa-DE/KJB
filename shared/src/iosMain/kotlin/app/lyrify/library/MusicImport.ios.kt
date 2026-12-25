@@ -224,7 +224,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
     private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
-        fetch(NSURL.fileURLWithPath("$parent/$name"))
+        // One picked by itself was asked for already, by the URL the picker gave.
+        if (folders.isNotEmpty()) fetch(NSURL.fileURLWithPath("$parent/$name"))
         copy("$parent/$name", to)
     }
 
@@ -257,6 +258,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                // Stopped just as the first way failed: nobody would end the second.
+                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
