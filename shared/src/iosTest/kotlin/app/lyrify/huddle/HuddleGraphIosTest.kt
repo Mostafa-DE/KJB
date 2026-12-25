@@ -23,6 +23,7 @@ import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.Move
 import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
+import app.lyrify.player.PhoneStates
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
@@ -238,10 +239,13 @@ class HuddleGraphIosTest {
     /** Dispatchers.IO is held ([holdIo]). */
     private val held = MutableStateFlow(false)
 
+    /** What is left of the player's own background time. */
+    private var playersMs = 30_000L
+
     /** The player's phone: no other sound, and its own background time given back told in [calls]. */
     private inner class PlayersPhone(private val route: () -> OutputKey) : Phone {
         override val output: OutputKey get() = route()
-        override val taskLeftMs = 30_000L
+        override val taskLeftMs get() = playersMs
         override val othersSound = false
 
         override fun activate(): Boolean = true
@@ -1449,8 +1453,13 @@ class HuddleGraphIosTest {
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
     }
 
-    /** Live links to a server that never answers, each close told in [calls] and done, with no answer, once [closes] says so. */
+    /**
+     * Live links to a server that never answers, open once [opens] says so; each cancel is told in [calls], and each close, done
+     * with no answer once [closes] says so.
+     */
     private inner class LiveLinks : SocketPort {
+        val opening = MutableStateFlow(0)
+        val opens = MutableStateFlow(true)
         val opened = MutableStateFlow(0)
         val closes = MutableStateFlow(false)
         private val server = CoroutineScope(Dispatchers.Default)
@@ -1467,9 +1476,11 @@ class HuddleGraphIosTest {
                 }
             }
 
-            override fun cancel() = Unit
+            override fun cancel() = calls.update { it + "cancel" }
         }.also { link ->
+            opening.update { it + 1 }
             server.launch {
+                opens.first { it }
                 events.opened(link)
                 opened.update { it + 1 }
             }
@@ -1498,9 +1509,39 @@ class HuddleGraphIosTest {
         launch(started = true, sockets = links)
         assertTrue(mainUntil { links.opened.value > 0 }, "no live link")
 
+        val left = TimeSource.Monotonic.markNow()
         post(UIApplicationDidEnterBackgroundNotification)
-        assertFalse(mainUntil(2.seconds) { tasks.size > 1 }, "given up too soon: $tasks")
-        assertTrue(mainUntil(5.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        // Never early, and up to 5 s late on a Mac that stalls.
+        val took = left.elapsedNow()
+        assertTrue(took >= 3.seconds && took < 8.seconds, "after $took")
+    }
+
+    @Test
+    fun `a live link still opening as KJB leaves the front keeps iOS's time and is dropped if it is not open in it`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        links.opens.value = false
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opening.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" }.distinct())
+    }
+
+    @Test
+    fun `a live link dropped before KJB leaves the front asks iOS for no time`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        launch(started = true, sockets = links)
+        // The server never said ready.
+        assertTrue(mainUntil(30.seconds) { "cancel" in calls.value }, "not dropped")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        // Only a Mac that stalls has a new link here: the next try is half a second later at the soonest.
+        assertTrue(tasks.isEmpty() || links.opening.value > 1, "$tasks")
     }
 
     @Test
@@ -1521,30 +1562,73 @@ class HuddleGraphIosTest {
         assertEquals(CampPhase.ENDED, made.camp.view.value.phase)
     }
 
+    /** Wren listening in Kit's Camp, KJB in front over [http] and [links]. */
+    private suspend fun listening(http: HttpPort, links: LiveLinks): IosHuddleGraph {
+        val host = kit.copy(level = Messages.LEVEL, self = "s-kit")
+        befriend(friends = listOf(host))
+        val made = launch(started = true, http = http, sockets = links)
+        val campId = "k".repeat(22)
+        val song = CardSong("Paper Lantern", "Rook", null, 200_000)
+        val at = Clock.System.now().toEpochMilliseconds()
+        made.camp.received(host, Message.CampSignal("invite", at, campId, CampSignalType.INVITE, song = song, startedAt = at, join = CampJoin.FREE))
+        assertTrue(made.camp.join(campId))
+        assertTrue(mainUntil { made.camp.serverNow() != null }, "no server's clock")
+        val state = Message.CampState("state", at, campId, seq = 1, serverMs = checkNotNull(made.camp.serverNow()), positionMs = 0, playing = true, song = song, hash = "h-lantern", members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren")), join = CampJoin.FREE)
+        made.camp.received(host, state)
+        assertTrue(mainUntil { made.front.value && links.opened.value > 0 && made.camp.view.value.phase == CampPhase.LISTENING }, "${made.camp.view.value}")
+        return made
+    }
+
     @Test
-    fun `a Camp in a call that outlives KJB's time closes the live link in time asked of iOS and has a new one once it is back`() = runBlocking {
+    fun `a Camp in a call that outlives KJB's time closes the live link in time asked of iOS and has a new one once the call is over`() = runBlocking {
         val links = LiveLinks()
-        val made = camped { launch(started = true, http = SongServer(1), sockets = links) }
-        assertTrue(mainUntil { made.front.value && links.opened.value > 0 }, "no live link")
+        val graph = listening(SongServer(1), links)
+        val out = OfflineOutput().also { output = it }
+        val made = player(graph, emptyList(), out).also { player = it }
         val opened = links.opened.value
         post(UIApplicationDidEnterBackgroundNotification)
-        assertFalse(mainUntil(500.milliseconds) { "close 1000" in calls.value }, "closed under a live Camp")
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "not held in the Camp's silence")
+        made.states.interruptionBegan(outputLost = false)
+        assertFalse(mainUntil(1.seconds) { "close 1000" in calls.value }, "closed in the call's first moments")
+        assertEquals(emptyList(), tasks)
 
-        val asked = scope.async {
-            made.camp.rest()
-            tasks
-        }
-        assertTrue(mainUntil { asked.isCompleted }, "let go")
-        assertEquals(listOf("asked"), asked.await(), "before the player gives its own time back")
+        playersMs = PhoneStates.TASK_SPARE_MS
+        assertTrue(mainUntil { PLAYER_DONE in calls.value }, "the player keeps its own time")
+        assertEquals(listOf("asked", PLAYER_DONE), calls.value.filter { it == "asked" || it == PLAYER_DONE }, "asked for before the player gives its own time back")
         links.closes.value = true
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
         assertTrue("close 1000" in calls.value)
-        checkNotNull(made.socket).networkChanged()
+        checkNotNull(graph.socket).networkChanged()
         assertFalse(mainUntil(1.seconds) { links.opened.value > opened }, "a new network alone opens none")
 
-        val back = scope.launch { made.camp.resumed() }
-        assertTrue(mainUntil { back.isCompleted && links.opened.value > opened }, "no new link")
-        assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+        made.states.interruptionEnded(mayResume = true)
+        assertTrue(mainUntil { links.opened.value > opened }, "no new link")
+        assertEquals(CampPhase.LISTENING, graph.camp.view.value.phase)
+    }
+
+    @Test
+    fun `the last word of a member who leaves behind the front has iOS's time till the server has it`() = runBlocking {
+        val links = LiveLinks()
+        val server = SongServer(1)
+        val answers = MutableStateFlow(true)
+        val waiting = MutableStateFlow(0)
+        val http = HttpPort { request ->
+            if (request.url.endsWith("/messages/send") && !answers.value) {
+                waiting.update { it + 1 }
+                answers.first { it }
+            }
+            server.exchange(request)
+        }
+        val made = listening(http, links)
+        post(UIApplicationDidEnterBackgroundNotification)
+        answers.value = false
+        val leaving = scope.launch { made.camp.leave() }
+        assertTrue(mainUntil { made.camp.view.value.phase == CampPhase.LEFT && waiting.value > 0 && "close 1000" in calls.value && tasks == listOf("asked") }, "${calls.value}")
+        links.closes.value = true
+        assertFalse(mainUntil(1.seconds) { tasks.size > 1 }, "given back before Kit's mailbox has it")
+        answers.value = true
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue(mainUntil { leaving.isCompleted })
     }
 
     /** All that waits on the main queue now has run after this. */

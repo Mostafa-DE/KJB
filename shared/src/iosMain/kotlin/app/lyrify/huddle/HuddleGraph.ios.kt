@@ -158,7 +158,7 @@ class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(plays, log = log)
 
-    /** The live link once it is open, till its close is done: so long the server sends this phone no wake-up. */
+    /** The live link from its opening on, till its close is done or it is dropped: once open, the server sends this phone no wake-up. */
     private val link = MutableStateFlow<SocketLink?>(null)
 
     /** With no linger: iOS stops KJB before a minute is over, and the server would still take it for watching. */
@@ -201,7 +201,7 @@ class IosHuddleGraph(
 
     /**
      * What is under way now, each with its [Share]: of song files, runs that don't only wait, parts going up, cards not posted
-     * yet; and a pause or a stop friends are being told of.
+     * yet; a pause or a stop friends are being told of; the live link's close, and the last posts of a Camp that is over.
      */
     private val underWay = MutableStateFlow(0)
 
@@ -267,8 +267,19 @@ class IosHuddleGraph(
      * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
      * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
      */
-    val camp = Camp(
-        campLink(huddle),
+    val camp: Camp = Camp(
+        object : CampLink by campLink(huddle) {
+            /** The last posts of a Camp that is over (F-13), its live link let go: under way, so iOS gives the time. */
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
+                val share = Share()
+                if (camp.view.value.phase !in Camp.LIVE) share.take()
+                try {
+                    return huddle.post(friendId, wake, make)
+                } finally {
+                    share.end()
+                }
+            }
+        },
         files,
         scope,
         // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
@@ -418,30 +429,40 @@ class IosHuddleGraph(
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
-    /** [port] with the one link open now kept in [link]; one cancelled, which tells nothing, gives way to the next. */
+    /** [port] with its newest link kept in [link]. */
     private fun followed(port: SocketPort) = SocketPort { url, headers, subprotocol, events ->
-        link.value = null
-        port.open(
-            url,
-            headers,
-            subprotocol,
-            object : SocketEvents by events {
-                override fun opened(link: SocketLink) {
-                    this@IosHuddleGraph.link.value = link
-                    events.opened(link)
-                }
+        Followed(events).also {
+            link.value = it
+            it.own = port.open(url, headers, subprotocol, it)
+        }
+    }
 
-                override fun closing(link: SocketLink, code: Int, reason: String) {
-                    this@IosHuddleGraph.link.compareAndSet(link, null)
-                    events.closing(link, code, reason)
-                }
+    /** The port's [own] link, told as this one: a cancel tells nothing, and its events may come before [own] is known. */
+    private inner class Followed(private val events: SocketEvents) : SocketLink, SocketEvents {
+        lateinit var own: SocketLink
 
-                override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
-                    this@IosHuddleGraph.link.compareAndSet(link, null)
-                    events.failed(link, status, retryAfter)
-                }
-            },
-        )
+        override fun send(text: String): Boolean = own.send(text)
+
+        override fun close(code: Int) = own.close(code)
+
+        override fun cancel() {
+            link.compareAndSet(this, null)
+            own.cancel()
+        }
+
+        override fun opened(link: SocketLink) = events.opened(this)
+
+        override fun text(link: SocketLink, text: String) = events.text(this, text)
+
+        override fun closing(link: SocketLink, code: Int, reason: String) {
+            this@IosHuddleGraph.link.compareAndSet(this, null)
+            events.closing(this, code, reason)
+        }
+
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+            this@IosHuddleGraph.link.compareAndSet(this, null)
+            events.failed(this, status, retryAfter)
+        }
     }
 
     /** One count of [underWay], taken and given back once however often it is asked to. */
@@ -551,14 +572,17 @@ class IosHuddleGraph(
 
     /**
      * The live link let go behind the front closes (F-10): under way till that is done, [LINK_CLOSE_MS] at most, so friends'
-     * cards wake this phone again. Main queue only.
+     * cards wake this phone again. One not closed by then, perhaps still opening, is dropped, so none ends open there. Main
+     * queue only.
      */
     private fun closeLink() {
-        if (front.value || link.value == null) return
+        val closing = link.value
+        if (front.value || closing == null) return
         val share = Share().apply { take() }
         scope.launch {
             try {
-                withTimeoutOrNull(LINK_CLOSE_MS) { link.first { it == null } }
+                withTimeoutOrNull(LINK_CLOSE_MS) { link.first { it !== closing } }
+                if (link.value === closing && socket?.held?.value == false) closing.cancel()
             } finally {
                 share.end()
             }
@@ -567,13 +591,14 @@ class IosHuddleGraph(
 
     /**
      * What is [underWay] is finished in the background (F-22), as KJB leaves the front or the music stops: iOS gives the
-     * time for it till the last is done, or till its time is up, once each time. Main queue only.
+     * time for it till the last is done, or till its time is up, once each time; music that starts meanwhile ends none of it.
+     * Main queue only.
      */
     private fun finishParts() {
-        if (front.value || playing.value || underWay.value == 0) {
+        if (front.value || underWay.value == 0) {
             finishing?.invoke()
             finishing = null
-        } else if (finishing == null) {
+        } else if (finishing == null && !playing.value) {
             var end = {}
             end = awake {
                 end()

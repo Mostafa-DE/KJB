@@ -3294,8 +3294,8 @@ class Camp(
     suspend fun resumed() = gapCheck(thawed = true)
 
     /**
-     * A call outlives the time iOS gives KJB (state table F-10, E19): the live link is let go though the Camp goes on, so the
-     * server wakes this phone meanwhile. [resumed], or the first check after a freeze, holds it again.
+     * KJB goes to sleep in a live Camp (state table F-10): the live link is let go though the Camp goes on, so the server
+     * wakes this phone meanwhile. Only [resumed] holds it again: a push that wakes KJB leaves it let go.
      */
     suspend fun rest() {
         lock.withLock { hold.also { hold = null } }?.cancelAndJoin()
@@ -3327,8 +3327,8 @@ class Camp(
             val moved = frozen >= gap || boot - checkedBoot >= gap
             checkedTicks = now
             checkedBoot = boot
-            // Let go in a call ([rest]).
-            if (moved || thawed) hold = hold ?: link.hold()
+            // Let go as KJB went to sleep ([rest]).
+            if (thawed) hold = hold ?: link.hold()
             if (!moved && !(thawed && gate == null)) return
             dropSocket()
             val gate = Gate(boot, _view.value.phase != CampPhase.HOSTING || boot - lastSentBoot >= WAITING_MS).also { new ->
