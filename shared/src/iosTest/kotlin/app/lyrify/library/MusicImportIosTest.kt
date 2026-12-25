@@ -12,6 +12,7 @@ import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.objcPtr
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -304,7 +305,7 @@ class MusicImportIosTest {
             MusicImport.export(comet, to, "Tide Bell", "Wren", reader = { opened -> AvTagReader({ asset, told -> asked += asset; load(asset, told) }) { opened } })
 
             // Waited for once, and not on the asset that is exported: the reader cancels one that hangs.
-            assertEquals(listOf(false), asked.map { it == comet }, how)
+            assertEquals(listOf(false), asked.map { it.objcPtr() == comet.objcPtr() }, how)
             val song = (AvTagReader().read(to, Song(SongRef("kjb-docs:/$how.m4a"), how, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
             assertEquals("Tide Bell, Wren, null, null, null, null, null, null", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, how)
             assertNull(AvTagReader().artwork(to), how)
@@ -372,6 +373,21 @@ class MusicImportIosTest {
         withTimeout(10.seconds) { running.cancelAndJoin() }
 
         assertEquals(1, runs)
+    }
+
+    @Test
+    fun `an export stopped just as the first way fails doesn't read the tags`() = runBlocking {
+        var read = false
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> read = true; AvTagReader { opened } }) {
+                currentCoroutineContext().cancel()
+                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+            }
+        }
+        withTimeout(10.seconds) { running.join() }
+
+        assertTrue(running.isCancelled)
+        assertFalse(read)
     }
 
     @Test
