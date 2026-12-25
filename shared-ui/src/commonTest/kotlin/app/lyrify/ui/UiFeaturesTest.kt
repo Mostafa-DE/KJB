@@ -12,8 +12,10 @@ class UiFeaturesTest {
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true,
+        lyricsLookup = true, equalizer = true, outputPicker = true,
     )
+
+    private val playerRows = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
 
     @Test
     fun withEveryFeatureOnTheBarOffersEveryTab() {
@@ -47,8 +49,13 @@ class UiFeaturesTest {
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = false, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false,
+            lyricsLookup = false, equalizer = false, outputPicker = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS, DockTab.entries.filter(none::offers))
+        assertEquals(playerRows, playerRows.filter(on::offers))
+        assertEquals(
+            listOf(SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS),
+            playerRows.filter(none::offers),
+        )
     }
 }

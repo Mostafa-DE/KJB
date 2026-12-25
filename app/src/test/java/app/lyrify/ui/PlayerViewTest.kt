@@ -7,11 +7,14 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Recomposer
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +24,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -38,6 +42,8 @@ import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -51,15 +57,30 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleFiles
+import app.lyrify.huddle.HuddleState
+import app.lyrify.library.Library
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import app.lyrify.player.PlayerGraph
+import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Transport
+import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
+import coil3.ImageLoader
+import coil3.SingletonImageLoader
+import coil3.annotation.DelicateCoilApi
 import coil3.annotation.ExperimentalCoilApi
 import coil3.asImage
 import coil3.compose.AsyncImagePainter
@@ -67,6 +88,7 @@ import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
 import coil3.imageLoader
 import coil3.memory.MemoryCache
+import coil3.request.ErrorResult
 import coil3.request.ImageRequest
 import java.time.Duration
 import kotlin.math.PI
@@ -77,7 +99,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -95,6 +122,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.InteractionsPort
+import coil3.request.ImageResult
 
 /**
  * The real player and full lyrics, and the Now bar's swipe that opens the player, as the area council on 4.4 (u2) asked of
@@ -153,7 +183,7 @@ class PlayerViewTest {
         try {
             compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)).performClick()
             compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
-            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_cover, TITLE)).assertExists()
+            compose.onNodeWithContentDescription(sharedWords("player_show_cover", TITLE)).assertExists()
         } finally {
             held.countDown()
             writer.join()
@@ -177,7 +207,7 @@ class PlayerViewTest {
         val writer = thread { runBlocking { store.update { first.countDown(); firstHeld.await(); it } } }
         assertTrue(first.await(10, TimeUnit.SECONDS))
         val cover = sharedWords("player_cover", TITLE)
-        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        val lyrics = sharedWords("player_show_cover", TITLE)
         // Another writer between the two turns' writes: the settings rest on the first turn's side until it lets go.
         val second = CountDownLatch(1)
         val secondHeld = CountDownLatch(1)
@@ -720,7 +750,7 @@ class PlayerViewTest {
         val store = Lyrify.settings(compose.activity)
         compose.setContent { Shell { PlayerView(Settings()) } }
         val cover = sharedWords("player_cover", TITLE)
-        val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
+        val lyrics = sharedWords("player_show_cover", TITLE)
         val holding = CountDownLatch(1)
         val held = CountDownLatch(1)
         val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
@@ -767,6 +797,175 @@ class PlayerViewTest {
         open = true
         compose.waitForIdle()
         compose.onNodeWithTag(FIELD).assertIsNotFocused()
+    }
+
+    @Test
+    fun aFeatureAPlatformLeavesOutHasNoRowInThePlayersMenuAndNoCampfire() {
+        // The iPhone's slots behind these rows draw nothing or are errors, and a Camp could not start there (h-4p).
+        var all by mutableStateOf(true)
+        val friend = Friend("f-wren", "Wren", "out-w", "in-w", "A".repeat(43) + "=", "A".repeat(43) + "=", "join-w", addedAt = 1)
+        val huddle = HuddleFiles.of(compose.activity)
+        runBlocking { huddle.change { HuddleState(name = "Kit", friends = listOf(friend)) } }
+        try {
+            over({ app ->
+                object : UiGraph by app {
+                    override val features get() = if (all) app.features else app.features.copy(tones = false, trash = false, camp = false, sendSongs = false, songSheets = false, suggestions = false, equalizer = false, outputPicker = false)
+                }
+            }) { PlayerView(Settings()) }
+            fun shown(name: String) = compose.onAllNodes(hasText(sharedWords(name)) or hasContentDescription(sharedWords(name))).fetchSemanticsNodes().isNotEmpty()
+            val rows = listOf("player_menu_add_to", "huddle_send", "suggest_more_like", "suggest_keep_mood", "player_menu_play_on", "player_menu_equalizer", "player_menu_tone", "cut_row", "player_menu_info", "lib_move_to_trash")
+            val everywhere = listOf("share", "player_menu_speed", "player_menu_ab", "player_menu_bookmark")
+            compose.waitUntil(10_000) { shown("camp_start") }
+            compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+            compose.waitForIdle()
+            assertEquals(rows, rows.filter(::shown))
+            all = false
+            compose.waitForIdle()
+            assertEquals(emptyList<String>(), (rows + "camp_start").filter(::shown))
+            assertEquals(everywhere, everywhere.filter(::shown))
+        } finally {
+            runBlocking { huddle.change { HuddleState() } }
+        }
+    }
+
+    @Test
+    fun turningToTheLyricsAndTheirFullScreenAreNotedThroughTheGraphAndTurningBackIsNot() {
+        val noted = mutableListOf<String>()
+        over({ app ->
+            object : UiGraph by app {
+                override val interactions = object : InteractionsPort by app.interactions {
+                    override fun lyrics(path: String) {
+                        noted += path
+                    }
+                }
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_cover", lantern.title!!)).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(lantern.path), noted)
+        compose.onNodeWithText(sharedWords("player_full_screen")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(lantern.path, lantern.path), noted)
+        compose.onNodeWithContentDescription(sharedWords("player_show_cover", lantern.title!!)).performClick()
+        compose.waitForIdle()
+        assertEquals(2, noted.size)
+    }
+
+    @Test
+    fun thePlayersShareOffersTheLyricsTheGraphsSlotReadForItsSong() {
+        var asked: String? = null
+        over({ app ->
+            object : UiGraph by app {
+                @Composable
+                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = LyricsShare.SYNCED.also { asked = path }
+
+                @Composable
+                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
+            }
+        }) { PlayerView(Settings()) }
+        assertEquals(lantern.path, asked)
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("share")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("sheet ${OpenSheet.ShareLyrics(lantern.ref, synced = true)}").assertExists()
+    }
+
+    @OptIn(DelicateCoilApi::class)
+    @Test
+    fun theShellsPlayerAsksForAutoplaysMessageOnlyWhereSuggestionsAreAndReadsTheCoversAhead() {
+        var on by mutableStateOf(false)
+        var told = 0
+        val read = CopyOnWriteArrayList<ImageRequest>()
+        val loader = compose.activity.imageLoader
+        SingletonImageLoader.setUnsafe(object : ImageLoader by loader {
+            override suspend fun execute(request: ImageRequest): ImageResult = ErrorResult(null, request, IllegalStateException("no covers here")).also { read += request }
+        })
+        try {
+            over({ app ->
+                object : UiGraph by app {
+                    override val features get() = app.features.copy(suggestions = on)
+
+                    @Composable
+                    override fun AutoplayMessage(ui: PlayerUi?) {
+                        SideEffect { if (ui?.item?.song?.path == lantern.path) told++ }
+                    }
+                }
+            }) { rememberOwnNow() }
+            assertEquals(0, told)
+            // Each cover at the player's size, the bar's and the glow's, the song's own first.
+            assertEquals(coversAhead(loaded.value!!, emptyMap()).flatMap { art -> List(3) { art } }, read.map { it.data })
+            on = true
+            compose.waitForIdle()
+            assertTrue("not asked with suggestions on", told > 0)
+        } finally {
+            SingletonImageLoader.setUnsafe(loader)
+        }
+    }
+
+    @Test
+    fun theFirstQueuePushedToRecentIsSaidOnceAndKeptAsSaid() {
+        val pushed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val says = mutableListOf<String>()
+        over({ it }, toRecent = pushed) {
+            rememberOwnNow()
+            val toasts = LocalToasts.current
+            LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
+        }
+        compose.runOnIdle { pushed.tryEmit(Unit) }
+        compose.waitUntil(10_000) { says.isNotEmpty() }
+        assertEquals(listOf(sharedWords("player_recent_hint")), says)
+        assertTrue(kept.value.playerUi.recentQueueHintShown)
+        compose.runOnIdle { pushed.tryEmit(Unit) }
+        compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
+        compose.waitForIdle()
+        assertEquals(1, says.size)
+    }
+
+    private val lantern = song("Music/Made up/Amber Lantern.mp3", title = "Amber Lantern", artist = "Kit Calloway")
+
+    /** What [over]'s player plays, and its settings. */
+    private val loaded = MutableStateFlow(
+        QueueBook().play(listOf(lantern.ref, song("Music/Made up/Birch Harbour.mp3").ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
+            .let { playerUi(it, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern, song("Music/Made up/Birch Harbour.mp3")), Settings()), now = 0) },
+    )
+    private val kept = MutableStateFlow(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
+
+    /** [content] over Android's graph as [change] gives it, with a player of its own playing [lantern] and settings of its own. */
+    private fun over(change: (UiGraph) -> UiGraph, toRecent: SharedFlow<Unit> = MutableSharedFlow(), content: @Composable () -> Unit) {
+        compose.setContent {
+            Shell {
+                val app = LocalUiGraph.current
+                val graph = remember(app) {
+                    change(
+                        object : UiGraph by app {
+                            override val settings = object : SettingsStore {
+                                override val settings = kept
+
+                                override suspend fun update(change: (Settings) -> Settings): Boolean {
+                                    kept.update(change)
+                                    return true
+                                }
+                            }
+                            override val player = object : PlayerUiPort by app.player {
+                                override val ui = loaded
+                                override val toRecent = toRecent
+
+                                override fun attach() = Unit
+
+                                override fun detach() = Unit
+
+                                override suspend fun awaitNothingLoaded() = awaitCancellation()
+                            }
+                        },
+                    )
+                }
+                CompositionLocalProvider(LocalUiGraph provides graph, content = content)
+            }
+        }
+        compose.waitForIdle()
     }
 
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure

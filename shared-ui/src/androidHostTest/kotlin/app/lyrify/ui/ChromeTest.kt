@@ -689,7 +689,7 @@ class ChromeTest {
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false,
+            lyricsLookup = false, equalizer = false, outputPicker = false,
         )
 
         override val settings = object : SettingsStore {
@@ -776,6 +776,9 @@ class ChromeTest {
         override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = error("ChromeTest shows no lyrics")
 
         @Composable
+        override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = error("ChromeTest shows no lyrics")
+
+        @Composable
         override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
 
         @Composable
@@ -789,6 +792,9 @@ class ChromeTest {
 
         @Composable
         override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayMessage(ui: PlayerUi?) = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
@@ -830,6 +836,9 @@ class ChromeTest {
 
         @Composable
         override fun backdropReady(art: SongArt): Boolean = false
+
+        @Composable
+        override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = error("ChromeTest plays nothing")
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

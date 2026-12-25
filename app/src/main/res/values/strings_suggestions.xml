@@ -44,7 +44,6 @@
 
     <!-- The player and Up next. -->
     <string name="suggest_autoplay">Autoplay</string>
-    <string name="suggest_from_autoplay">Autoplay · after %1$s</string>
     <string name="suggest_autoplay_took_over">%1$s has ended. Autoplay keeps going with songs like it.</string>
     <string name="suggest_turn_off">Turn off</string>
     <string name="suggest_ends_here">%1$s ends here</string>

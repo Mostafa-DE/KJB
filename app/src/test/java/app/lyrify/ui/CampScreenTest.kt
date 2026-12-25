@@ -83,7 +83,7 @@ class CampScreenTest {
 
     @Test
     fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Drum<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
@@ -95,7 +95,7 @@ class CampScreenTest {
     fun `the part's A and B handles go with the seek bar their stems reach into`() {
         // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
         // them clear of the picker their stems stood in the bar's empty place.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         // Not in a Camp, whose songs never move to or loop a part (sense audit M-7).
         assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\.extras\)\s*ProgressBar\(""").containsMatchIn(player))
         // Nor its band on the bar, nor the speed and part chips (sense fix round 1, F3 and F4).
@@ -370,7 +370,7 @@ class CampScreenTest {
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertTrue(row.contains("lifecycle.launch {\n                    if (camp.leave())"))
         // More's sheet acts on this phone's own copy, as the library knows it (Share and Send need it).
-        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
     }
 
     @Test
@@ -417,7 +417,7 @@ class CampScreenTest {
 
     @Test
     fun `the player swaps its top bar for the Campfire header and its second row for the Camp's, and shows the campfire button outside a Camp`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
         // fx5: the Suggested pill leaves its room to the cover in a Camp; out of one it is in the chips row (4.5).

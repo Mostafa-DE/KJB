@@ -105,7 +105,7 @@ internal object IosUiGraph : UiGraph {
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false,
+        lyricsLookup = false, equalizer = false, outputPicker = false,
     )
 
     override val settings: SettingsStore
@@ -301,6 +301,10 @@ internal object IosUiGraph : UiGraph {
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
         error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
 
+    /** None yet: the iPhone's Share is the song's file alone. */
+    @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone: ask only while UiFeatures.lyricsLookup is on.")
@@ -318,6 +322,9 @@ internal object IosUiGraph : UiGraph {
 
     @Composable
     override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
@@ -428,4 +435,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun backdropReady(art: SongArt): Boolean = false
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
 }

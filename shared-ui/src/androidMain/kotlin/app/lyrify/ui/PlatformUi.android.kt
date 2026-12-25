@@ -256,6 +256,7 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
     Glyph.TOUCH_APP -> R.drawable.ic_touch_app
     Glyph.EDIT_NOTE -> R.drawable.ic_edit_note
+    Glyph.OPEN_IN_FULL -> R.drawable.ic_open_in_full
 }
 
 @Composable

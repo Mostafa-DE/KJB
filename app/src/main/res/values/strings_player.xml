@@ -34,11 +34,7 @@
     </plurals>
 
     <!-- The player -->
-    <string name="player_from">From %1$s</string>
-    <string name="player_more">More options</string>
     <string name="player_no_effects">Your phone has no sound effects panel.</string>
-    <string name="player_show_cover">Show the cover of %1$s</string>
-    <string name="player_flip_hint">Tap the cover for lyrics</string>
     <string name="player_unknown_album">Unknown album</string>
     <string name="player_not_on_phone">Not on your phone</string>
     <string name="player_play">Play</string>
@@ -59,14 +55,10 @@
     <string name="player_repeat_off">Repeat off</string>
     <string name="player_repeat_all">Repeat all</string>
     <string name="player_repeat_one">Repeat one</string>
-    <string name="player_recent_hint">Your last queue is in Recent</string>
     <string name="player_undo">Undo</string>
 
     <!-- The lyrics panel, on the back of the cover -->
-    <string name="player_finding_lyrics">Finding lyrics</string>
     <string name="player_no_lyrics">No lyrics yet</string>
-    <string name="player_search_lyrics">Search</string>
-    <string name="player_full_screen">Full screen</string>
 
     <!-- Queues -->
     <string name="queue_title">Queue</string>

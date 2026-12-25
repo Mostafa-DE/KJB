@@ -1,8 +1,9 @@
+@file:OptIn(ExperimentalObjCRefinement::class)
+
 package app.lyrify.ui
 
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import app.lyrify.stats.StatsGraph
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -48,12 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -67,8 +65,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.CampPhase
@@ -78,24 +74,35 @@ import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
-import app.lyrify.player.CampPart
-import app.lyrify.player.PlayerConnection
-import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
-import app.lyrify.player.Queue
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.onLiveCamp
-import app.lyrify.player.sourceLabel
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
-import app.lyrify.tags.CoverVersions
-import coil3.imageLoader
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.book_no_lyrics
+import app.lyrify.sharedui.player_finding_lyrics
+import app.lyrify.sharedui.player_flip_hint
+import app.lyrify.sharedui.player_from
+import app.lyrify.sharedui.player_full_screen
+import app.lyrify.sharedui.player_more
+import app.lyrify.sharedui.player_no_lyrics
+import app.lyrify.sharedui.player_recent_hint
+import app.lyrify.sharedui.player_search_lyrics
+import app.lyrify.sharedui.player_show_cover
+import app.lyrify.sharedui.suggest_autoplay
+import app.lyrify.sharedui.suggest_from_autoplay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.stringResource
+import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToInt
+import kotlin.native.HiddenFromObjC
 
 // The player (P1): the flip area (the cover, the lyrics panel on its back), the title and links, the chips, the
 // progress bar, the main row and the secondary row near the thumb. P2 and P3 fill the routes declared in PlayerRoute
@@ -105,29 +112,29 @@ import kotlin.math.roundToInt
 
 /** KJB's own player for the Now bar; also keeps the screens connected to the player while the app is in view. */
 @Composable
+@HiddenFromObjC
 fun rememberOwnNow(): OwnNowSource {
-    val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
     LifecycleStartEffect(connection) {
         connection.attach()
         onStopOrDispose { connection.detach() }
     }
-    val store = remember(context) { Lyrify.settings(context) }
+    val store = rememberSettingsStore()
     val settings by store.settings.collectAsStateWithLifecycle(initialValue = Settings())
     val ui by connection.ui.collectAsStateWithLifecycle()
     // Read only where the ring is drawn: a tick redraws the ring, not the shell that holds this (PW1).
     val clock = rememberClockState(ui?.playing == true)
     ExtrasToasts()
-    AutoplayMessage(ui)
+    if (graph.features.suggestions) graph.AutoplayMessage(ui)
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val shown by rememberUpdatedState(settings.playerUi.recentQueueHintShown)
     // "Your last queue is in Recent", the first time a new queue pushes one there.
     LaunchedEffect(connection) {
         connection.toRecent.collect {
             if (shown) return@collect
             store.update { it.copy(playerUi = it.playerUi.copy(recentQueueHintShown = true)) }
-            toasts.show(Toast(resources.getString(R.string.player_recent_hint), R.drawable.ic_history))
+            toasts.show(Toast(getString(Res.string.player_recent_hint), glyph(Glyph.HISTORY)))
         }
     }
     // The covers of the song playing and of the songs a skip brings in, read ahead here, the player open or not (the
@@ -135,18 +142,15 @@ fun rememberOwnNow(): OwnNowSource {
     // Next or a Previous each screen draws the new cover in its first frame, with no fade (PW3). The song's own at the
     // player's size is the cover that grows out of the Now bar (PW1's prewarm). The window's width, at most the
     // player's largest cover ([COVER_MAX]): the player never draws a larger one.
-    val versions by CoverVersions.versions.collectAsState()
+    val versions by coverPort.versions.collectAsState()
     val density = LocalDensity.current
     val playerPx = minOf(LocalWindowInfo.current.containerSize.width, with(density) { COVER_MAX.roundToPx() })
     val barPx = with(density) { ORB_COVER.roundToPx() }
-    val ahead = ui?.let { coversAhead(it, versions) }.orEmpty()
-    LaunchedEffect(ahead, playerPx, barPx) {
-        if (playerPx > 0) ahead.forEach { art -> coverAheadRequests(context, art, playerPx, barPx).forEach { context.imageLoader.execute(it) } }
-    }
+    if (playerPx > 0) coverPort.ReadAhead(ui?.let { coversAhead(it, versions) }.orEmpty(), playerPx, barPx)
     return OwnPlayer(ownNow(ui, settings.library), connection) { ui?.let { ringShare(it.positionAt(clock.value), it.durationMs) } ?: 0f }
 }
 
-private class OwnPlayer(override val now: OwnNow?, private val connection: PlayerConnection, private val share: () -> Float) : OwnNowSource {
+private class OwnPlayer(override val now: OwnNow?, private val connection: PlayerUiPort, private val share: () -> Float) : OwnNowSource {
     override val progress: Float get() = share()
 
     override fun playPause() = connection.playPause()
@@ -159,11 +163,12 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
  * already read: its first frame is the player, never a blank page while they are read again (u2fix).
  */
 @Composable
+@HiddenFromObjC
 fun PlayerView(settings: Settings) {
     val nav = LocalNavigator.current
-    val context = LocalContext.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
-    val store = remember(context) { Lyrify.settings(context) }
+    val graph = LocalUiGraph.current
+    val connection = remember(graph) { graph.player }
+    val store = rememberSettingsStore()
     val ui = connection.ui.collectAsStateWithLifecycle().value
     // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
     LaunchedEffect(connection) {
@@ -181,7 +186,6 @@ fun PlayerView(settings: Settings) {
     }
     val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val resources = LocalResources.current
     val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
@@ -198,7 +202,7 @@ fun PlayerView(settings: Settings) {
     // known yet while the library is read (null): no lyrics read, the flip as for a song.
     val book = knownBookPart(ui.item.song.path, ui.library)
     val bookPart = book == true
-    val lyricsShare = if (book != false) null else rememberLyricsShare(ui.item.song.path, LocalLyrics.current.ledger.entries[ui.item.song.path])
+    val lyricsShare = if (book != false) null else graph.rememberLyricsShare(ui.item.song.path, LocalLedger.current.value.entries[ui.item.song.path])
     val route: (PlayerRoute) -> Unit = { route ->
         when (route) {
             // The lyrics panel's Search and "Aa" (FullLyrics.kt).
@@ -227,7 +231,7 @@ fun PlayerView(settings: Settings) {
     var pickerFoot by remember { mutableIntStateOf(0) }
     fun footIn(row: LayoutCoordinates) = details.value?.localPositionOf(row, Offset(0f, row.size.height.toFloat()))?.y?.roundToInt() ?: 0
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
-    val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
+    val startsCamp = graph.features.camp && rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
     // Book mode: the chapter playing (PlayerControls.kt), and the chapter sheet (PlayerSheets.kt).
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
@@ -243,7 +247,7 @@ fun PlayerView(settings: Settings) {
         // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
         if (!lyricsSide && flipHintOnOpen(first, bookOnceGrown != false)) {
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
-            toasts.show(Toast(resources.getString(R.string.player_flip_hint), R.drawable.ic_lyrics))
+            toasts.show(Toast(getString(Res.string.player_flip_hint), glyph(Glyph.LYRICS)))
         }
     }
 
@@ -279,7 +283,7 @@ fun PlayerView(settings: Settings) {
                                     showLyrics = lyricsShown,
                                     flips = !bookPart,
                                     onFlip = { lyrics ->
-                                        if (lyrics) StatsGraph.interactions(context).lyrics(ui.item.song.path)
+                                        if (lyrics) graph.interactions.lyrics(ui.item.song.path)
                                         if (!bookPart) lyricsSide = lyrics
                                         writing++
                                         scope.launch {
@@ -382,6 +386,7 @@ private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  * A Camp's More ([camp]) has Add to, Share, Send to a friend and Song info only.
  */
+@HiddenFromObjC
 fun playerMenuRows(song: Boolean, album: Boolean, artist: Boolean, tone: Boolean, cut: Boolean, bookmarks: Boolean = false, mood: Boolean = true, camp: Boolean = false): List<SheetRow> = SheetRow.entries.filter { row ->
     // In a Camp (fx5): only what leaves the Camp's playing as it is.
     if (camp && row !in CAMP_MENU) return@filter false
@@ -411,7 +416,6 @@ private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, Sh
  */
 @Composable
 private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit, onCamp: (() -> Unit)?) {
-    val context = LocalContext.current
     var menu by remember { mutableStateOf(false) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
@@ -423,11 +427,11 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
         PlayerCloseButton(onClose)
         // Where it plays from, without the time the queue started that the queue lists add; "Autoplay · after Road trip"
         // once Autoplay keeps the music going after the queue's end. A friend's card names its sender as it is: "From Wren".
-        val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel(context, ui.queue.source, ui.queue.items.size)
-        val name = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(R.string.suggest_from_autoplay, queueName) else queueName
-        val bold = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(R.string.suggest_autoplay) else name
+        val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel(ui.queue.source, ui.queue.items.size)
+        val name = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(Res.string.suggest_from_autoplay, queueName) else queueName
+        val bold = if (ui.item.suggested == Suggested.AUTOPLAY) stringResource(Res.string.suggest_autoplay) else name
         Text(
-            fromLine(stringResource(R.string.player_from, name), bold, MaterialTheme.colorScheme.onSurface),
+            fromLine(stringResource(Res.string.player_from, name), bold, MaterialTheme.colorScheme.onSurface),
             style = SourceStyle,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -436,7 +440,7 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         onCamp?.let { CampfireButton(it) }
-        ChromeIconButton(R.drawable.ic_more_horiz, stringResource(R.string.player_more), { menu = true })
+        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = true })
     }
     if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onDismiss = { menu = false }, onRoute = onRoute)
 }
@@ -444,7 +448,8 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
 /**
  * The player's "⋯": the song sheet ([SongMenuSheet], user feedback 2026-11-25 item 86; every list's since 4.3) with
  * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu. "Song info and tags" opens Song
- * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library.
+ * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library. No row whose
+ * feature is off ([UiFeatures.offers]).
  */
 @Composable
 private fun PlayerMenuSheet(
@@ -457,13 +462,13 @@ private fun PlayerMenuSheet(
     onRoute: (PlayerRoute) -> Unit,
     camp: Boolean = false,
 ) {
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
-    val connection = remember(context) { PlayerGraph.connection(context) }
+    val connection = remember(graph) { graph.player }
     val song = ui.song
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
-    val liveCamp by CampPart.liveCamp.collectAsStateWithLifecycle()
+    val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
     val rows = playerMenuRows(
         song != null,
         album != null,
@@ -473,7 +478,7 @@ private fun PlayerMenuSheet(
         bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
         mood = !onLiveCamp(ui.queue, liveCamp),
         camp = camp,
-    )
+    ).filter { graph.features.offers(it) }
     SongMenuSheet(
         song = song,
         title = title,
@@ -587,13 +592,15 @@ private fun fromLine(text: String, name: String, nameColor: Color): AnnotatedStr
  * books", with no pill, "Aa", "Full screen" or Search.
  */
 @Composable
-internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
+@HiddenFromObjC
+fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit, onSeek: (Long) -> Unit, onPlay: () -> Unit, onRoute: (PlayerRoute) -> Unit) {
     val nav = LocalNavigator.current
-    val context = LocalContext.current
+    val graph = LocalUiGraph.current
     val path = ui.item.song.path
-    val entry = LocalLyrics.current.ledger.entries[path]
+    val ledger = LocalLedger.current.value
+    val entry = ledger.entries[path]
     val book = knownBookPart(path, ui.library)
-    val lyrics = rememberSongLyrics(path, LocalLyrics.current.ledger.entries, book)
+    val lyrics = graph.rememberSongLyrics(path, ledger.entries, book)
     // Quote's card, above the lyrics' kinds: it stays open with its song when the next one's lyrics are another kind.
     val quote = remember { mutableStateOf<Quote?>(null) }
     Column(
@@ -607,16 +614,16 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
             Box(Modifier.weight(1f)) {
                 when {
                     book != false -> Unit
-                    lyrics == PanelLyrics.Finding -> StatusPill(stringResource(R.string.player_finding_lyrics), tone = null, leading = { BrandGlyph(width = 12.dp, sweeping = true) })
+                    lyrics == PanelLyrics.Finding -> StatusPill(stringResource(Res.string.player_finding_lyrics), tone = null, leading = { BrandGlyph(width = 12.dp, sweeping = true) })
                     entry != null -> StatusPill(entry.status)
                 }
             }
             if (book == false) {
                 AaButton(enabled) { onRoute(PlayerRoute.LYRICS_TEXT) }
-                LyrifyButton(stringResource(R.string.player_full_screen), {
-                    StatsGraph.interactions(context).lyrics(path)
+                LyrifyButton(stringResource(Res.string.player_full_screen), {
+                    graph.interactions.lyrics(path)
                     nav.show(FullScreen.FullLyrics)
-                }, kind = ButtonKind.GHOST, icon = R.drawable.ic_open_in_full, compact = true, enabled = enabled)
+                }, kind = ButtonKind.GHOST, icon = glyph(Glyph.OPEN_IN_FULL), compact = true, enabled = enabled)
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -630,25 +637,26 @@ internal fun LyricsPanel(ui: PlayerUi, enabled: Boolean, onFlipBack: () -> Unit,
                     }
                 }
                 is PanelLyrics.Plain -> StillLyrics(shown.lines, PanelStill, PaddingValues(start = 22.dp, end = 22.dp, bottom = 64.dp), ui, entry, quote, enabled)
-                PanelLyrics.Finding -> PanelState(stringResource(R.string.player_finding_lyrics), sweeping = true, action = null)
-                // Search myself needs the library's song, as on full screen.
-                PanelLyrics.None -> PanelState(stringResource(R.string.player_no_lyrics), action = if (ui.song != null) ({ onRoute(PlayerRoute.SEARCH_LYRICS) }) else null)
-                PanelLyrics.Book -> PanelState(stringResource(R.string.book_no_lyrics), action = null)
+                PanelLyrics.Finding -> PanelState(stringResource(Res.string.player_finding_lyrics), sweeping = true, action = null)
+                // Search myself needs the library's song, and lyrics looked up, as on full screen.
+                PanelLyrics.None -> PanelState(stringResource(Res.string.player_no_lyrics), action = if (ui.song != null && graph.features.lyricsLookup) ({ onRoute(PlayerRoute.SEARCH_LYRICS) }) else null)
+                PanelLyrics.Book -> PanelState(stringResource(Res.string.book_no_lyrics), action = null)
                 null -> Unit
             }
             CoverChip(ui, Modifier.align(Alignment.BottomEnd).padding(10.dp), enabled, onFlipBack)
         }
     }
-    quote.value?.let { QuoteSheet(it) { quote.value = null } }
+    quote.value?.let { graph.QuoteSheet(it) { quote.value = null } }
 }
 
 /** The panel's state: the brand glyph (sweeping while lyrics are being found), [title], and Search when there is an [action]. */
 @Composable
-internal fun PanelState(title: String, sweeping: Boolean = false, action: (() -> Unit)?) {
+@HiddenFromObjC
+fun PanelState(title: String, sweeping: Boolean = false, action: (() -> Unit)?) {
     Column(Modifier.fillMaxSize().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)) {
         BrandGlyph(width = 28.dp, sweeping = sweeping)
         Text(title, style = LyricsStateTitle, textAlign = TextAlign.Center)
-        if (action != null) LyrifyButton(stringResource(R.string.player_search_lyrics), action, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_search, compact = true)
+        if (action != null) LyrifyButton(stringResource(Res.string.player_search_lyrics), action, kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEARCH), compact = true)
     }
 }
 
@@ -656,7 +664,7 @@ internal fun PanelState(title: String, sweeping: Boolean = false, action: (() ->
 @Composable
 private fun CoverChip(ui: PlayerUi, modifier: Modifier, enabled: Boolean, onFlipBack: () -> Unit) {
     val chrome = LocalChromeColors.current
-    val label = stringResource(R.string.player_show_cover, ui.named?.title ?: ui.item.song.path.substringAfterLast('/'))
+    val label = stringResource(Res.string.player_show_cover, ui.named?.title ?: ui.item.song.path.substringAfterLast('/'))
     Box(
         contentAlignment = Alignment.Center,
         modifier = modifier

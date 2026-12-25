@@ -77,7 +77,7 @@ class AndroidUiGraph(
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true,
+        lyricsLookup = true, equalizer = true, outputPicker = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -190,6 +190,9 @@ class AndroidUiGraph(
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = app.lyrify.ui.rememberSongLyrics(path, entries, book)
 
     @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = app.lyrify.ui.rememberLyricsShare(path, entry)
+
+    @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSearchSheet(track, onDismiss)
 
     @Composable
@@ -203,6 +206,9 @@ class AndroidUiGraph(
 
     @Composable
     override fun AutoplayCard(queue: Queue) = app.lyrify.ui.AutoplayCard(queue)
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = app.lyrify.ui.AutoplayMessage(ui)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

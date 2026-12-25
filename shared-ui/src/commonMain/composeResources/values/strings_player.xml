@@ -171,9 +171,15 @@
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
+    <!-- The player (PlayerScreen.kt). -->
+    <string name="player_from">From %1$s</string>
+    <string name="suggest_from_autoplay">Autoplay · after %1$s</string>
+    <string name="player_recent_hint">Your last queue is in Recent</string>
+    <string name="player_flip_hint">Tap the cover for lyrics</string>
     <!-- The cover. -->
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
+    <string name="player_show_cover">Show the cover of %1$s</string>
     <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
     <!-- The player as a pane; its queue's handle at the foot (a swipe up from there, or a tap, opens the queue) and the queue's panel. -->
     <string name="player_pane">Player</string>
@@ -184,6 +190,7 @@
     <string name="player_finding_lyrics">Finding lyrics</string>
     <string name="player_no_lyrics">No lyrics yet</string>
     <string name="player_search_lyrics">Search</string>
+    <string name="player_full_screen">Full screen</string>
     <string name="player_lyrics_text">Lyrics text: size, weight and alignment</string>
     <!-- Bookmarks: the player's, a song's, a book's and Tools > Bookmarks. -->
     <string name="tools_bookmarks_none">No bookmarks yet</string>
