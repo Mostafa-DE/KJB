@@ -4267,6 +4267,21 @@ class CampTest {
     }
 
     @Test
+    fun `a song that comes as its card alone comes once though the library's length is not the player's`() = runTest {
+        val net = camped(members = listOf("kit"))
+        var cards = 0
+        // A host whose song has an ending no KJB plays answers each ask with a card, as its library has the song.
+        repeat((5 * Camp.NEED_AGAIN_MS / 1_000).toInt()) {
+            if (asked(net) > cards) {
+                cards++
+                net["kit"].camp.received(friendOf("wren"), Message.Share("card-$cards", 1, Card(CardKind.SONG, listOf(lantern.copy(durationMs = lantern.durationMs + 480)))))
+            }
+            wait(1_000)
+        }
+        assertEquals(1, cards, "cards of one song")
+    }
+
+    @Test
     fun `a member back from a freeze reads what came meanwhile before it asks for a song again`() = runTest {
         for (lost in listOf(0, 1)) {
             val net = camped(members = listOf("kit"), iphones = setOf("kit")) {
