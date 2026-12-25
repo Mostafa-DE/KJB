@@ -5058,10 +5058,11 @@ class CampPlayerLayoutTest {
                 compose.waitUntil(10_000) { compose.sheetShows(asks) }
                 val kept = SHEET_WAYS.associateWith { way ->
                     compose.putSheetAway(way, asks)
+                    val seen = compose.sheetShows(asks)
                     compose.sheetTimeToComeBack()
-                    hosted.view.value.knocks.map { it.name } to compose.sheetShows(asks)
+                    Triple(hosted.view.value.knocks.map { it.name }, seen, compose.sheetShows(asks))
                 }
-                assertEquals(SHEET_WAYS.associateWith { listOf("Auk") to true }, kept)
+                assertEquals("kept, seen once put away, and a second later", SHEET_WAYS.associateWith { Triple(listOf("Auk"), false, true) }, kept)
             } finally {
                 gate.set(hosted, null)
             }

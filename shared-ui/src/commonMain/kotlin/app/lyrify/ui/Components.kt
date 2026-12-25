@@ -321,10 +321,11 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
  * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
- * its buttons do. [padding] is the content's side margin; [scroll] where the content starts (the run log: its end).
- * Content that is a lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's
- * current step, in the flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a
- * page or the Queue panel). With no [toasts], its messages go to the page's slot.
+ * its buttons do. Put away and still asked for, it comes back a second later. [padding] is the content's side margin;
+ * [scroll] where the content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the
+ * card has. Inside a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its
+ * card's content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
+ * page's slot.
  */
 @Composable
 fun LyrifySheet(
@@ -377,7 +378,7 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
  * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Put away and still asked
- * for, it comes back ([SHEET_BACK_MS]); till then its window, unseen, swallows every tap and Back and answers nothing.
+ * for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

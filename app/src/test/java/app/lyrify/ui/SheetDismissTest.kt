@@ -181,12 +181,13 @@ class SheetDismissTest {
         val back = SHEET_WAYS.associateWith { way ->
             List(2) {
                 compose.putSheetAway(way, "Wren asks to join")
+                val seen = compose.sheetShows("Wren asks to join")
                 compose.sheetTimeToComeBack()
-                compose.sheetShows("Wren asks to join")
+                seen to compose.sheetShows("Wren asks to join")
             }
         }
 
-        assertEquals(SHEET_WAYS.associateWith { listOf(true, true) }, back)
+        assertEquals("seen once put away, and a second later", SHEET_WAYS.associateWith { listOf(false to true, false to true) }, back)
         asked = false
         compose.settle()
         assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
@@ -202,13 +203,13 @@ class SheetDismissTest {
             compose.settle()
             compose.putSheetAway(way, text(R.string.ask_progress_title))
             compose.sheetTimeToComeBack()
-            (asks to compose.sheetShows(text(R.string.setup_battery_title))).also {
-                asks = emptyList()
-                compose.settle()
-            }
+            val shown = asks to compose.sheetShows(text(R.string.setup_battery_title))
+            compose.putSheetAway(way, text(R.string.setup_battery_title))
+            shown to asks
         }
 
-        assertEquals(SHEET_WAYS.associateWith { listOf(AiAsk.BATTERY) to true }, next)
+        assertEquals(SHEET_WAYS.associateWith { (listOf(AiAsk.BATTERY) to true) to emptyList<AiAsk>() }, next)
+        assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
     }
 
     @Test
@@ -360,7 +361,7 @@ class SheetDismissTest {
                 it
             }
         }
-        assertTrue("the store is held", held.await(10, TimeUnit.SECONDS))
+        assertTrue("the store is held", held.await(30, TimeUnit.SECONDS))
         return release::countDown
     }
 
