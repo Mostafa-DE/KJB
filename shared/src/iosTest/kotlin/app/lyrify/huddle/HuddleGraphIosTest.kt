@@ -1781,6 +1781,8 @@ class HuddleGraphIosTest {
     @Test
     fun `Kit sees the song's own cover once it kept playing`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
+        val cover = assertNotNull(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
         launch(http = kits(), library = library)
         val began = Clock.System.now().toEpochMilliseconds()
@@ -1788,7 +1790,7 @@ class HuddleGraphIosTest {
         // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
         if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
         assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(friendsCover(assertNotNull(AvTagReader().artwork(tagged))), nows.firstNotNullOf { it.cover }.jpeg)
+        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
     }
 
     @OptIn(ExperimentalForeignApi::class)
