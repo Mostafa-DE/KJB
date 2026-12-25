@@ -637,7 +637,7 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a card Kit's full mailbox refuses in the background is not tried again there and goes once KJB is opened`() = runBlocking {
+    fun `a card Kit's full mailbox refuses in the background is not tried again there and goes once KJB is opened`() = runBlocking<Unit> {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         val made = lastParts(server)
         server.refused.value = 1
