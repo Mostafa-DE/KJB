@@ -3521,6 +3521,9 @@ class HuddleTest {
         assertEquals(push(), juniperState.now.friends.single().push)
         val sends = server.requests.count { it == "send" }
         assertTrue("the same address again tells nobody", wren.setPush(push()))
+        assertTrue("kept meanwhile, as Firebase told it by itself", wren.setPush(push(), over = HuddleState()))
+        assertFalse("another kept since it was asked for", wren.setPush(push(2), over = HuddleState()))
+        assertEquals(push(), wrenState.now.push)
         assertEquals(sends, server.requests.count { it == "send" })
 
         juniper.send(wrenOnJuniper.id, song)
@@ -3541,6 +3544,25 @@ class HuddleTest {
         assertTrue(wren.setPush(push(2)))
         juniper.sync()
         assertEquals("their next profile brings the new one", push(2), juniperState.now.friends.single().push)
+    }
+
+    @Test
+    fun `an address asked for before a friend went is not kept, whether you removed them or they you`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (_, juniperOnWren) = friends(juniper, wren)
+        val (wrenOnRook, _) = friends(rook, wren)
+        val first = wren.partings
+        assertTrue(wren.remove(juniperOnWren.id))
+        assertFalse("you removed one", wren.setPush(push(), gone = first))
+        val second = wren.partings
+        assertTrue(rook.remove(wrenOnRook.id))
+        assertTrue(wren.sync())
+        assertTrue(wrenState.now.friends.isEmpty())
+        assertFalse("one removed you", wren.setPush(push(), gone = second))
+        assertNull(wrenState.now.push)
+        assertTrue("asked for since", wren.setPush(push(), gone = wren.partings))
     }
 
     @Test

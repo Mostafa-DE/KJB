@@ -411,7 +411,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                             val match = remember(matcher, play.song) { matcher?.match(play.song) }
                             val time = clockTime(play.at)
                             // Get <name>'s copy of a song not here (item 140), from a friend here on KJB 4.2 or later.
-                            val copy = friend?.takeIf { match == Match.Missing }?.let { copyState(it, play.song, wants, incoming.values) }
+                            val copy = friend?.takeIf { match == Match.Missing && graph.features.songFiles }?.let { copyState(it, play.song, wants, incoming.values) }
                             val status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, name, wifiOnly) }
                             NavRow(
                                 title = play.song.title,
@@ -430,7 +430,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                     },
                                     status,
                                     // What a tap does: their phone's copy.
-                                    stringResource(Res.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered == true },
+                                    stringResource(Res.string.huddle_get_copy, name).takeIf { match == Match.Missing && copy?.offered(graph::plays) == true },
                                 ).joinToString(", "),
                                 lead = { FriendArt((match as? Match.Found)?.song ?: (match as? Match.Maybe)?.song, color, 48.dp, RoundedCornerShape(12.dp)) },
                                 trailing = {
@@ -440,14 +440,14 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                         if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
                                     }
                                 },
-                                // Without the player only one not here does something: their phone's copy.
-                                onClick = if (!graph.features.player && (match != Match.Missing || copy?.offered != true)) null else ({
+                                // No button where a tap does nothing: their phone's copy needs song files, the rest the player.
+                                onClick = if (match == Match.Missing && !graph.features.songFiles || !graph.features.player && (match != Match.Missing || copy?.offered(graph::plays) != true)) null else ({
                                     when (match) {
                                         is Match.Found -> playIt(graph.player, match.song, play, name, player)
                                         is Match.Maybe -> asking = play to match.song
                                         // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
                                         // its line says so.
-                                        Match.Missing -> if (copy?.offered == true && !getting) {
+                                        Match.Missing -> if (copy?.offered(graph::plays) == true && !getting) {
                                             getting = true
                                             scope.launch {
                                                 if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)

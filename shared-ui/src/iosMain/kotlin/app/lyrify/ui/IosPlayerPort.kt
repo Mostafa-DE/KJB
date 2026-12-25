@@ -58,7 +58,7 @@ internal class IosPlayerPort(
     camp = player::campView,
     liveCamp = player.liveCamp,
     opened = player.arriving,
-    names = { words.await().names(it) },
+    names = words::names,
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {
@@ -91,6 +91,13 @@ internal class IosPlayerPort(
     override fun extras(): PlayerExtras = player.extras
 
     override fun playlists(): PlaylistStore = IosPlaylists.store()
+}
+
+/** The queues of [book] by name once the words are read; by their sources' names when they could not be, as a queue without a name is in no list. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> {
+    join()
+    return if (isCancelled) queueNames(book.queues) { it.source.name } else getCompleted().names(book)
 }
 
 /**

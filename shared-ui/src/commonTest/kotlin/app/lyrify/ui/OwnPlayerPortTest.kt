@@ -60,18 +60,14 @@ class OwnPlayerPortTest {
     private val library = Library.of(music + ember + orchard, Settings())
     private val album = QueueSource(SourceKind.ALBUM, "album:harbour glass", "Harbour Glass")
 
-    private class Files(private val book: QueueBook) : QueueStorage {
+    internal class Files(private val book: QueueBook) : QueueStorage {
         override suspend fun load(): Pair<QueueBook, Repeat> = book to Repeat.OFF
         override suspend fun saveBook(book: QueueBook): Boolean = true
         override suspend fun savePlace(place: PlaybackPlace) = Unit
     }
 
-    private class Port(core: PlayerCore, library: Library, scope: CoroutineScope, books: BookState, camp: MutableStateFlow<CampView>, liveCamp: MutableStateFlow<String?>, suggests: Boolean) : OwnPlayerPort(
-        core, MutableStateFlow(LibraryState.Ready(library)), scope,
-        BookStore(object : BookStorage {
-            override suspend fun load(): BookState = books
-            override suspend fun save(state: BookState): Boolean = true
-        }, scope),
+    internal open class Port(core: PlayerCore, library: Library, scope: CoroutineScope, books: BookStore, camp: MutableStateFlow<CampView>, liveCamp: MutableStateFlow<String?>, suggests: Boolean) : OwnPlayerPort(
+        core, MutableStateFlow(LibraryState.Ready(library)), scope, books,
         camp = { camp.value },
         liveCamp = liveCamp,
         opened = flowOf(emptyMap()),
@@ -118,7 +114,11 @@ class OwnPlayerPortTest {
 
     private fun TestScope.port(kept: QueueBook = QueueBook(), books: BookState = BookState(), suggests: Boolean = false): Port {
         val scope = CoroutineScope(backgroundScope.coroutineContext + UnconfinedTestDispatcher(testScheduler))
-        return Port(PlayerCore(Files(kept), scope, wall = { 1_000 }, random = Random(7)), library, scope, books, camp, liveCamp, suggests)
+        val store = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = books
+            override suspend fun save(state: BookState): Boolean = true
+        }, scope)
+        return Port(PlayerCore(Files(kept), scope, wall = { 1_000 }, random = Random(7)), library, scope, store, camp, liveCamp, suggests)
     }
 
     private fun Port.songs() = book.value.current!!.items.map { it.song }

@@ -435,8 +435,9 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR, SettingItem.BAR_HIDE,
     SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES,
     -> true
-    SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS -> features.player
-    SettingItem.BOOST -> features.player && settings.audio.levelling != Levelling.OFF
+    SettingItem.REMEMBER, SettingItem.SKIPS -> features.player
+    SettingItem.LEVELLING, SettingItem.GAPLESS -> features.playerSound
+    SettingItem.BOOST -> features.playerSound && settings.audio.levelling != Levelling.OFF
     SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts

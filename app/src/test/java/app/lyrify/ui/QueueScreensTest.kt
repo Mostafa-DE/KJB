@@ -120,19 +120,19 @@ class QueueScreensTest {
 
     @Test
     fun `the queues have no Saved part, so no Saved title, count, tag or empty line, and no Keep`() {
-        listOf("queues_saved", "queues_saved_empty", "queue_saved_tag", "queue_keep", "queue_keep_named", "queue_kept").forEach { assertNull(it, named(player, it)) }
+        listOf("queues_saved", "queues_saved_empty", "queue_saved_tag", "queue_keep", "queue_keep_named", "queue_kept").forEach { assertNull(it, named(player, it) ?: named(shared, it)) }
         listOf("lib_saved", "lib_queue_saved").forEach { assertNull(it, named(library, it)) }
         // An empty part is left out rather than saying it is empty.
-        assertNull(named(player, "queue_no_recent"))
+        assertNull(named(player, "queue_no_recent") ?: named(shared, "queue_no_recent"))
     }
 
     @Test
     fun `the queue playing is named plainly, and so is having no queue at all`() {
-        assertEquals("Playing now", named(player, "queues_playing"))
-        assertEquals("%1\$d of %2\$d", named(player, "queue_position"))
-        val none = checkNotNull(named(player, "queues_none"))
+        assertEquals("Playing now", named(shared, "queues_playing"))
+        assertEquals("%1\$s of %2\$s", named(shared, "queue_position"))
+        val none = checkNotNull(named(shared, "queues_none"))
         assertTrue(none, none.split(' ').size <= 3)
-        assertNotNull(named(player, "queues_none_text"))
-        assertFalse("—" in player || "—" in library)
+        assertNotNull(named(shared, "queues_none_text"))
+        assertFalse("—" in player || "—" in shared || "—" in library)
     }
 }

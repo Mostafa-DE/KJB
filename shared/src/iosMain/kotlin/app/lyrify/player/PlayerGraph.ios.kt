@@ -72,7 +72,7 @@ class IosPlayerGraph internal constructor(
     private val fileOf: (SongRef) -> Path?,
     books: BookStore,
     settings: Flow<Settings>,
-    folder: Path = IosHuddleGraph.kjbFolder(),
+    folder: Path = IosHuddleGraph.launchFolder(),
     files: FileSystem = FileSystem.SYSTEM,
     /** The nodes, reading each song from the file it is told. */
     private val newNodes: ((String) -> Path?) -> NodeGraph = { AvNodeGraph(it) },
@@ -80,6 +80,8 @@ class IosPlayerGraph internal constructor(
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
+    /** Told whether sound keeps KJB running ([SlotEngine.rendering]), on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
+    tellPlaying: (Boolean) -> Unit,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
@@ -165,7 +167,7 @@ class IosPlayerGraph internal constructor(
     /** The place last told, till the sound of it is out: the screens count on from what they are told. */
     private var ahead: Long? = null
 
-    private val notices = phoneNotices(states, log)
+    private val notices = phoneNotices(states, core::flush, log)
 
     private var ticks: Job? = null
 
@@ -188,18 +190,18 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
+        scope.launch { engine.rendering.collect { tellPlaying(it) } }
         scope.launch { core.followLibrary(library) }
         scope.launch { parts.run() }
         scope.launch { extras.followLibrary(library) }
     }
 
     /**
-     * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, its
-     * song files play here, and it hears what keeps KJB running. Called once, as KJB launches ([startPlayer]).
+     * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, and
+     * its song files play here. Called once, as KJB launches ([startPlayer]).
      */
     fun attach(huddle: IosHuddleGraph, favourites: Flow<List<SongRef>>) {
         this.huddle.value = huddle
-        scope.launch { engine.rendering.collect { huddle.playing.value = it } }
         val slot = SlotCamp(
             huddle.camp,
             engine,
@@ -375,7 +377,7 @@ class IosPlayerGraph internal constructor(
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()
-            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground)
+            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, tellPlaying = { IosHuddleGraph.sounding.value = it })
         }
     }
 }

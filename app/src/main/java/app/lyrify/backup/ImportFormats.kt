@@ -398,7 +398,7 @@ object ImportFormats {
     private val PLS_KEY = Regex("""(file|title|length)(\p{Nd}{1,9})""", RegexOption.IGNORE_CASE)
     private val PLS_LINE = Regex("""^file\d{1,9}\s*=""", RegexOption.IGNORE_CASE)
     private val SCHEME = Regex("""^[A-Za-z][A-Za-z0-9+.-]+:""")
-    private val AUDIO = Regex("""\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|wma|ape|aiff?|mka|wv|mpc|dsf|alac|mp4|3gp|amr|mid|midi)$""", RegexOption.IGNORE_CASE)
+    internal val AUDIO = Regex("""\.(mp3|flac|m4a|aac|ogg|oga|opus|wav|wma|ape|aiff?|mka|wv|mpc|dsf|alac|mp4|3gp|amr|mid|midi)$""", RegexOption.IGNORE_CASE)
 
     /** Line and paragraph breaks and tabs, which become spaces. */
     private val BREAKS = Regex("[\\t\\n\\r\\u000B\\u000C\\u0085\\u2028\\u2029]+")

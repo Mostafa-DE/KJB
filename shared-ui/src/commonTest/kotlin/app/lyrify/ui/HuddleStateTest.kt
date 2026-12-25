@@ -135,12 +135,18 @@ class HuddleStateTest {
         assertEquals(CopyState.File(expired), copyState(wren, lantern, emptyList(), listOf(expired)))
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired)))
         assertEquals(CopyState.File(arriving), copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired, arriving)))
-        assertFalse(CopyState.Asked.offered)
-        assertFalse(CopyState.Declined.offered)
-        assertFalse(CopyState.NotHere.offered)
-        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered)
-        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered)
-        assertFalse(CopyState.File(arriving).offered)
+        assertFalse(CopyState.Asked.offered { true })
+        assertFalse(CopyState.Declined.offered { true })
+        assertFalse(CopyState.NotHere.offered { true })
+        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered { true })
+        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered { true })
+        assertFalse(CopyState.File(arriving).offered { true })
+        // One this phone can't play would come the same again.
+        for (stage in listOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) {
+            assertFalse(CopyState.File(copy(stage, 6)).offered { it != "mp3" }, stage.name)
+            assertTrue(CopyState.File(copy(stage, 6)).offered { it == "mp3" }, stage.name)
+        }
+        assertTrue(CopyState.Offer.offered { false })
     }
 
     @Test

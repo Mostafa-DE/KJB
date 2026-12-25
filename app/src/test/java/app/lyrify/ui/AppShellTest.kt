@@ -114,6 +114,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -714,6 +715,8 @@ class AppShellTest {
     fun playOnOpensTheOutputPanelElseBluetoothsSettingsElseSaysNoneOpened() {
         val app = compose.activity
         val graph = AndroidUiGraph(app, app.resources, ToastState())
+        // So the row takes the tap.
+        assertNull(graph.outputButton)
         assertTrue(graph.playOn())
         val panel = Shadows.shadowOf(app).nextStartedActivity
         assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", panel?.action)

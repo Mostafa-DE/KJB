@@ -354,17 +354,17 @@ class SongActionsTest {
             addTargets(listOf(campQueue, older), emptyList(), camp = "c1", playNext = PlayNextTo.CAMP),
         )
         assertTrue(AddTarget.PlayNext in addTargets(listOf(campQueue, older), emptyList(), camp = "c1"))
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText()
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AddToSheet.kt").readText()
         assertTrue(sheet.contains("val playNext = rememberPlayNextTo()\n    val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }"))
-        assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next)"))
+        assertTrue(sheet.contains("if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(Res.string.lib_play_next)"))
     }
 
     /** Sense audit M-20: the queue playing's row and Add to end were both AddToQueue(playing). */
     @Test
     fun `Wren's Add to offers the queue playing once, as Add to end, with no row of its own`() {
-        val sheet = File("src/main/java/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("internal fun AddToSheet(").substringBefore("\n}\n")
-        assertFalse(sheet.contains("R.plurals.lib_queue_playing"))
-        assertTrue(sheet.contains("stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue)"))
+        val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/AddToSheet.kt").readText().substringAfter("fun AddToSheet(").substringBefore("\n}\n")
+        assertFalse(sheet.contains("lib_queue_playing"))
+        assertTrue(sheet.contains("stringResource(if (playing != null) Res.string.lib_add_to_end else Res.string.lib_add_to_queue)"))
         assertFalse("lib_queue_playing" in File("src/main/res/values/strings_library.xml").readText())
     }
 
@@ -375,17 +375,17 @@ class SongActionsTest {
         assertTrue(SheetRow.PLAY_NEXT in sheetRows(SheetPlace.List, album = true, artist = true, coversTags = true))
         assertEquals(albumRows(artistPage = true, coversTags = true) - CollectionRow.PLAY_NEXT, albumRows(artistPage = true, coversTags = true, playNext = false))
         assertEquals(artistRows() - CollectionRow.PLAY_NEXT, artistRows(playNext = false))
-        val host = File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
+        val host = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheetsHost.kt").readText()
         assertTrue(host.contains("val playNext = rememberPlayNextTo() != null"))
-        assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),"))
+        assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext).filter(graph::offers),"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
         val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
         assertTrue(collections.contains("            playNext = playSongsNext != null,\n"))
         assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null, "))
-        val more = File("src/main/java/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
+        val more = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
         assertTrue(more.contains("val playNext = rememberPlayNextTo()"))
-        assertTrue(more.contains("if (playNext != null) ActionRow(R.drawable.ic_queue_play_next"))
+        assertTrue(more.contains("if (playNext != null) ActionRow(glyph(Glyph.QUEUE_PLAY_NEXT)"))
         assertTrue(more.contains("if (playNext == PlayNextTo.CAMP) {"))
     }
 

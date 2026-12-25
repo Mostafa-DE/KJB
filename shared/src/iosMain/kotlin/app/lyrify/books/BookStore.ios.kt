@@ -25,7 +25,7 @@ import kotlin.time.Clock
 
 /**
  * The iPhone's books, one store per process ([store]) and one reader of their chapters ([chapters]), as Android's BooksGraph:
- * `datastore/books.json` in Application Support's KJB folder, copies of an unreadable one in that folder.
+ * `datastore/books.json` in this launch's folder ([IosHuddleGraph.launchFolder]), copies of an unreadable one in that folder.
  */
 @HiddenFromObjC
 object IosBooks {
@@ -34,21 +34,24 @@ object IosBooks {
 
     private class Made(val store: BookStore, val chapters: BookChapters, val scope: CoroutineScope)
 
+    /** Reads the chapters in a file of KJB's own songs. */
+    val reader: ChapterReader = FileChapters({ IosLibraryGraph.graph().source.fileOf(SongRef(it)) }, phoneLog)
+
     /** The process's store. */
     fun store(): BookStore = made().store
 
     /** The process's store; [folder] is read only when it is made. */
     fun store(folder: () -> Path): BookStore = made(folder).store
 
-    /** The single files' chapters, read by [FileChapters] from KJB's own songs and kept in `books.json`. */
+    /** The single files' chapters, read by [reader] and kept in `books.json`. */
     fun chapters(): BookChapters = made().chapters
 
-    private fun made(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): Made = synchronized(lock) {
+    private fun made(folder: () -> Path = { IosHuddleGraph.launchFolder() }): Made = synchronized(lock) {
         made ?: folder().let { kjb ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> phoneLog("books work failed: ${e::class.simpleName}") })
             val files = OkioBookFiles(FileSystem.SYSTEM, kjb / "datastore" / "books.json", kjb, scope + Dispatchers.IO, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog)
             val store = BookStore(files, scope, phoneLog)
-            Made(store, BookChapters(store, FileChapters({ IosLibraryGraph.graph().source.fileOf(SongRef(it)) }, phoneLog), scope, phoneLog), scope)
+            Made(store, BookChapters(store, reader, scope, phoneLog), scope)
         }.also { made = it }
     }
 

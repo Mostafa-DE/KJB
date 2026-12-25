@@ -475,9 +475,9 @@ fun NewMark(text: String = stringResource(Res.string.huddle_new)) {
 /**
  * Whether a friend's song is here: in your library (teal, as suggestions'), maybe, or not (coral). [some]: "3 of 12" for a
  * list. [file]: the song's own file, the stage to show ([shown]) and its words ([copyWords]), said instead of Not in your
- * library: on its way or saved (as maybe), or not to be had, as one saved that this phone can't play (coral). [had]: its
- * audio was on this phone already (u6) in a file it can play ([hadHere]), In your library as any song you have (the
- * owner's pick A) while the library lists that copy.
+ * library: on its way or saved (as maybe), or not to be had, as one this phone can't play, saved or still to get (coral).
+ * [had]: its audio was on this phone already (u6) in a file it can play ([hadHere]), In your library as any song you have
+ * (the owner's pick A) while the library lists that copy.
  */
 @Composable
 fun HaveChip(match: Match?, modifier: Modifier = Modifier, some: Pair<Int, Int>? = null, file: Pair<FileStage, String>? = null, had: Boolean = false) {
@@ -557,9 +557,9 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
                         }
                     }
                 }
-                // Without the player and Send, only a song not here has a button: no empty row then.
+                // A song here has a button with the player, one not here with song files: no empty row.
                 val features = LocalUiGraph.current.features
-                if (features.player || features.sendSongs || offer == PeekOffer.Missing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
+                if (features.sendSongs || if (offer == PeekOffer.Missing) features.songFiles else features.player) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
                     if (offer is PeekOffer.Ask && features.player) {
                         LyrifyButton(stringResource(Res.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = glyph(Glyph.HELP), compact = true)
                     } else {
@@ -716,7 +716,7 @@ fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatche
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         // The newest file of their song, as its card opened follows (council): a copy asked for again too.
-        file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown to copyWords(CopyState.File(it), name, wifiOnly) },
+        file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
         had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.hadHere == true,
         onHold = onHold,

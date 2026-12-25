@@ -184,7 +184,7 @@ fun SongPageFrame(
             }
         }
     }
-    graph.SongSheetsSlot(sheets, ui) { selection = SongSelection() }
+    SongSheetsHost(sheets, ui) { selection = SongSelection() }
     sheet(list)
 }
 
@@ -279,8 +279,8 @@ internal const val HEAD_WAIT_MS: Long = 250
 
 /**
  * A page's selection: back leaves it, songs that leave [list] leave it once the list is [loaded] (a selection kept across
- * a turn of the phone is not cleared by the empty list before), and while it is on, its bar of five verbs (Play, Add,
- * Favourite, Share, More) stands in for the Now bar and the dock.
+ * a turn of the phone is not cleared by the empty list before), and while it is on, its bar of verbs (Play, Add,
+ * Favourite, Share, and More where its sheet has a row) stands in for the Now bar and the dock.
  */
 @Composable
 fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) {
@@ -289,6 +289,7 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
+    var sharing by remember { mutableStateOf(false) }
     BackHandler(enabled = selection.active) { onChange(SongSelection()) }
     LaunchedEffect(list, loaded) { selection.within(list.takeIf { loaded }).let { if (it != selection) onChange(it) } }
     val bar: @Composable () -> Unit = {
@@ -307,14 +308,23 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
                 scope.launch { toasts.say(actions.favourite(refs, ui.playlists.favouriteSongs)) }
             },
             // The selection stays when nothing was shared (too many songs), so it can be made smaller.
+            // A tap while the songs' files are still looked up opens no second share sheet.
             onShare = {
-                scope.launch {
-                    val shared = graph.shareSheet.shareSongs(picked, ui::title)
-                    if (shared == Shared.Opened) onChange(SongSelection())
-                    toasts.say(shared)
+                if (!sharing) {
+                    sharing = true
+                    scope.launch {
+                        val shared = try {
+                            graph.shareSheet.shareSongs(picked, ui::title)
+                        } finally {
+                            sharing = false
+                        }
+                        if (shared == Shared.Opened) onChange(SongSelection())
+                        toasts.say(shared)
+                    }
                 }
             },
-            onMore = { sheets.show(OpenSheet.More(refs)) },
+            // Song info is one song's alone: no More with no row in it.
+            onMore = if (refs.size == 1 || listOf(SheetRow.EDIT_TAGS, SheetRow.HIDE, SheetRow.MOVE_TO_TRASH).any(graph::offers)) ({ sheets.show(OpenSheet.More(refs)) }) else null,
         )
     }
     val current by rememberUpdatedState(bar)
@@ -326,16 +336,16 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
     }
 }
 
-/** The selection's bar in place of the Now bar and the dock: Play, Add, Favourite, Share and More, each an icon over its word. */
+/** The selection's bar in place of the Now bar and the dock: Play, Add, Favourite, Share and More (null: none), each an icon over its word. */
 @Composable
-private fun SelectionBar(onPlay: () -> Unit, onAdd: () -> Unit, onFavourite: () -> Unit, onShare: () -> Unit, onMore: () -> Unit) {
+private fun SelectionBar(onPlay: () -> Unit, onAdd: () -> Unit, onFavourite: () -> Unit, onShare: () -> Unit, onMore: (() -> Unit)?) {
     GlassSurface(null, CircleShape, Modifier.fillMaxWidth().padding(horizontal = 12.dp), solid = true) {
         Row(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp)) {
             SelectionVerb(painterOf(glyph(Glyph.PLAY_ARROW_FILL)), stringResource(Res.string.lib_play), Modifier.weight(1f), onPlay)
             SelectionVerb(painterOf(glyph(Glyph.PLAYLIST_ADD)), stringResource(Res.string.lib_add), Modifier.weight(1f), onAdd)
             SelectionVerb(painterOf(glyph(Glyph.FAVORITE)), stringResource(Res.string.lib_favourite), Modifier.weight(1f), onFavourite)
             SelectionVerb(painterOf(glyph(Glyph.SHARE)), stringResource(Res.string.share), Modifier.weight(1f), onShare)
-            SelectionVerb(painterOf(glyph(Glyph.MORE_HORIZ)), stringResource(Res.string.lib_more), Modifier.weight(1f), onMore)
+            onMore?.let { SelectionVerb(painterOf(glyph(Glyph.MORE_HORIZ)), stringResource(Res.string.lib_more), Modifier.weight(1f), it) }
         }
     }
 }

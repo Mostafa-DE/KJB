@@ -432,14 +432,14 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
         // Their file, asked for or come with the card (spec 3.3): on its way, saved, or not to be had.
         val arriving = (if (copy != null) (copy as? CopyState.File)?.file else card.file?.let { incoming[it.fileId] })?.takeIf { match !is Match.Found }
-        // The card's file, with another version of the song here (u6): theirs only on Get it.
-        val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY }
+        // The card's file, with another version of the song here (u6): theirs only on Get it, and not offered if this phone can't play it.
+        val other = card.file?.let { incoming[it.fileId] }?.takeIf { it.stage == FileStage.OTHER_COPY && !it.cannotPlay(graph::plays) }
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
             room = false,
-            // No room for buttons where none shows: without the player, only Send back and a song not here have one.
-            footer = if (other == null && !graph.features.player && !(answerable && (offer == PeekOffer.Missing || offer is PeekOffer.Play && graph.features.sendSongs))) null else ({
+            // No room for buttons where none shows: without the player, only Send back and, with song files, a song not here have one.
+            footer = if (other == null && if (answerable && offer == PeekOffer.Missing) !graph.features.songFiles else !graph.features.player && !(answerable && offer is PeekOffer.Play && graph.features.sendSongs)) null else ({
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.
                     other != null -> {
@@ -524,7 +524,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             }
             // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
             if (match != null || arriving != null) {
-                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.hadHere == true, file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.hadHere == true, file = arriving?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), from, wifiOnly) })
             }
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
@@ -541,7 +541,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     }
                 }
                 // What Get <name>'s copy does; every later step is on the button, its file's on the chip too.
-                arriving == null && copy == CopyState.Offer && offer == PeekOffer.Missing -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                arriving == null && copy == CopyState.Offer && offer == PeekOffer.Missing && graph.features.songFiles -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
         }
         return
@@ -549,7 +549,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
-        footer = if (!graph.features.player && !(answerable && graph.features.sendSongs)) null else ({
+        // No room for buttons where neither shows, as a song's.
+        footer = if ((have.isEmpty() || !graph.features.player) && !(answerable && graph.features.sendSongs)) null else ({
             if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
@@ -563,14 +564,14 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         Column {
             card.songs.forEachIndexed { at, song ->
                 // Get it: their phone's copy (item 140) while it can be asked for; nothing while it is asked or on its way.
-                val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }
+                val copy = friend?.takeIf { answerable && graph.features.songFiles }?.let { copyState(it, song, wants, incoming.values) }
                 CardSongRow(
                     song,
                     match = found?.getOrNull(at),
                     said = said[at],
                     status = copy?.takeIf { it != CopyState.Offer }?.let { copyWords(it, from, wifiOnly) },
                     onAsk = { asking = at },
-                    getIt = if (copy?.offered == true) {
+                    getIt = if (copy?.offered(graph::plays) == true) {
                         {
                             if (!getting) {
                                 getting = true

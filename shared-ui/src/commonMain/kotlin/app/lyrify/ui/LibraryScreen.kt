@@ -168,7 +168,7 @@ fun LibraryPage(
             }
         }
     }
-    graph.SongSheetsSlot(sheets, ui) {}
+    SongSheetsHost(sheets, ui)
 }
 
 /**
@@ -225,7 +225,7 @@ fun PlaylistsPage() {
             if (shown == null) graph.LibraryUnavailable(ui.state, Modifier.padding(padding)) else PlaylistsTab(ui, shown, padding, nav.state.reselectsOf(DockTab.PLAYLISTS), sheets, inLibrary = false, head = null)
         }
     }
-    graph.SongSheetsSlot(sheets, ui) {}
+    SongSheetsHost(sheets, ui)
 }
 
 /**

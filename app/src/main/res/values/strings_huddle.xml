@@ -69,9 +69,6 @@
     <!-- After a song's artist in the Camp queue: who added it, by the name Huddle shows them. -->
     <string name="camp_added_by">added by %1$s</string>
     <string name="camp_added_by_you">added by you</string>
-    <!-- A song tapped in a Camp. -->
-    <string name="camp_add">Add to the Camp</string>
-    <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <!-- Leaving and ending. -->
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->

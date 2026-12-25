@@ -858,11 +858,11 @@ class ReorderHandleTest {
                 adding = true
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("camp_add"), useUnmergedTree = true).assertExists()
                     // Sense audit M-18: the host's Play next is Camp.add, as Add to the Camp is.
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_queue))
-                    absent(words(R.string.lib_add_to_end))
+                    absent(sharedWords("lib_add_to_queue"))
+                    absent(sharedWords("lib_add_to_end"))
                 } finally {
                     adding = false
                     settle()
@@ -1061,7 +1061,7 @@ class ReorderHandleTest {
             val said = listOf(sharedPlural("camp_added_songs", 6, "6"), sharedWords("camp_added", "Tide Bell 1.mp3"), sharedWords("camp_added", "Jar of Moonlight"), sharedPlural("camp_added_songs", max, "$max"))
             queues.zip(said) { (name, _), words ->
                 toasts.current?.dismiss()
-                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(activity.getString(R.string.lib_more))
+                compose.onNodeWithText("$name songs", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
                 settle()
                 compose.onNodeWithText(activity.getString(R.string.lib_play_next)).performClick()
                 runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); toasts.current != null } }
@@ -1226,7 +1226,7 @@ class ReorderHandleTest {
                 settle()
                 try {
                     compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
-                    compose.onNodeWithText(words(R.string.lib_add_to_end), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("lib_add_to_end"), useUnmergedTree = true).assertExists()
                 } finally {
                     adding = false
                     settle()
@@ -1266,9 +1266,9 @@ class ReorderHandleTest {
                 settle()
                 try {
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_end))
-                    absent(words(R.string.lib_add_to_queue))
-                    absent(words(R.string.camp_add))
+                    absent(sharedWords("lib_add_to_end"))
+                    absent(sharedWords("lib_add_to_queue"))
+                    absent(sharedWords("camp_add"))
                     absent(activity.getString(R.string.camp_queue, "Wren"))
                 } finally {
                     adding = false
@@ -1280,10 +1280,10 @@ class ReorderHandleTest {
                 adding = true
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("camp_add"), useUnmergedTree = true).assertExists()
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_end))
-                    absent(words(R.string.lib_add_to_queue))
+                    absent(sharedWords("lib_add_to_end"))
+                    absent(sharedWords("lib_add_to_queue"))
                     absent(activity.getString(R.string.camp_queue, "Wren"))
                 } finally {
                     adding = false
@@ -1318,9 +1318,9 @@ class ReorderHandleTest {
                 queues = true
                 settle()
                 try {
-                    compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(words(R.string.lib_more))
+                    compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(sharedWords("lib_more"))
                     settle()
-                    compose.onNodeWithText(words(R.string.queue_rename)).assertExists()
+                    compose.onNodeWithText(sharedWords("queue_rename")).assertExists()
                     absent(words(R.string.lib_play_next))
                 } finally {
                     queues = false

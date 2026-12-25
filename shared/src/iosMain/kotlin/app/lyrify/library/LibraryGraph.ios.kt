@@ -70,8 +70,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
- * :shared-ui's Library tab, never in Swift's header.
+ * or one of its pages comes to the front, as the Files app and Finder change them behind it, when Library is pulled down,
+ * and [NEXT_LOOK] after each change. Public for :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(

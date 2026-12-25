@@ -19,18 +19,13 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ReceiveChannel
-import kotlinx.coroutines.channels.onSuccess
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,8 +40,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.selects.onTimeout
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withContext
 import okio.FileHandle
 import okio.FileSystem
@@ -100,8 +93,8 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays and matcher come
- * with the items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
+ * ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays comes with the
+ * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
  * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
  * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
  * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
@@ -120,13 +113,13 @@ class IosHuddleGraph(
     http: HttpPort = KtorHttp(),
     /** None: no live link, as a UI test's launch has ([graph]). */
     sockets: SocketPort? = KtorSockets(),
-    /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
-    retryMs: Long = RETRY_MS,
     /** Asks iOS for time to finish in the background, told once that is up; what it answers gives the time back. */
     private val awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
     unlocked: UnlockedFiles = UnlockedFiles(),
     /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
+    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
+    internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -169,9 +162,6 @@ class IosHuddleGraph(
 
     /** KJB is in the foreground ([watch]). */
     internal val front = MutableStateFlow(false)
-
-    /** Sound keeps KJB running, the player's or a paused Camp's hold: set by IosPlayerGraph, so song files go on behind it (F-22). */
-    internal val playing = MutableStateFlow(false)
 
     /** The phone's network, for song files ([watch]). */
     internal val network = MutableStateFlow(FileNetwork.NONE)
@@ -274,8 +264,13 @@ class IosHuddleGraph(
     /** Today's file of a [received] song: asked for at every open, as Save moves it ([SongFiles.file]). */
     internal fun fileOf(path: String): Path? = (if (path.startsWith("$SONG_FILE_SCHEME://")) files.file(path) else path)?.let(phone::fileAt)
 
-    /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
-    val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
+    /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
+    @Volatile
+    private var tokens: SwiftTokens? = null
+
+    @Volatile
+    internal var address: PushAddress? = null
+        private set
 
     /** Left in iCloud backups, as the settings are: no key in it. */
     internal val answers = OkioCardAnswers(FileSystem.SYSTEM, folder / "datastore" / "card-answers.json", folder, scope, ::now, ::syncFile, log)
@@ -283,6 +278,11 @@ class IosHuddleGraph(
     /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]), as Android's Downloads.answer. */
     fun answer(song: CardSong, path: String, yes: Boolean) {
         scope.launch { answers.answered(song, path, yes) }
+    }
+
+    /** The library's matcher for friends' songs, as Android's HuddleGraph.matcher; null till the library is read. */
+    val matcher: StateFlow<CardMatcher?> by lazy {
+        cardMatchers(library.repository.state, answers.kept.map { emptyList<Pair<CardSong, String>>() to it }, files.incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
     }
 
     /**
@@ -310,6 +310,18 @@ class IosHuddleGraph(
         }
         scope.coroutineContext.job.cancelAndJoin()
         plays.close()
+    }
+
+    /** This phone's wake-up address kept over [firebase], which is asked for nothing before there is a friend ([PushAddress]). */
+    fun keepAddress(firebase: SwiftFirebase) {
+        val tokens = SwiftTokens(firebase).also { this.tokens = it }
+        val address = PushAddress(huddle, tokens, scope, log).also { this.address = it }
+        scope.launch { address.keep() }
+    }
+
+    /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
+    fun told(token: String) {
+        address?.newToken(token, counts = tokens?.telling() ?: return)
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
@@ -439,9 +451,9 @@ class IosHuddleGraph(
 
     /**
      * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
-     * now when it is ([started]), song files go on with it, those that waited at once; and its live link hears each new
-     * network the phone moves to, as Android's onAvailable tells it, and [network] with it. On the main queue, where UIKit is
-     * read.
+     * now when it is ([started]), song files go on with it, those that waited at once, and each time it comes back the wake-up
+     * address is checked; and its live link hears each new network the phone moves to, as Android's onAvailable tells it, and
+     * [network] with it. On the main queue, where UIKit is read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
         var sync: Job? = null
@@ -452,6 +464,7 @@ class IosHuddleGraph(
                 front.value = true
                 finishParts()
                 scope.launch { files.resume() }
+                scope.launch { address?.check() }
             },
             center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync?.cancel()
@@ -491,6 +504,12 @@ class IosHuddleGraph(
         internal var made: IosHuddleGraph? = null
 
         /**
+         * [playing] of the process's graph, set by IosPlayerGraph on the main thread. Not in the graph, so a Play or a stop is
+         * told at once: it makes no graph and waits for none.
+         */
+        internal val sounding = MutableStateFlow(false)
+
+        /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; what makes it is read only then. A debug build launched with [OFFLINE] in its
          * [arguments] (the UI tests) sends nothing and has no live link, over the test's own folder ([launchFolder]); a
@@ -528,6 +547,7 @@ class IosHuddleGraph(
                     if (offline != null) null else KtorSockets(),
                     awake = awake,
                     paths = paths,
+                    playing = sounding,
                 )
             }.also { graph ->
                 made = graph
@@ -546,38 +566,8 @@ class IosHuddleGraph(
         }
 
         /**
-         * Firebase's [tokens] written ([write], [Huddle.setPush]) one at a time, so the last wins: the newest waits while one
-         * is written. One huddle.json could not keep is tried again as Android's HuddlePush.newToken tries, after
-         * [firstWaitMs], then twice as long each time up to an hour, at once with a newer token; kept or not, as the iPhone
-         * has no keepAddress yet (I5).
-         */
-        @OptIn(ExperimentalCoroutinesApi::class)
-        internal suspend fun writeTokens(tokens: ReceiveChannel<String?>, firstWaitMs: Long, log: (String) -> Unit, write: suspend (String?) -> Boolean) {
-            for (heard in tokens) {
-                var token = heard
-                var wait = firstWaitMs
-                try {
-                    while (!write(token)) {
-                        log("huddle push: wake-up address not kept (not_written), tried again later")
-                        // One or the other, never both: a token that comes as the wait ends is not lost to it.
-                        select<Unit> {
-                            tokens.onReceiveCatching { it.onSuccess { newer -> token = newer } }
-                            onTimeout(wait) {}
-                        }
-                        wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // That token only, as Android's newToken launch loses it: the one writer stays for the next.
-                    log("huddle push: wake-up address not written (${e::class.simpleName})")
-                }
-            }
-        }
-
-        /**
-         * KJB's folder for this launch, its settings' and its Huddle's: Application Support's ([kjbFolder]), or the UI
-         * tests' own ([offlineFolder]).
+         * KJB's folder for this launch, its settings', its Huddle's, its queues' and its books': Application Support's
+         * ([kjbFolder]), or the UI tests' own ([offlineFolder]).
          */
         @OptIn(ExperimentalNativeApi::class)
         fun launchFolder(
@@ -621,8 +611,6 @@ class IosHuddleGraph(
         private const val NO_NAME = "Song from a friend"
         private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
-        private const val RETRY_MS: Long = 60_000
-        private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
 }
 
@@ -656,17 +644,20 @@ private fun backgroundTask(expired: () -> Unit): () -> Unit {
     return { if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task) }
 }
 
-/** Huddle started as KJB launches (KJBApp.swift), Firebase or not, off the main thread as Android's MainActivity starts its graph. */
-fun startHuddle() {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph() }
+/**
+ * Huddle started as KJB launches (KJBApp.swift), off the main thread as Android's MainActivity starts its graph. Swift's
+ * [firebase] starts only once there is a friend.
+ */
+fun startHuddle(firebase: SwiftFirebase) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph().keepAddress(firebase) }
 }
 
 /**
- * This phone's wake-up address, Firebase Messaging's registration token, as Swift hears it (KJBApp.swift), or null once it
- * is gone: kept in your profile and told to friends ([Huddle.setPush]) by the graph's one writer ([IosHuddleGraph.tokens]).
+ * This phone's wake-up address, Firebase Messaging's registration token, as Firebase tells it by itself (KJBApp.swift). Its
+ * null comes after each delete, which KJB asked for itself: it changes nothing.
  */
 fun pushToken(token: String?) {
-    IosHuddleGraph.graph().tokens.trySend(token)
+    if (token != null) IosHuddleGraph.graph().told(token)
 }
 
 /** A UI test's network: every request goes nowhere. */

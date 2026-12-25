@@ -1443,7 +1443,7 @@ fun CampAnswerSheets(view: CampView) {
     // this phone is out of the Camp (spec 2.6).
     var trashing by remember { mutableStateOf<String?>(null) }
     var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
-    val trash = if (graph.features.trash) graph.rememberTrashSheets { trashing?.let(camp::settled) } else null
+    val trash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) rememberSongSheets().also { SongSheetsHost(it) { trashing?.let(camp::settled) } } else null
     val host = view.hostName.orEmpty()
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->
@@ -1577,7 +1577,7 @@ fun CampAnswerSheets(view: CampView) {
         )
         return
     }
-    if (trash?.open == true) return
+    if (trash?.open != null) return
     val state = view.state
     // Once the host's copy is saved (spec 2.6), not while it arrives or a full disk only streams it (kjbfile://).
     val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it)?.path?.startsWith("$SONG_FILE_SCHEME://") == false } ?: return
@@ -1591,7 +1591,7 @@ fun CampAnswerSheets(view: CampView) {
             {
                 later = later + hash
                 trashing = hash
-                sheets.show(listOf(other))
+                sheets.show(OpenSheet.Trash(listOf(other)))
             }
         },
         onKeep = { camp.settled(hash) },

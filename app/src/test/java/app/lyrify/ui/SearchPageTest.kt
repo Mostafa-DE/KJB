@@ -5,8 +5,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -74,7 +77,6 @@ class SearchPageTest {
     private val forgotten = mutableListOf<String>()
     private var refreshed = 0
     private val ledger = mutableStateOf(LedgerState())
-    private var sheet: OpenSheet? = null
 
     private val playsWritten = MutableStateFlow(0)
     private val reading = MutableStateFlow(false)
@@ -132,8 +134,7 @@ class SearchPageTest {
         type("most")
         described("More for Most of the Tide")
         compose.onNodeWithContentDescription("More for Most of the Tide").performClick()
-        compose.waitForIdle()
-        assertEquals(OpenSheet.Menu(most.ref), sheet)
+        songSheetOf("Most of the Tide")
     }
 
     @Test
@@ -141,8 +142,7 @@ class SearchPageTest {
         show { SearchAllPage(Page.SearchAll(SearchGroup.SONGS, "most")) }
         described("More for Most of the Tide")
         compose.onNodeWithContentDescription("More for Most of the Tide").performClick()
-        compose.waitForIdle()
-        assertEquals(OpenSheet.Menu(most.ref), sheet)
+        songSheetOf("Most of the Tide")
     }
 
     @Test
@@ -251,11 +251,6 @@ class SearchPageTest {
             override val playsWritten = this@SearchPageTest.playsWritten
             override val plays: PlaysQuery get() = uiGraph.plays.also { playsRead = true }
 
-            @Composable
-            override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) {
-                sheet = sheets.open
-            }
-
             override val interactions = object : InteractionsPort {
                 override fun searched(words: String, result: Target?) {
                     noted += words to result
@@ -281,6 +276,12 @@ class SearchPageTest {
                 LocalLedger provides ledger,
             ) { LyrifyTheme { page() } }
         }
+    }
+
+    /** The song sheet of [title], its name at the sheet's head. */
+    private fun songSheetOf(title: String) {
+        compose.waitUntil("the song sheet shows", 5_000) { compose.onAllNodesWithText(sharedWords("lib_hide")).fetchSemanticsNodes().size == 1 }
+        compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
     }
 
     private fun type(words: String) = compose.onNode(hasSetTextAction()).performTextReplacement(words)
