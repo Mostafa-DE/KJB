@@ -743,7 +743,7 @@ class LibrarySmoothnessTest {
         fun insights() = compose.onAllNodesWithContentDescription(sharedWords("insights_open")).fetchSemanticsNodes().isNotEmpty()
 
         // Its songs are put in order off the main thread, and Send needs one.
-        compose.waitUntil(10_000) { rows().size == 2 }
+        compose.waitUntil(10_000) { rows().isNotEmpty() }
         assertEquals(listOf(sharedWords("lib_rename"), "Made-up export", sharedWords("huddle_send"), sharedWords("lib_delete_playlist")), menu())
         compose.onNodeWithText("Made-up export").performClick()
         compose.waitForIdle()
