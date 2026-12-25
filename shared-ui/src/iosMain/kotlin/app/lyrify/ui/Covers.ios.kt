@@ -39,6 +39,8 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification
 import kotlin.math.max
+import kotlin.native.runtime.GC
+import kotlin.native.runtime.NativeRuntimeApi
 
 /** The iPhone's covers: the songs' own files, read as they are shown. */
 internal object IosCovers : FileCovers()
@@ -74,7 +76,7 @@ internal open class FileCovers(
     internal var bytes = 0
         private set
 
-    /** A place has one from its look at the file till its cover is scaled, so no more whole pictures than these are in memory. */
+    /** A place has one from its look at the file till its cover is scaled, so no more whole pictures than these are in memory, but for at most two still being read for places that left. */
     private val turns = Semaphore(READS)
 
     /** The reads, apart from the places: one begun goes on when its place has left, and the next waits for it. */
@@ -88,16 +90,19 @@ internal open class FileCovers(
         NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidReceiveMemoryWarningNotification, null, NSOperationQueue.mainQueue) { _ ->
             kept.clear()
             bytes = 0
+            // Their pixels go only once Kotlin's collector has found them.
+            @OptIn(NativeRuntimeApi::class)
+            GC.schedule()
         }
     }
 
     @Composable
     override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
-        if (model is ImageBitmap) Image(model, null, modifier, contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
+        if (model is ImageBitmap) return Image(model, null, modifier, contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium)
         val path = (model as? SongArt)?.path ?: return
-        // The player's cover grows out of the bar's, and the glow is blurred: neither is read at each size it passes.
+        // The player's cover grows out of the bar's, so it isn't read at each size it passes. The glow is blurred: the smallest does for it at any size.
         var step by remember(at) { mutableIntStateOf(if (at == CoverAt.PLAYER) STEPS.last() else if (at == CoverAt.BACKDROP) STEPS.first() else 0) }
-        Box(modifier.onSizeChanged { size -> step = max(step, STEPS.firstOrNull { it >= max(size.width, size.height) } ?: STEPS.last()) }) {
+        Box(modifier.onSizeChanged { size -> if (at != CoverAt.BACKDROP) step = max(step, STEPS.firstOrNull { it >= max(size.width, size.height) } ?: STEPS.last()) }) {
             key(path) {
                 var cover by remember { mutableStateOf(inMemory(path, if (step == 0) STEPS.last() else step)?.cover) }
                 val atOnce = remember { cover != null }
@@ -128,7 +133,8 @@ internal open class FileCovers(
 
     /**
      * The cover of the song at [path] for a place of [step], from memory while the file is as it was; null when the file can't be
-     * found or read now, which is asked again the next time. A place that goes while its read waits its turn takes it back.
+     * found or read now, which is asked again the next time. A place that goes gives its turn back at once while it waits for its
+     * turn, its read or the scaling, and once done while its cover is scaled.
      */
     private suspend fun load(path: String, step: Int): Kept? = turns.withPermit {
         val picture = withContext(Dispatchers.IO) { find(path) } ?: return null
@@ -171,7 +177,7 @@ internal open class FileCovers(
         /** What is counted for a song known to have no cover. */
         private const val NONE_BYTES = 200
 
-        /** Files read at once, and whole pictures in memory. */
+        /** Files read at once, and places that have a turn. */
         private const val READS = 3
     }
 }

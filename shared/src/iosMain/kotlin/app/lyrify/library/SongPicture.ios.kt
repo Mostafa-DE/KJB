@@ -17,13 +17,14 @@ import kotlin.native.HiddenFromObjC
  */
 @HiddenFromObjC
 data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, val folder: Path?) {
-    /** The song's own picture, else its folder's best; null when that can't be told now. Blocking. */
+    /** The song's own picture, else its folder's best, none over [EmbeddedLyrics.MAX_PICTURE_BYTES]; null when that can't be told now, or for a song that can't be read. Blocking. */
     fun read(): CoverFound<ByteArray>? {
         val own = AvTagReader().picture(file)
         if (own != CoverFound.NoArt || folder == null) return own
         return try {
-            FileSystem.SYSTEM.list(folder).filter { !it.name.startsWith('.') && rank(it.name) >= 0 }.sorted().maxByOrNull { rank(it.name) }
-                ?.takeIf { (FileSystem.SYSTEM.metadata(it).size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES }
+            // Of equals the first by name, where Android takes the first its storage lists.
+            FileSystem.SYSTEM.list(folder).filter { !it.name.startsWith('.') && rank(it.name) >= 0 }.sorted().sortedByDescending { rank(it.name) }
+                .firstOrNull { (FileSystem.SYSTEM.metadata(it).size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES }
                 ?.let { CoverFound.Own(FileSystem.SYSTEM.read(it) { readByteArray() }) } ?: CoverFound.NoArt
         } catch (_: IOException) {
             null
