@@ -8,10 +8,11 @@ import org.jetbrains.compose.resources.MissingResourceException
 import platform.Foundation.NSLog
 
 // What the iPhone's KJB ships, for Settings > About > Licences ([LicencesPage]): the libraries :shared-ui is linked with
-// (`:shared-ui:iosLibraries`), the code inside Skiko's static libraries (the names of the objects in its klib's
-// included/ folder) and inside Kotlin's own (its licenses/README.md), and iosApp/project.yml's package. LicencesTest
-// (:app) checks it against the linked libraries, the texts and NOTICE.txt; what Skiko, Kotlin and Firebase bring inside
-// them no test sees.
+// (`:shared-ui:iosLibraries`), the static libraries inside them (their klibs' included/ folders), the code in Kotlin's own
+// library and runtime (its licenses/README.md, which leaves out utfcpp and Unicode's data, and its sources), and
+// iosApp/project.yml's package. LicencesTest (:app) checks it against the linked libraries, the static libraries' names,
+// the packages, the texts and NOTICE.txt; what is inside Kotlin's runtime, a static library (libskia.a: Wuffs, Chromium's
+// zlib) or Firebase's package no test sees.
 
 private const val APACHE: String = "Apache 2.0"
 private const val APACHE_TEXT: String = "apache-2.0.txt"
@@ -21,7 +22,7 @@ private const val JETBRAINS: String = "JetBrains s.r.o. and contributors"
 internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "Compose Multiplatform",
-        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, navigationevent 1.1.0",
+        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, navigationevent 1.1.0, savedstate 1.3.6",
         APACHE, JETBRAINS, listOf(APACHE_TEXT),
     ),
     Shipped(
@@ -32,14 +33,14 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
 ) + KOTLIN_SHIPPED + listOf(
     Shipped(
         "Kotlin/Native",
-        "Kotlin 2.4.21's native library and runtime, with parts of Apache Harmony, GWT, Guava, Boost's hash and Dmitry Vyukov's bounded queue",
-        "Apache 2.0, BSD 2-Clause and BSL 1.0",
-        "JetBrains s.r.o., The Apache Software Foundation, Google Inc., The Guava Authors, Daniel James and Dmitry Vyukov",
-        listOf(APACHE_TEXT, "bsd-2-clause-mpmc-queue.txt", "bsl-1.0.txt"),
+        "Kotlin 2.4.21's native library and runtime, with parts of Apache Harmony and Unicode's data in them, GWT, Guava, Boost's hash, utfcpp and Dmitry Vyukov's bounded queue",
+        "Apache 2.0, BSD 2-Clause, BSL 1.0 and Unicode's Terms of Use",
+        "JetBrains s.r.o., The Apache Software Foundation, Unicode, Inc., Google Inc., The Guava Authors, Daniel James, Nemanja Trifunovic and Dmitry Vyukov",
+        listOf(APACHE_TEXT, "bsd-2-clause-mpmc-queue.txt", "bsl-1.0.txt", "old-unicode-kotlin.txt"),
     ),
     Shipped("Okio", "com.squareup.okio: okio 3.18.2", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("Ktor", "io.ktor 3.6.2: ktor-client-darwin and what it brings, Huddle's requests and its live link", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
-    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core 0.9.3 and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("cryptography-kotlin", "dev.whyoleg.cryptography 0.6.0, Huddle's keys", APACHE, "Oleg Yukhnevich and contributors", listOf(APACHE_TEXT)),
     Shipped(
         "Firebase",

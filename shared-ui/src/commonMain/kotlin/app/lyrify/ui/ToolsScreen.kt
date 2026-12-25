@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
 import app.lyrify.settings.DockTab
@@ -34,6 +36,7 @@ import app.lyrify.sharedui.check_title
 import app.lyrify.sharedui.dl_title
 import app.lyrify.sharedui.dupes_title
 import app.lyrify.sharedui.huddle_friends
+import app.lyrify.sharedui.huddle_invite
 import app.lyrify.sharedui.huddle_title
 import app.lyrify.sharedui.huddle_tool_none
 import app.lyrify.sharedui.huddle_tool_waiting
@@ -45,6 +48,7 @@ import app.lyrify.sharedui.tools_covers
 import app.lyrify.sharedui.trash_title
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.flow.combine
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -93,24 +97,35 @@ data class EntryRow(val line: EntryLine, val badge: Int?)
 
 /**
  * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
- * [app.lyrify.huddle.Huddle.inbox]) as its badge; what it is for before the first.
+ * [app.lyrify.huddle.Huddle.inbox]) as its badge; before the first, what it is for, or on a phone that sends no
+ * songs yet ([sendSongs]) how to begin.
  */
 @HiddenFromObjC
-fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
+fun huddleEntry(state: HuddleState, inbox: List<Received>, sendSongs: Boolean): EntryRow = when {
     state.friends.isNotEmpty() -> {
         val here = state.friends.mapTo(HashSet()) { it.id }
         EntryRow(EntryLine.Count(Res.plurals.huddle_friends, state.friends.size), inbox.count { !it.opened && it.friend in here }.takeIf { it > 0 })
     }
     // A friend request in a Camp (F2) is not one of yours waiting.
     state.invites.any { it.forSelf == null } -> EntryRow(EntryLine.Text(Res.string.huddle_tool_waiting), null)
-    else -> EntryRow(EntryLine.Text(Res.string.huddle_tool_none), null)
+    else -> EntryRow(EntryLine.Text(if (sendSongs) Res.string.huddle_tool_none else Res.string.huddle_invite), null)
 }
 
 /** The Tools row's state ([huddleEntry]); null until Huddle is read. */
 @Composable
 fun huddleRow(): EntryRow? {
     val inbox = rememberHuddleInbox()
-    return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty()) }
+    val sendSongs = LocalUiGraph.current.features.sendSongs
+    return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty(), sendSongs) }
+}
+
+/** How many bookmarks are kept; null until they are read. A place kept as music plays changes no count, so it redraws nothing here. */
+@Composable
+fun rememberBookmarkCount(): Int? {
+    val extras = LocalUiGraph.current.extras
+    return remember(extras) {
+        extras.state.combine(extras.ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
+    }.collectAsStateWithLifecycle(null).value
 }
 
 // The screens

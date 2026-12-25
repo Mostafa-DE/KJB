@@ -115,8 +115,8 @@ internal class IosPhone(
         task = UIBackgroundTaskInvalid
     }
 
-    /** iOS tells no end to it till KJB is in the background, so never more than one task's time. */
-    override val taskLeftMs: Long get() = minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
+    /** iOS tells no end to it till KJB is in the background, so never more than one task's time; none with no task given. */
+    override val taskLeftMs: Long get() = if (task == UIBackgroundTaskInvalid) 0 else minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
 
     private fun done(what: String, call: (CPointer<ObjCObjectVar<NSError?>>) -> Boolean): Boolean = memScoped {
         val error = alloc<ObjCObjectVar<NSError?>>()
@@ -139,8 +139,8 @@ internal fun outputOf(type: String?, name: String): OutputKey = when (type) {
     else -> OutputKey(OutputKind.OTHER)
 }
 
-/** What iOS tells of the sound and of the front, into [states] on the main thread, till each one here is removed. */
-internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSObjectProtocol> {
+/** What iOS tells of the sound and of the front, into [states] on the main thread, and [left] as KJB is left, till each one here is removed. */
+internal fun phoneNotices(states: PhoneStates, left: () -> Unit, log: (String) -> Unit): List<NSObjectProtocol> {
     val center = NSNotificationCenter.defaultCenter
 
     val lock = SynchronizedObject()
@@ -159,6 +159,7 @@ internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSOb
         fun tell() {
             while (true) (next() ?: break)()
             states.inFront(front)
+            if (!front) left()
         }
         if (NSThread.isMainThread) tell() else dispatch_async(dispatch_get_main_queue()) { tell() }
     }
@@ -178,7 +179,7 @@ internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSOb
             when (reason) {
                 AVAudioSessionRouteChangeReasonOldDeviceUnavailable -> states.outputChanged(lost = true)
                 // Nobody chose it: a fall back to the speaker then pauses (PhoneStates).
-                null, AVAudioSessionRouteChangeReasonUnknown, AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory -> Unit
+                null, AVAudioSessionRouteChangeReasonUnknown, AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory -> states.routed()
                 else -> states.outputChanged(lost = false)
             }
         },

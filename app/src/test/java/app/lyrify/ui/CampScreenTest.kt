@@ -481,7 +481,7 @@ class CampScreenTest {
         // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("fun CampAnswerSheets(")
-        assertTrue(answers.contains("graph.rememberTrashSheets { trashing?.let(camp::settled) }"))
+        assertTrue(answers.contains("SongSheetsHost(it) { trashing?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
@@ -523,7 +523,9 @@ class CampScreenTest {
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
+        val refused = sheet.substringAfter("} else {").lines().map { it.trim() }
+        assertTrue(refused.any { it.startsWith("camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName)") })
+        assertTrue(refused.any { it.startsWith("else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName)") })
     }
 
     @Test

@@ -57,6 +57,11 @@ class HuddleIosTest {
     }
 
     @Test
+    fun theIphonePlaysWhatItsLibraryLists() {
+        assertEquals(listOf("mp3", "FLAC", "m4b"), listOf("mp3", "opus", "FLAC", "ogg", "m4b", "webm", "").filter(IosUiGraph::plays))
+    }
+
+    @Test
     fun theRestoreRowAsksForThePassphraseOfALockedBackupAndSaysAWrongOne() = runComposeUiTest {
         val checks = mutableListOf<Boolean>()
         setContent {

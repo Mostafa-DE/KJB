@@ -14,21 +14,32 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import app.lyrify.Lyrify
-import app.lyrify.R
 import app.lyrify.library.SongRef
 import app.lyrify.player.campCopyId
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_add
+import app.lyrify.sharedui.camp_add_to_text
+import app.lyrify.sharedui.lib_add_to_end
+import app.lyrify.sharedui.lib_add_to_queue
+import app.lyrify.sharedui.lib_add_to_title
+import app.lyrify.sharedui.lib_added
+import app.lyrify.sharedui.lib_favourites
+import app.lyrify.sharedui.lib_new_playlist
+import app.lyrify.sharedui.lib_new_queue
+import app.lyrify.sharedui.lib_play_next
+import app.lyrify.sharedui.lib_queues
+import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.lib_your_playlists
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * Add to, the one door for one song or many. In a Camp this phone may add to, Add to the Camp first (ma1), all the songs
@@ -38,14 +49,14 @@ import kotlinx.coroutines.launch
  * already holds every song is ticked.
  */
 @Composable
-internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDismiss: () -> Unit, onTarget: (AddTarget) -> Unit) {
+fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDismiss: () -> Unit, onTarget: (AddTarget) -> Unit) {
     val view = rememberCampView()
     val huddle = rememberHuddleState()
     val camp = view.campId?.takeIf { campAdds(view, huddle?.self) }
     val copy = campCopyId(view, playing = false)
     val playingCopy = campCopyId(view, playing = true)
-    val context = LocalContext.current
-    val queues by remember(context) { Lyrify.playback(context).queues }.collectAsStateWithLifecycle()
+    val playback = rememberPlayback()
+    val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()
     val playNext = rememberPlayNextTo()
     val targets = remember(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) { addTargets(queues, ui.playlists.playlists, camp, copy, playingCopy, playNext) }
     val playing = targets.firstNotNullOfOrNull { (it as? AddTarget.AddToQueue)?.playing }
@@ -54,7 +65,7 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
     val brand = LocalBrandColors.current
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Column(Modifier.padding(horizontal = 8.dp)) {
-            Text(stringResource(R.string.lib_add_to_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
+            Text(stringResource(Res.string.lib_add_to_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             Text(title, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (AddTarget.Camp in targets) {
@@ -63,33 +74,33 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
             val toasts = LocalToasts.current
             val scope = rememberCoroutineScope()
             NavRow(
-                title = stringResource(R.string.camp_add),
-                sub = limit ?: stringResource(R.string.camp_add_to_text),
+                title = stringResource(Res.string.camp_add),
+                sub = limit ?: stringResource(Res.string.camp_add_to_text),
                 modifier = Modifier.padding(top = 12.dp),
-                lead = { Tile(R.drawable.ic_local_fire_department, brand.highlightContainer, brand.highlight) },
+                lead = { Tile(glyph(Glyph.LOCAL_FIRE_DEPARTMENT), brand.highlightContainer, brand.highlight) },
                 trailing = null,
-            ) { if (limit == null) onTarget(AddTarget.Camp) else scope.launch { toasts.show(Toast(limit, R.drawable.ic_info)) } }
+            ) { if (limit == null) onTarget(AddTarget.Camp) else scope.launch { toasts.show(Toast(limit, glyph(Glyph.INFO))) } }
         }
-        SectionTitle(stringResource(R.string.lib_queues), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
+        SectionTitle(stringResource(Res.string.lib_queues), Modifier.padding(start = 8.dp, top = 12.dp, bottom = 4.dp))
         if (targets.any { it == AddTarget.PlayNext || it is AddTarget.AddToQueue }) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp)) {
-            if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(R.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
+            if (AddTarget.PlayNext in targets) LyrifyButton(stringResource(Res.string.lib_play_next), { onTarget(AddTarget.PlayNext) }, Modifier.weight(1f), kind = ButtonKind.SECONDARY)
             // Not listed while the Camp's copy plays: an add there would be dropped at its next song.
             if (targets.any { it is AddTarget.AddToQueue }) {
                 LyrifyButton(
-                    stringResource(if (playing != null) R.string.lib_add_to_end else R.string.lib_add_to_queue),
+                    stringResource(if (playing != null) Res.string.lib_add_to_end else Res.string.lib_add_to_queue),
                     { onTarget(AddTarget.AddToQueue(playing)) },
                     Modifier.weight(1f),
                     kind = ButtonKind.SECONDARY,
                 )
             }
         }
-        var heading: Int? = R.string.lib_queues
+        var heading: StringResource? = Res.string.lib_queues
         targets.forEach { target ->
             val section = when (target) {
                 AddTarget.Camp, AddTarget.PlayNext, is AddTarget.AddToQueue -> null
-                is AddTarget.Queue, AddTarget.NewQueue -> R.string.lib_queues
-                AddTarget.Favourites -> R.string.lib_favourites
-                is AddTarget.ToPlaylist, AddTarget.NewPlaylist -> R.string.lib_your_playlists
+                is AddTarget.Queue, AddTarget.NewQueue -> Res.string.lib_queues
+                AddTarget.Favourites -> Res.string.lib_favourites
+                is AddTarget.ToPlaylist, AddTarget.NewPlaylist -> Res.string.lib_your_playlists
             }
             if (section != null && section != heading) {
                 heading = section
@@ -99,18 +110,18 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                 AddTarget.Camp, AddTarget.PlayNext, is AddTarget.AddToQueue -> Unit
                 is AddTarget.Queue -> NavRow(
                     title = target.queue.name,
-                    sub = pluralStringResource(R.plurals.lib_songs, target.queue.songs, target.queue.songs),
-                    lead = { Tile(R.drawable.ic_queues) },
+                    sub = pluralStringResource(Res.plurals.lib_songs, target.queue.songs, plainNumber(target.queue.songs.toLong())),
+                    lead = { Tile(glyph(Glyph.QUEUES)) },
                     trailing = null,
                 ) { onTarget(target) }
-                AddTarget.NewQueue -> NewRow(stringResource(R.string.lib_new_queue)) { onTarget(target) }
+                AddTarget.NewQueue -> NewRow(stringResource(Res.string.lib_new_queue)) { onTarget(target) }
                 AddTarget.Favourites -> {
                     val favourites = ui.playlists.favouriteSongs
                     val all = remember(favourites, paths) { favourites.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
-                        title = stringResource(R.string.lib_favourites),
-                        sub = pluralStringResource(R.plurals.lib_songs, favourites.size, favourites.size),
-                        lead = { Tile(R.drawable.ic_favorite_fill, brand.highlightContainer, brand.highlight) },
+                        title = stringResource(Res.string.lib_favourites),
+                        sub = pluralStringResource(Res.plurals.lib_songs, favourites.size, plainNumber(favourites.size.toLong())),
+                        lead = { Tile(glyph(Glyph.FAVORITE_FILL), brand.highlightContainer, brand.highlight) },
                         trailing = if (all) ({ AddedTick() }) else null,
                     ) { onTarget(target) }
                 }
@@ -118,12 +129,12 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
                     val all = remember(target.playlist.songs, paths) { target.playlist.songs.mapTo(HashSet()) { it.path }.containsAll(paths) }
                     NavRow(
                         title = target.playlist.name,
-                        sub = pluralStringResource(R.plurals.lib_songs, target.playlist.songs.size, target.playlist.songs.size),
+                        sub = pluralStringResource(Res.plurals.lib_songs, target.playlist.songs.size, plainNumber(target.playlist.songs.size.toLong())),
                         lead = { PlaylistTile(target.playlist) },
                         trailing = if (all) ({ AddedTick() }) else null,
                     ) { onTarget(target) }
                 }
-                AddTarget.NewPlaylist -> NewRow(stringResource(R.string.lib_new_playlist)) { onTarget(target) }
+                AddTarget.NewPlaylist -> NewRow(stringResource(Res.string.lib_new_playlist)) { onTarget(target) }
             }
         }
     }
@@ -131,10 +142,10 @@ internal fun AddToSheet(songs: List<SongRef>, title: String, ui: LibraryUi, onDi
 
 /** "Added", on a place that holds every song already. */
 @Composable
-internal fun AddedTick() {
+fun AddedTick() {
     val brand = LocalBrandColors.current
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(end = 8.dp)) {
-        Icon(painterResource(R.drawable.ic_check), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(18.dp))
-        Text(stringResource(R.string.lib_added), style = MaterialTheme.typography.labelLarge, color = brand.highlight)
+        Icon(painterOf(glyph(Glyph.CHECK)), contentDescription = null, tint = brand.highlight, modifier = Modifier.size(18.dp))
+        Text(stringResource(Res.string.lib_added), style = MaterialTheme.typography.labelLarge, color = brand.highlight)
     }
 }

@@ -43,6 +43,7 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.Message
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -540,10 +541,7 @@ class QueueUndoTest {
                         asked += "autoplay"
                     }
 
-                    @Composable
-                    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) {
-                        if (sheets.open != null) asked += "sheet"
-                    }
+                    override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(read))
                 }
             },
         ) { key(on, page) { if (page) OneQueuePage(book.currentId!!) else QueueSheet(onClose = {}) } }
@@ -567,7 +565,7 @@ class QueueUndoTest {
             if (shown) compose.onNodeWithContentDescription(addAll).assertExists()
             assertEquals(setOf("reason", "smart", "autoplay"), asked)
             compose.onNodeWithContentDescription(more).performClick()
-            compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); "sheet" in asked }
+            compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(sharedWords("lib_remove_from_queue")).fetchSemanticsNodes().isNotEmpty() }
             asked.clear()
         }
         assertEquals("nothing more removed", 2, removed.size)

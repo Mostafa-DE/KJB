@@ -520,6 +520,49 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `a queue whose songs come later begins at its own place and so once they went and came back`() {
+        missing += songs.map { it.path }
+        val book = QueueBook().play(refs.take(5), 2, playlistSource, now = 1).book.place(2, 40_000)
+        repeat(2) { bridge.sync(book, find) }
+        assertEquals(listOf("load"), port.calls)
+        missing.clear()
+        bridge.sync(book, find)
+        assertEquals(Triple(uidsOf(book), 2, 40_000L), Triple(port.loaded, port.index, port.positionMs))
+
+        missing += songs.map { it.path }
+        bridge.sync(book, find)
+        assertEquals(emptyList<Long>(), port.loaded)
+        missing.clear()
+        bridge.sync(book, find)
+        assertEquals(Triple(uidsOf(book), 2, 40_000L), Triple(port.loaded, port.index, port.positionMs))
+    }
+
+    @Test
+    fun `a queue put on after the person emptied the last one starts at its own song and not at the old place`() {
+        var book = QueueBook().play(refs.take(5), 3, playlistSource, now = 1).book.place(3, 40_000)
+        bridge.sync(book, find)
+        book = book.removeUids(book.currentId!!, uidsOf(book))
+        bridge.sync(book, find)
+        assertEquals(emptyList<Long>(), port.loaded)
+        book = book.play(refs.take(5), 1, playlistSource, now = 2).book
+        bridge.sync(book, find)
+        assertEquals(Triple(uidsOf(book), 1, 0L), Triple(port.loaded, port.index, port.positionMs))
+        assertEquals(listOf("load", "load", "load"), port.calls)
+    }
+
+    @Test
+    fun `a Camp's songs put on one after the other load once and then the player only goes on to the next at its place`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        var book = QueueBook().playAlong(refs[0], 20_000, camp, now = 1).book
+        repeat(2) { bridge.sync(book, find) }
+        assertEquals(20_000L, port.positionMs)
+        book = book.playAlong(refs[1], 30_000, camp, now = 2).book
+        bridge.sync(book, find)
+        assertEquals(Triple(uidsOf(book), 1, 30_000L), Triple(port.loaded, port.index, port.positionMs))
+        assertEquals(listOf("load", "edit", "seek"), port.calls)
+    }
+
+    @Test
     fun `the edits from any order to any other keep the current song and end in the order wanted`() {
         val random = Random(11)
         repeat(200) {

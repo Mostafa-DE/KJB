@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -28,7 +29,8 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
  * to an hour. [AT_ONCE] move bytes at a time, uploads and downloads together, nearly in the order they were asked for, as each
  * runner gets in line on its own. One that only waits, for an answer or for a part not uploaded yet, gives its place back and
- * gets in line again ([Turn]). A Camp's download is not among them, as [SongFiles.fetch] runs it.
+ * gets in line again ([Turn]). A Camp's files don't stand in that line: its download is run by [SongFiles.fetch], and its
+ * upload takes one of the Camp's own [AT_ONCE] places beside it ([send]), the one it plays soonest first ([order]).
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
@@ -37,13 +39,21 @@ internal class SongFileJobs(
     private val log: (String) -> Unit,
     /** The first wait before a run is tried again. */
     private val retryMs: Long = RETRY_MS,
+    /** The files sent, as a Camp comes to need them: read each time one of its places is free, as its queue is then. */
+    private val order: () -> List<String> = { emptyList() },
     /** One run of a file ([SongFiles.upload], [SongFiles.receive]) in its turn, which calls `between` where it may stop. */
     private val run: suspend (fileId: String, sending: Boolean, turn: FileTurn, between: suspend () -> Unit) -> FileStep,
 ) {
     private data class Transfer(val fileId: String, val sending: Boolean)
 
-    private class Runner(wifiOnly: Boolean) {
+    private enum class Place { LINE, CAMP }
+
+    private inner class Runner(fileId: String, wifiOnly: Boolean, first: Boolean) {
         val wifiOnly = MutableStateFlow(wifiOnly)
+
+        /** A Camp needs it: it goes by the Camp's places, also when it is asked for again without the Camp. */
+        val first = MutableStateFlow(first)
+        val turn = Turn(fileId, this.first)
         var job: Job? = null
 
         /** Its run under way began on Wi-Fi only. */
@@ -66,6 +76,10 @@ internal class SongFileJobs(
 
     private val turns = Semaphore(AT_ONCE)
 
+    /** How many uploads hold one of a Camp's places, beside the [turns], and those that wait for one, as they were asked for. */
+    private var camps = 0
+    private val waiting = ArrayList<Turn>()
+
     /**
      * [fileId]'s download: one waiting starts again now, on the new network; one running takes it for its next try, but is
      * followed by another run when asked to ([follow]), or when it began on any network and the new ask is for Wi-Fi only
@@ -73,11 +87,18 @@ internal class SongFileJobs(
      */
     fun receive(fileId: String, wifiOnly: Boolean, follow: Boolean) = ask(Transfer(fileId, sending = false), wifiOnly, follow)
 
-    /** [fileId]'s upload, on any network: one waiting starts again now, one running goes on. */
-    fun send(fileId: String) = ask(Transfer(fileId, sending = true), wifiOnly = false, follow = false)
+    /**
+     * [fileId]'s upload, on any network: one waiting starts again now, one running goes on. [first]: a Camp needs it, so it
+     * takes one of the Camp's places, also one in line already; one that has a place there keeps it while the Camp has none free.
+     */
+    fun send(fileId: String, first: Boolean = false) = ask(Transfer(fileId, sending = true), wifiOnly = false, follow = false, first)
 
-    private fun ask(transfer: Transfer, wifiOnly: Boolean, follow: Boolean) = synchronized(lock) {
+    private fun ask(transfer: Transfer, wifiOnly: Boolean, follow: Boolean, first: Boolean = false) = synchronized(lock) {
         val now = runners[transfer]
+        if (first && now != null) {
+            now.first.value = true
+            now.turn.toCamp()
+        }
         if (now?.running == true) {
             if (wifiOnly && now.beganOnWifi) now.wifiOnly.value = true
             if (follow || (wifiOnly && !now.wifiOnly.value)) now.next = wifiOnly else now.wifiOnly.value = wifiOnly
@@ -85,7 +106,7 @@ internal class SongFileJobs(
             now.wifiOnly.value = wifiOnly
         } else {
             now?.job?.cancel()
-            val runner = Runner(wifiOnly)
+            val runner = Runner(transfer.fileId, wifiOnly, first || now?.first?.value == true)
             runners[transfer] = runner
             runner.job = scope.launch {
                 try {
@@ -102,18 +123,17 @@ internal class SongFileJobs(
         while (true) {
             combine(network, open, runner.wifiOnly) { network, open, wifiOnly -> open && network.takes(wifiOnly) }.first { it }
             synchronized(lock) { runner.queued = true }
-            val turn = Turn()
             val step = try {
-                turn.take()
+                runner.turn.take()
                 synchronized(lock) {
                     runner.queued = false
                     runner.running = true
                     runner.beganOnWifi = runner.wifiOnly.value
                 }
                 // Its network may have gone while it stood in line.
-                if (network.value.takes(runner.wifiOnly.value)) attempt(transfer, runner, turn) else null
+                if (network.value.takes(runner.wifiOnly.value)) attempt(transfer, runner) else null
             } finally {
-                turn.leave()
+                runner.turn.leave()
             }
             val over = synchronized(lock) {
                 runner.running = false
@@ -137,10 +157,10 @@ internal class SongFileJobs(
     }
 
     /** One run; null for one its network left, which goes on as soon as there is one again. */
-    private suspend fun attempt(transfer: Transfer, runner: Runner, turn: Turn): FileStep? = try {
+    private suspend fun attempt(transfer: Transfer, runner: Runner): FileStep? = try {
         coroutineScope {
             var left = false
-            val work = async { run(transfer.fileId, transfer.sending, turn) { open.first { it } } }
+            val work = async { run(transfer.fileId, transfer.sending, runner.turn) { open.first { it } } }
             val watch = launch {
                 combine(network, runner.wifiOnly) { network, wifiOnly -> network.takes(wifiOnly) }.first { !it }
                 left = true
@@ -168,21 +188,74 @@ internal class SongFileJobs(
 
     private fun FileNetwork.takes(wifiOnly: Boolean): Boolean = this == FileNetwork.WIFI || (this == FileNetwork.METERED && !wifiOnly)
 
-    /** One run's place among the [AT_ONCE], for one coroutine at a time. */
-    private inner class Turn : FileTurn {
-        private var held = false
+    /** Under [lock]: each free place of a Camp's to the one it plays soonest, then to the one asked for first. */
+    private fun next() {
+        while (camps < AT_ONCE && waiting.isNotEmpty()) {
+            val order = order()
+            waiting.minBy { turn -> order.indexOf(turn.fileId).let { if (it < 0) order.size else it } }.give()
+        }
+    }
 
-        override fun leave() {
-            if (held) {
-                held = false
+    /** One runner's place among the [turns], or among a Camp's for one that goes [first], taken by one coroutine at a time. */
+    private inner class Turn(val fileId: String, private val first: StateFlow<Boolean>) : FileTurn {
+        /** Under [lock], as [first] turns true. */
+        private var held: Place? = null
+
+        /** Completed as it is given one of a Camp's places. */
+        private var given = CompletableDeferred<Unit>()
+
+        override fun leave() = synchronized(lock) {
+            val was = held
+            held = null
+            if (was == Place.LINE) turns.release()
+            if (was == Place.CAMP) {
+                camps--
+                next()
+            }
+        }
+
+        /** Under [lock]: one of a Camp's places is its own. */
+        fun give() {
+            waiting -= this
+            camps++
+            held = Place.CAMP
+            given.complete(Unit)
+        }
+
+        /** Under [lock]: its run under way goes on in one of a Camp's places, or where it is with none free. */
+        fun toCamp() {
+            if (held == Place.LINE && camps < AT_ONCE) {
                 turns.release()
+                give()
             }
         }
 
         override suspend fun take() {
-            if (!held) {
-                turns.acquire()
-                held = true
+            if (synchronized(lock) { held == null && !first.value }) {
+                coroutineScope {
+                    val taking = launch {
+                        turns.acquire()
+                        synchronized(lock) { if (first.value) turns.release() else held = Place.LINE }
+                    }
+                    val past = launch {
+                        first.first { it }
+                        taking.cancel()
+                    }
+                    taking.join()
+                    past.cancel()
+                }
+            }
+            val place = synchronized(lock) {
+                if (held != null) return@synchronized null
+                given = CompletableDeferred()
+                waiting += this
+                next()
+                given
+            }
+            try {
+                place?.await()
+            } finally {
+                synchronized(lock) { waiting -= this }
             }
             // KJB may have left the front meanwhile; no other could go on then either.
             open.first { it }

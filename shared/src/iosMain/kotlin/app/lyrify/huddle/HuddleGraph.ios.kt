@@ -7,6 +7,7 @@ import app.lyrify.SecureRandom
 import app.lyrify.library.AvTagReader
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
@@ -97,7 +98,9 @@ import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.QOS_CLASS_UTILITY
+import platform.posix.clock_gettime_nsec_np
 import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -107,11 +110,12 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1). Its files are in [folder] (I2c-D3): plays.db
- * with the started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files'
- * book and parts (I2d) in a folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The
- * folder carries the mark: a file's would go with DataStore's next write, which puts a new file in its place. Songs received
- * are saved into [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * ([graph]), made as KJB launches. Its files are in [folder] (I2c-D3):
+ * plays.db with the started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, and the
+ * song files' book and parts (I2d) in a folder of their own that iCloud backups leave out, as Android keeps keys out of its
+ * backups. The folder carries the mark: a file's would go with DataStore's next write, which puts a new file in its place.
+ * Songs received are saved into [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in
+ * Swift's header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
@@ -133,14 +137,14 @@ class IosHuddleGraph(
     unlocked: UnlockedFiles = UnlockedFiles(),
     /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
-    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
+    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22). [graph] gives the process's graph [sounding]; given none, it stays false. */
     internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
     /** The player's plays without a book's, in its order: the process's are [played]. */
-    events: ReceiveChannel<PlayEvent> = Channel(),
+    private val events: ReceiveChannel<PlayEvent> = Channel(),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
-    private val keys = (folder / "huddle").also { dir ->
+    private val keys = keysIn(folder).also { dir ->
         FileSystem.SYSTEM.createDirectories(dir)
         if (!NSURL.fileURLWithPath(dir.toString()).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)) log("huddle: keys folder not left out of backups")
     }
@@ -161,6 +165,10 @@ class IosHuddleGraph(
 
     private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log)
 
+    /** The Camp friends may join, named in each now: none till [camp] is made below. */
+    @Volatile
+    private var openCamp: () -> String? = { null }
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         client,
@@ -172,16 +180,11 @@ class IosHuddleGraph(
         history,
         log,
         socket,
+        openCamp = { openCamp() },
         photos = photos,
         // One claiming over 1024 px a side opens here, yet :shared-ui's NowCover.picture draws none, so its face keeps its letter.
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
-
-    /**
-     * The Camp the screens read until I2d's song files (U2h-b): never plugged into [huddle], so no Camp message reaches it
-     * and it stays idle, offering no invite to join. Its log is [history], as Android's.
-     */
-    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
 
     /** KJB is in the foreground ([watch]). */
     internal val front = MutableStateFlow(false)
@@ -198,7 +201,11 @@ class IosHuddleGraph(
      */
     private val underWay = MutableStateFlow(0)
 
-    private val jobs = SongFileJobs(scope, network, open, log, run = ::transfer)
+    /** The files [camp] needs, first to last: none known till it is made below. */
+    @Volatile
+    private var order: () -> List<String> = { emptyList() }
+
+    private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 
     private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
 
@@ -236,6 +243,10 @@ class IosHuddleGraph(
         fileSystem = unlocked,
     )
 
+    /** Each song's audio hash by its path, size and change time, as Android's CampPart keeps it: a file is read once while KJB runs. */
+    private val hashes = HashMap<Triple<String, Long, Long?>, String>()
+    private val hashLock = SynchronizedObject()
+
     /** Before any save, so it takes nothing of one under way. */
     private val cleared = scope.launch { phone.clearCutShort() }
 
@@ -246,23 +257,62 @@ class IosHuddleGraph(
             files.start()
         }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(files::wifiOnlyChanged) }
-        val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
-            // iOS may stop KJB soon after a pause in the background ([finishParts]), before friends are told.
-            val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
-            val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
-                huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
-            }
-            if (share != null) {
-                scope.launch {
-                    try {
-                        withTimeoutOrNull(TELLING_MS) { telling.join() }
-                    } finally {
-                        share.end()
-                    }
+    }
+
+    /**
+     * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
+     * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
+     */
+    val camp = Camp(
+        campLink(huddle),
+        files,
+        scope,
+        // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
+        ticks = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong() },
+        bootMs = { sinceBootNanos() / 1_000_000 },
+        log = log,
+        keeps = { settings.first().camp.keep },
+        resumeGapMs = RESUME_GAP_MS,
+        dropSocket = { socket?.networkChanged() },
+    )
+
+    init {
+        order = { files.sendOrder(camp.view.value.state) }
+        openCamp = { camp.openCampId() }
+        huddle.plug(camp)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
+    }
+
+    /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
+    internal suspend fun hashOf(song: Song): String? {
+        val key = Triple(song.path, song.sizeBytes, song.modifiedAt)
+        return synchronized(hashLock) { hashes[key] } ?: phone.hash(song.path, song.sizeBytes)?.also { synchronized(hashLock) { hashes[key] = it } }
+    }
+
+    /** The song at [path] that a Camp or a friend brought and the library has not read, while its file is there. */
+    internal fun received(path: String): Song? = files.arriving.value[path]?.takeIf { fileOf(path) != null }
+
+    /** Today's file of a [received] song: asked for at every open, as Save moves it ([SongFiles.file]). */
+    internal fun fileOf(path: String): Path? = (if (path.startsWith("$SONG_FILE_SCHEME://")) files.file(path) else path)?.let(phone::fileAt)
+
+    /** What friends are told of the plays, on the main thread ([watch]). */
+    private val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
+        // iOS may stop KJB soon after a pause in the background, before friends are told: held, and iOS asked, in the step
+        // that tells the pause, its last sound out ([playing]) or not.
+        val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
+        val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
+            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
+        }
+        if (share != null) {
+            finishParts()
+            scope.launch {
+                try {
+                    withTimeoutOrNull(TELLING_MS) { telling.join() }
+                } finally {
+                    share.end()
                 }
             }
         }
-        scope.launch { for (event in events) shared.onEvent(event) }
     }
 
     /**
@@ -489,9 +539,11 @@ class IosHuddleGraph(
             sync = huddle.syncWhileInFront()
             front.value = true
         }
-        scope.launch {
-            combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
-        }
+        // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
+        // however busy the other threads are.
+        scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
+        scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
+        scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->
             network.value = when {
@@ -500,7 +552,10 @@ class IosHuddleGraph(
                 else -> FileNetwork.WIFI
             }
             // Not the first path, the one KJB started on, nor a lost or unchanged one.
-            if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
+            if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) {
+                socket?.networkChanged()
+                camp.networkChanged()
+            }
             last = path
         }
     }
@@ -604,6 +659,9 @@ class IosHuddleGraph(
 
         private val FOLDER_NAME = Regex("[A-Za-z0-9-]{1,64}")
 
+        /** Huddle's own folder in KJB's [folder]: huddle.json, its copies and its started-over note. */
+        internal fun keysIn(folder: Path): Path = folder / "huddle"
+
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"
 
@@ -623,6 +681,7 @@ class IosHuddleGraph(
 
         /** Android's huddle_file_name. */
         private const val NO_NAME = "Song from a friend"
+        private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
 
         /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
@@ -656,7 +715,7 @@ internal fun pathMonitor(heard: (nw_path_t) -> Unit): () -> Unit {
 
 /** UIApplication's background task; nothing to give back when iOS has no time to give. */
 private fun backgroundTask(expired: () -> Unit): () -> Unit {
-    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("song files", expired)
+    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("Huddle", expired)
     return { if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task) }
 }
 
@@ -698,23 +757,4 @@ internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
 /** A UI test's network: every request goes nowhere. */
 private object NoNetwork : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
-}
-
-/** No Camp song files until I2d: nothing goes, nothing comes, and no room for any. */
-private object NoCampFiles : CampFiles {
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
-
-    override fun uploading(hash: String): Boolean = false
-
-    override fun room(size: Long): Boolean = false
-
-    override fun fetch(file: SongFile, how: CampFetch) = Unit
-
-    override fun playable(hash: String): SongRef? = null
-
-    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = false
-
-    override fun played(hash: String) = Unit
-
-    override fun ended() = Unit
 }

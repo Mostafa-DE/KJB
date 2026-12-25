@@ -52,17 +52,18 @@ class HuddleScreenTest {
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = true))
+        assertEquals("the iPhone, before it sends songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList(), sendSongs = true))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList(), sendSongs = true))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox, sendSongs = true))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList(), sendSongs = true))
     }
 
     @Test
@@ -96,6 +97,7 @@ class HuddleScreenTest {
         // Sent to you's Play, in its header and its picks' bar: From the one sender, or From Huddle for several.
         val sent = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SentToYou.kt").readText()
         assertEquals(2, Regex("""playCards\(graph, lifecycle, toasts, cards, cardsSource\(cards, names, title\), shuffle\)""").findAll(sent).count())
+        assertTrue("Play's note counts by what this phone plays", sent.contains("cardsNote(cards, graph.songFiles.cards.value, graph::plays)"))
         assertEquals(2, Regex("""val title = stringResource\(Res\.string\.huddle_title\)""").findAll(sent).count())
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> stringResource(Res.string.huddle_from, source.name)"))
@@ -240,12 +242,12 @@ class HuddleScreenTest {
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired)))
         assertEquals(CopyState.File(arriving), copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired, arriving)))
         // Changed on purpose (fx13): Not now on their phone comes back, so an ask waits for their answer, Asked <name>.
-        assertFalse(CopyState.Asked.offered)
-        assertFalse(CopyState.Declined.offered)
-        assertFalse(CopyState.NotHere.offered)
-        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered)
-        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered)
-        assertFalse(CopyState.File(arriving).offered)
+        assertFalse(CopyState.Asked.offered { true })
+        assertFalse(CopyState.Declined.offered { true })
+        assertFalse(CopyState.NotHere.offered { true })
+        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered { true })
+        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered { true })
+        assertFalse(CopyState.File(arriving).offered { true })
     }
 
     @Test
@@ -290,10 +292,10 @@ class HuddleScreenTest {
         assertTrue(screen.also { assertTrue("Res.string.huddle_file_not_now", "Res.string.huddle_file_not_now" in it) }.substringAfter("Res.string.huddle_file_not_now").also { assertTrue("files.dismiss(", "files.dismiss(" in it) }.substringBefore("files.dismiss(").contains("if (!busy)"))
         assertTrue(sheets.also { assertTrue("other != null -> {", "other != null -> {" in it) }.substringAfter("other != null -> {").also { assertTrue("files.download(", "files.download(" in it) }.substringBefore("files.download(").contains("if (!getting)"))
         assertTrue(sheets.also { assertTrue("Res.string.huddle_file_no_thanks", "Res.string.huddle_file_no_thanks" in it) }.substringAfter("Res.string.huddle_file_no_thanks").also { assertTrue("files.decline(", "files.decline(" in it) }.substringBefore("files.decline(").contains("if (!getting)"))
-        assertTrue(sheets.also { assertTrue("getIt = if (copy?.offered == true)", "getIt = if (copy?.offered == true)" in it) }.substringAfter("getIt = if (copy?.offered == true)").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
+        assertTrue(sheets.also { assertTrue("getIt = if (copy?.offered(graph::plays) == true)", "getIt = if (copy?.offered(graph::plays) == true)" in it) }.substringAfter("getIt = if (copy?.offered(graph::plays) == true)").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
         // A friend's song button (FriendSongButton) asks in Huddle.kt.
         assertTrue(uiSources().single { it.name == "Huddle.kt" }.readText().also { assertTrue("val get: () -> Unit =", "val get: () -> Unit =" in it) }.substringAfter("val get: () -> Unit =").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
-        assertTrue(history.also { assertTrue("Match.Missing -> if (copy?.offered == true", "Match.Missing -> if (copy?.offered == true" in it) }.substringAfter("Match.Missing -> if (copy?.offered == true").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("!getting"))
+        assertTrue(history.also { assertTrue("Match.Missing -> if (copy?.offered(graph::plays) == true", "Match.Missing -> if (copy?.offered(graph::plays) == true" in it) }.substringAfter("Match.Missing -> if (copy?.offered(graph::plays) == true").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("!getting"))
     }
 
     @Test
@@ -701,7 +703,8 @@ class HuddleScreenTest {
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("private fun ReceivedSheet(", "private fun ReceivedSheet(" in it) }.substringAfter("private fun ReceivedSheet(").also { assertTrue("return\n    }\n    LyrifySheet(", "return\n    }\n    LyrifySheet(" in it) }.substringBefore("return\n    }\n    LyrifySheet(")
         // Changed on purpose (U2h-c): the stage shown, which is a failed one for a file the iPhone can't play; on Android it is the file's own.
-        assertTrue(sheet.contains("file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // Changed on purpose (U2h-c2): shown asks the graph what this phone plays, for a file still on the server too.
+        assertTrue("the opened card's chip has its file's stage as shown and its words", sheet.contains("file = arriving?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), from, wifiOnly) })"))
         // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
         // Changed on purpose (U2h-c council r2): only a had copy this phone can play.
         assertTrue(sheet.contains("had = arriving?.hadHere == true,"))
@@ -713,7 +716,8 @@ class HuddleScreenTest {
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         // Changed on purpose (council): a postcard follows the newest file of its friend's song, as its card opened does.
         // Changed on purpose (U2h-c): the stage shown, as the opened card's above.
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown to copyWords(CopyState.File(it), name, wifiOnly) },"))
+        // Changed on purpose (U2h-c2): as above.
+        assertTrue("a postcard's chip has its newest file's stage as shown and its words", parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), name, wifiOnly) },"))
         // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
         assertTrue(parts.also { assertTrue("fun Postcard(", "fun Postcard(" in it) }.substringAfter("fun Postcard(").also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringBefore("fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
         assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.hadHere == true,"))

@@ -54,18 +54,23 @@ final class PlayerStartTest: XCTestCase {
         XCTAssertTrue(speed("1.25×", app).waitForExistence(timeout: 30), "the extras' speed of the song")
         shoot("U3h a song's speed")
         // Apple's own button, which no Kotlin test places. Not tapped: iOS's picker is another process's, and the simulator has nothing to play on.
-        app.buttons["More options"].tap()
+        // Library's own "More options" is still in the tree behind the player, so this one goes by its place: the other end of the chevron's row.
+        let close = app.buttons["Close the player"]
+        let chevron = close.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - chevron.midX, dy: chevron.midY)).tap()
         let playOn = app.buttons["Play on"]
-        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button")
+        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button\n\(app.debugDescription)")
         XCTAssertGreaterThanOrEqual(playOn.frame.height, 44, "the whole tile")
         shoot("U3h the player's menu")
         XCTAssertEqual(app.state, .runningForeground, "KJB runs on with Apple's button in the menu")
         // Dragged down by a tile that isn't Apple's, till below the screen's middle, the menu goes away.
         let tile = speed("Speed", app)
-        XCTAssertTrue(tile.waitForExistence(timeout: 30), "the menu's Speed")
+        XCTAssertTrue(tile.waitForExistence(timeout: 30), "the menu's Speed\n\(app.debugDescription)")
         tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
         XCTAssertTrue(playOn.waitForNonExistence(timeout: 30), "the menu closes")
-        XCTAssertTrue(app.buttons["Close the player"].waitForExistence(timeout: 30), "the player is there again")
+        // The chevron can be in the tree behind the menu too: only its tap says the player is on top again.
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 30), "the player takes a tap again, and closes")
     }
 
     // The song has a speed of its own too: the book's wins, so 1.5 can only be the books' own.

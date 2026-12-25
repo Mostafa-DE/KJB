@@ -2391,6 +2391,7 @@ class CampRuleDTest {
         wait(5_000)
         assertEquals(CampPhase.HOSTING, sim["wren"].view.phase)
         assertFalse(sim["wren"].camp.leave(handTo = "f-auk"), "Hand the Camp to stays off")
+        assertTrue(sim["wren"].camp.has("f-auk"), "not for Auk's going")
         sim["wren"].camp.end()
         assertEquals(CampPhase.ENDED, sim["wren"].view.phase)
         assertFalse(sim["wren"].view.handing)

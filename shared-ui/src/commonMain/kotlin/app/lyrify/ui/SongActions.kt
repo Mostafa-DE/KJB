@@ -123,12 +123,12 @@ enum class SheetRow(val part: SheetPart) {
 /**
  * The rows the song sheet shows when opened at [place]: the player's sheet less the player's own rows (Speed, Sleep and
  * the rest change how the song playing plays), with the lists' own. Go to album and Go to artist when their pages exist
- * ([album], [artist]); [coversTags]: its slot is filled ([SongSheetSlots]); an empty slot's row does not show. Cut only
- * for a song KJB can [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked
- * from it for a song with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a
- * [suggested] song's own choices (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there),
- * under the big buttons. Remove from playlist only in a playlist, Remove from queue only in a queue. Play next while there is
- * one ([playNext], [rememberPlayNextTo]).
+ * ([album], [artist]); [coversTags]: this phone's KJB has Covers & tags ([UiFeatures]). Cut only for a song KJB can
+ * [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked from it for a song
+ * with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a [suggested] song's own choices
+ * (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there), under the big buttons. Remove
+ * from playlist only in a playlist, Remove from queue only in a queue. Play next while there is one ([playNext],
+ * [rememberPlayNextTo]).
  */
 fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Boolean, cut: Boolean = false, suggested: Boolean = place is SheetPlace.Suggestion, playNext: Boolean = true): List<SheetRow> =
     SheetRow.entries.filter { row ->

@@ -2,6 +2,10 @@ package app.lyrify.ui
 
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.tour_search_body_names
+import app.lyrify.sharedui.tour_tabs_body_folder
+import app.lyrify.sharedui.tour_tools_body_few
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -43,9 +47,23 @@ class UiFeaturesTest {
     }
 
     @Test
+    fun theToursStopsNameOnlyWhatThePhonesKjbHas() {
+        assertEquals(TourStop.entries.map { it.body }, TourStop.entries.map { it.words(on) })
+        val changed = mapOf(
+            on.copy(phoneAccess = false) to (TourStop.TABS to Res.string.tour_tabs_body_folder),
+            on.copy(lyricsSearch = false) to (TourStop.SEARCH to Res.string.tour_search_body_names),
+            on.copy(coversTags = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+            on.copy(tones = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+            on.copy(ai = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+        )
+        for ((has, own) in changed) assertEquals(listOf(own), TourStop.entries.filter { it.words(has) != it.body }.map { it to it.words(has) }, "$has")
+    }
+
+    @Test
     fun eachRowOfThePlayersMenuGoesWithItsOwnFeatureAlone() {
         val rows = mapOf(
-            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            // The sheets' host opens these too.
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
             on.copy(sendSongs = false) to listOf(SheetRow.SEND),
             on.copy(suggestions = false) to listOf(SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
             on.copy(outputPicker = false) to listOf(SheetRow.PLAY_ON),
@@ -57,13 +75,31 @@ class UiFeaturesTest {
     }
 
     @Test
+    fun eachRowOfASongsSheetGoesWithItsOwnFeatureAlone() {
+        val songRows = sheetRows(SheetPlace.Queue("q", 1), album = true, artist = true, coversTags = true, cut = true, suggested = true)
+        val rows = mapOf(
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
+            on.copy(sendSongs = false) to listOf(SheetRow.SEND),
+            on.copy(suggestions = false) to listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
+            on.copy(lyricsLookup = false) to listOf(SheetRow.LYRICS),
+            on.copy(tones = false) to listOf(SheetRow.TONE, SheetRow.CUT),
+            on.copy(tagEditing = false) to listOf(SheetRow.EDIT_TAGS),
+            on.copy(books = false) to listOf(SheetRow.BOOK),
+            on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
+            on.copy(tools = false) to listOf(SheetRow.HIDE),
+        )
+        for ((features, gone) in rows) assertEquals(gone.toSet(), songRows.filterNot(features::offers).toSet())
+        assertEquals(songRows, songRows.filter(on::offers))
+    }
+
+    @Test
     fun withoutToolsTheBarNeverOffersItAndEveryOtherTabStays() {
         val off = on.copy(tools = false)
         assertEquals(DockTab.entries - DockTab.TOOLS, DockTab.entries.filter(off::offers))
     }
 
     @Test
-    fun theIphonesDockHasNoDownloadsInsightsBooksOrToolsAndNoOtherFeatureTakesATabOff() {
+    fun withNoFeatureTheBarHasNoDownloadsInsightsBooksOrToolsAndNoOtherFeatureTakesATabOff() {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,

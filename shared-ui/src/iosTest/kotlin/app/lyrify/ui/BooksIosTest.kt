@@ -186,6 +186,7 @@ class BooksIosTest {
         assertTrue(mainUntil { chapters() != null }, "no chapters read")
         assertEquals(listOf(Chapter(0, 4_000, null)), chapters())
         assertEquals(IosBooks.store(), IosUiGraph.books, "the graph's books")
+        assertEquals(listOf(Chapter(0, 4_000, null)), runBlocking { IosUiGraph.chapterReader.read(kept.parts.single().path, 4_000) }, "for the song sheet")
     }
 
     @Test

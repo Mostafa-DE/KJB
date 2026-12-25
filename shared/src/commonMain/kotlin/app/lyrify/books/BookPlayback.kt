@@ -223,8 +223,8 @@ fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByC
 }
 
 /**
- * The play counter's events ([next]) without a book part's: a play whose song [isBook] when it starts is never logged
- * with the music, all its events going to the book log ([bookLog]) instead.
+ * The player's plays for the play counter and friends sharing ([next]) without a book part's: a play whose song [isBook]
+ * when it starts is never told with the music, all its events going to the book log ([bookLog]) instead.
  */
 class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEvents = NoPlayEvents, private val isBook: (String) -> Boolean) : PlayEvents {
     /** The plays of books going on, by play id. */
@@ -242,7 +242,7 @@ class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEven
 }
 
 /**
- * Whether a play of the file at [path] is a book's, for the play counter ([BookPlayFilter]): a book's part as the lyrics
+ * Whether a play of the file at [path] is a book's, for [BookPlayFilter]: a book's part as the lyrics
  * judge it ([isBookPart]: by [library] once it is read, else by what the path says), or, while the library is read, any
  * song of a book's [queue], as [playsAsBook] decides then: a book resumed in its queue on a cold start is no music play.
  */

@@ -167,22 +167,9 @@ fun AndroidSettingsScreen(
                 // Every KJB widget's look (4.1.1): its theme, and how see-through it is.
                 SettingItem.WIDGET -> ValueRow(item, widgetValue(settings.widget)) { onOpen(Page.WidgetSettings()) }
                 // Show tour: Settings closes and the tour starts from its first step; setup and the grants stay as they are.
-                SettingItem.TOUR -> {
-                    val brand = LocalBrandColors.current
-                    GroupedRow(
-                        SettingItem.TOUR.icon,
-                        stringResource(SettingItem.TOUR.title),
-                        tile = brand.highlightContainer,
-                        onTile = brand.onHighlightContainer,
-                        modifier = Modifier.foundMark(SettingItem.TOUR),
-                        first = first,
-                        supporting = { Text(stringResource(R.string.tour_show_line)) },
-                        onClick = {
-                            onBack()
-                            tour?.start()
-                        },
-                        trailing = { Icon(painterResource(R.drawable.ic_chevron_right), contentDescription = null, modifier = Modifier.size(20.dp)) },
-                    )
+                SettingItem.TOUR -> TourRow(first) {
+                    onBack()
+                    tour?.start()
                 }
                 // What's new (WhatsNew.kt): every release's cards, the newest first, as after an update.
                 SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }

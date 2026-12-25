@@ -149,9 +149,9 @@ fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
 }
 
 /** Each song once, COMING as the card's own chip says. */
-internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
+internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, plays: (String) -> Boolean): Pair<Int, Int> {
     val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
-        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.shown) == Have.COMING }
+        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.shown(plays)) == Have.COMING }
     val on = coming.mapTo(HashSet()) { it.second }
     return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }
@@ -168,7 +168,7 @@ fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, car
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
     lifecycle.launch {
-        val (skipped, coming) = cardsNote(cards, graph.songFiles.cards.value)
+        val (skipped, coming) = cardsNote(cards, graph.songFiles.cards.value, graph::plays)
         val note = listOfNotNull(
             if (skipped > 0) getPluralString(Res.plurals.huddle_cards_skipped, skipped, plainNumber(skipped.toLong())) else null,
             if (coming > 0) getPluralString(Res.plurals.huddle_cards_coming, coming, plainNumber(coming.toLong())) else null,

@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import androidx.activity.ComponentActivity
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -102,12 +103,13 @@ class SettingsPageTest {
 
     @Test
     fun `the iPhone's Settings has only what its KJB does, and search finds nothing else`() {
-        show(iphone) { IphonePage(all) }
+        show(iphone, tour = Tour()) { IphonePage(all) }
         assertEquals(
             listOf(
                 SettingItem.REMEMBER, SettingItem.CLIPS, SettingItem.SKIPS,
-                SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
+                SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
+                SettingItem.TOUR, SettingItem.LICENCES,
             ),
             drawn(),
         )
@@ -124,6 +126,16 @@ class SettingsPageTest {
         assertTrue(SettingItem.BAR_HIDE in drawn())
         search("crash")
         compose.onNodeWithText("No setting matches").assertExists()
+    }
+
+    @Test
+    fun `what a phone has to say first stands over Playback, and not over what a search finds`() {
+        show(iphone) { IphonePage(all) { Text("Some of your data could not be read") } }
+        val said = compose.onNodeWithText("Some of your data could not be read")
+        val playback = compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).fetchSemanticsNode().boundsInRoot
+        assertTrue(said.fetchSemanticsNode().boundsInRoot.bottom <= playback.top)
+        search(sharedWords(SettingItem.THEME.title))
+        said.assertDoesNotExist()
     }
 
     @Test
@@ -164,16 +176,21 @@ class SettingsPageTest {
         // The search is over: the row above it on the page, which it did not find.
         compose.onNodeWithText(sharedWords(SettingItem.THEME.title)).assertIsDisplayed()
         compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).assertIsNotDisplayed()
+        // Display is too near the page's end to tell: Library, the iPhone's second section and Android's third, is not.
+        search("library tabs")
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).performClick()
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords(SettingsSection.LIBRARY.title)).assertIsDisplayed()
     }
 
     @Test
     fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
-        // The phone has Downloads and a book, so only what its KJB does keeps their tabs out.
+        // The phone has downloads, so only what its KJB does keeps their tab out. Changed on purpose (U3h): it has Books.
         show(iphone) {
             CompositionLocalProvider(LocalDockBar provides DockBar(offered = DockOffers(downloads = true, books = true))) { BottomBarScreen(Settings(), onChange = {}) {} }
         }
         val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS, DockTab.QUEUES, DockTab.BOOKS, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
     }
 
     @Test
@@ -183,11 +200,11 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `Library tabs counts, lists and guards only the tabs this phone's KJB has, and moves a tab past one it has none of`() {
+    fun `Library tabs counts, lists and guards only the tabs a phone's KJB has, and moves a tab past one it has none of`() {
         val tabs = listOf(LibraryTab.SONGS, LibraryTab.BOOKS, LibraryTab.ALBUMS, LibraryTab.GENRES).map { LibraryTabSetting(it, shown = it != LibraryTab.GENRES) }
         var settings by mutableStateOf(all.copy(library = LibrarySettings(tabs = tabs)))
         var page by mutableStateOf(false)
-        show(iphone) { if (page) LibraryTabsScreen(settings, { settings = it(settings) }) {} else IphonePage(settings) }
+        show(iphone.copy(books = false)) { if (page) LibraryTabsScreen(settings, { settings = it(settings) }) {} else IphonePage(settings) }
         compose.onNodeWithText("2 shown").assertExists()
         page = true
         fun move(words: String) = compose.onNodeWithContentDescription(sharedWords(words, sharedWords(LibraryTab.SONGS.words))).performClick().also { compose.waitForIdle() }
@@ -272,17 +289,18 @@ class SettingsPageTest {
         onBack = {},
     )
 
-    /** As the iPhone's root draws it: no row or section of its own, and What's new, the tour and the licences not there yet. */
+    /** As the iPhone draws it (IosTools.kt): no section of its own, and no What's new yet. */
     @Composable
-    private fun IphonePage(settings: Settings, section: SettingsSection? = null) = SettingsScreen(
+    private fun IphonePage(settings: Settings, section: SettingsSection? = null, above: @Composable () -> Unit = {}) = SettingsScreen(
         settings = settings,
         onChange = {},
         versionName = "1.0",
-        missing = setOf(SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES),
+        missing = setOfNotNull(SettingItem.WHATS_NEW, SettingItem.TOUR.takeIf { LocalTour.current == null }),
         onOpen = {},
         section = section,
+        above = above,
         phoneSection = { at, _ -> error("$at is not the iPhone's") },
-        phoneRow = { item, _ -> error("$item is not the iPhone's") },
+        phoneRow = { item, first -> if (item == SettingItem.TOUR) TourRow(first) {} else error("$item is not the iPhone's") },
         onBack = {},
     )
 }

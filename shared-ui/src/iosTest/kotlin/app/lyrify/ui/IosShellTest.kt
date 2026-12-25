@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -11,41 +12,57 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.SecureRandom
+import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
@@ -96,7 +113,9 @@ import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
+import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.LibraryTabSetting
@@ -104,6 +123,8 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.ThemeChoice
+import app.lyrify.sinceBootNanos
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +143,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
 import okio.Path
 import platform.Foundation.NSLock
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UserNotifications.UNAuthorizationStatusAuthorized
 import platform.UserNotifications.UNAuthorizationStatusDenied
@@ -179,7 +201,7 @@ class IosShellTest {
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        // Library draws nothing, its header neither, until the settings are read, off the main thread.
+        // Placed, so the page is there to tap.
         waitFor(hasContentDescription("Huddle", substring = true) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
     }
 
@@ -195,9 +217,10 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on. Changed on purpose (U4c):
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
-        assertEquals(listOf("huddle", "photos", "player", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U4c): a song's sheets and New playlist are on. Changed on purpose (U4e): Tools has its rows.
+        assertEquals(listOf("huddle", "photos", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -212,13 +235,13 @@ class IosShellTest {
         waitFor(hasText("Add a photo"))
     }
 
-    /** The day the iPhone's song files are real, its Settings has their rows. */
+    /** The day the iPhone's song files are real, so is the flag its Settings' rows for them go by (SettingsPageTest). */
     @Test
-    fun settingsHasTheRowsForSongFilesExactlyWhereTheIphoneHasSongFiles() =
+    fun theFlagForSongFilesIsOnExactlyWhereTheIphoneHasSongFiles() =
         assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
-    fun theIphoneTakesHuddleAndItsIdleCampFromItsGraph() {
+    fun theIphoneTakesHuddleAndItsCampFromItsGraph() {
         // The process's graph as KJB's launch makes it, here over a folder of its own and offline, let go and deleted after.
         // Changed on purpose (U3h): it plays now, and its player is not asked for here, where UIKit has no app to give it.
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
@@ -242,18 +265,140 @@ class IosShellTest {
         setContent {
             // Changed on purpose (U2h-a): the shell reads Huddle, here from a graph of its own.
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
         onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
-        for (tab in listOf("Playlists", "Search", "Library")) {
+        // Changed on purpose (U4e): Tools was not there, as it was a header over nothing (U4b council r1).
+        for (tab in listOf("Playlists", "Search", "Tools", "Library")) {
             onNode(hasContentDescription(tab) and isSelectable()).performClick()
             waitForIdle()
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
-        // Changed on purpose (U4b council r1): Tools was a header over nothing. Nor is it a button in Library's top bar.
-        for (tab in listOf("Downloads", "Tools")) onNodeWithContentDescription(tab).assertDoesNotExist()
+        onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun huddlesRowOnToolsPromisesNoSongsToSendBeforeKjbSendsThem() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        waitFor(hasText("Huddle") and hasText("Invite a friend") and hasClickAction() and onScreen)
+    }
+
+    @Test
+    fun bookmarksRowOnToolsCountsThemAndOpensTheirFullScreenWithBackOnTools() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        fun row(line: String) = hasText("Bookmarks") and hasText(line) and hasClickAction() and onScreen
+        waitFor(row("No bookmarks yet"))
+        runOnUiThread { offline.extras.change { it.withBookmark(SongRef("Music/tide.mp3"), 62_000, "Tide in")!!.first } }
+        waitFor(row("1 bookmark"))
+        val bar = hasTestTag("bar TOOLS")
+        onNode(bar).assertExists()
+        onNode(row("1 bookmark")).performClick()
+        waitFor(hasContentDescription("Play from 1:02, Tide in") and onScreen)
+        waitUntil("no bar on Bookmarks", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        waitForIdle()
+        onNode(hasContentDescription("Back") and onScreen).performClick()
+        waitFor(row("1 bookmark"))
+        waitFor(bar)
+    }
+
+    @Test
+    fun toolsHasARowForEachOfItsPagesTheIphoneHasAndSettingsRowsOpenTheirsWithAWayBack() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        val back = hasContentDescription("Back") and onScreen
+        fun row(name: String) = hasText(name) and hasClickAction() and onScreen
+        waitFor(row("Settings"))
+        val nav = checkNotNull(newestNavigator)
+        val root = nav.state
+        // A page that gets its screen has to get its row here too.
+        assertEquals(
+            listOf(Tool.BOOKMARKS, Tool.HUDDLE, Tool.SETTINGS),
+            Tool.entries.filter { tool ->
+                runOnUiThread {
+                    nav.open(tool.page)
+                    (nav.state != root).also { if (it) nav.back() }
+                }
+            },
+        )
+        assertEquals(root, nav.state)
+        onNode(row("Huddle")).performClick()
+        waitFor(hasText("Pick your name") and onScreen)
+        waitForIdle()
+        // A friend's song plays on Huddle's pages, so they keep the bar; Settings and its pages are full screens, as on Android.
+        val bar = hasTestTag("bar TOOLS")
+        onNode(bar).assertExists()
+        onNode(back).performClick()
+        waitFor(row("Settings"))
+        waitForIdle()
+        onNode(row("Settings")).performClick()
+        for (name in listOf("Library tabs", "Folders to skip", "Hidden songs", "Split artists", "Bottom bar", "Licences")) {
+            waitFor(hasText("Settings") and !hasClickAction() and onScreen) { "Settings, before $name" }
+            waitUntil("no bar on Settings, before $name", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+            waitForIdle()
+            onNode(hasScrollToNodeAction() and onScreen).performScrollToNode(hasText(name) and hasClickAction())
+            onNode(row(name)).performClick()
+            waitFor(hasText(name) and !hasClickAction() and onScreen) { "on the page of $name" }
+            waitForIdle()
+            onNode(back).performClick()
+        }
+        waitForIdle()
+        onNode(back).performClick()
+        waitForIdle()
+        assertEquals(root, nav.state)
+        waitFor(bar)
+    }
+
+    @Test
+    fun showTourInSettingsClosesItAndStartsTheTour() = runComposeUiTest {
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true))))
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasContentDescription("Tools") and isSelectable())
+        val nav = checkNotNull(newestNavigator)
+        runOnUiThread { nav.open(Page.Settings()) }
+        waitFor(hasScrollToNodeAction() and onScreen)
+        waitForIdle()
+        val show = hasText("Show tour") and hasClickAction()
+        onNode(hasScrollToNodeAction() and onScreen).performScrollToNode(show)
+        // Held from here: the tour asks for a frame for as long as it shows.
+        mainClock.autoAdvance = false
+        onNode(show and onScreen).performClick()
+        assertTrue(
+            runCatching {
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    onAllNodes(hasText("Your music")).fetchSemanticsNodes().isNotEmpty()
+                }
+            }.isSuccess,
+            "the tour never came",
+        )
+        assertEquals(emptyList(), nav.state.pages)
     }
 
     @Test
@@ -269,12 +414,13 @@ class IosShellTest {
         var launch by mutableStateOf(0)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                if (launch >= 0) key(launch) { IosApp(DisplaySettings.DEFAULT_DOCK) }
+                if (launch >= 0) key(launch) { IosApp() }
             }
         }
         skipSetup()
-        runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.setupDone == true } }
-        assertEquals(true, kept()?.nav?.setupDone)
+        // Changed on purpose (U4e): Skip tour is kept too, so the next launch has no tour either.
+        runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.run { setupDone && tourSeen } == true } }
+        assertEquals(true to true, kept()?.nav?.run { setupDone to tourSeen }, "setup done, tour seen")
 
         // KJB quit (its screens gone, then its store), then started again.
         runOnUiThread { launch = -1 }
@@ -283,15 +429,101 @@ class IosShellTest {
         runOnUiThread { launch = 1 }
         waitFor(hasContentDescription("Library") and isSelectable())
         onNodeWithText("Get started").assertDoesNotExist()
+        onNodeWithContentDescription("Skip tour").assertDoesNotExist()
+    }
+
+    @Test
+    fun takeTheTourStartsItOverTheShellOnceTheSongsAreReadAndSkipEndsItForGood() = runComposeUiTest {
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasText("Get started"))
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Take the tour").performClick()
+        val library = hasContentDescription("Library") and isSelectable()
+        waitFor(library)
+        val card = hasText("Your music")
+        onNode(card).assertDoesNotExist()
+
+        // Held from here: the tour asks for a frame for as long as it shows, so nothing is idle under it.
+        mainClock.autoAdvance = false
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        tourWaits("the tour never came") { onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithText("Every song in KJB's folder on your phone is here. Swipe sideways to move between tabs.").assertExists()
+        onNode(library).assertDoesNotExist()
+        assertFalse(kept()?.nav?.tourSeen == true, "seen before it ended")
+        onNodeWithContentDescription("Skip tour").performClick()
+        tourWaits("the tour seen is not kept") { kept()?.nav?.tourSeen == true }
+        mainClock.autoAdvance = true
+        waitFor(library)
+        onNode(card).assertDoesNotExist()
+    }
+
+    /** Till [done], with the clock held: the tour asks for a frame for as long as it shows. */
+    private fun ComposeUiTest.tourWaits(what: String, done: () -> Boolean) = assertTrue(
+        runCatching {
+            waitUntil(timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                done()
+            }
+        }.isSuccess,
+        what,
+    )
+
+    @Test
+    fun backOverTheTourIsAnInvitesSheetsBeforeTheToursWhicheverCameFirst() = runComposeUiTest {
+        // Back whole at once, as the Escape key sends it: a finger's swipe closes no sheet on the iPhone (Compose 1.13.0), but is its sheet's too.
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        openedInvite.value = inviteLink("Rook")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
+                IosApp()
+            }
+        }
+        val sheet = hasText("Rook invites you to Huddle")
+        val card = hasText("Your music")
+        fun shown(what: SemanticsMatcher) = onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+        waitFor(sheet)
+        mainClock.autoAdvance = false
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        tourWaits("the tour never came") { shown(card) }
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came before the tour stays") { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the sheet")
+        openedInvite.value = inviteLink("Rook")
+        tourWaits("no sheet over the tour") { shown(sheet) }
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came after the tour stays") { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the later sheet")
+        runOnUiThread { back.backCompleted() }
+        tourWaits("Back does not skip the tour") { !shown(card) }
+        mainClock.autoAdvance = true
     }
 
     @Test
     fun settingsJsonRestoredWithSetupDoneOpensOnTheShell() = runComposeUiTest {
         // U1g: an iCloud restore brings setupDone; the iPhone's onboarding asks nothing, so nothing is left to ask.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         waitFor(hasContentDescription("Library") and isSelectable())
@@ -302,12 +534,12 @@ class IosShellTest {
     @Test
     fun settingsJsonTheIphoneCannotReadYetShowsNeitherWelcomeNorTheShellUntilItCan() = runComposeUiTest {
         // U1g: as before the first unlock, where the store's defaults stand in and would say setup was never done.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
         chmod(own.file.toString(), 0u)
         own.start()
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         runCatching { waitUntil(timeoutMillis = 2_500) { onAllNodes(hasText("Get started")).fetchSemanticsNodes().isNotEmpty() } }
@@ -329,7 +561,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -362,16 +594,17 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and (U3h) Playlists'
-        // Queues, which PlayerShellIosTest opens.
+        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and Playlists' Queues and
+        // New playlist, which PlayerShellIosTest and SongSheetsIosTest open.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
+            // Changed on purpose (U4e): with Settings to take it back in, a folder has its "⋯" with Hide folder.
+            !hasContentDescription("More for this folder") and !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and !hasContentDescription("New playlist") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
@@ -423,7 +656,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -431,7 +664,7 @@ class IosShellTest {
         waitForIdle()
         val nav = checkNotNull(newestNavigator)
         val before = nav.state
-        for (page in listOf(Page.Settings(), Page.ForYou, Page.Listening, Page.Trash)) {
+        for (page in listOf(Page.CoversTags, Page.ForYou, Page.Listening, Page.Trash)) {
             runOnUiThread { nav.open(page) }
             waitForIdle()
             assertEquals(before, nav.state, "$page")
@@ -440,7 +673,7 @@ class IosShellTest {
     }
 
     @Test
-    fun huddleOpenedTwiceFromLibraryGoesBackToLibraryAndNeverToAnEmptyTools() = runComposeUiTest {
+    fun huddleOpenedTwiceFromLibraryGoesBackToLibraryThenToToolsWithItsRows() = runComposeUiTest {
         coverPort = IosCovers
         val edge = DirectNavigationEventInput()
         val owner = object : NavigationEventDispatcherOwner {
@@ -448,7 +681,7 @@ class IosShellTest {
         }
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline, LocalNavigationEventDispatcherOwner provides owner) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -467,10 +700,11 @@ class IosShellTest {
         onNode(hasContentDescription("Back") and onScreen).performClick()
         waitForIdle()
         onNode(library).assertIsSelected()
+        // Changed on purpose (U4e): Tools, where Huddle was opened, has rows now, so Back goes on to it, as on Android.
         runOnUiThread { edge.backCompleted() }
         waitForIdle()
-        onNode(library).assertIsSelected()
-        waitFor(huddle)
+        onNode(hasContentDescription("Tools") and isSelectable()).assertIsSelected()
+        waitFor(hasText("Settings") and hasClickAction() and onScreen)
     }
 
     @Test
@@ -480,7 +714,7 @@ class IosShellTest {
         setContent {
             registry?.let { saved ->
                 CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
         }
@@ -488,18 +722,19 @@ class IosShellTest {
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
         val here = checkNotNull(newestNavigator).state
-        // The shell's own saved state, but for Settings on top, as a KJB that had its screen would have kept it.
+        // The shell's own saved state, but for Covers & tags on top, as a KJB that had its screen would have kept it.
         var changed = 0
         val kept = runOnUiThread { checkNotNull(registry).performSave() }.mapValues { (_, values) ->
-            values.map { if (it == here.encode()) here.open(Page.Settings()).encode().also { changed++ } else it }
+            values.map { if (it == here.encode()) here.open(Page.CoversTags).encode().also { changed++ } else it }
         }
         assertEquals(1, changed)
         runOnUiThread { registry = null }
         waitForIdle()
         runOnUiThread { registry = SaveableStateRegistry(kept) { true } }
-        waitFor(hasContentDescription("Playlists") and isSelectable())
-        assertEquals(here, checkNotNull(newestNavigator).state)
-        onNode(hasContentDescription("Playlists") and isSelectable()).assertIsSelected()
+        waitFor(hasContentDescription("Tools") and isSelectable())
+        // Covers & tags is a page of Tools: without it Tools itself is there, where Back from it goes.
+        assertEquals(here.select(DockTab.TOOLS), checkNotNull(newestNavigator).state)
+        onNode(hasContentDescription("Tools") and isSelectable()).assertIsSelected()
     }
 
     @Test
@@ -511,7 +746,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -531,7 +766,7 @@ class IosShellTest {
             coverPort = IosCovers
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -544,8 +779,38 @@ class IosShellTest {
     }
 
     @Test
+    fun aBookLooseInKjbsFolderShowsInLibrarysBooksWithItsChaptersReadAndPlays() {
+        FileSystem.SYSTEM.write(own.songs / "Quiet Orchard.m4b") { writeUtf8("no audio") }
+        own.start()
+        // With the iPhone's own books, where its chapters are kept.
+        val graph = object : UiGraph by offline {
+            override val books get() = IosUiGraph.books
+        }
+        runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp()
+                }
+            }
+            skipSetup()
+            val tab = hasText("Books") and isSelectable()
+            waitFor(tab)
+            onNode(tab).performScrollTo().performClick()
+            val card = hasContentDescription("Quiet Orchard, ", substring = true) and hasClickAction() and onScreen
+            waitFor(card)
+            // None in it, which is kept as read, so it is not read again.
+            fun read() = graph.books.state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
+            assertTrue(mainUntil { read()?.chaptersStamp != null }, "no chapters read")
+            assertEquals(emptyList(), read()?.chapters)
+            onNode(card).performClick()
+            waitUntil(timeoutMillis = 5_000) { offline.player.taps.any { "/Quiet Orchard.m4b 0 QueueSource(kind=BOOK" in it } }
+        }
+    }
+
+    @Test
     fun addMusicOpensFromTheMenuOnEveryTabOfLibrary() {
-        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
         val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, "Sea songs", "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
             override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
@@ -555,7 +820,7 @@ class IosShellTest {
             coverPort = IosCovers
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             waitFor(hasText(tab) and isSelectable()) { "for $tab" }
@@ -574,7 +839,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -584,33 +849,48 @@ class IosShellTest {
         onNodeWithText("From your Music app").assertExists()
     }
 
+    /**
+     * Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as here,
+     * are tried again at the first of them, and that is a change as well.
+     */
+    private fun ComposeUiTest.waitForTheLastLook() {
+        val library = IosLibraryGraph.graph().repository.state
+        var last = library.value
+        var since = TimeSource.Monotonic.markNow()
+        waitUntil(timeoutMillis = 60_000) {
+            if (library.value !== last) {
+                last = library.value
+                since = TimeSource.Monotonic.markNow()
+            }
+            since.elapsedNow() > 5.seconds
+        }
+    }
+
+    private fun ComposeUiTest.copyIn(name: String) {
+        waitForTheLastLook()
+        FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+    }
+
+    private fun ComposeUiTest.pullDown(from: SemanticsMatcher) {
+        onNode(from).performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
+    }
+
     @Test
     fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as
-        // here, are tried again at the first of them, and that is a change as well.
-        fun copyIn(name: String) {
-            val library = IosLibraryGraph.graph().repository.state
-            var last = library.value
-            var since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 60_000) {
-                if (library.value !== last) {
-                    last = library.value
-                    since = TimeSource.Monotonic.markNow()
-                }
-                since.elapsedNow() > 5.seconds
-            }
-            FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
-        }
         copyIn("Tide")
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
@@ -624,13 +904,64 @@ class IosShellTest {
     }
 
     @Test
+    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest(testTimeout = 4.minutes) {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        waitFor(hasText("No songs yet"))
+        copyIn("Tide")
+        pullDown(hasText("No songs yet"))
+        val tide = hasContentDescription("Tide, No artist", substring = true) and onScreen
+        waitFor(tide)
+        // From a song's row too.
+        copyIn("Glass")
+        pullDown(tide)
+        waitFor(hasContentDescription("Glass, No artist", substring = true) and onScreen)
+        // And from Albums' grid.
+        onNode(hasText("Albums") and isSelectable() and onScreen).performClick()
+        waitFor(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        copyIn("Lamp")
+        pullDown(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        waitFor(hasContentDescription("Unknown album, 3 songs") and onScreen)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest(testTimeout = 2.minutes) {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        chmod(own.songs.toString(), 0u)
+        try {
+            own.start()
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp()
+                }
+            }
+            skipSetup()
+            waitFor(hasText("Can't read your songs"))
+            waitForTheLastLook()
+        } finally {
+            chmod(own.songs.toString(), 0x1C0u) // 0700
+        }
+        pullDown(hasText("Can't read your songs"))
+        waitFor(hasContentDescription("Tide, No artist", substring = true))
+    }
+
+    @Test
     fun theBarLeavesOffEveryTabSwitchedOnThatTheGraphHasNoFeatureFor() = runComposeUiTest {
         // Settings > Bottom bar on Android can switch on Downloads and Insights; a settings.json restored here keeps them.
         val dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES, DockTab.DOWNLOADS, DockTab.INSIGHTS)) }
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings, where a caller gave them.
+        own.start(SettingsJson.encode(Settings(display = DisplaySettings(dock = dock))))
         var graph by mutableStateOf<UiGraph>(offline)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(dock)
+                IosApp()
             }
         }
         skipSetup()
@@ -645,6 +976,118 @@ class IosShellTest {
         waitForIdle()
         onNode(hasContentDescription("Downloads") and isSelectable()).assertExists()
         onNodeWithContentDescription("Insights").assertDoesNotExist()
+    }
+
+    /** KJB opened past onboarding with [display] stored. */
+    private fun ComposeUiTest.openWith(display: DisplaySettings, graph: UiGraph = offline) {
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasTestTag("bar LIBRARY"))
+    }
+
+    /** [tabs] on the bar in their order, the rest off. */
+    private fun dockOf(tabs: List<DockTab>) = (tabs + (DockTab.entries - tabs.toSet())).map { DockItemSetting(it, shown = it in tabs) }
+
+    @Test
+    fun theFirstFrameIsTheShellInItsStoredThemeNotAnEmptyPage() = runComposeUiTest {
+        // Dead button 7: KJB waited for the settings' store, so its first frame was an empty page in the phone's own theme.
+        own.start(SettingsJson.encode(Settings(display = DisplaySettings(ThemeChoice.DARK, pureBlack = true)).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
+        var page: Color? = null
+        var drawn = false
+        var first: Color? = null
+        val graph = object : UiGraph by offline {
+            // Asked in the shell, so it is there, and in its theme.
+            @Composable
+            override fun rememberNoticeAsk(): () -> Unit {
+                page = MaterialTheme.colorScheme.background
+                return {}
+            }
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+            SideEffect {
+                if (!drawn) first = page
+                drawn = true
+            }
+        }
+        assertEquals(ThemeVariant.PURE_BLACK.colors.background, first)
+    }
+
+    @Test
+    fun theStoredThemeShowsAndSoDoesANewOne() = runComposeUiTest {
+        openWith(DisplaySettings(ThemeChoice.DARK, pureBlack = true))
+        fun page() = onRoot().captureToImage().toPixelMap().let { it[0, it.height / 2].toArgb() }
+        assertEquals(ThemeVariant.PURE_BLACK.colors.background.toArgb(), page())
+        runBlocking { IosSettings.store().update { it.copy(display = it.display.copy(theme = ThemeChoice.LIGHT)) } }
+        waitUntil("the page is light", 10_000) { page() == ThemeVariant.LIGHT.colors.background.toArgb() }
+    }
+
+    @Test
+    fun thePhonesOwnPartsAreLightOrDarkAsTheThemeIs() = assertEquals(
+        listOf(UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified, UIUserInterfaceStyle.UIUserInterfaceStyleLight, UIUserInterfaceStyle.UIUserInterfaceStyleDark),
+        listOf(ThemeChoice.SYSTEM, ThemeChoice.LIGHT, ThemeChoice.DARK).map(::interfaceStyleOf),
+    )
+
+    @Test
+    fun theBarHasTheStoredOrderAndLook() = runComposeUiTest {
+        val order = listOf(DockTab.SEARCH, DockTab.FAVOURITES, DockTab.LIBRARY)
+        openWith(DisplaySettings(dock = dockOf(order), dockStyle = DockStyle.SLIM))
+        val places = order.map { onNodeWithTag("bar $it").getBoundsInRoot() }
+        assertEquals(places.sortedBy { it.left }, places)
+        // Standard's items are 56 dp or more, for the names under them.
+        assertTrue(places.all { it.height < 56.dp }, "$places")
+    }
+
+    @Test
+    fun favouritesOnTheBarOpensItsPage() = runComposeUiTest {
+        openWith(DisplaySettings(dock = dockOf(listOf(DockTab.LIBRARY, DockTab.FAVOURITES))))
+        onNodeWithTag("bar FAVOURITES").performClick()
+        waitFor(hasText("No favourites yet") and onScreen)
+    }
+
+    @Test
+    fun booksIsOnTheBarWhileTheLibraryHasABook() = runComposeUiTest {
+        // Dead button 6.
+        fun song(path: String) = Song(SongRef(path), "Made-up Tide", "Wren", null, null, 18_000_000, null, null, null, null, path.substringBeforeLast('/') + "/", null, null, 4_000_000, "audio/mpeg")
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(song("Music/Tide.mp3")), Settings())))
+        val graph = object : UiGraph by offline {
+            override val features = offline.features.copy(books = true)
+            override val library = songs
+        }
+        openWith(DisplaySettings(dock = dockOf(listOf(DockTab.LIBRARY, DockTab.BOOKS))), graph)
+        waitForIdle()
+        onNodeWithTag("bar BOOKS").assertDoesNotExist()
+        songs.value = LibraryState.Ready(Library.of(listOf(song("Stories/Tide.m4b")), Settings()))
+        waitFor(hasTestTag("bar BOOKS"))
+    }
+
+    @Test
+    fun theBarHidesWhileAPageScrollsDownOnlyWhereTheSettingIsOn() = runComposeUiTest {
+        val songs = List(60) { Song(SongRef("Music/Tide $it.mp3"), "Made-up $it", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+        }
+        openWith(DisplaySettings(hideDockOnScroll = true), graph)
+        val bar = hasTestTag("bar LIBRARY")
+        waitFor(hasContentDescription("Made-up", substring = true) and onScreen)
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitUntil("the bar is away", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        onRoot().performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.6f) }
+        waitFor(bar)
+        // Off: the bar comes back, and stays.
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitUntil("the bar is away again", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        runBlocking { IosSettings.store().update { it.copy(display = it.display.copy(hideDockOnScroll = false)) } }
+        waitFor(bar)
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitForIdle()
+        onNode(bar).assertExists()
     }
 
     @Test
@@ -700,7 +1143,7 @@ class IosShellTest {
     fun huddleOpensFromAHeaderOnItsNameStepAndANameShowsTheEmptyHuddleWithNoCampToStart() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -728,7 +1171,7 @@ class IosShellTest {
         assertTrue(runBlocking { offline.huddle.setName("Auk") && offline.huddle.setPhoto(NowCover(jpegOf(96, 96))) })
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -747,7 +1190,7 @@ class IosShellTest {
         val toasts = ToastState()
         setContent {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -791,7 +1234,7 @@ class IosShellTest {
         openedInvite.value = inviteLink("Rook")
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         waitFor(hasText("Get started"))
@@ -807,7 +1250,7 @@ class IosShellTest {
         val title = hasText("Rook invites you to Huddle")
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -829,7 +1272,7 @@ class IosShellTest {
         assertTrue(runBlocking { offline.huddle.setName("Auk") })
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -856,7 +1299,7 @@ class IosShellTest {
             openedInvite.value = inviteLink("Rook")
             setContent {
                 CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -898,7 +1341,7 @@ class IosShellTest {
             assertTrue(runBlocking { graph.huddle.setName("Auk") })
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -987,15 +1430,17 @@ class IosShellTest {
     @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
         // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
-        // each other when an answer takes far less than one), and a yes to each message.
+        // each other when an answer takes far less than one), and a yes to each message. Its clock keeps pace with this
+        // phone's own: a date being corrected runs off it, and samples that short contradict each other then too.
+        val serverAhead = now() * 1_000_000 - sinceBootNanos()
         val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
             { request ->
                 when {
                     request.url.endsWith("/clock") -> {
                         clockAsked.update { it + now() }
-                        val at = Clock.System.now()
-                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                        val at = serverAhead + sinceBootNanos()
+                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
                     }
                     request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                     else -> HttpAnswer.Unsent
@@ -1029,7 +1474,7 @@ class IosShellTest {
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -1131,7 +1576,7 @@ class IosShellTest {
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -1248,6 +1693,8 @@ internal class OfflineGraph(
 
     /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
     override val player = FakePlayer()
+
+    override val output = MutableStateFlow(OutputKey.SPEAKER)
 
     override val extras = PlayerExtras(object : SongStateStorage {
         override suspend fun load() = SongState()

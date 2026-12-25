@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import app.lyrify.books.BookStore
-import app.lyrify.huddle.CampView
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.IosPlaylists
@@ -40,14 +39,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
 /**
- * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. An
- * idle Camp while [UiFeatures.camp] is off, and no files other apps opened till I5. Main thread only.
+ * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. No
+ * files other apps opened till I5. Main thread only.
  */
 internal class IosPlayerPort(
     private val player: IosPlayerGraph,
@@ -57,15 +55,16 @@ internal class IosPlayerPort(
     private val words: Deferred<QueueWords> = scope.async { queueWords() },
 ) : OwnPlayerPort(
     player.core, library, scope, books,
-    camp = { CampView() },
+    camp = player::campView,
     liveCamp = player.liveCamp,
-    opened = flowOf(emptyMap()),
+    opened = player.arriving,
     names = words::names,
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {
     init {
         scope.launch { player.transport.collect { transport.value = it } }
+        scope.launch { words.await().let { read -> player.names = read::names } }
     }
 
     override fun attach() = Unit

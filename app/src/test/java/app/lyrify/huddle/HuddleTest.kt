@@ -6,6 +6,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.player.CoverFound
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
 import app.lyrify.ui.picture
@@ -13,9 +14,11 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -970,6 +973,31 @@ class HuddleTest {
         assertEquals(listOf(kitSelf), wrenState.now.friends.map { it.self })
         assertTrue(wrenState.now.invites.isEmpty())
         assertTrue(server.invites.isEmpty())
+    }
+
+    @Test
+    fun `friend requests left from the KJB before end once huddle_json was read, when it could not be at first`() = runTest {
+        val (wren, wrenState) = member("Wren")
+        val aukSelf = member("Auk").second.now.self!!
+        request(wren, aukSelf)
+        val read = CompletableDeferred<Unit>()
+        val storage = object : HuddleStorage by wrenState {
+            override val state = flow {
+                if (!read.isCompleted) emit(HuddleState(standIn = true))
+                read.await()
+                emitAll(wrenState.state)
+            }
+
+            override suspend fun untilRead() = read.await()
+        }
+        val next = Huddle(storage, server, host, hosts, { now + testScheduler.currentTime }, random, backgroundScope, history(), photos = tempPhotos(), opens = { it.picture != null })
+        backgroundScope.launch { next.endRequests() }
+        runCurrent()
+        assertFalse("cancelInvite" in server.requests)
+        read.complete(Unit)
+        runCurrent()
+        assertTrue("taken back on the server", server.invites.isEmpty())
+        assertTrue(wrenState.now.invites.isEmpty())
     }
 
     @Test
@@ -3977,13 +4005,15 @@ class HuddleTest {
         val music = song("Music/Paper Lantern.mp3")
         val book = song("Audiobooks/Quiet Orchard.m4b")
         val marked = song("Music/Night Readings/01 Lantern Keeper.mp3")
+        // Marked and hidden: in no book of the library, and no song of it.
+        val hidden = song("Music/Night Readings/02 Quiet Orchard.mp3")
         val podcast = song("Podcasts/Tide Talk.mp3", isPodcast = true)
         var reads = 0
         val library = flow {
             reads++
             emit(LibraryState.Loading)
             delay(1_000)
-            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, podcast), Settings(), BookMarks(songs = setOf(marked.path)))))
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref))), BookMarks(songs = setOf(marked.path, hidden.path)))))
         }
         val favourites = flowOf(listOf(music.ref))
         val (wren, _) = phone("Wren")
@@ -3997,7 +4027,7 @@ class HuddleTest {
         juniper.sharePlays(wrenOnJuniper.id, true)
         assertEquals(Messages.song(music) to true, juniper.sharedSong(music.path, library, favourites))
         assertEquals(Messages.song(music) to false, juniper.sharedSong(music.path, library, flowOf(emptyList())))
-        for (none in listOf(book, marked, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
+        for (none in listOf(book, marked, hidden, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
 
         val gone = song("Music/Brass Bell.mp3")
         assertNull(juniper.sharedSong(gone.path, library, favourites))

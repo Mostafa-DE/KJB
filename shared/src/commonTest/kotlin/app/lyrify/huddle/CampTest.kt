@@ -4062,6 +4062,7 @@ class CampTest {
         assertEquals(listOf("kit", "auk"), net["wren"].view.state!!.members.map { it.name }, "the sheet still lists Kit")
 
         assertFalse(net["wren"].camp.leave(handTo = "f-kit"))
+        assertEquals(listOf(false, true), listOf("f-kit", "f-auk").map { net["wren"].camp.has(it) })
         advanceTimeBy(200)
         assertEquals(CampPhase.HOSTING, net["wren"].view.phase)
         assertEquals(CampPhase.LISTENING, net["auk"].view.phase)
@@ -6605,6 +6606,37 @@ class CampTest {
     }
 
     @Test
+    fun `a member's HERE that takes 10 s is no freeze and 10 s frozen is one`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        kit.link.slowTo["f-wren"] = 10_000
+        val before = net.signals(CampSignalType.HERE, to = "wren").size
+        wait(90_000)
+        assertTrue(net.signals(CampSignalType.HERE, to = "wren").size > before)
+        assertEquals(emptyList(), kit.link.thawCalls)
+        net.freeze("kit")
+        wait(10_000)
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
+    fun `a member frozen while its HERE is out drops its old socket at once though no answer came yet`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        kit.link.slowTo["f-wren"] = 100_000
+        wait(40_000)
+        assertEquals(emptyList(), kit.link.thawCalls)
+        net.freeze("kit")
+        wait(10_000)
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+    }
+
+    @Test
     fun `with no resumeGapMs a freeze changes nothing and the Camp never syncs T-A11-6`() = runTest {
         val net = camped()
         net.freeze("kit")
@@ -7379,6 +7411,31 @@ class CampTest {
         val before = net.sent.size
         wait(2_000)
         assertTrue(net.sent.drop(before).none { it.from == "wren" && it.message is Message.CampState }, "not sent again while its gate holds")
+    }
+
+    @Test
+    fun `a JOIN and a REJOIN sent again that take 10 s are no freeze`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("rook"))
+        val rook = net["rook"]
+        assertTrue(net["wren"].camp.invite("f-rook"))
+        runCurrent()
+        rook.link.slowTo["f-wren"] = 10_000
+        launch { rook.camp.join(camp(net)) }
+        wait(30_000)
+        assertTrue(net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "rook" } > 1)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        assertEquals(emptyList(), rook.link.thawCalls)
+
+        rook.link.slowTo.clear()
+        assertTrue(rook.camp.stepOut(StepOut.PAUSED))
+        wait(1_000)
+        rook.link.online = false
+        rook.camp.rejoin()
+        rook.link.online = true
+        rook.link.slowTo["f-wren"] = 10_000
+        wait(60_000)
+        assertTrue(net.signals(CampSignalType.REJOIN, to = "wren").any { it.from == "rook" }, "the first was lost")
+        assertEquals(emptyList(), rook.link.thawCalls)
     }
 
     @Test

@@ -15,7 +15,6 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.produceState
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -31,6 +30,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
 import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
@@ -115,7 +115,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 /**
- * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
+ * Huddle from the process's graph ([IosHuddleGraph.graph]) with its Camp, the songs in KJB's folder
  * ([IosLibraryGraph.graph]), the settings kept ([IosSettings]), the playlists and Favourites ([IosPlaylists]), and KJB's
  * own player ([IosPlayerGraph.graph]) with its books and their files' chapters ([IosBooks]).
  */
@@ -124,9 +124,9 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-        books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
+        books = true, newPlaylists = true, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = true,
     )
 
     override val settings: SettingsStore
@@ -160,6 +160,8 @@ internal object IosUiGraph : UiGraph {
     override val cardMatcher: StateFlow<CardMatcher?> get() = IosHuddleGraph.graph().matcher
 
     override val songFiles: SongFilesPort = NoSongFiles
+
+    override fun plays(ending: String): Boolean = FolderSource.plays(ending)
 
     override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
@@ -195,21 +197,12 @@ internal object IosUiGraph : UiGraph {
 
     override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
-    override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
+    override val chapterReader: ChapterReader get() = IosBooks.reader
 
-    /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
-    @Composable
-    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = NoTrashSheets
+    override val output: StateFlow<OutputKey> get() = IosPlayerGraph.graph.output
 
-    private object NoTrashSheets : TrashSheets {
-        override val open: Boolean = false
-
-        override fun show(songs: List<SongRef>) = Unit
-    }
-
-    /** None till U4c's c-3. */
-    @Composable
-    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+    /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
+    override val songTools: SongTools? = null
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
@@ -266,6 +259,9 @@ internal object IosUiGraph : UiGraph {
     /** None yet: the iPhone's Share is the song's file alone. */
     @Composable
     override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
+    /** Never asked: [rememberLyricsShare] gives none. */
+    override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = Shared.NoLyrics
 
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable
@@ -334,12 +330,12 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { _, _ -> }
 
-    /** No way out to offer: KJB's own folder needs no access the user gives. */
+    /** No way out to offer: KJB's own folder needs no access the user gives. It scrolls, so Library can be pulled down here too. */
     @Composable
     override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
         if (state != LibraryState.Unreadable) return
-        Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            EmptyState(EmptyArt.Icon(glyph(Glyph.FOLDER_OFF)), stringResource(Res.string.lib_unreadable_title))
+        Box(modifier) {
+            CenteredState(PaddingValues()) { EmptyState(EmptyArt.Icon(glyph(Glyph.FOLDER_OFF)), stringResource(Res.string.lib_unreadable_title)) }
         }
     }
 

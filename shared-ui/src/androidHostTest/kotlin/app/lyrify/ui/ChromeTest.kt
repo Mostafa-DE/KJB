@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -55,6 +56,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
@@ -751,6 +753,7 @@ class ChromeTest {
         override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
 
         override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
+        override fun plays(ending: String): Boolean = error("ChromeTest plays nothing")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
@@ -764,11 +767,9 @@ class ChromeTest {
         override val books: BookStore get() = error("ChromeTest reads no books")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
-        @Composable
-        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+        override val songTools: SongTools? get() = error("ChromeTest opens no song sheet")
 
-        @Composable
-        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
+        override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = error("ChromeTest shares nothing")
 
         @Composable
         override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")
@@ -842,6 +843,7 @@ class ChromeTest {
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
         override fun readChapters(book: Book) = error("ChromeTest shows no Library")
+        override val chapterReader: ChapterReader get() = error("ChromeTest reads no books")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")

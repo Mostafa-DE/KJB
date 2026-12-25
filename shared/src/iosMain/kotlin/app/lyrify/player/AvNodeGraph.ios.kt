@@ -66,13 +66,21 @@ internal class AvNodeGraph(
     /** A millisecond in which the engine may render. */
     private val pause: () -> Unit = { usleep(1_000u) },
 ) : NodeGraph {
-    /** [file]'s song: [frames] from [first] on, without an MP3's encoder delay and padding. */
-    private class Source(val file: AVAudioFile, val first: Long, val frames: Long) {
+    /** [file]'s song, at [path]: [frames] from [first] on, without an MP3's encoder delay and padding. */
+    private class Source(val path: String, val file: AVAudioFile, val first: Long, val frames: Long) {
         val rate: Double = file.processingFormat.sampleRate
     }
 
     private class Slot(val node: AVAudioPlayerNode, val mixer: AVAudioMixerNode) {
         var source: Source? = null
+            set(value) {
+                field = value
+                value?.let { last = it }
+            }
+
+        /** The song it played last, stopped or not. */
+        var last: Source? = null
+            private set
 
         /** Bumped by every stop: a done of before is dropped. */
         var generation = 0
@@ -105,8 +113,8 @@ internal class AvNodeGraph(
     /** The clocks as the engine started or the nodes were connected: they tell the time before it, or none, till each one changed. */
     private var stale: List<Long?>? = null
 
-    /** The song [open] read last, for the [schedule] after it: a file gone in between still plays. */
-    private var opened: Pair<String, Source>? = null
+    /** The song [open] read last, for the [schedule] after it or an [open] of it again: a file gone in between still plays. */
+    private var opened: Source? = null
 
     init {
         val chain = listOf(songs, timePitch, varispeed, equalizer, limiter)
@@ -116,12 +124,12 @@ internal class AvNodeGraph(
     }
 
     override fun open(path: String): SongFormat? = read(path)?.let { source ->
-        opened = path to source
+        opened = source
         SongFormat(source.rate.toInt(), source.frames)
     }
 
     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
-        val source = opened?.takeIf { it.first == path }?.second ?: read(path) ?: return
+        val source = opened?.takeIf { it.path == path } ?: read(path) ?: return
         opened = null
         if (source.rate != rate && slots[1 - slot].source == null) connect(source.rate)
         val held = slots[slot]
@@ -207,6 +215,8 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
+    override fun start(): Boolean = rendering()
+
     override fun rest() = engine.pause()
 
     /** After a media services reset too: Apple asks that the orphaned objects go, whatever errors that gives (QA1749). */
@@ -218,8 +228,20 @@ internal class AvNodeGraph(
     /** Nothing to drop: no decoded buffer is kept here. */
     override fun keepBuffers(paths: Set<String>) = Unit
 
+    /**
+     * [path]'s song from its file now, asked for again when it did not open, as Save moves a Camp's meanwhile; one whose file
+     * is gone, a Camp's once the Camp ended, from the file a slot opened, unless the other slot still plays from that, or the
+     * one [open] read last, as in a call, where no slot takes it.
+     */
     private fun read(path: String): Source? {
-        val at = fileOf(path) ?: return null
+        val at = fileOf(path)
+        return at?.let { read(path, it) }
+            ?: fileOf(path)?.takeIf { it != at }?.let { read(path, it) }
+            ?: slots.mapNotNull { it.last }.firstOrNull { gone -> gone.path == path && slots.none { it.source === gone } }
+            ?: opened?.takeIf { it.path == path }
+    }
+
+    private fun read(path: String, at: Path): Source? {
         val file = try {
             AVAudioFile(forReading = NSURL.fileURLWithPath(at.toString()), error = null)
         } catch (_: NullPointerException) {
@@ -227,7 +249,7 @@ internal class AvNodeGraph(
         }
         // iOS trims AAC but not MP3. One it did trim would hardly be whole MPEG frames (1 in 576 is by chance).
         val trim = if (file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
-        return Source(file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
+        return Source(path, file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
     }
 
     private fun connect(rate: Double) {

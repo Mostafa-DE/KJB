@@ -244,7 +244,7 @@ interface PlayerPort {
 
     val positionMs: Long
 
-    /** Replaces everything: [items], from [index] at [positionMs] (-1: nothing). Keeps whether it plays. */
+    /** Replaces everything: [items], from [index] at [positionMs] (-1: nothing). Keeps whether it plays, though with nothing to play an engine may pause. */
     fun load(items: List<Projected>, index: Int, positionMs: Long)
 
     fun apply(edit: Edit)
@@ -278,25 +278,28 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
 
 /**
  * Applies the queue model to the player ([sync] on every change of the book or the library): another queue is loaded at
- * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
- * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose tags (an
- * edit's new title) or cover ([coverVersion]: its version in this process, by path) changed is handed again in place
- * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position, and one an
- * edit made ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back
- * through [QueueBook.at], which leaves the player as it is.
+ * its place, and so is the one playing when the player is empty and its songs are found only now; a change to the queue
+ * playing reaches the player as a few edits ([plan]), however large, so the song playing never stops; a song whose file
+ * moved is replaced with its new path ([Edit.Replace]), and one whose tags (an edit's new title) or cover
+ * ([coverVersion]: its version in this process, by path) changed is handed again in place ([refreshes]); a jump in the
+ * book ([QueueBook.jumps]) moves the player to the current song at its position, and one an edit made
+ * ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back through
+ * [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
  * with the next song after an edit takes the one playing, but with none it ends there (STATE_ENDED), and the service
  * would take that for the queue played to its end: the song heard to its end, a book's last part finishing the book.
- * With no song after it staying, the player stops ([stop]) before it moves, unless it goes round ([repeat] is the user's
- * Repeat: Repeat all, never for a book), so it waits where the queue does ([stopsAsItLeaves]).
+ * With no song after it staying, [stop] is told before it moves, unless it goes round ([repeat] is the user's Repeat:
+ * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]). Its owner stops the player,
+ * but may let one put on in its place play on.
  */
 class QueueBridge(
     private val port: PlayerPort,
     private val repeat: () -> Repeat = { Repeat.OFF },
     private val coverVersion: (String) -> Int = { 0 },
-    private val stop: () -> Unit = {},
+    /** Told whether a song was put on in its place ([QueueBook.jumps]), as a live Camp's follower does, rather than an edit taking it. */
+    private val stop: (putOn: Boolean) -> Unit = {},
 ) {
     private var loadedId: String? = null
     private var jumps: Long = 0
@@ -328,7 +331,8 @@ class QueueBridge(
             loadedId = queue.id
             jumps = book.jumps
         }
-        if (queue.id != loadedId) {
+        // An empty player has no place to keep: songs found only now are loaded at the queue's.
+        if (queue.id != loadedId || (port.loaded.isEmpty() && projected.isNotEmpty())) {
             port.load(projected, start, position)
             loadedId = queue.id
             jumps = book.jumps
@@ -347,7 +351,7 @@ class QueueBridge(
         if (leaves) {
             // The song playing leaves: the player moves to the queue's song before any edit, stopped first when it would
             // end there. A song it does not hold yet: the queue loads there.
-            if (stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop()
+            if (stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop(jumped && !edited)
             val at = projected.getOrNull(start)?.let { port.loaded.indexOf(it.uid) } ?: -1
             if (at < 0) {
                 paths = projected.associate { it.uid to it.song.path }

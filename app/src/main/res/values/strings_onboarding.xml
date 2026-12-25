@@ -5,10 +5,8 @@
     <!-- TalkBack names of the highlighted control while the tour points at it: a tap does it for real. -->
     <string name="tour_play_song">Play %1$s</string>
     <string name="tour_open_player">Open the player</string>
-    <!-- Settings > About. -->
-    <string name="tour_show_line">Quick look around</string>
 
-    <!-- "See what came in KJB 4.2": the newest release. -->
+    <!-- Settings > About: "See what came in KJB 4.2", the newest release. -->
     <string name="whats_new_show_line">See what came in KJB %1$s</string>
 
     <!-- Asked when the AI is switched on, or its download starts. -->

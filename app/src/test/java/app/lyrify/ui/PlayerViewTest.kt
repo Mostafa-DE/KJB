@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -39,6 +38,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -47,8 +47,13 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -72,6 +77,7 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -843,6 +849,51 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun noFeatureAloneGivesThePlayersMenuARowThatOpensNothing() {
+        var tools by mutableStateOf(true)
+        var sheets by mutableStateOf(true)
+        val shared = mutableListOf<List<String>>()
+        over({ app ->
+            object : UiGraph by app {
+                override val songTools get() = app.songTools.takeIf { tools }
+                override val features get() = app.features.copy(songSheets = sheets)
+                override val shareSheet = object : ShareSheet {
+                    override fun shareText(text: String): Boolean = error("a song's file is no text")
+
+                    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = Shared.Opened.also { shared += songs.map(title) }
+                }
+
+                @Composable
+                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare = LyricsShare.SYNCED
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        fun words(vararg names: String) = names.map { sharedWords(it) }.toSet()
+        val theirs = words("player_menu_tone", "cut_row", "lib_move_to_trash")
+        val inSheets = words("player_menu_add_to", "huddle_send", "player_menu_info")
+        val always = words(
+            "share", "player_menu_artist", "suggest_more_like", "suggest_keep_mood", "player_menu_speed", "sleep_title", "player_menu_ab", "player_menu_bookmark",
+            "player_menu_play_on", "player_menu_equalizer",
+        ) + "Kit Calloway"
+        // Everything there is to tap on the menu, by its first words; the player is still behind it.
+        val onMenu = hasClickAction() and hasAnyAncestor(hasScrollAction() and hasAnyDescendant(hasText(sharedWords("player_menu_playback"))))
+        fun shown(): List<String?> {
+            compose.waitForIdle()
+            return compose.onAllNodes(onMenu).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }.sortedBy { it.orEmpty() }
+        }
+        assertEquals((theirs + inSheets + always).sorted(), shown())
+        tools = false
+        assertEquals("without the app's own tools", (inSheets + always).sorted(), shown())
+        tools = true
+        sheets = false
+        assertEquals("without the song sheets", always.sorted(), shown())
+        // Share lyrics is a song sheet too: Share has only the song to share, so it asks nothing.
+        compose.onNode(onMenu and hasText(sharedWords("share"))).performClick()
+        compose.waitUntil("the song is shared at once", 5_000) { shared.isNotEmpty() }
+        assertEquals(listOf(listOf("Amber Lantern")), shared)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndKjbsOwnTileElsewhere() {
         // The iPhone's picker opens from Apple's button alone.
         val button: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
@@ -917,8 +968,7 @@ class PlayerViewTest {
                 @Composable
                 override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = lyricsShare(lrc = null, entry).also { asked = path }
 
-                @Composable
-                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
             }
         }) { CompositionLocalProvider(LocalLedger provides rememberUpdatedState(ledger)) { PlayerView(Settings()) } }
         assertEquals(lantern.path, asked)
@@ -927,8 +977,9 @@ class PlayerViewTest {
         compose.onNodeWithText(sharedWords("share")).performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("sheet ${OpenSheet.ShareLyrics(lantern.ref, synced = false)}").assertExists()
+        // The song sheets' own, for plain lyrics: as text, no file.
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("As text, The words, without times").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").assertDoesNotExist()
     }
 
     @OptIn(DelicateCoilApi::class)

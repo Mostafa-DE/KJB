@@ -13,6 +13,7 @@ import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.RestoreResult
 import app.lyrify.backup.Section
 import app.lyrify.data.StartedOver
+import app.lyrify.data.all
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection

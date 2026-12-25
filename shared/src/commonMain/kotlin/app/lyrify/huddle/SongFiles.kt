@@ -178,6 +178,9 @@ interface SongFilesPort {
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     val incoming: StateFlow<Map<String, IncomingFile>>
 
+    /** Whether this phone plays a song still arriving, so that a full disk stops none of a Camp's; the iPhone plays whole files alone. */
+    val playsArriving: Boolean get() = true
+
     /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
     val streaming: StateFlow<Map<String, String>>
 

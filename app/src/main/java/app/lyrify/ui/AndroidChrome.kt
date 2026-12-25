@@ -74,12 +74,7 @@ fun rememberDockOffers(): DockOffers {
             .map { withContext(Dispatchers.IO) { DlAddon.peek(context) != AddonState.Missing } }
     }.collectAsStateWithLifecycle(initialValue = null)
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val books = when (val read = library) {
-        is LibraryState.Ready -> read.library.books.isNotEmpty()
-        LibraryState.Unreadable -> false
-        LibraryState.Loading -> null
-    }
-    return DockOffers(downloads, books)
+    return DockOffers(downloads, booksOffered(library))
 }
 
 /** While the songs are read, nothing; when they cannot be, why, and the way to Settings. */
@@ -116,6 +111,10 @@ internal fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
 fun ComponentActivity.setKjbContent(toasts: ToastState? = null, content: @Composable () -> Unit) = setContent {
     CompositionLocalProvider(LocalToasts provides (toasts ?: rememberToastState(LocalAccessibilityManager.current))) { content() }
 }
+
+/** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
+@StringRes
+internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
 
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
 suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =
