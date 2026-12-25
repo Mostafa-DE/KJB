@@ -400,10 +400,11 @@ fun PointerInputChange.takeMoveX(): Float {
  * Back N s, Previous, Play/Pause, Next, Forward N s: the seek buttons smaller, showing the chosen amounts. In a [book],
  * 30 s each way, and Previous and Next go by chapter ([chapterStep]), with the chapter icons ([stepIcons]). In a Camp,
  * [steer] takes Previous, Next and the seeks where the Camp says (CampScreen.kt); Play/Pause stays this phone's own.
- * All greyed with nothing loaded (no [ui], in a Camp whose song is not here).
+ * With nothing loaded (no [ui], in a Camp whose song is not here) the seeks are off, Previous and Next go to [steer], and
+ * Play is on only for one who paused here, back into the Camp ([onRejoin]).
  */
 @Composable
-fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null) {
+fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null, onRejoin: (() -> Unit)? = null) {
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
@@ -418,19 +419,19 @@ fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: B
             if (ui != null && book != null) {
                 RoundButton(icons.first, stringResource(Res.string.book_previous_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = false) }
             } else {
-                RoundButton(icons.first, stringResource(Res.string.player_previous), size = 56.dp, iconSize = 38.dp, enabled = ui != null) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
+                RoundButton(icons.first, stringResource(Res.string.player_previous), size = 56.dp, iconSize = 38.dp, enabled = ui != null || steer != null) { if (steer != null) steer(CampAction.PREVIOUS, null) else connection.previous() }
             }
             val chrome = LocalChromeColors.current
             val label = stringResource(if (ui?.playing == true) Res.string.player_pause else Res.string.player_play)
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .alpha(if (ui != null) 1f else DISABLED_ALPHA)
+                    .alpha(if (ui != null || onRejoin != null) 1f else DISABLED_ALPHA)
                     .size(76.dp)
                     .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
                     .clip(CircleShape)
                     .background(chrome.action, CircleShape)
-                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), enabled = ui != null, role = Role.Button, onClick = connection::playPause)
+                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), enabled = ui != null || onRejoin != null, role = Role.Button, onClick = onRejoin ?: connection::playPause)
                     .semantics { contentDescription = label },
             ) {
                 PlayPauseIcon(ui?.playing == true, tint = chrome.onAction, modifier = Modifier.size(40.dp))
@@ -438,7 +439,7 @@ fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: B
             if (ui != null && book != null) {
                 RoundButton(icons.second, stringResource(Res.string.book_next_chapter), size = 56.dp, iconSize = 38.dp) { chapterStep(connection, ui, book, forward = true) }
             } else {
-                RoundButton(icons.second, stringResource(Res.string.player_next), size = 56.dp, iconSize = 38.dp, enabled = ui != null) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
+                RoundButton(icons.second, stringResource(Res.string.player_next), size = 56.dp, iconSize = 38.dp, enabled = ui != null || steer != null) { if (steer != null) steer(CampAction.NEXT, null) else connection.next() }
             }
             SeekJump(seekIcon(back = false, forward), pluralStringResource(Res.plurals.player_forward_seconds, forward, plainNumber(forward.toLong())), enabled = ui != null) {
                 if (steer != null) steer(CampAction.SEEK, placeNow() + forward * 1_000L) else connection.seekBy(forward * 1_000L)
@@ -526,10 +527,13 @@ fun SeekJump(icon: Int, label: String, enabled: Boolean = true, jump: () -> Unit
             .clip(CircleShape)
             .semantics {
                 contentDescription = label
-                if (!enabled) disabled()
-                onClick {
-                    latest()
-                    true
+                if (enabled) {
+                    onClick {
+                        latest()
+                        true
+                    }
+                } else {
+                    disabled()
                 }
             }
             .pointerInput(enabled) {

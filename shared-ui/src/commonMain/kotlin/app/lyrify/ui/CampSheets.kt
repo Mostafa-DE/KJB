@@ -145,6 +145,7 @@ import app.lyrify.sharedui.camp_end_camp
 import app.lyrify.sharedui.camp_end_line
 import app.lyrify.sharedui.camp_end_recap
 import app.lyrify.sharedui.camp_ended
+import app.lyrify.sharedui.camp_ended_recap
 import app.lyrify.sharedui.camp_everyone
 import app.lyrify.sharedui.camp_everyone_text
 import app.lyrify.sharedui.camp_getting_song
@@ -190,6 +191,7 @@ import app.lyrify.sharedui.camp_late_text
 import app.lyrify.sharedui.camp_leave
 import app.lyrify.sharedui.camp_leave_camp
 import app.lyrify.sharedui.camp_left
+import app.lyrify.sharedui.camp_left_card
 import app.lyrify.sharedui.camp_let_control
 import app.lyrify.sharedui.camp_let_in
 import app.lyrify.sharedui.camp_listening
@@ -436,7 +438,7 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                         else -> {
                             close()
                             lifecycle.launch {
-                                if (camp.leave()) toasts.show(Toast(getString(Res.string.camp_left), glyph(Glyph.LOGOUT)))
+                                if (camp.leave()) toasts.show(Toast(getString(if (ui != null) Res.string.camp_left else Res.string.camp_left_card), glyph(Glyph.LOGOUT)))
                             }
                         }
                     }
@@ -479,7 +481,7 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     // Nothing left (its Camp ended meanwhile): its ended state told them.
-                    if (camp.leave(bye = bye)) toasts.show(Toast(getString(Res.string.camp_left), glyph(Glyph.LOGOUT)))
+                    if (camp.leave(bye = bye)) toasts.show(Toast(getString(if (ui != null) Res.string.camp_left else Res.string.camp_left_card), glyph(Glyph.LOGOUT)))
                 }
             },
             onDismiss = close,
@@ -490,7 +492,7 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     camp.end(closing)
-                    toasts.show(Toast(getString(Res.string.camp_ended), glyph(Glyph.LOCAL_FIRE_DEPARTMENT)))
+                    toasts.show(Toast(getString(if (ui != null) Res.string.camp_ended else Res.string.camp_ended_recap), glyph(Glyph.LOCAL_FIRE_DEPARTMENT)))
                 }
             },
             onPass = { friend, bye ->

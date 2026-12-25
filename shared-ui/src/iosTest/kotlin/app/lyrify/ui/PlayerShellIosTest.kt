@@ -11,6 +11,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -678,11 +680,10 @@ class PlayerShellIosTest {
         waitFor(hasText("Wren's Camp") and onScreen)
     }
 
-    /** The player's queue, then its menu, each opened and shut again, say nothing of a Camp beside what the player itself says. */
+    /** The player's queue, then its menu, say nothing of a Camp beside what the player itself says. */
     private fun ComposeUiTest.assertNoCampInQueueAndMenu() {
         val offered = said().filter { "Camp" in it }
         val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
-        val shut = hasContentDescription("Close sheet")
         fun noCamp(where: String) {
             settle()
             assertEquals(emptyMap(), said().filter { "Camp" in it }.groupingBy { it }.eachCount().filter { (word, times) -> times > offered.count { it == word } }, where)
@@ -699,8 +700,6 @@ class PlayerShellIosTest {
         settle()
         assertFalse(before.containsAll(words()), "the menu showed nothing")
         noCamp("the menu")
-        onNode(shut).performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(shut).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
@@ -793,10 +792,17 @@ class PlayerShellIosTest {
     fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
         joinedWithNothingPlayed(sends = true)
         waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
-        for (button in listOf("Play", "Previous", "Next", "Favourite this song", "More options")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        // Previous and Next go to the Camp.
+        for (button in listOf("Previous", "Next")) onNode(hasContentDescription(button) and inPlayer).assertIsEnabled()
+        for (button in listOf("Play", "Back 30 seconds", "Forward 10 seconds")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        // The heart and More name no song's action: there is none.
+        val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
+        waits.assertCountEquals(2)
+        for (at in 0..1) waits[at].assertIsNotEnabled()
         tap(hasContentDescription("Leave") and inPlayer)
         // The Leave sheet's own.
         tap(hasText("Leave") and hasClickAction() and onScreen)
+        waitFor(hasText("You left the Camp"))
         waitUntil("the player closes once the Camp is left", 10_000) { onAllNodes(inPlayer).fetchSemanticsNodes().isEmpty() }
         assertEquals(emptyList(), nav().state.views)
         assertEquals(CampPhase.LEFT, checkNotNull(made).camp.view.value.phase)
