@@ -37,7 +37,6 @@ import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
-import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
 import platform.Foundation.NSCocoaErrorDomain
@@ -62,6 +61,7 @@ import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -278,9 +278,7 @@ class MusicImportIosTest {
     @Test
     fun `an MP3 without a title or an artist gets the Music app's and keeps its other tags`() = runBlocking<Unit> {
         fun text(id: String, text: String) = LyricsTagFixtures.frame(id, byteArrayOf(0) + text.encodeToByteArray(), version = 3)
-        // The comet's audio, between its ID3v2 and its ID3v1 tag.
-        val audio = FileSystem.SYSTEM.read(tagged / "paper-comet-v23.mp3") { readByteArray() }.let { it.copyOfRange(995, it.size - 128) }
-        FileSystem.SYSTEM.write(temporary / "untitled.mp3") { write(TagFixtures.id3v2(text("TALB", "Tides") + text("TRCK", "3/12") + text("TPOS", "1/2") + text("TCON", "(17)") + text("TYER", "1999")) + audio) }
+        cometWith("untitled.mp3", text("TALB", "Tides") + text("TRCK", "3/12") + text("TPOS", "1/2") + text("TCON", "(17)") + text("TYER", "1999"))
 
         val import = import()
         import.addSongs(listOf(MusicAppSong(7u, "Tide Bell", "Wren", 2_000, NSURL.fileURLWithPath("$temporary/untitled.mp3"))))
@@ -288,6 +286,43 @@ class MusicImportIosTest {
         assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
         val song = (AvTagReader().read(temporary / "library/Wren - Tide Bell.m4a", listed(1).single(), 10_000) as TagsRead.Read).song
         assertEquals("Tide Bell, Wren, Tides, null, 3, 1, 1999, Rock", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" })
+    }
+
+    /** The comet's audio, from between its ID3v2 and its ID3v1 tag, in a file with [frames] for its tag. */
+    private fun cometWith(name: String, frames: ByteArray): Path = (temporary / name).also { path ->
+        val audio = FileSystem.SYSTEM.read(tagged / "paper-comet-v23.mp3") { readByteArray() }.let { it.copyOfRange(995, it.size - 128) }
+        FileSystem.SYSTEM.write(path) { write(TagFixtures.id3v2(frames) + audio) }
+    }
+
+    @Test
+    fun `an MP3 whose tags iOS doesn't load is exported with the Music app's title and artist alone`() = runBlocking<Unit> {
+        val comet = AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null)
+        val loads = mapOf<String, (AVURLAsset, () -> Unit) -> Unit>("hung" to { _, _ -> }, "unreadable" to { _, told -> told() })
+        for ((how, load) in loads) {
+            val asked = mutableListOf<AVURLAsset>()
+            val to = temporary / "$how.m4a"
+            MusicImport.export(comet, to, "Tide Bell", "Wren", reader = { opened -> AvTagReader({ asset, told -> asked += asset; load(asset, told) }) { opened } })
+
+            // Waited for once, and not on the asset that is exported: the reader cancels one that hangs.
+            assertEquals(listOf(false), asked.map { it == comet }, how)
+            val song = (AvTagReader().read(to, Song(SongRef("kjb-docs:/$how.m4a"), how, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
+            assertEquals("Tide Bell, Wren, null, null, null, null, null, null", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, how)
+            assertNull(AvTagReader().artwork(to), how)
+            assertNull(EmbeddedLyrics.read(to), how)
+        }
+    }
+
+    @Test
+    fun `an encoded song keeps a PNG cover and is exported without one an M4A has no type for`() = runBlocking<Unit> {
+        val png = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+        val gif = Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+        for ((kind, picture) in mapOf("png" to png, "gif" to gif)) {
+            val from = cometWith("$kind.mp3", LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/$kind".encodeToByteArray() + byteArrayOf(0, 3, 0) + picture, version = 3))
+            assertContentEquals(picture, AvTagReader().artwork(from), kind)
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "$kind.m4a", "Tide Bell", "Wren")
+
+            assertContentEquals(picture.takeIf { kind == "png" }, AvTagReader().artwork(temporary / "$kind.m4a"), kind)
+        }
     }
 
     @Test
@@ -340,28 +375,49 @@ class MusicImportIosTest {
     }
 
     @Test
+    fun `an export stopped while the tags are read is not begun`() = runBlocking {
+        val tried = mutableListOf<String>()
+        val running = launch {
+            val stopped = currentCoroutineContext()
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> AvTagReader({ _, told -> stopped.cancel(); told() }) { opened } }) { session ->
+                tried += session.presetName
+                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+            }
+        }
+        withTimeout(10.seconds) { running.join() }
+
+        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+    }
+
+    @Test
     fun `iOS ends its export when that is stopped`() = runBlocking {
         val tone = object : AbstractList<Double>() {
             override val size = 5 * 60 * 44_100
             override fun get(index: Int): Double = index % 100 / 200.0
         }
         wav(temporary / "tone.wav", 44_100, tone)
-        // Encoded, which takes a while: iOS passes a WAV on as it is, too fast to stop.
-        val session = assertNotNull(AVAssetExportSession.exportSessionWithAsset(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), AVAssetExportPresetAppleM4A)).apply {
-            outputURL = NSURL.fileURLWithPath("$temporary/tone.m4a")
-            outputFileType = AVFileTypeAppleM4A
-        }
+        val sessions = mutableListOf<AVAssetExportSession>()
         suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
             withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
-            "not $what: status ${session.status}, ${session.progress} done",
+            "not $what: ${sessions.map { "status ${it.status}, ${it.progress} done" }}",
         )
-        val running = launch { MusicImport.exported(session) }
-        waitFor("encoding") { session.status == AVAssetExportSessionStatusExporting && session.progress > 0f }
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / "tone.m4a") { session ->
+                // Encoded, which takes a while: iOS passes a WAV on as it is, too fast to stop.
+                if (session.presetName == AVAssetExportPresetPassthrough) {
+                    NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+                } else {
+                    sessions += session
+                    MusicImport.exported(session)
+                }
+            }
+        }
+        waitFor("encoding") { sessions.any { it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
         running.cancel()
         waitFor("stopped") { running.isCompleted }
-        waitFor("ended by iOS") { session.status != AVAssetExportSessionStatusExporting }
+        waitFor("ended by iOS") { sessions.single().status != AVAssetExportSessionStatusExporting }
 
-        assertEquals(AVAssetExportSessionStatusCancelled, session.status)
+        assertEquals(AVAssetExportSessionStatusCancelled, sessions.single().status)
     }
 
     @Test

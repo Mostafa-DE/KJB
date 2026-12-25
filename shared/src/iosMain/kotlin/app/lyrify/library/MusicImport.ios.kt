@@ -316,9 +316,9 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
          * gets them from [tags], with [title] and [artist] where the file has none. [run] runs an export and gives its error. One
          * that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no reason to encode.
          */
-        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
+        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
-            val own by lazy { tags(asset, to, title, artist) }
+            val own by lazy { tags(asset, to, title, artist, reader(asset)) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
                 // Stopped just as the first way failed: nobody would end the second.
@@ -341,7 +341,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /** What KJB reads of [asset]'s tags, by iTunes' names: iOS drops every other when it encodes. What isn't there is left out. */
-        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?): List<AVMetadataItem> {
+        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?, reader: AvTagReader): List<AVMetadataItem> {
             fun item(identifier: String?, value: NSObject, type: CFStringRef? = null) = AVMutableMetadataItem().apply {
                 setIdentifier(identifier)
                 setValue(value)
@@ -353,7 +353,6 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             fun number(identifier: String?, value: Int?, size: Int) = value?.let { number ->
                 item(identifier, data(ByteArray(size).also { it[2] = (number shr 8).toByte(); it[3] = number.toByte() }), kCMMetadataBaseDataType_RawData)
             }
-            val reader = AvTagReader { asset }
             // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
             val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
             val song = (reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read)?.song ?: untagged
