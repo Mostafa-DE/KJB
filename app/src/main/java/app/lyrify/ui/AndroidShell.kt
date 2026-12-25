@@ -257,7 +257,7 @@ fun AppShell(
             // The page layer with its Now bar and dock: under the views, but over the views a back swipe from a page
             // goes back to (the player it was opened from), shrinking to show them.
             val overViews = swipe.taking is BackTaking.Pages
-            // Under an open view it says nothing: VoiceOver reaches what is covered too.
+            // Under an open view it says nothing: TalkBack reaches what is covered too.
             Box(
                 Modifier
                     .fillMaxSize()

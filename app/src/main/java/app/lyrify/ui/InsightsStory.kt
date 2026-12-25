@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -237,6 +238,7 @@ internal fun StoryFrame(title: String, state: StoryState, onClose: () -> Unit, c
             // TalkBack hears where it is as the slides change.
             Text(slideOf, color = BrandLilac, modifier = Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
+        ToastSlot(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
     }
 }
 
