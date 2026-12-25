@@ -372,7 +372,10 @@ class PhoneStatesTest {
             after(1_000)
             assertEquals("task ends", asked.last(), what)
             assertEquals(1, asked.count { it.startsWith("task ends") }, what)
-            assertFalse(engine.playWhenReady, what)
+            phone.free = true
+            engine.load(items, 0, 0)
+            after(1_000)
+            assertFalse(engine.playWhenReady, "$what, and its songs come after")
         }
 
         phone.free = true
