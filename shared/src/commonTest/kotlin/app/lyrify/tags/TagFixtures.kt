@@ -1,6 +1,7 @@
 package app.lyrify.tags
 
 import okio.Buffer
+import kotlin.io.encoding.Base64
 import kotlin.random.Random
 
 /**
@@ -9,6 +10,9 @@ import kotlin.random.Random
  * JVM. Not playable; the device tests use real encoded fixtures.
  */
 object TagFixtures {
+    /** A PNG of one pixel. */
+    val PNG: ByteArray = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
+
     /** MPEG-1 Layer III, 128 kbps, 44.1 kHz, no padding: a 417-byte frame. */
     private val MP3_FRAME_HEADER = byteArrayOf(0xFF.toByte(), 0xFB.toByte(), 0x90.toByte(), 0x00)
     const val MP3_FRAME_BYTES: Int = 417
