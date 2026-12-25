@@ -16,7 +16,6 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
-    <!-- Two facts on one line, "2 albums · 14 songs". -->
 
     <string name="lib_done">Done</string>
 

@@ -213,25 +213,28 @@ class PlayerShellIosTest {
         features = { it.switched(lit) }
         show(graph)
         val found = mutableMapOf<String, Collection<String>>()
+        // A new shell each time, with the switch as it stays: the shell keeps the tabs it started with, and a sheet left open is not there the next.
+        fun shell(place: String, go: () -> Unit, on: Boolean): Map<Pair<Int, Boolean>, String> {
+            runOnUiThread {
+                lit = on
+                launch++
+            }
+            waitForIdle()
+            waitFor(hasContentDescription("Library") and isSelectable()) { "at $place" }
+            settle()
+            go()
+            settle()
+            return takers()
+        }
         for ((place, go) in places) {
+            val dark = shell(place, go, on = false).map { (taker, says) -> says to taker.second }
             var at = 0
             do {
-                // A new shell each time: a sheet left open is not there the next.
-                runOnUiThread {
-                    lit = false
-                    launch++
-                }
-                waitForIdle()
-                waitFor(hasContentDescription("Library") and isSelectable()) { "at $place" }
-                settle()
-                go()
-                settle()
-                val dark = takers()
-                runOnUiThread { lit = true }
-                settle()
-                val new = takers() - dark.keys
-                if (at == 0) found[place] = new.values
-                new.entries.elementAtOrNull(at)?.let { (taker, says) ->
+                // By what they say, as a new shell's nodes are others.
+                val left = dark.toMutableList()
+                val new = shell(place, go, on = true).entries.filterNot { (taker, says) -> left.remove(says to taker.second) }
+                if (at == 0) found[place] = new.map { it.value }
+                new.elementAtOrNull(at)?.let { (taker, says) ->
                     val (node, held) = taker
                     val before = words()
                     val plays = player.asked.size

@@ -474,7 +474,7 @@ private class PlainBack(private val nav: Navigator) : ShellBack {
  */
 private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: BackSwipe, reduced: Boolean): ShellBack {
     val from = nav.state
-    val to = from.back()
+    val to = nav.behind
     if (to == null || reduced) return PlainBack(nav)
     val origin = pageLayerOf(from)
     val dest = pageLayerOf(to)
