@@ -109,13 +109,14 @@ class SettingsPageTest {
                 SettingItem.REMEMBER, SettingItem.CLIPS, SettingItem.SKIPS,
                 SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
+                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK,
                 SettingItem.TOUR, SettingItem.LICENCES,
             ),
             drawn(),
         )
         assertUnderTheirSections()
         val sections = SettingsSection.entries.filter { compose.onAllNodesWithText(sharedWords(it.title)).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(listOf(SettingsSection.PLAYBACK, SettingsSection.LIBRARY, SettingsSection.DISPLAY, SettingsSection.ABOUT), sections)
+        assertEquals(listOf(SettingsSection.PLAYBACK, SettingsSection.LIBRARY, SettingsSection.DISPLAY, SettingsSection.HUDDLE, SettingsSection.ABOUT), sections)
         compose.onNodeWithText("Advanced").assertDoesNotExist()
         compose.onNodeWithText("Version 1.0").assertExists()
         for (item in SettingItem.entries - drawn().toSet() - SettingItem.BAR_HIDE) {
@@ -124,6 +125,8 @@ class SettingsPageTest {
         }
         search(sharedWords(SettingItem.BAR_HIDE.title))
         assertTrue(SettingItem.BAR_HIDE in drawn())
+        search(sharedWords(SettingItem.HUDDLE_WIFI.title))
+        assertTrue(SettingItem.HUDDLE_WIFI in drawn())
         search("crash")
         compose.onNodeWithText("No setting matches").assertExists()
     }
@@ -145,16 +148,6 @@ class SettingsPageTest {
         val added = listOf(SettingItem.LEVELLING, SettingItem.GAPLESS, SettingItem.BOOST)
         assertEquals(added, drawn().filter { it in added })
         assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
-    }
-
-    @Test
-    fun `once the iPhone has friends' song files, Huddle's rows for them are there and found, before its song picker is`() {
-        show(iphone.copy(songFiles = true, sendSongs = false)) { IphonePage(all) }
-        val added = listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK)
-        assertEquals(added, drawn().filter { it.section == SettingsSection.HUDDLE })
-        assertUnderTheirSections()
-        search(sharedWords(SettingItem.HUDDLE_WIFI.title))
-        assertTrue(SettingItem.HUDDLE_WIFI in drawn())
     }
 
     // Display is the iPhone's third section and Android's fourth: from the top it is off the page, and the ones after it fill the page.
