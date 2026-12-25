@@ -4,6 +4,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
+import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
@@ -22,6 +24,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -283,6 +286,38 @@ class IosShellTest {
     }
 
     @Test
+    fun aRestoredPageTheIphoneHasNoScreenForIsLeftOut() = runComposeUiTest {
+        coverPort = IosCovers
+        var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
+        setContent {
+            registry?.let { saved ->
+                CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Get started").performClick()
+        waitForIdle()
+        onNodeWithText("Skip tour").performClick()
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        waitForIdle()
+        val here = checkNotNull(newestNavigator).state
+        // The shell's own saved state, but for Settings on top, as a KJB that had its screen would have kept it.
+        var changed = 0
+        val kept = runOnUiThread { checkNotNull(registry).performSave() }.mapValues { (_, values) ->
+            values.map { if (it == here.encode()) here.open(Page.Settings()).encode().also { changed++ } else it }
+        }
+        assertEquals(1, changed)
+        runOnUiThread { registry = null }
+        waitForIdle()
+        runOnUiThread { registry = SaveableStateRegistry(kept) { true } }
+        waitForIdle()
+        assertEquals(here, checkNotNull(newestNavigator).state)
+        onNode(hasContentDescription("Playlists") and isSelectable()).assertIsSelected()
+    }
+
+    @Test
     fun aDoubleTapOnALibrarySongKeepsItAsAFavourite() = runComposeUiTest {
         val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
@@ -326,6 +361,35 @@ class IosShellTest {
             waitFor(hasText("Add music"))
             onNodeWithText("Add music").performClick()
             waitFor(hasText("From Files"))
+        }
+    }
+
+    @Test
+    fun addMusicOpensFromTheMenuOnEveryTabOfLibrary() {
+        val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        }
+        // A shell for each: Add music's sheet stays open at the end.
+        for (tab in listOf("Songs", "Playlists", "Albums", "Artists", "Folders")) runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            waitForIdle()
+            onNodeWithText("Get started").performClick()
+            waitForIdle()
+            onNodeWithText("Skip tour").performClick()
+            waitFor(hasText(tab) and isSelectable()) { "for $tab" }
+            onNode(hasText(tab) and isSelectable()).performScrollTo().performClick()
+            waitForIdle()
+            onNode(hasText(tab) and isSelectable()).assertIsSelected()
+            onNodeWithContentDescription("More options").performClick()
+            waitFor(hasText("Add music")) { "on $tab" }
+            onNodeWithText("Add music").performClick()
+            waitFor(hasText("From Files")) { "from $tab" }
         }
     }
 

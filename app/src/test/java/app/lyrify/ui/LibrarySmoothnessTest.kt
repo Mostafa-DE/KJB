@@ -1593,7 +1593,7 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
     }
 
-    /** What Library's Folders tab shows over [of]: its count, folders and songs, top to bottom. What it plays goes to [played]. */
+    /** What Library's Folders tab shows over [of]: its count, folders and songs, top to bottom. What it plays goes to [played], a shuffle from -1. */
     private fun foldersTab(of: List<Song>, played: MutableList<Triple<List<Song>, Int, QueueSource>> = mutableListOf()): () -> List<String> {
         val app = uiGraph
         compose.setContent {
@@ -1602,6 +1602,8 @@ class LibrarySmoothnessTest {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(of, Settings())))
                     override val player = object : PlayerUiPort by app.player {
                         override fun play(songs: List<SongRef>, start: Int, source: QueueSource) { played += Triple(songs.map { ref -> of.first { it.ref == ref } }, start, source) }
+
+                        override fun shuffle(songs: List<SongRef>, source: QueueSource) = play(songs, -1, source)
                     }
                 }
             }
@@ -1643,8 +1645,10 @@ class LibrarySmoothnessTest {
         compose.waitUntil(10_000) { played.isNotEmpty() }
         compose.onNode(onScreen and hasContentDescription(sharedWords("lib_play")) and hasClickAction()).performClick()
         compose.waitUntil(10_000) { played.size == 2 }
+        compose.onNode(onScreen and hasContentDescription(sharedWords("lib_shuffle")) and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { played.size == 3 }
         val source = QueueSource(SourceKind.FOLDER, "", "Folders")
-        assertEquals(listOf(Triple(loose + songs.take(3), 1, source), Triple(loose + songs.take(3), 0, source)), played)
+        assertEquals(listOf(1, 0, -1).map { Triple(loose + songs.take(3), it, source) }, played)
     }
 
     @Test
@@ -1658,7 +1662,7 @@ class LibrarySmoothnessTest {
         compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
         compose.waitUntil("M's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("M 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(26f) }
-        compose.waitUntil("the songs in no folder are under Z's", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Kit made-up song 1,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("Z's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Z 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
