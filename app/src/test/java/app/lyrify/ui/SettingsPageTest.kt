@@ -164,6 +164,11 @@ class SettingsPageTest {
         // The search is over: the row above it on the page, which it did not find.
         compose.onNodeWithText(sharedWords(SettingItem.THEME.title)).assertIsDisplayed()
         compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).assertIsNotDisplayed()
+        // Display is too near the page's end to tell: Library, the iPhone's second section and Android's third, is not.
+        search("library tabs")
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).performClick()
+        compose.onNodeWithText(sharedWords(SettingItem.TABS.title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords(SettingsSection.LIBRARY.title)).assertIsDisplayed()
     }
 
     @Test

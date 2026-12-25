@@ -39,7 +39,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     ),
     Shipped("Okio", "com.squareup.okio: okio 3.18.2", APACHE, "Square, Inc.", listOf(APACHE_TEXT)),
     Shipped("Ktor", "io.ktor 3.6.2: ktor-client-darwin and what it brings, Huddle's requests and its live link", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
-    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped("kotlinx-io", "org.jetbrains.kotlinx: kotlinx-io-core 0.9.3 and kotlinx-io-bytestring 0.9.3, brought in by Ktor and cryptography-kotlin", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("cryptography-kotlin", "dev.whyoleg.cryptography 0.6.0, Huddle's keys", APACHE, "Oleg Yukhnevich and contributors", listOf(APACHE_TEXT)),
     Shipped(
         "Firebase",

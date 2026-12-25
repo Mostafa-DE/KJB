@@ -45,8 +45,9 @@ data class LibraryHits(
  * "&" as "and", a few letters that have no decomposition as their plain letter ("ø" as "o"), invisible format
  * characters dropped, and every run of anything but letters and digits as one space, trimmed. TrackNames.normalize's
  * rules, one character at a time so a match maps back to the text ([match]). A letter or mark newer than the phone's own
- * Unicode goes by KJB's tables ([classOf], [LATER_SPACING_MARKS]), so every phone finds it. The lyrics index stores its
- * lines folded so: any change here needs a new SqliteLyricsIndexStore.SCHEMA.
+ * Unicode goes by KJB's tables ([classOf], [LATER_SPACING_MARKS]), so every phone finds it as it is written; what it
+ * decomposes to is the phone's own. The lyrics index stores its lines folded so: any change here needs a new
+ * SqliteLyricsIndexStore.SCHEMA.
  */
 fun fold(text: String): String = fold(text, places = null)
 
