@@ -159,7 +159,7 @@ class IosHuddleGraph(
     val history = SqlHuddleLog(plays, log = log)
 
     /** The live link from its opening on, till its close is done or it is dropped: once open, the server sends this phone no wake-up. */
-    private val link = MutableStateFlow<SocketLink?>(null)
+    internal val link = MutableStateFlow<SocketLink?>(null)
 
     /** With no linger: iOS stops KJB before a minute is over, and the server would still take it for watching. */
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, followed(it), clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble, times = SocketTimes(lingerMs = 0)) }
