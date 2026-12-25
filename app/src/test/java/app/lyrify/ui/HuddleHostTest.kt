@@ -1294,8 +1294,10 @@ class HuddleHostTest {
         val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_open", "_camp_files", "_camp_requests", "_invite")
         fun saysAllBut(vararg left: String) {
             val said = all - left.toSet()
-            runCatching { compose.waitUntil(5_000) { all.filter { shown(sharedWords("huddle_privacy$it")) } == said } }
-            assertEquals(said, all.filter { shown(sharedWords("huddle_privacy$it")) })
+            // By its whole text: one that is part of another is not taken for it.
+            fun drawn() = all.filter { compose.onAllNodes(hasText(sharedWords("huddle_privacy$it"))).fetchSemanticsNodes().isNotEmpty() }
+            runCatching { compose.waitUntil(5_000) { drawn() == said } }
+            assertEquals(said, drawn())
         }
         saysAllBut("_wake_iphone")
         // The iPhone in release 1: its Camps, songs, song files and Settings on.
