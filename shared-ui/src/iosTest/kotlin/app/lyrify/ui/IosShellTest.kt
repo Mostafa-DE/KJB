@@ -1444,7 +1444,8 @@ class IosShellTest {
             }
             waitFor(hasText("Join") and hasClickAction()) { "sheet = $sheet" }
             onNode(hasText("Join") and hasClickAction()).performClick()
-            runCatching { waitUntil(timeoutMillis = 5_000) { opened == 1 } }
+            // That the shell then opens the player, Library's Join holds (PlayerShellIosTest).
+            waitUntil("Join asks for the player", 5_000) { opened > 0 }
             assertEquals(listOf(CampPhase.JOINING, CAMP, 1, null), graph.camp.view.value.let { listOf(it.phase, it.campId, opened, sheet) })
         } finally {
             graph.close()
