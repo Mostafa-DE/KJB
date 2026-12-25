@@ -49,6 +49,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -77,6 +78,7 @@ import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookKind
+import app.lyrify.books.BooksGraph
 import app.lyrify.books.partTitle
 import app.lyrify.books.sleepToChapterEnd
 import app.lyrify.books.toBookmark
@@ -108,6 +110,7 @@ import app.lyrify.player.sleepAfter
 import app.lyrify.player.sleepFor
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.player.pickedSource
+import app.lyrify.player.same
 import app.lyrify.player.toSpot
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.stats.StatsGraph
@@ -272,7 +275,7 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
         ExtrasSheet.BOOKMARK -> extras.noting?.let { at ->
             BookmarkNoteDialog(at.mark, onDismiss = extras::close) { note ->
                 extras.close()
-                extras.extras.change { it.withNote(at.song.path, at.mark.id, note) }
+                extras.extras.change { it.withNote(at.song.path, at.mark, note) }
             }
         }
         ExtrasSheet.BOOKMARKS -> BookmarksSheet(extras, ui)
@@ -456,6 +459,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
     val state = store.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val usualAtOpen = remember { store.state.value.usual }
+    val readAtOpen = remember { store.readable }
     // A book plays at its own speed, kept with the book (BooksScreen.kt).
     val book = rememberBookSpeed(ui)
     val speed = book?.speed ?: state.speedOf(path)
@@ -533,7 +537,8 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
             return@LyrifySheet
         }
         SheetSwitch(R.drawable.ic_music_note, stringResource(R.string.speed_this_song), stringResource(if (own) R.string.speed_this_song_on else R.string.speed_this_song_off), own) { on ->
-            store.change { it.thisSongOnly(ui.ref(), on, usualAtOpen) }
+            // Opened before the usual speed was read, and none set by then: back to the one kept.
+            store.change { it.thisSongOnly(ui.ref(), on, store.usualKept?.takeIf { !readAtOpen && usualAtOpen == Speed() } ?: usualAtOpen) }
         }
         Text(stringResource(if (own) R.string.speed_own_sentence else R.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
@@ -544,7 +549,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 /** "Bookmark at 1:02" with its note to write or change ([mark]'s own to start), the keyboard up at once. */
 @Composable
 private fun BookmarkNoteDialog(mark: Bookmark, onDismiss: () -> Unit, onSave: (String) -> Unit) {
-    var note by rememberSaveable(mark.id) { mutableStateOf(mark.note) }
+    var note by rememberSaveable { mutableStateOf(mark.note) }
     val focus = remember { FocusRequester() }
     FocusOnOpen(focus, opens = 1)
     val save = { onSave(note) }
@@ -613,6 +618,9 @@ fun SongBookmarks(song: SongRef, close: () -> Unit) {
     }
 }
 
+/** The bookmark whose note is written, as a turned screen keeps it: what tells it from the others ([same]). */
+private val BookmarkSaver = listSaver<Bookmark?, Long>({ mark -> mark?.let { listOf(it.id, it.positionMs, it.addedAt) }.orEmpty() }, { (id, positionMs, addedAt) -> Bookmark(id, positionMs, "", addedAt) })
+
 /**
  * Bookmarks as a list ([marks]: a song's, or a [book]'s parts' in the book's order, a folder book's part named under
  * the note): a tap plays from the spot ([onPlay]); the pencil changes the note in the note dialog; × removes it, with
@@ -625,14 +633,15 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
     val resources = LocalResources.current
     // The toast outlives the sheet or page the bookmark was removed in: it runs in the activity's scope, not theirs.
     val scope = LocalLifecycleOwner.current.lifecycleScope
-    var editing by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editing by rememberSaveable(stateSaver = BookmarkSaver) { mutableStateOf<Bookmark?>(null) }
+    val edited = editing?.let { mark -> marks.map { it.mark }.same(mark) }
     marks.forEach { at ->
         key(at.mark.id) {
             BookmarkRow(
                 at.mark,
                 part = book?.takeIf { it.kind == BookKind.FOLDER }?.parts?.firstOrNull { it.path == at.song.path }?.let(::partTitle),
                 onPlay = { onPlay(at) },
-                onEdit = { editing = at.mark.id },
+                onEdit = { editing = at.mark },
                 onRemove = {
                     PlayerGraph.extras(context).change { it.withoutBookmark(at.song.path, at.mark.id) }
                     scope.launch {
@@ -643,10 +652,10 @@ internal fun BookmarkList(marks: List<SongMark>, book: Book?, onPlay: (SongMark)
             )
         }
     }
-    marks.firstOrNull { it.mark.id == editing }?.let { at ->
+    marks.firstOrNull { it.mark == edited }?.let { at ->
         BookmarkNoteDialog(at.mark, onDismiss = { editing = null }) { note ->
             editing = null
-            PlayerGraph.extras(context).change { it.withNote(at.song.path, at.mark.id, note) }
+            PlayerGraph.extras(context).change { it.withNote(at.song.path, at.mark, note) }
         }
     }
 }
@@ -700,6 +709,7 @@ internal fun jumpTo(context: Context, song: SongRef, positionMs: Long) {
     val core = PlayerGraph.core(context)
     if (library?.bookOf(song.path) == null && campCopy(HuddleGraph.camp(context).view.value, core.book.value.current, playing = true)) return connection.markAlone(song, positionMs)
     PlayerGraph.extras(context).jumpingTo = song.path
+    library?.bookOf(song.path)?.let(BooksGraph.store(context)::chose)
     if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, pickedSource(""), core.now()) }) connection.play()
 }
 
