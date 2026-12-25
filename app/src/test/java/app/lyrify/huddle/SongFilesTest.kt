@@ -8882,7 +8882,7 @@ class SongFilesTest {
         const val HUDDLE_NOW = 1_700_000_000_000L
 
         /** The time limit of a Camp's end-to-end test, the only one its looks have ([lookTill]). */
-        val END_TO_END_MAX = 30.minutes
+        val END_TO_END_MAX = 10.minutes
         const val WORLD_SEEDS = 25
         const val WORLD_STEPS = 25
         val made = java.util.concurrent.atomic.AtomicInteger()
