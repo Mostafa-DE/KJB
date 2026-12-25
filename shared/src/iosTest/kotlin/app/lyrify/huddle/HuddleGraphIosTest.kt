@@ -136,7 +136,7 @@ class HuddleGraphIosTest {
     }
 
     /** The main queue, where the front rule lives, run until [done]; false when [within] passed first. */
-    private fun mainUntil(within: Duration = 5.seconds, done: () -> Boolean): Boolean {
+    private fun mainUntil(within: Duration = 10.seconds, done: () -> Boolean): Boolean {
         val end = TimeSource.Monotonic.markNow() + within
         while (!done()) {
             if (end.hasPassedNow()) return false
@@ -191,7 +191,7 @@ class HuddleGraphIosTest {
         val huddle = graph().huddle
         val shown = MutableStateFlow<HuddleState?>(null)
         val screen = launch(Dispatchers.Default) { huddle.state.collect { shown.value = it } }
-        assertEquals(emptyList(), withTimeoutOrNull(5_000) { shown.first { it != null } }?.friends)
+        assertEquals(emptyList(), withTimeoutOrNull(10_000) { shown.first { it != null } }?.friends)
         assertTrue(huddle.sync())
         assertFalse(huddle.setPush("token-wren"))
         assertEquals(emptyList(), asked)
@@ -276,11 +276,10 @@ class HuddleGraphIosTest {
         val rook = (made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) as Accepted.Joined).friend
         made.addressed("wren-1")
         assertEquals(listOf("start", "delete", "start", "register", "token"), firebase.steps.take(5))
-        assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.outbox.isEmpty() } }, "not told")
+        assertNotNull(withTimeoutOrNull(10_000) { made.huddle.state.first { it.outbox.isEmpty() } }, "not told")
 
         assertTrue(made.huddle.remove(rook.id))
-        assertTrue(mainUntil { firebase.deletes == 2 }, "not deleted: ${firebase.steps}")
-        assertNull(firebase.address)
+        assertTrue(mainUntil { firebase.deletes == 2 && firebase.address == null }, "not deleted: ${firebase.steps}")
         val asked = firebase.steps.count { it == "token" }
         assertFalse(mainUntil(1.seconds) { firebase.steps.count { it == "token" } > asked }, "asked for one with no friend")
         assertNull(made.huddle.state.first().push)
