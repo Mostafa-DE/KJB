@@ -966,6 +966,7 @@ class HuddleGraphIosTest {
         val answered = MutableStateFlow(false)
         val ends = MutableStateFlow(false)
         val taken = MutableStateFlow(0)
+        val full = MutableStateFlow(false)
         val free = MutableStateFlow(false)
         val made = sending(server) { request ->
             server.exchange(request).also {
@@ -982,16 +983,18 @@ class HuddleGraphIosTest {
             withTimeout(10.seconds) { made.underWay.first { it == 1 } }
             server.let.value = 3
             withTimeout(10.seconds) { answered.first { it } }
-            // Every other thread of Dispatchers.IO taken: what watches the front runs only once the part is over, on its thread.
-            repeat(IO_THREADS - 1) {
+            // Every other thread of Dispatchers.IO taken, till one more does not start: what watches the front runs only once
+            // the part is over, on its thread, after that one more, which lets it through.
+            while (!full.value) {
+                val before = taken.value
+                assertTrue(before < 1_000, "always one more thread")
                 launch(Dispatchers.IO) {
+                    if (full.value) return@launch
                     taken.update { it + 1 }
                     while (!free.value) usleep(1_000u)
                 }
+                full.value = withTimeoutOrNull(1.seconds) { taken.first { it > before } } == null
             }
-            withTimeout(10.seconds) { taken.first { it == IO_THREADS - 1 } }
-            val more = launch(Dispatchers.IO) {}
-            assertNull(withTimeoutOrNull(100) { more.join() }, "a thread is free")
 
             post(UIApplicationDidEnterBackgroundNotification)
             assertEquals(listOf("asked"), tasks)
