@@ -355,7 +355,7 @@ class SongMenuSheetTest {
             val media3Asked = AtomicBoolean()
             val watched = object : ContextWrapper(compose.activity) {
                 override fun getApplicationContext(): Context {
-                    if (Thread.currentThread().stackTrace.any { it.className.startsWith("androidx.media3.inspector.") }) media3Asked.set(true)
+                    if (Thread.currentThread().stackTrace.any { it.className.startsWith("androidx.media3.") }) media3Asked.set(true)
                     return super.getApplicationContext()
                 }
             }

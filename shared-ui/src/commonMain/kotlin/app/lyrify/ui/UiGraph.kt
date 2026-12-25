@@ -99,7 +99,7 @@ interface UiGraph {
 
     /**
      * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
-     * slot till U4c moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     * slot till U4c's c-3 moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)

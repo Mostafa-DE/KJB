@@ -25,9 +25,6 @@ import androidx.compose.ui.unit.toSize
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.R
-import kotlinx.coroutines.runBlocking
-import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -49,16 +46,6 @@ class FavouritesHeadDeviceTest {
     private val title = context.getString(R.string.lib_favourites)
     private val play = sharedWords("lib_play")
     private val shuffle = context.getString(R.string.lib_shuffle)
-
-    /** :shared-ui's words for [name], as IndexStripDeviceTest reads them: its Res is internal. */
-    private fun sharedWords(name: String): String {
-        val res = Class.forName("app.lyrify.sharedui.Res")
-        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
-        check(all is Map<*, *>)
-        val words = all[name]
-        check(words is StringResource) { name }
-        return runBlocking { getString(words) }
-    }
 
     @Test
     fun onANarrowScreenAtFontScaleOneTheHeadStaysWithin120DpWithShuffleAndPlayUnderIt() {
