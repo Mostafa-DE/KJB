@@ -90,6 +90,8 @@ import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
@@ -98,7 +100,7 @@ import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
@@ -141,7 +143,7 @@ internal object IosUiGraph : UiGraph {
 
     override val songFiles: SongFilesPort = NoSongFiles
 
-    override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+    override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
     /** None till I5's notices: nothing to keep quiet. */
     override fun huddleInFront(): Job = Job()
@@ -151,6 +153,12 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
             done.resume(undecided(settings?.authorizationStatus))
         }
+    }
+
+    /** iOS asks only once of itself; later calls answer without a prompt. */
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = {
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
     /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
@@ -366,8 +374,7 @@ internal object IosUiGraph : UiGraph {
         }
     }
 
-    /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
-    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = IosHuddleGraph.graph().answer(song, path, yes)
 
     override val shareSheet: ShareSheet = IosShareSheet { keyRoot() }
 

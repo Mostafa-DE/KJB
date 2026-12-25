@@ -291,6 +291,10 @@ interface UiGraph {
      */
     suspend fun noticesUndecided(): Boolean
 
+    /** Asks the phone, once called, to let KJB notify ([HuddleHost]'s first friend) when it does not yet; nothing when it does. */
+    @Composable
+    fun rememberNoticeAsk(): () -> Unit
+
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
 
@@ -363,7 +367,7 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
+    /** A Camp to start or join: off on the iPhone until its player plays one (U3h), so nothing offers one that cannot start. */
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,

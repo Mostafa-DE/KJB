@@ -287,6 +287,14 @@ private const val TICK_MS: Long = Huddle.FAST_MS
 /** The rows read so far (null until the first page is read), and whether a read failed: [rows] stay as they were. */
 class Pages<T>(val rows: List<T>?, val failed: Boolean = false)
 
+/**
+ * Whether the friend [id] is gone, so what is open of theirs closes or says so: no friend any more, nor a past one where
+ * those do too ([past]). Never while huddle.json can't be read ([HuddleState.standIn]): it waits, not drawn, till they are
+ * read, on Android when the screen starts again.
+ */
+internal fun HuddleState.gone(id: String, past: Boolean = true): Boolean =
+    !standIn && friends.none { it.id == id } && !(past && this.past.any { it.id == id })
+
 // In the composition
 
 /** The app's [Huddle] ([UiGraph.huddle]). */

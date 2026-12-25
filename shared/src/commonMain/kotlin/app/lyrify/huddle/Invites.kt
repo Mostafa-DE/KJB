@@ -72,6 +72,13 @@ object Invites {
     }
 
     /**
+     * Whether [link], handed to KJB by the phone, is an invite's: https, one of [hosts], the path and a code after the `#`.
+     * One whose code [parse] can't read is too: the sheet says it doesn't work.
+     */
+    fun opens(link: String, hosts: Collection<String>): Boolean =
+        OPENED.matchEntire(link)?.groupValues?.get(1)?.let { host -> hosts.any { it.equals(host, ignoreCase = true) } } == true
+
+    /**
      * The invite in [text]: a link on one of [hosts] (alone, or in a chat's message), or the code after its `#` pasted
      * alone; null for anything else, a link changed on the way, a code cut short or a key that is not one.
      */
@@ -153,6 +160,9 @@ object Invites {
 
     /** An invite link in any text: https, a host, the path, then the code (base64url). */
     private val LINK = Regex("""https://([A-Za-z0-9.-]+)(?::443)?/i/?#([A-Za-z0-9_-]+)""")
+
+    /** An invite link alone, as a phone opens it. */
+    private val OPENED = Regex("""https://([A-Za-z0-9.-]+)(?::443)?/i/?#[A-Za-z0-9_.-]+""")
 
     /** An invite's code pasted alone; never longer than a link could carry. */
     private val CODE = Regex("""[A-Za-z0-9_-]{100,4000}""")
