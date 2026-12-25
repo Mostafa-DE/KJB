@@ -400,8 +400,8 @@ fun PointerInputChange.takeMoveX(): Float {
  * Back N s, Previous, Play/Pause, Next, Forward N s: the seek buttons smaller, showing the chosen amounts. In a [book],
  * 30 s each way, and Previous and Next go by chapter ([chapterStep]), with the chapter icons ([stepIcons]). In a Camp,
  * [steer] takes Previous, Next and the seeks where the Camp says (CampScreen.kt); Play/Pause stays this phone's own.
- * With nothing loaded (no [ui], in a Camp whose song is not here) the seeks are off, Previous and Next go to [steer], and
- * Play is on only for one who paused here, back into the Camp ([onRejoin]).
+ * With nothing loaded (no [ui], in a Camp whose song is not here) the seeks are off, Previous and Next go to [steer] and
+ * are off without it, and Play is on only for one who paused here, back into the Camp ([onRejoin]).
  */
 @Composable
 fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null, onRejoin: (() -> Unit)? = null) {

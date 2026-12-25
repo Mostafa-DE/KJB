@@ -518,12 +518,14 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
         CampSheet.Members -> {
             val now by rememberNow()
             val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }
+            val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
+            val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
             val faces = campFaces(view, huddle)
             // A member's HERE tells the host a gap later: their own row shows the tap at once.
             var drinking by remember { mutableStateOf(faces.any { it.you && it.drink }) }
             CampMembersSheet(
                 faces.map { if (it.you) it.copy(drink = drinking) else it },
-                getting = campMissing(view, playing, camp.files),
+                getting = campMissing(view, playing, camp.files).takeIf { view.phase != CampPhase.JOINING && (!it || campComes(view, playing, incoming, streaming)) },
                 onControl = if (view.phase == CampPhase.HOSTING) { face, on -> scope.launch { camp.letControl(face.key, on) } } else null,
                 onInvite = if (view.phase == CampPhase.HOSTING || campBrings(view, huddle)) { { onSheet(CampSheet.Invite) } } else null,
                 onDrink = if (view.phase != CampPhase.HOSTING && campSocial(view, huddle)) { on -> scope.launch { if (camp.drink(on)) drinking = on } } else null,
@@ -1117,12 +1119,12 @@ fun CampQueueSheet(
     }
 }
 
-/** A member's Next while only [host] controls (flow 4): Ask to skip [song], Listen on my own ([onOwn]: the next song, stepped out; null, not offered), or Cancel. */
+/** A member's Next while only [host] controls (flow 4): Ask to skip [song], Listen on my own ([onOwn]: the next song, stepped out; null, neither offered nor named), or Cancel. */
 @Composable
 fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOwn: (() -> Unit)?, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(Res.string.camp_controls_title, host), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
-        Text(stringResource(Res.string.camp_controls_text, host, song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
+        if (onOwn != null) Text(stringResource(Res.string.camp_controls_text, host, song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
         ActionRow(glyph(Glyph.SKIP_NEXT_FILL), stringResource(Res.string.camp_ask_skip), supporting = stringResource(Res.string.camp_ask_skip_text, host), onClick = onAsk)
         if (onOwn != null) ActionRow(glyph(Glyph.HEADPHONES), stringResource(Res.string.camp_own), supporting = stringResource(Res.string.camp_own_text), onClick = onOwn)
         LyrifyButton(stringResource(Res.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
@@ -1197,7 +1199,8 @@ private fun CampLineChips(codes: List<String>, words: List<StringResource>, none
  * Who's in the Camp (cm1, the owner's 4.3 ask), from the header's faces: everyone in it ([faces], [campFaces]), the
  * host first, then the members as its state lists them (listening first, Q14), each with their face and, in plain
  * words, where they are: away (their own Pause or music, or not heard from for a while), getting the song (yours as
- * this phone knows it, [getting]; a member's as the host lists them), or listening, and whether they can control (cm1).
+ * this phone knows it, [getting]; nothing for null, joining or a song that never comes; a member's as the host lists them), or
+ * listening, and whether they can control (cm1).
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
  * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
  * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]), and another's offers Add
@@ -1205,7 +1208,7 @@ private fun CampLineChips(codes: List<String>, words: List<StringResource>, none
  * as one, its buttons apart.
  */
 @Composable
-fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onAddFriend: ((CampFace) -> Unit)? = null, onDismiss: () -> Unit) {
+fun CampMembersSheet(faces: List<CampFace>, getting: Boolean?, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onAddFriend: ((CampFace) -> Unit)? = null, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(Res.string.camp_members), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp).semantics { heading() })
         faces.forEach { face ->
@@ -1221,15 +1224,14 @@ fun CampMembersSheet(faces: List<CampFace>, getting: Boolean, onControl: ((CampF
                         listOfNotNull(
                             stringResource(Res.string.camp_host).takeIf { face.host },
                             stringResource(Res.string.camp_you).takeIf { face.you },
-                            stringResource(
-                                when {
-                                    face.lost -> Res.string.camp_lost
-                                    face.drink -> Res.string.camp_drink
-                                    face.away -> Res.string.camp_away
-                                    face.getting || face.you && getting -> Res.string.camp_getting_song
-                                    else -> Res.string.camp_listening
-                                },
-                            ),
+                            when {
+                                face.lost -> Res.string.camp_lost
+                                face.drink -> Res.string.camp_drink
+                                face.away -> Res.string.camp_away
+                                face.you && getting == null -> null
+                                face.getting || face.you && getting == true -> Res.string.camp_getting_song
+                                else -> Res.string.camp_listening
+                            }?.let { stringResource(it) },
                             stringResource(Res.string.camp_member_controls).takeIf { face.controls },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
