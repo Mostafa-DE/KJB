@@ -108,8 +108,9 @@ suspend fun Huddle.sharedSong(
 ): Pair<CardSong, Boolean>? {
     if (state.first().friends.none { it.sharePlays }) return null
     val songs = (library.first { it !is LibraryState.Loading } as? LibraryState.Ready)?.library ?: return null
+    // A book's part the user marked can start before the player had the library: its play is no song's, not a Camp's either.
+    if (songs.bookOf(path) != null) return null
     val song = songs.song(path) ?: arriving() ?: return inCamp()?.let { it to false }
-    // A book's part the user marked can start before the player had the library: its play is no song's.
-    if (song.isAudiobook || song.isPodcast || songs.bookOf(path) != null) return null
+    if (song.isAudiobook || song.isPodcast) return null
     return Messages.song(song) to favourites.first().any { it.path == path }
 }

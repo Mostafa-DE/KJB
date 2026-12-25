@@ -1023,7 +1023,7 @@ class HuddleGraphIosTest {
         assertTrue(before.huddle.setName("Rook"))
         before.close()
         val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
-        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = true) { false }
+        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, { flowOf(emptyList()) }, arguments, debug = true) { false }
         assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
         assertEquals(IosHuddleGraph.launchFolder(arguments(), debug = true), tested.folder, "the settings' folder too")
         assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
@@ -1033,7 +1033,7 @@ class HuddleGraphIosTest {
         IosHuddleGraph.close()
         FileSystem.SYSTEM.deleteRecursively(tested.folder)
 
-        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = false) { false }
+        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, { flowOf(emptyList()) }, arguments, debug = false) { false }
         assertEquals(folder, release.folder)
         assertEquals("Rook", release.huddle.state.first().name)
         assertNotNull(release.socket)
