@@ -1,6 +1,9 @@
 package app.lyrify.tags
 
+import app.lyrify.tags.TagFixtures.aac
+import app.lyrify.tags.TagFixtures.aiff
 import app.lyrify.tags.TagFixtures.audioPackets
+import app.lyrify.tags.TagFixtures.chunk
 import app.lyrify.tags.TagFixtures.flac
 import app.lyrify.tags.TagFixtures.flacAudio
 import app.lyrify.tags.TagFixtures.id3v1
@@ -13,6 +16,7 @@ import app.lyrify.tags.TagFixtures.ogg
 import app.lyrify.tags.TagFixtures.oggPages
 import app.lyrify.tags.TagFixtures.opusPackets
 import app.lyrify.tags.TagFixtures.vorbisPackets
+import app.lyrify.tags.TagFixtures.wav
 import okio.Buffer
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
@@ -323,6 +327,35 @@ class PayloadHashTest {
             assertNull(payload(name, mp3()), name)
         }
         assertNull(PayloadHash.of(folder / "missing.mp3"))
+    }
+
+    @Test
+    fun `a WAV and an AIFF and an AAC are told by their sound whatever their tags and have no payload`() {
+        fun sound(name: String, bytes: ByteArray): String? = PayloadHash.sound(file(name, bytes))
+        val other = Random(8).nextBytes(2_001)
+        val songs = listOf(
+            Triple("a.wav", wav(), listOf(wav("Tin Roof of Auk"), wav() + bigTag(9), wav() + ByteArray(9))) to listOf(wav(audio = other), wav(rate = 48_000)),
+            Triple("a.aif", aiff(), listOf(aiff("Tin Roof of Auk"))) to listOf(aiff(audio = other)),
+            Triple("a.AIFF", aiff(form = "AIFC"), listOf(aiff("Tin Roof of Auk", form = "AIFC"))) to listOf(aiff(audio = other, form = "AIFC")),
+            Triple("a.aac", aac(), listOf(aac("Tin Roof of Auk"))) to listOf(aac(audio = other)),
+        )
+        for ((song, others) in songs) {
+            val (name, bytes, retagged) = song
+            val sound = assertNotNull(sound(name, bytes), name)
+            retagged.forEach { assertEquals(sound, sound(name, it), name) }
+            others.forEach { assertNotEquals(sound, assertNotNull(sound(name, it), name), name) }
+            assertNull(payload(name, bytes), name)
+        }
+    }
+
+    @Test
+    fun `a WAV or AIFF or AAC that is not whole and any other file has no sound of its own`() {
+        val cut = wav().let { it.copyOf(it.size / 2) }
+        val noSound = chunk("RIFF", "WAVE".encodeToByteArray() + chunk("LIST", ByteArray(40), true), true)
+        val files = listOf("cut.wav" to cut, "no sound.wav" to noSound, "aiff.wav" to aiff(), "wav.aiff" to wav(), "empty.wav" to ByteArray(0), "text.aac" to "not audio".encodeToByteArray(),
+            "layer 3.aac" to mp3(), "a.mp3" to wav(), "a.lrc" to wav())
+        for ((name, bytes) in files) assertNull(PayloadHash.sound(file(name, bytes)), name)
+        assertNull(PayloadHash.sound(folder / "missing.wav"))
     }
 
     // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.

@@ -47,6 +47,8 @@ targets:
         # KJB's songs: its Documents folder in the Files app, and in Finder (design.md 6.4). KJB's own data is never in it.
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true
+        # S-3, a draft (design.md section 15): iOS shows it when KJB first asks for the Music app's songs, and ends an app without it.
+        NSAppleMusicUsageDescription: KJB adds songs you downloaded in the Music app. It never changes them.
     settings:
       base:
         # The neutral bundle ID of design.md 10.2 (draft): it names neither the friend nor their domain.

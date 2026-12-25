@@ -80,6 +80,53 @@ object PayloadHash {
     internal fun slice(name: String, open: () -> PayloadFile, bytes: Long): PayloadSlice? =
         read(name, open, bytes)?.let { PayloadSlice(it.payload.format, it.payload.sha256, it.whole) }
 
+    /**
+     * What tells the WAV, AIFF or raw AAC song at [path] from others by its format and its sound alone, whatever its tags, for the
+     * iPhone's import. Never part of [of]: that would change the keys both phones share (ContentKeys) and let the tag writer
+     * change these files. Null for another format, a file that is not well formed or one that cannot be read; [active] as for [of].
+     */
+    internal fun sound(path: Path, active: () -> Unit = {}): String? = try {
+        handle(path).use { handle ->
+            val file = Reader(handle, active)
+            when (path.name.substringAfterLast('.', "").lowercase()) {
+                "wav" -> chunks(file, setOf("RIFFWAVE"), setOf("fmt ", "data"), little = true)
+                "aif", "aiff" -> chunks(file, setOf("FORMAIFF", "FORMAIFC"), setOf("COMM", "SSND"), little = false)
+                "aac" -> {
+                    val start = id3v2End(file, 0)
+                    val sync = file.read(start, 2)
+                    // An ADTS frame starts like an MPEG one, with layer 0.
+                    if (sync[0] != 0xFF.toByte() || sync[1].toInt() and 0xF6 != 0xF0) throw Malformed()
+                    file.hash(start, apeStart(file, start, id3v1Start(file, start)))
+                }
+                else -> null
+            }
+        }
+    } catch (_: IOException) {
+        null // safe: every byte is read then, and that read tells the error
+    } catch (_: Malformed) {
+        null
+    }
+
+    /** The first chunk of each name in [sound], with its name and length, in the file's order; malformed without them all or as none of [forms]. */
+    private fun chunks(file: Reader, forms: Set<String>, sound: Set<String>, little: Boolean): String {
+        if ((file.read(0, 4) + file.read(8, 4)).decodeToString() !in forms) throw Malformed()
+        val digest = sha256()
+        val left = sound.toMutableSet()
+        var at = 12L
+        while (left.isNotEmpty()) {
+            val head = file.read(at, 8)
+            val body = at + 8
+            val size = Buffer().write(head, 4, Int.SIZE_BYTES).run { if (little) readIntLe() else readInt() }.toLong() and 0xFFFFFFFFL
+            if (body + size > file.size) throw Malformed()
+            if (left.remove(head.decodeToString(0, 4))) {
+                digest.update(head, 0, head.size)
+                file.digest(digest, body, body + size)
+            }
+            at = body + size + size % 2
+        }
+        return digest.hex()
+    }
+
     /** A payload hashed up to a limit: [whole] when the limit left nothing out. */
     private class Read(val payload: Payload, val whole: Boolean)
 

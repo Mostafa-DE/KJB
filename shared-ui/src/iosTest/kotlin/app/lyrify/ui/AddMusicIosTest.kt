@@ -1,0 +1,157 @@
+package app.lyrify.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.v2.runComposeUiTest
+import app.lyrify.library.Adding
+import app.lyrify.library.Imported
+import app.lyrify.library.MusicAppSong
+import app.lyrify.library.SongRef
+import platform.Foundation.NSURL
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/** The Add music sheet over a made-up import; the pickers and the Music app's own list are for a real iPhone (I6). */
+@OptIn(ExperimentalTestApi::class)
+class AddMusicIosTest {
+    private var open by mutableStateOf(true)
+    private var adding by mutableStateOf<Adding?>(null)
+    private val told = mutableListOf<String>()
+    private val nothing = Imported(emptyList(), emptyList(), emptyList(), emptyList())
+
+    private fun ComposeUiTest.show(songs: List<MusicAppSong>? = emptyList()) = setContent {
+        CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+            LyrifyTheme {
+                Box(Modifier.fillMaxSize()) {
+                    ToastSlot(Modifier.align(Alignment.BottomCenter))
+                    AddMusicSheet(
+                        open, adding, { songs },
+                        onFiles = { told += "files" },
+                        onSongs = { picked -> told += "songs ${picked.map { it.id }}" },
+                        onStop = { told += "stop" },
+                        onSeen = {
+                            told += "seen"
+                            adding = null
+                        },
+                        onDismiss = { open = false },
+                    )
+                }
+            }
+        }
+    }
+
+    private fun ComposeUiTest.await(text: String) = waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(text).fetchSemanticsNodes().size == 1 }
+
+    private fun song(id: Int, title: String, artist: String?, here: Boolean = true) = MusicAppSong(id.toULong(), title, artist, if (here) NSURL.fileURLWithPath("/$id") else null)
+
+    @Test
+    fun `songs of the Music app are picked by a tap or all at once and one it keeps says why`() = runComposeUiTest {
+        show(listOf(song(1, "Glass Harbour", "Kit"), song(2, "Paper Lantern", "Wren", here = false), song(3, "Tide Bell", "Wren")))
+        onNodeWithText("From Files").performClick()
+        onNodeWithText("From your Music app").performClick()
+        await("Tide Bell")
+        onNodeWithText("Add").assertIsNotEnabled()
+        onNodeWithText("Protected or not downloaded, so KJB can't play it").assertIsNotEnabled()
+
+        // Only what the search shows, and only what can be added.
+        onNode(hasSetTextAction()).performTextInput("wren")
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Glass Harbour").fetchSemanticsNodes().isEmpty() }
+        onNodeWithText("All").performClick()
+        onNodeWithText("Tide Bell").assertIsOn()
+        onNodeWithText("Paper Lantern").assertIsOff()
+        onNodeWithText("Add 1 song").assertIsEnabled().performClick()
+        assertEquals(listOf("files", "songs [3]"), told)
+    }
+
+    @Test
+    fun `without permission the Music app's list says so and where to allow it`() = runComposeUiTest {
+        show(songs = null)
+        onNodeWithText("From your Music app").performClick()
+        await("Open settings")
+        onNodeWithText("KJB isn't allowed to see the songs in your Music app.", substring = true).assertExists()
+    }
+
+    @Test
+    fun `an import under way shows how far it is and can be stopped or left to go on`() = runComposeUiTest {
+        adding = Adding.Running(0, 0)
+        show()
+        await("Getting the files ready")
+        adding = Adding.Running(12, 40)
+        await("12 of 40")
+        onNodeWithText("Stop").performClick()
+        assertEquals(listOf("stop"), told)
+
+        open = false
+        waitForIdle()
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+        open = true
+        await("12 of 40")
+    }
+
+    @Test
+    fun `the end says what came in and each thing that did not`() = runComposeUiTest {
+        adding = Adding.Ended(
+            Imported(
+                List(2) { SongRef("kjb-docs:/$it.mp3") }, listOf(SongRef("kjb-docs:/Kite.mp3")),
+                notPlayable = listOf("Kite.ogg"), failed = List(7) { "Rook $it.mp3" }, noRoom = 3, lyrics = 2,
+            ),
+            stopped = false,
+        )
+        show()
+        await("Added 2 songs")
+        onNodeWithText("Added 2 lyrics files").assertExists()
+        onNodeWithText("1 song was here already").assertExists()
+        onNodeWithText("No room for 3 more songs. Free up some space, then add them again.").assertExists()
+        onNodeWithText("KJB can't play this kind of file:\nKite.ogg").assertExists()
+        onNodeWithText("These files couldn't be added:\nRook 0.mp3\nRook 1.mp3\nRook 2.mp3\nRook 3.mp3\nRook 4.mp3\nand 2 more").assertExists()
+        assertEquals(0, onAllNodesWithText("You stopped it. The songs already added stay.").fetchSemanticsNodes().size)
+
+        onNodeWithText("Close").performClick()
+        waitForIdle()
+        assertEquals(listOf("seen"), told)
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `an import that ends with the sheet closed says so in a message that opens it`() = runComposeUiTest {
+        open = false
+        adding = Adding.Running(0, 1)
+        show()
+        waitForIdle()
+        adding = Adding.Ended(nothing.copy(failed = listOf("Tide Bell.mp3")), stopped = true)
+        await("No new songs")
+        onNodeWithText("Details").performClick()
+        await("You stopped it. The songs already added stay.")
+        onNodeWithText("This file couldn't be added:\nTide Bell.mp3").assertExists()
+        assertEquals(emptyList(), told)
+    }
+
+    @Test
+    fun `lyrics that came without a song are told of`() = runComposeUiTest {
+        open = false
+        show()
+        adding = Adding.Ended(nothing.copy(lyrics = 1), stopped = false)
+        await("Added 1 lyrics file")
+        onNodeWithText("Details").performClick()
+        await("No new songs")
+        await("Added 1 lyrics file")
+    }
+}
