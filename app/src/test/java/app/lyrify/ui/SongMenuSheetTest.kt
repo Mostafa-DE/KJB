@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -17,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
@@ -66,6 +69,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +81,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createTempDirectory
 
 /**
@@ -346,11 +351,20 @@ class SongMenuSheetTest {
             }
             val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, tale, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
             val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
-            compose.setContent { Shell { SongSheetsHost(sheets, books) } }
+            // Set by the second song's read alone: KJB reads the first's QuickTime chapters itself, and asks Media3 when a file has none.
+            val media3Asked = AtomicBoolean()
+            val watched = object : ContextWrapper(compose.activity) {
+                override fun getApplicationContext(): Context {
+                    if (Thread.currentThread().stackTrace.any { it.className.startsWith("androidx.media3.inspector.") }) media3Asked.set(true)
+                    return super.getApplicationContext()
+                }
+            }
+            compose.setContent { Shell { CompositionLocalProvider(LocalContext provides watched) { SongSheetsHost(sheets, books) } } }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
-            // The second song's chapters are read on Dispatchers.IO too: filesRead returns only once that read is over.
+            assertFalse("Media3 asked for the first song", media3Asked.get())
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
-            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(TIMEOUT_MS / 4) { media3Asked.get() }
+            // That read is on Dispatchers.IO now: filesRead returns only once it is over.
             filesRead()
             compose.onNodeWithText(sharedWords("book_mark")).assertExists()
             compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)

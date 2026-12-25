@@ -351,8 +351,8 @@ class IosShellTest {
     @Test
     fun shareLinkSaysNoWhereIosWouldShowNothing() {
         // U2h-a council r1 K: the test binary has no window, so only the refusals can be shown here.
-        assertFalse(shareFrom(null, listOf("https://kjb-huddle.test/i#code")), "no window")
-        assertFalse(shareFrom(UIViewController(), listOf("https://kjb-huddle.test/i#code")), "a controller in no window")
+        assertFalse(shareFrom({ null }, listOf("https://kjb-huddle.test/i#code")), "no window")
+        assertFalse(shareFrom({ UIViewController() }, listOf("https://kjb-huddle.test/i#code")), "a controller in no window")
     }
 }
 
