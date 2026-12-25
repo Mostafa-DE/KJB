@@ -367,6 +367,33 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun aFriendsSongThatIsNotHereOffersNothingInTheShellTillTheIphoneHasSongFiles() = runComposeUiTest {
+        val wren = IosShellTest.wren
+        val reef = FriendPlay(wren.id, Clock.System.now().toEpochMilliseconds(), IosShellTest.tide.copy(title = "Made-up Reef"))
+        // With them first: the song is known not to be here by then.
+        features = { it.copy(songFiles = true) }
+        show(graph(HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(reef))))
+        tap(hasContentDescription("Wren, played", substring = true) and hasClickAction() and onScreen)
+        waitFor(hasText("Get Wren's copy") and onScreen)
+        runOnUiThread { features = { it } }
+        settle()
+        assertTrue(words().any { "Made-up Reef" in it })
+        onNode(hasText("Get Wren's copy")).assertDoesNotExist()
+        runOnUiThread {
+            features = { it.copy(songFiles = true) }
+            launch++
+        }
+        waitForIdle()
+        waitFor(hasContentDescription("Library") and isSelectable())
+        runOnUiThread { nav().open(Page.HuddlePlays(wren.id)) }
+        val row = hasContentDescription("Made-up Reef", substring = true) and onScreen
+        waitFor(row and hasContentDescription("Get Wren's copy", substring = true) and hasClickAction())
+        runOnUiThread { features = { it } }
+        settle()
+        onNode(row and !hasClickAction() and !hasContentDescription("Get Wren's copy", substring = true)).assertExists()
+    }
+
+    @Test
     fun thePlayerItsMenuAndItsQueueOfferNoCampWhileTheIphoneHasNone() = runComposeUiTest {
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
         runOnUiThread {
