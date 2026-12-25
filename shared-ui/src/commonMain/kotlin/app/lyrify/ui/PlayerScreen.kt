@@ -213,8 +213,9 @@ fun PlayerView(settings: Settings) {
                     CampBars()
                     Spacer(Modifier.weight(1f))
                     Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                        // While joining there is no song to skip, and nobody hears an ask.
                         MainRow(
-                            ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) { campSheet = CampSheet.Next },
+                            ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) { campSheet = CampSheet.Next }.takeIf { shown.phase != CampPhase.JOINING },
                             onRejoin = if (shown.away == StepOut.PAUSED) ({ scope.launch { camp.rejoin() } }) else null,
                         )
                         CampRow(shown, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (shown.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
