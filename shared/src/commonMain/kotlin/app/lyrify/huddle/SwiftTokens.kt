@@ -42,8 +42,13 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
      * kept from a run before.
      */
     @Volatile
-    var deleted = false
-        private set
+    private var deleted = false
+
+    /**
+     * Asked as Firebase tells an address by itself, answered once Huddle's state is read: whether it counts. With none kept
+     * it does only once the one before was deleted.
+     */
+    fun telling(): (HuddleState) -> Boolean = { state -> state.push != null || deleted }
 
     override suspend fun token(): String? {
         if (!start() || answered(REGISTER_MS, firebase::register) != true) return null

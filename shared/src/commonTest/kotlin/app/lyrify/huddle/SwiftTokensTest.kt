@@ -152,21 +152,22 @@ class SwiftTokensTest {
 
     @Test
     fun `an address Firebase tells by itself is a new one only from a delete to the next address asked for`() = runTest {
+        fun counts() = tokens.telling()(HuddleState())
         checkedIn = true
-        assertEquals(false, tokens.deleted, "one of a run before may still be there")
+        assertEquals(false, counts(), "one of a run before may still be there")
         deleted = { 4 }
         tokens.deleteToken()
-        assertEquals(false, tokens.deleted, "not deleted")
+        assertEquals(false, counts(), "not deleted")
         deleted = { 6 }
         tokens.deleteToken()
-        assertEquals(true, tokens.deleted, "none was there")
+        assertEquals(true, counts(), "none was there")
         // Firebase's own answer comes too late: only its telling brings that address.
         token = null
         assertEquals(null, tokens.token())
-        assertEquals(true, tokens.deleted)
+        assertEquals(true, counts())
         token = { "wren-1" }
         assertEquals("wren-1", tokens.token())
-        assertEquals(false, tokens.deleted, "friends may know it now")
+        assertEquals(false, counts(), "friends may know it now")
     }
 
     @Test
@@ -194,7 +195,8 @@ class SwiftTokensTest {
             HttpAnswer.Answered(if (request.url.endsWith("messages/send")) 201 else 200, emptyMap(), "{}".encodeToByteArray())
         }, clock = { currentTime }, ticks = { currentTime * 1_000_000 })
         val huddle = Huddle(storage, server, "kjb.test", listOf("kjb.test"), { currentTime }, SecureRandom(), backgroundScope, HuddleBackupTest.MemoryHuddleLog(), photos = photos, opens = { false })
-        val run = backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        val address = PushAddress(huddle, tokens, backgroundScope)
+        val run = backgroundScope.launch { address.keep() }
         runCurrent()
         assertEquals(emptyList(), asked, "no friend, no Firebase")
 
@@ -219,8 +221,9 @@ class SwiftTokensTest {
         // KJB starts again, and the first sync reads that Kit went while Apple's answer is waited for.
         run.cancel()
         held.value = held.value.copy(friends = held.value.friends + friend("Kit"))
+        val before = held.value
         apple = null
-        backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        backgroundScope.launch { address.keep() }
         runCurrent()
         assertTrue(huddle.remove("f-Kit"))
         sent.clear()
@@ -228,6 +231,9 @@ class SwiftTokensTest {
         checkNotNull(registered)(true)
         runCurrent()
         assertEquals("wren-4", held.value.push, "Kit knows the address before")
+        // Firebase told it by itself while Kit was still there.
+        address.newToken("wren-3", over = before)
+        runCurrent()
         assertEquals(1, sent.count { "out-Rook" in it })
     }
 }

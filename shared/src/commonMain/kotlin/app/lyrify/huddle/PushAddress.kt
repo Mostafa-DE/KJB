@@ -48,10 +48,10 @@ class PushAddress(
      * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
      * is kept. With none kept, [keep] is already trying, and a retry here would delete the new address
      * ([check]), so Firebase would make another and call this again (council c2 round 3). One kept that the server did
-     * not take is told by [keep], which the changed address starts (council c2 round 4).
+     * not take is told by [keep], which the changed address starts (council c2 round 4). [over]: as in [Huddle.setPush].
      */
-    fun newToken(token: String): Job = scope.launch {
-        if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
+    fun newToken(token: String, over: HuddleState? = null): Job = scope.launch {
+        if (huddle.setPush(token, over) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
         try {
             delay(RETRY_MS)
             untilAddressed(whileKept = true)
