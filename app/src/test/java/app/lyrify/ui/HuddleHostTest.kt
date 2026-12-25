@@ -54,6 +54,7 @@ import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
@@ -125,6 +126,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /** What the Huddle page asks of the phone: an invite from the clipboard, and leave to notify once a friend is there. Made-up names. */
 @RunWith(RobolectricTestRunner::class)
@@ -709,6 +711,30 @@ class HuddleHostTest {
         says(listOf(search), "the library can't be read")
         library.value = ready
         says(listOf(sendTo), "read again")
+    }
+
+    @Test
+    fun aLibraryStillBeingReadAfterThePickShowsTheSongPickerTillSendToIsThere() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val ready = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        // As KJB comes back with a song picked: the library is read anew.
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val picked = HuddleSheet.SendTo(wren.id, tide.path)
+        var sheet by mutableStateOf<HuddleSheet?>(picked)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide)) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        val sendTo = sharedWords("huddle_send_to", "Wren")
+        val search = sharedWords("search_hint")
+        for ((state, told) in listOf(LibraryState.Loading to search, ready to sendTo, LibraryState.Loading to search, ready to sendTo)) {
+            library.value = state
+            fun said() = listOf(sendTo, search).filter(::shown)
+            runCatching { pumped(5_000) { said() == listOf(told) } }
+            assertEquals("$state", listOf(told), said())
+            assertEquals("the pick is kept", picked, sheet)
+        }
     }
 
     /** The lyrics list keeps songs the library leaves out, and Send to finds none of those. */
@@ -1380,6 +1406,51 @@ class HuddleHostTest {
         runBlocking { front.cancelAndJoin() }
         runBlocking { push.received(wren, Message.Share("m-2", 2, card)) }
         assertTrue(notifications.allNotifications.any { it.extras.getString(Notification.EXTRA_TITLE) == "Wren" })
+    }
+
+    @Test
+    fun aSendFromAnAsksNotificationThatDoesNotGoSaysSoAndTheNotificationStays() {
+        val activity = compose.activity
+        shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        // A friend of this test alone: their ask stays in the song files' book.
+        val rook = wren.copy(id = "f-rook-asks", name = "Rook")
+        val want = Message.CampSignal("m-want", 1, null, CampSignalType.WANT, song = tideCard)
+        inTime("the ask") {
+            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(rook)) }
+            // The library can't be read here, so the ask waits, and its Send can't go.
+            HuddleGraph.files(activity).received(rook, want)
+            HuddleGraph.push(activity).received(rook, want)
+        }
+        fun asked() = notifications.allNotifications.filter { it.extras.getString(Notification.EXTRA_TITLE) == activity.getString(R.string.huddle_file_wants, "Rook", tideCard.title) }
+        val send = asked().single().actions.first()
+        assertEquals(activity.getString(R.string.huddle_file_send_again), send.title.toString())
+        send.actionIntent.send()
+        runCatching { pumped(10_000) { ShadowToast.shownToastCount() > 0 } }
+        assertEquals(sharedWords("huddle_file_not_sent"), ShadowToast.getTextOfLatestToast())
+        assertEquals("there to be tried again", 1, asked().size)
+    }
+
+    @Test
+    fun anAskWhoseSongCantBeSentHasNotNowAlone() {
+        val activity = compose.activity
+        val wants = ResendAsk(wren.id, tideCard, null, null, 1)
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val looked = AtomicInteger()
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override val asks = MutableStateFlow(listOf(wants))
+                        override suspend fun canSend(ask: ResendAsk): Boolean? = null.also { looked.incrementAndGet() }
+                    }
+                }
+            }) { HuddlePage(onBack = {}) }
+        }
+        waitFor(sharedWords("huddle_file_wants", "Wren", tideCard.title))
+        pumped(5_000) { looked.get() > 0 }
+        compose.waitForIdle()
+        assertEquals(listOf(sharedWords("huddle_file_not_now")), listOf("huddle_file_send_again", "huddle_file_gone", "huddle_file_not_now").map { sharedWords(it) }.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() })
     }
 
     @Test

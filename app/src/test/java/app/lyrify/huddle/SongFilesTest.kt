@@ -8758,26 +8758,40 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a friend's ask for a song no KJB plays is never answered by its card alone, and stays`() = runTest(timeout = 30.seconds) {
+    fun `a friend's ask for a song no KJB plays is answered not here and not kept, whatever Song requests from friends says`() = runTest(timeout = 30.seconds) {
+        for (askFirst in listOf(true, false)) for (ext in listOf("wma", "aiff", "M4B")) {
+            val sender = Side("sender-$askFirst-$ext", FakeFiles { 1_000L }, listOf(wren))
+            sender.phone.library += sender.song(Random(92).nextBytes(100_000), at = "Paper Lantern.$ext")
+            sender.phone.askFirst = askFirst
+            val files = sender.files(backgroundScope)
+            files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+            assertEquals("$ext, Ask me $askFirst", emptyList<ResendAsk>(), files.asks.value)
+            assertEquals("$ext, Ask me $askFirst", listOf(wren.id to CampSignalType.NOT_HERE), sender.friends.posts.map { it.first to (it.third as Message.CampSignal).type })
+            assertEquals("$ext, Ask me $askFirst", emptyList<String>(), sender.friends.cards.map { it.first })
+        }
+    }
+
+    @Test
+    fun `a friend's ask kept before the library could be read, for a song no KJB plays, offers no Send and is never answered by its card alone`() = runTest(timeout = 30.seconds) {
         val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
         val sender = Side("sender", FakeFiles { 1_000L }, listOf(kit))
         val files = sender.files(backgroundScope)
         val song = sender.song(Random(90).nextBytes(100_000), at = "Paper Lantern.wma")
         sender.phone.library += song
-        sender.phone.askFirst = true
+        sender.phone.unreadable = true
         val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
         files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
         val ask = files.asks.value.single()
         assertEquals(kit.id to remaster, ask.friendId to ask.song)
+        sender.phone.unreadable = false
+        assertNull("no Send, nor a word that the song is gone", files.canSend(ask))
         assertEquals("the ask's own Send", false, files.sendAgain(ask))
         assertEquals("sent from the library", SendAnswer.NOT_READ, files.send(song, listOf(kit.id)))
         assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
         assertEquals(listOf(ask), files.asks.value)
-        // With Send automatically, the friend hears it is not here, as of one too big.
-        sender.phone.askFirst = false
-        files.received(kit, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = remaster))
-        assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
-        assertEquals(CampSignalType.NOT_HERE, (sender.friends.posts.last().third as Message.CampSignal).type)
+        val answered = ArrayList<Boolean>()
+        files.reply(kit.id, remaster, send = true, done = answered::add).join()
+        assertEquals("its notification's Send", listOf(false), answered)
     }
 
     @Test
