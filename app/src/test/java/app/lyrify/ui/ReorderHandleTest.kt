@@ -1207,7 +1207,7 @@ class ReorderHandleTest {
                 songSheets.show(OpenSheet.Menu(old[0]))
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.lib_add_to), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("lib_add_to"), useUnmergedTree = true).assertExists()
                     absent(words(R.string.lib_play_next))
                 } finally {
                     songSheets.close()
