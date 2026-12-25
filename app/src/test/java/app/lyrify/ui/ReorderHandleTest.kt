@@ -1232,7 +1232,7 @@ class ReorderHandleTest {
                 try {
                     compose.onAllNodesWithText("Old songs", substring = true).onFirst().performCustomAccessibilityActionWithLabel(words(R.string.lib_more))
                     settle()
-                    compose.onNodeWithText(words(R.string.queue_rename)).assertExists()
+                    compose.onNodeWithText(sharedWords("queue_rename")).assertExists()
                     absent(words(R.string.lib_play_next))
                 } finally {
                     queues = false

@@ -230,7 +230,7 @@ class QueueUndoTest {
             assertEquals("the Camp copy as it was", playing, book())
             // With no player here the Camp cannot read the songs, and says so: the Camp's answer, not the copy's.
             compose.onNodeWithText(sharedWords("camp_not_added_songs")).assertExists()
-            compose.onNodeWithText(compose.activity.getString(R.string.queue_play_next_done)).assertDoesNotExist()
+            compose.onNodeWithText(sharedWords("queue_play_next_done")).assertDoesNotExist()
         } finally {
             camp(CampView())
         }
@@ -325,28 +325,28 @@ class QueueUndoTest {
         compose.onNodeWithText(compose.activity.getString(R.string.lib_play_next)).performClick()
         compose.waitForIdle()
         undoIt()
-        for (row in listOf(R.string.queue_pin, R.string.queue_rename)) {
+        for (row in listOf("queue_pin", "queue_rename")) {
             compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.lib_more))
             compose.waitForIdle()
-            compose.onNodeWithText(compose.activity.getString(row)).performClick()
+            compose.onNodeWithText(sharedWords(row)).performClick()
             compose.waitForIdle()
         }
         compose.onNode(hasSetTextAction()).performTextReplacement("Made up songs")
-        compose.onNodeWithText(compose.activity.getString(R.string.queue_rename)).performClick()
+        compose.onNodeWithText(sharedWords("queue_rename")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(compose.activity.getString(R.string.queue_delete))
+        compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(sharedWords("queue_delete"))
         compose.waitForIdle()
         undoIt()
-        compose.onNodeWithText(compose.activity.getString(R.string.queues_clear_all)).performClick()
+        compose.onNodeWithText(sharedWords("queues_clear_all")).performClick()
         compose.waitForIdle()
-        compose.onAllNodesWithText(compose.activity.getString(R.string.queues_clear_all)).onLast().performClick()
+        compose.onAllNodesWithText(sharedWords("queues_clear_all")).onLast().performClick()
         compose.waitForIdle()
         undoIt()
         page = Page.Queue(playing.id)
         compose.waitForIdle()
         compose.onNodeWithContentDescription(sharedWords("queue_delete_button")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(compose.activity.getString(R.string.queue_delete)).performClick()
+        compose.onNodeWithText(sharedWords("queue_delete")).performClick()
         compose.waitForIdle()
         undoIt()
         val id = playing.id
@@ -395,7 +395,7 @@ class QueueUndoTest {
         // The Queues page's card says "Playing now" to TalkBack, after the song and its place.
         fun playingNow(): Boolean {
             compose.waitForIdle()
-            return compose.onAllNodes(hasContentDescription(", " + compose.activity.getString(R.string.queues_playing), substring = true)).fetchSemanticsNodes().isNotEmpty()
+            return compose.onAllNodes(hasContentDescription(", " + sharedWords("queues_playing"), substring = true)).fetchSemanticsNodes().isNotEmpty()
         }
         for (screen in listOf(null, Page.Queue(id), Page.Queues)) {
             books.value = moss
