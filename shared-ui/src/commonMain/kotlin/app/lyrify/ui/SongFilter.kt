@@ -149,6 +149,16 @@ internal suspend fun librarySongs(library: LibraryState): LedgerState = when (li
     LibraryState.Loading, LibraryState.Unreadable -> LedgerState(readable = false)
 }
 
+/**
+ * [ledger]'s songs that Send to finds in the [library] ([Library.song]): without those hidden, in a skipped folder, a short
+ * clip or gone. Unreadable until the library is read, and none once it can't be. Made off the caller's thread, as [librarySongs].
+ */
+internal suspend fun songsToSend(ledger: LedgerState, library: LibraryState): LedgerState {
+    if (library == LibraryState.Loading) return LedgerState(readable = false)
+    val read = (library as? LibraryState.Ready)?.library
+    return withContext(Dispatchers.Default) { ledger.copy(entries = ledger.entries.filterKeys { read?.song(it) != null }) }
+}
+
 /** The songs of the "Check these" screen: those waiting for the user to pick lyrics, with something to pick, newest first. */
 fun checkList(ledger: LedgerState): List<LedgerEntry> =
     ledger.entries.values

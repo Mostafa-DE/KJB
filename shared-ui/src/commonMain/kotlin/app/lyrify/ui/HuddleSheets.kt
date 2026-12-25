@@ -778,7 +778,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val picked = sheet.song
             val song = picked?.let { read?.song(it) }
             when {
-                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
+                picked == null -> SongPickerScreen(ledger.value, onDismiss = close, toSend = true) { onSheet(sheet.copy(song = it.path)) }
                 // Picked while the library is read: Send to waits for it.
                 read == null -> Unit
                 song != null -> SendToFriendSheet(listOf(song), CardKind.SONG, null, to = sheet.friend, onDismiss = close)

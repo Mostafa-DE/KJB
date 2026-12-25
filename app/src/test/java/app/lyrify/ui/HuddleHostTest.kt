@@ -83,12 +83,14 @@ import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
 import java.time.LocalDate
@@ -658,15 +660,16 @@ class HuddleHostTest {
     @Test
     fun aSongPickedForAFriendThatIsNotInTheLibrarySaysSoAndTheSongPickerIsBack() {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
-        // Heard once, its file gone since: the lyrics list still has it.
-        val gone = LedgerEntry("Music/Made up/Made-up Shore.mp3", "Made-up Shore", "Made-up Band", durationMs = 200_000, status = LyricsStatus.SYNCED, updatedAt = 1)
+        // Its file goes once it is picked; the lyrics list still has it.
+        val gone = song("Music/Made up/Made-up Shore.mp3", artist = "Made-up Band")
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide, gone), Settings())))
         val steps = mutableListOf<HuddleSheet?>()
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
         lateinit var toasts: ToastState
         compose.setContent {
-            Shell(graph = { app -> object : UiGraph by app { override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings()))) } }) {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
                 toasts = LocalToasts.current
-                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState().put(gone)) }, onPlayer = {}, onPage = null) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide, gone)) }, onPlayer = {}, onPage = null) {
                     steps += it
                     sheet = it
                 }
@@ -674,11 +677,69 @@ class HuddleHostTest {
         }
         waitFor(gone.title)
         compose.onAllNodes(says(gone.title) and hasClickAction()).onFirst().performClick()
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        library.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
         runCatching { pumped(5_000) { toasts.current != null } }
         assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
-        waitFor(gone.title)
+        waitFor(tide.title)
         assertEquals("once, and the picker is asked for again", listOf(HuddleSheet.SendTo(wren.id, gone.path), HuddleSheet.SendTo(wren.id)), steps)
     }
+
+    /** The lyrics list keeps songs the library leaves out, and Send to finds none of those. */
+    @Test
+    fun theSongPickerForAFriendHasNoSongTheLibraryLeavesOut() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val hidden = song("Music/Made up/Made-up Shore.mp3")
+        val skipped = song("Music/Skipped/Made-up Ember.mp3")
+        val clip = song("Music/Made up/Made-up Bell.mp3", durationMs = 20_000)
+        val all = listOf(tide, hidden, skipped, clip)
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(all, Settings(library = LibrarySettings(foldersToSkip = listOf("Music/Skipped"), hiddenSongs = listOf(hidden.ref))))))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(*all.toTypedArray())) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        waitFor(tide.title)
+        assertEquals(listOf(tide.title), all.map { it.title }.filter(::shown))
+        compose.onAllNodes(says(tide.title) and hasClickAction()).onFirst().performClick()
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet)
+    }
+
+    @Test
+    fun theSongPickerForAFriendSaysNoSongsToShowWhenTheLibraryLeavesThemAllOut() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val none = sharedWords("lib_playlist_none_shown_title")
+        val yet = sharedWords("songs_empty_title")
+        val hides = LibraryState.Ready(Library.of(listOf(tide), Settings(library = LibrarySettings(hiddenSongs = listOf(tide.ref)))))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val ledger = mutableStateOf(heard(tide))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(HuddleSheet.SendTo(wren.id), ledger, onPlayer = {}, onPage = null) {}
+            }
+        }
+        // What the picker says, of the song and the two words for none.
+        fun says(told: List<String>, at: String) {
+            fun said() = listOf(tide.title, none, yet).filter(::shown)
+            runCatching { pumped(5_000) { said() == told } }
+            assertEquals(at, told, said())
+        }
+        waitFor(sharedWords("search_hint"))
+        says(emptyList(), "the library is being read")
+        library.value = hides
+        says(listOf(none), "its song is hidden")
+        library.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        says(listOf(tide.title), "shown again")
+        library.value = LibraryState.Unreadable
+        says(listOf(none), "the library can't be read")
+        ledger.value = LedgerState()
+        says(listOf(yet), "no song heard yet")
+    }
+
+    /** The lyrics list with [songs] in it. */
+    private fun heard(vararg songs: Song) = LedgerState(entries = songs.associate { it.path to LedgerEntry(it.path, it.title, it.artist, durationMs = it.durationMs, status = LyricsStatus.SYNCED, updatedAt = 1) })
 
     @Test
     fun sendToAFriendForASongGoneMeanwhileSaysSoAndCloses() {
