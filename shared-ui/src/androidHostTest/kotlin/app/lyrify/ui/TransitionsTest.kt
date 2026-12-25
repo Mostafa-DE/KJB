@@ -108,6 +108,11 @@ class TransitionsTest {
         // Full lyrics opens while it leaves: on top of both.
         assertEquals(listOf(player, eq, lyrics), drawnViews(drawn = listOf(player, eq), shown = listOf(player, lyrics)))
         assertEquals(emptyList<FullScreen>(), leavingViews(drawn = listOf(player), shown = listOf(player)))
+        // The player asked for again under the lyrics is one view in its first place, also as they all come at once.
+        val again = listOf(player, lyrics, player)
+        assertEquals(listOf(player, lyrics), drawnViews(drawn = listOf(player, lyrics), shown = again))
+        assertEquals("back from a page", listOf(player, lyrics), drawnViews(drawn = emptyList(), shown = again))
+        assertEquals("brought back by Android", listOf(player, lyrics), drawnViews(drawn = again, shown = again))
     }
 
     @Test

@@ -1037,6 +1037,29 @@ class AppShellTest {
         }
     }
 
+    /** The real shell with a song loaded in KJB's own player. */
+    private fun showShellPlaying(toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent) {
+        showShell(Tour(), track = null, toasts = toasts, setContent = setContent, change = { app ->
+            object : UiGraph by app {
+                override val settings = object : SettingsStore by app.settings {
+                    // The player's hint said before: it would take the message's place.
+                    override val settings = flowOf(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
+                }
+                override val player = object : PlayerUiPort by app.player {
+                    override val ui = MutableStateFlow(loaded())
+
+                    override suspend fun awaitNothingLoaded() = awaitCancellation()
+                }
+            }
+        })
+        compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
+    }
+
+    private fun loaded(): PlayerUi? {
+        val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
+        return playerUi(QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
+    }
+
     @Test
     fun theTourPointsAtTheNowBarOnTheRealShellAndATapThereOpensWhatTheBarDoes() {
         // The mark is the shell's to pass (NowBar has none of its own): without it the tour passes the bar's stop.
@@ -1147,6 +1170,98 @@ class AppShellTest {
     }
 
     @Test
+    fun aPlayerAskedForAgainUnderTheLyricsIsOneAndSaysNothingAsAndroidBringsThemBack() = askedForAgainAndBack { it.emulateSavedInstanceStateRestore() }
+
+    @Test
+    fun aPlayerAskedForAgainUnderTheLyricsIsOneAndSaysNothingAsBackGoesToThemFromAPage() = askedForAgainAndBack {
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.waitForIdle()
+        assertTrue("the page", said(hasText("Theme")))
+        compose.runOnUiThread { checkNotNull(newestNavigator).back() }
+    }
+
+    /** The player, the lyrics and the player again on the real shell, as its notification asks for it; then gone and back by [goAndComeBack]. */
+    private fun askedForAgainAndBack(goAndComeBack: (StateRestorationTester) -> Unit) {
+        val restoration = StateRestorationTester(compose)
+        showShellPlaying(setContent = restoration::setContent)
+        val player = hasContentDescription("Close the player")
+        /** How many players are drawn, and whether the player and the lyrics are said. */
+        fun views(): Pair<Int, List<Boolean>> {
+            compose.waitForIdle()
+            return compose.onAllNodes(player, useUnmergedTree = true).fetchSemanticsNodes().size to listOf(said(player), said(hasContentDescription("Back to the player")))
+        }
+        val asked = listOf(FullScreen.Player, FullScreen.FullLyrics, FullScreen.Player)
+        asked.forEach { view ->
+            compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
+            compose.waitForIdle()
+        }
+        assertEquals("the player asked for again", 1 to listOf(false, true), views())
+        goAndComeBack(restoration)
+        assertEquals("the views back", 1 to listOf(false, true), views())
+        assertEquals(asked, checkNotNull(newestNavigator).state.views)
+        compose.runOnUiThread { checkNotNull(newestNavigator).close(FullScreen.FullLyrics) }
+        assertEquals("the lyrics closed", 1 to listOf(true, false), views())
+    }
+
+    /** Whether the message [text] is in the window that shows [what]. */
+    private fun messageBeside(text: String, what: SemanticsMatcher): Boolean {
+        compose.waitForIdle()
+        return compose.onNode(hasText(text)).fetchSemanticsNode().root === compose.onNode(what).fetchSemanticsNode().root
+    }
+
+    @Test
+    fun aMessageInAPagesSheetStaysThereAsTheRealShellOpensThePlayerUnderIt() {
+        val toasts = ToastState()
+        showShellPlaying(toasts)
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.waitForIdle()
+        compose.onNodeWithText("Theme").performScrollTo().performClick()
+        val sheet = hasText("Light or dark, or as your phone is set.")
+        compose.waitUntil("the sheet shows", 10_000) { said(sheet) }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        assertTrue("the message is in the sheet", messageBeside("Kit ended the Camp", sheet))
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        assertTrue("the player shows under the sheet", said(hasContentDescription("Close the player")))
+        assertTrue("the message stays in the sheet", messageBeside("Kit ended the Camp", sheet))
+        scope.cancel()
+    }
+
+    @Test
+    fun aMessageInAFullScreenWindowStaysThereAsAnotherViewOpensUnderIt() {
+        val toasts = ToastState()
+        var views by mutableStateOf(listOf<FullScreen>(FullScreen.Player))
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides toasts) {
+                    SharedTransitionLayout {
+                        ViewLayers(views, emptyList(), barOnScreen = false, remember { BackSwipe() }, reduced = false, remember { Kept(0f) }) { view ->
+                            if (view == FullScreen.Player) {
+                                FullScreen(onDismiss = {}) {
+                                    Text("The songs")
+                                    ToastSlot()
+                                }
+                            } else {
+                                Text("The lyrics")
+                                ToastSlot()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        assertTrue("the message is in the window", messageBeside("Kit ended the Camp", hasText("The songs")))
+        compose.runOnUiThread { views = views + FullScreen.FullLyrics }
+        compose.waitForIdle()
+        assertTrue("the lyrics show under the window", said(hasText("The lyrics")))
+        assertTrue("the message stays in the window", messageBeside("Kit ended the Camp", hasText("The songs")))
+        scope.cancel()
+    }
+
+    @Test
     fun aRecapOverThePlayerSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.Player, FullScreen.CampRecap("c-1"))
 
     @Test
@@ -1164,11 +1279,9 @@ class AppShellTest {
      * The recap closed, the next message is said on what was under it.
      */
     private fun recapSaysItsSave(vararg views: FullScreen, over: Page? = null, restored: Boolean = false) {
-        val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Wren", null, 200_000), 1_764_000_000_000, 200_000)))
-        val loaded = playerUi(QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
         val read = CompletableDeferred<CampRecap>()
-        val playing = MutableStateFlow<PlayerUi?>(loaded)
+        val playing = MutableStateFlow(loaded())
         val toasts = ToastState()
         val restoration = StateRestorationTester(compose)
         showShell(Tour(), track = null, toasts = toasts, setContent = restoration::setContent, change = { app ->
@@ -1214,7 +1327,7 @@ class AppShellTest {
             playing.value = null
             restoration.emulateSavedInstanceStateRestore()
             compose.waitUntil("the recap is back", 10_000) { said(save) }
-            playing.value = loaded
+            playing.value = loaded()
         }
         compose.waitForIdle()
         compose.onNode(save).performScrollTo().performClick()
@@ -1222,6 +1335,8 @@ class AppShellTest {
         compose.waitUntil("the message shows", 10_000) { compose.onAllNodes(saved, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the message is said", said(saved))
         compose.runOnUiThread { checkNotNull(newestNavigator).close(views.last()) }
+        compose.waitForIdle()
+        assertFalse("the recap closed", said(save))
         scope.launch { toasts.show("Wren joined the Camp") }
         compose.waitForIdle()
         assertTrue("the next message is said on what was under the recap", said(hasText("Wren joined the Camp")))
