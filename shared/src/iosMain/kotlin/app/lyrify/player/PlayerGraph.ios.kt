@@ -143,7 +143,7 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
-        scope.launch { playing.collect(tellPlaying) }
+        scope.launch { playing.collect { tellPlaying(it) } }
         scope.launch { core.followLibrary(library) }
         scope.launch { parts.run() }
         scope.launch { extras.followLibrary(library) }
