@@ -19,6 +19,7 @@ import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
+import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.player.AvNodeGraph
 import app.lyrify.player.CoverFound
 import app.lyrify.player.IosPlayerGraph
@@ -1635,26 +1636,29 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = readAgain { Random(2).nextBytes(20_000) }
+    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = readAgain { _, _ -> Random(2).nextBytes(20_000) }
 
     @Test
     fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() =
-        // The bytes of its one picture, of 237, made no picture's.
-        readAgain { song -> song.copyOf().apply { fill('x'.code.toByte(), 378, 378 + 237) } }
+        readAgain { song, picture ->
+            val at = song.toByteString().indexOf(picture.toByteString())
+            assertTrue(at > 0, "its picture is not in it")
+            song.copyOf().apply { fill('x'.code.toByte(), at, at + picture.size) }
+        }
 
-    /** A song's cover reaches Kit from the second read of its file, which is as [first] makes it till the first read ended, and it is not read a third time. */
-    private fun readAgain(first: (ByteArray) -> ByteArray) = runBlocking {
+    /** A song's cover reaches Kit from the second read of its file, which is as [first] makes it, of the song and its one picture, till the first read ended, and it is not read a third time. */
+    private fun readAgain(first: (song: ByteArray, picture: ByteArray) -> ByteArray) = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/salt-clock.flac"
         val whole = FileSystem.SYSTEM.read(tagged) { readByteArray() }
         // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
         val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
-        val (library, song) = lantern(first(whole), "Paper Lantern.flac")
+        val (library, song) = lantern(first(whole, assertNotNull(EmbeddedLyrics.flacPicture(tagged))), "Paper Lantern.flac")
         launch(http = kits(), library = library, picture = ::reading)
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
         assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
         FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.flac") { write(whole) }
-        // Huddle has the answer a moment after the read ended: too late for the first of these at most.
+        // A read is counted as ended before its picture is drawn and Huddle has the answer: the first of these may come too early.
         for (beat in 1..2) {
             plays(1, song, began, beat * SharedPlays.HEARTBEAT_MS)
             assertTrue(mainUntil(60.seconds) { nows.size > beat }, "not told at heartbeat $beat: $nows")
@@ -1732,16 +1736,18 @@ class HuddleGraphIosTest {
     @Test
     fun `a cover goes to friends within its most bytes or not at all and only one that could not be drawn is asked for again`() {
         val random = Random(1)
-        // From flat, which goes at the best quality, to noise: some are too large at that one and go at a lower one.
-        val sent = listOf(0, 40, 80, 120, 160, 200, 255).map { noise ->
+        // Grey, with more and more rows of the loudest noise: the first goes at the best quality, and some of the next are too large for it.
+        val sent = (0..96 step 8).map { rows ->
             val picture = png(96, 96) {
-                for (x in 0 until 96) for (y in 0 until 96) {
-                    val (red, green, blue) = List(3) { 0.5 + (random.nextDouble() - 0.5) * noise / 255 }
+                UIColor.grayColor.setFill()
+                UIRectFill(CGRectMake(0.0, 0.0, 96.0, 96.0))
+                for (x in 0 until 96) for (y in 0 until rows) {
+                    val (red, green, blue) = List(3) { random.nextInt(2).toDouble() }
                     UIColor.colorWithRed(red, green, blue, 1.0).setFill()
                     UIRectFill(CGRectMake(x.toDouble(), y.toDouble(), 1.0, 1.0))
                 }
             }
-            (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover
+            (assertNotNull(friendsCover(picture), "$rows rows of noise") as? CoverFound.Own)?.cover
         }
         val sizes = sent.map { it?.size }
         assertTrue(sizes.all { it == null || it <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
@@ -1756,12 +1762,12 @@ class HuddleGraphIosTest {
     private fun tables(jpeg: ByteArray): List<List<Byte>> = buildList {
         fun byte(at: Int) = jpeg[at].toUByte().toInt()
         var at = 2
-        while (byte(at + 1) != 0xDA) {
+        while (at + 3 < jpeg.size && byte(at) == 0xFF && byte(at + 1) != 0xDA) {
             val end = at + 2 + byte(at + 2) * 256 + byte(at + 3)
-            if (byte(at + 1) == 0xDB) add(jpeg.slice(at + 4 until end))
+            if (byte(at + 1) == 0xDB) add(jpeg.slice(at + 4 until minOf(end, jpeg.size)))
             at = end
         }
-    }
+    }.also { assertTrue(it.isNotEmpty(), "no tables in ${jpeg.size} bytes") }
 
     /** A real JPEG of [side] x [side] in mid grey, two bits to a block, as :shared-ui's tests make it (PhotosIosTest.kt). */
     private fun greyJpeg(side: Int): ByteArray {
