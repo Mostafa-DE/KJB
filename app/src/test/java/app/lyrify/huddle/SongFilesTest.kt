@@ -41,6 +41,7 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
@@ -7157,6 +7158,68 @@ class SongFilesTest {
         assertEquals(FileStep.DONE, files.upload(fileId))
         assertTrue(files.send(second.ref, listOf(wren.id), campId = camp))
         assertEquals(2, sender.phone.firsts.size)
+    }
+
+    @Test
+    fun `a Camp's song not up yet goes past the line again after KJB was killed, one a friend was sent before too`() = runTest(timeout = 30.seconds) {
+        val sender = Side("sender", FakeFiles { 1_000L }, listOf(wren, juniper))
+        val files = sender.files(backgroundScope)
+        val camp = "k".repeat(22)
+        val (first, second, third) = listOf(128, 129, 130).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        assertTrue(files.send(first.ref, listOf(wren.id), campId = camp))
+        assertEquals(SendAnswer.SENT, files.send(second, listOf(wren.id)))
+        assertTrue(files.send(second.ref, listOf(juniper.id), campId = camp))
+        assertEquals(SendAnswer.SENT, files.send(third, listOf(wren.id)))
+        val (one, two, three) = sender.phone.uploads.toList()
+
+        sender.phone.uploads.clear()
+        sender.phone.firsts.clear()
+        val again = sender.files(backgroundScope)
+        again.start()
+        assertEquals(listOf(one, two, three), sender.phone.uploads.toList())
+        assertEquals(listOf(one, two), sender.phone.firsts.toList())
+
+        assertEquals(FileStep.DONE, again.upload(one))
+        sender.phone.firsts.clear()
+        again.resume()
+        assertEquals("one that is up is asked for no more", listOf(two), sender.phone.firsts.toList())
+    }
+
+    @Test
+    fun `after KJB was killed a song stands in line once its Camp is over, and one for the Camp after it goes past the line`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        // What a Camp's end starts goes on only when the test says so.
+        val ends = SupervisorJob()
+        val later = TestCoroutineScheduler()
+        val files = sender.files(CoroutineScope(ends + StandardTestDispatcher(later)))
+        suspend fun overNow() = withContext(Dispatchers.Default) {
+            while (ends.children.any()) {
+                later.runCurrent()
+                delay(5)
+            }
+        }
+        val camp = "k".repeat(22)
+        val (first, second, third) = listOf(131, 132, 133).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        assertTrue(files.send(first.ref, listOf(wren.id), campId = camp))
+        // The Camp is over while the second's file is made on the server.
+        server.beforeCreate = {
+            files.ended()
+            overNow()
+        }
+        assertTrue(files.send(second.ref, listOf(wren.id), campId = camp))
+        server.beforeCreate = {}
+        // A Camp's end still under way as the next Camp sends its first song.
+        files.ended()
+        assertTrue(files.send(third.ref, listOf(wren.id), campId = "m".repeat(22)))
+        overNow()
+        val sent = sender.phone.uploads.toList()
+
+        sender.phone.uploads.clear()
+        sender.phone.firsts.clear()
+        sender.files(backgroundScope).start()
+        assertEquals("all three go on", sent, sender.phone.uploads.toList())
+        assertEquals(listOf(sent.last()), sender.phone.firsts.toList())
     }
 
     @Test

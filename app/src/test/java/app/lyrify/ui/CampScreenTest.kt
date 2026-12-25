@@ -523,8 +523,9 @@ class CampScreenTest {
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
-        assertTrue(sheet.substringAfter("camp.has(friend.id) ->").substringBefore("\n").contains("Res.string.camp_not_handed_yet"))
+        val refused = sheet.substringAfter("} else {").lines().map { it.trim() }
+        assertTrue(refused.any { it.startsWith("camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName)") })
+        assertTrue(refused.any { it.startsWith("else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName)") })
     }
 
     @Test

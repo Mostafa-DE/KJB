@@ -273,6 +273,22 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `three uploads for a Camp begun on an empty line leave the three places to a friend's songs`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            awaitCancellation()
+        }
+        for (file in 1..3) {
+            jobs.send("camp$file")
+            runCurrent()
+            jobs.send("camp$file", first = true)
+        }
+        assertEquals(listOf("camp1", "camp2", "camp3"), heardSoFar())
+        for (file in 1..4) jobs.receive("F$file", wifiOnly = false, follow = false)
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar())
+    }
+
+    @Test
     fun `an upload that waits for its place again as a Camp comes to need it takes none`() = runTest {
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
             heard += fileId

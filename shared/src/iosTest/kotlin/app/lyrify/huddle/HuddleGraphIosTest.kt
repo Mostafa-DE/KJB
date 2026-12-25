@@ -762,7 +762,7 @@ class HuddleGraphIosTest {
 
     @OptIn(ExperimentalForeignApi::class)
     @Test
-    fun `a friend request left from the KJB before is taken back once a locked phone's huddle json can be read`() = runBlocking {
+    fun `a friend request left from the KJB before is taken back once a locked phone's huddle json can be read`() = runBlocking<Unit> {
         befriend(invites = listOf(PendingInvite("pk", "sk", "t-auk", "o-auk", 1, forSelf = "s-auk", campId = "camp-1")))
         val file = folder / "huddle" / "huddle.json"
         chmod(file.toString(), 0u)
