@@ -78,6 +78,8 @@ class CampScreenTest {
             assertNull("the Camp's own failed, a friend's is $stage", campGetting(filling, lantern, "h-lantern", card + entry(FileStage.FAILED), emptyMap()))
             assertEquals("the Camp's own comes, a friend's is $stage", CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", card + entry(FileStage.RECEIVING, got = 31), emptyMap()))
         }
+        val old = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), FileStage.EXPIRED))
+        assertEquals("their old card gone, the Camp's own still asked for", CampGetting(lantern, "kit", null), campGetting(filling, lantern, "h-lantern", old, emptyMap()))
         assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
@@ -274,7 +276,7 @@ class CampScreenTest {
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
         for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt" to "fun CoverFace(")) {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming, "))
+            assertTrue(file, Regex("val reason = campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
         }
     }
 
@@ -465,6 +467,35 @@ class CampScreenTest {
         assertEquals(CampSync.Waiting, campSync(member().copy(waiting = true), me, missing = false))
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">No songs left<", ">Add a song to keep the Camp going.<", "name=\"camp_everyone_text\">Anyone can skip, go back, pick a song, or add songs.<")) assertTrue(words, words in strings)
+    }
+
+    @Test
+    fun `with nothing loaded the pill never says In sync, and Getting only while the Camp's song can come`() {
+        fun pill(view: CampView, missing: Boolean = false, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, ranOut: Boolean = false, loaded: Boolean = false) =
+            campSync(view, me, missing, streams, temporary, getting, ranOut = ranOut, loaded = loaded)
+        val none = member(state = state(autoSend = false))
+        val rows = listOf(
+            // An older KJB's host names no song, playing, once its own queue is empty or on a podcast.
+            Triple("a host with no song to name", CampSync.Waiting, pill(member(state = state().copy(song = null, hash = null)))),
+            Triple("past the last song's end, the host not yet quiet", CampSync.Waiting, pill(member())),
+            Triple("a host gone quiet", CampSync.Waiting, pill(member().copy(waiting = true), missing = true)),
+            Triple("not looked up yet, the host sends", CampSync.Getting, pill(member(), missing = true)),
+            Triple("not looked up yet, the host sends none", CampSync.Waiting, pill(none, missing = true)),
+            Triple("on its way", CampSync.Getting, pill(member().copy(filling = true), missing = true, getting = true)),
+            Triple("its file ended", CampSync.Waiting, pill(member().copy(filling = true), missing = true)),
+            Triple("the host sends none", CampSync.Waiting, pill(none.copy(filling = true), missing = true)),
+            Triple("here, not put on yet", CampSync.Waiting, pill(member())),
+            Triple("only streaming, not put on yet", CampSync.Waiting, pill(member(), streams = true)),
+            Triple("a temporary copy, not put on yet", CampSync.Waiting, pill(member(), temporary = true)),
+            Triple("a weak connection", CampSync.Waiting, pill(member().copy(weak = true))),
+            Triple("paused here", CampSync.PausedHere, pill(member(CampPhase.STEPPED_OUT, StepOut.PAUSED))),
+            Triple("paused for everyone", CampSync.PausedForEveryone, pill(member(state = state(playing = false)))),
+            Triple("a host whose songs play for the others", CampSync.Live(1), pill(host(ownQueue = false).copy(filling = true))),
+            Triple("a host whose songs ran out", CampSync.RanOut, pill(host(ownQueue = false), ranOut = true)),
+            Triple("a song loaded, in step", CampSync.InSync, pill(member(), loaded = true)),
+            Triple("a song loaded, not looked up yet", CampSync.Getting, pill(none, missing = true, loaded = true)),
+        )
+        assertEquals(rows.associate { (state, words, _) -> state to words }, rows.associate { (state, _, pill) -> state to pill })
     }
 
     @Test

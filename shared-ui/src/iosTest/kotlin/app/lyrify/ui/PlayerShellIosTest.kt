@@ -13,7 +13,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -25,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
@@ -860,9 +866,9 @@ class PlayerShellIosTest {
     }
 
     /** The shell with Wren's Camp there to join and Auk's own music playing. */
-    private fun ComposeUiTest.showWrensCamp() {
+    private fun ComposeUiTest.showWrensCamp(played: Boolean = true) {
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren), self = "s-auk"), http = campServer()))
-        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        if (played) runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
         val now = Clock.System.now().toEpochMilliseconds()
         runBlocking { checkNotNull(made).camp.received(IosShellTest.wren, Message.CampSignal("m1", now, IosShellTest.CAMP, CampSignalType.INVITE, song = IosShellTest.tide, startedAt = now, join = CampJoin.FREE)) }
         waitFor(hasText("Wren's Camp") and onScreen)
@@ -947,5 +953,75 @@ class PlayerShellIosTest {
         settle()
         assertEquals(emptyList(), words().filter { "Camp" in it }, "the player")
         assertNoCampInQueueAndMenu()
+    }
+
+    /**
+     * Wren's Camp joined from Library on a phone that has never played, up to where it listens; its song is not here, and
+     * nothing of this phone's plays for it. Wren sends songs or not ([sends]).
+     */
+    private fun ComposeUiTest.joinedWithNothingPlayed(sends: Boolean) {
+        showWrensCamp(played = false)
+        tap(hasText("Join") and hasClickAction() and onScreen)
+        val camp = checkNotNull(made).camp
+        waitFor(hasText("Camp with Wren") and inPlayer) { "as KJB joins: ${camp.view.value.phase}, ${nav().state.views}" }
+        assertEquals(CampPhase.JOINING, camp.view.value.phase)
+        settle()
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
+        val now = Clock.System.now().toEpochMilliseconds()
+        runBlocking {
+            camp.received(
+                IosShellTest.wren,
+                Message.CampState(
+                    "m2", now, IosShellTest.CAMP, seq = 1, serverMs = now, positionMs = 0, playing = true, song = IosShellTest.tide, hash = "h-tide", autoSend = sends,
+                    members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk")),
+                ),
+            )
+        }
+        waitUntil("Wren's state is heard", 10_000) { camp.view.value.phase == CampPhase.LISTENING }
+        // As the player's own turn says it (SlotFollow): this test's plays nothing by itself.
+        runOnUiThread { camp.filling(true) }
+    }
+
+    @Test
+    fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
+        joinedWithNothingPlayed(sends = true)
+        waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
+        // Previous and Next go to the Camp.
+        for (button in listOf("Previous", "Next")) onNode(hasContentDescription(button) and inPlayer).assertIsEnabled()
+        // Greyed, a tap on each does nothing; a seek button offers VoiceOver none either.
+        val seeks = listOf("Back 30 seconds", "Forward 10 seconds")
+        val asked = player.asked.toList()
+        for (button in seeks + "Play") onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled().performTouchInput { click() }
+        settle()
+        assertEquals(asked, player.asked.toList())
+        // A seek goes to the Camp here, which would say that Wren controls.
+        assertEquals(emptyList(), words().filter { "controls this Camp" in it })
+        for (button in seeks) onNode(hasContentDescription(button) and inPlayer).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        // The heart and More name no song's action: there is none.
+        val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
+        waits.assertCountEquals(2)
+        for (at in 0..1) waits[at].assertIsNotEnabled()
+        tap(hasContentDescription("Leave") and inPlayer)
+        // The Leave sheet's own.
+        tap(hasText("Leave") and hasClickAction() and onScreen)
+        waitFor(hasText("You left the Camp"))
+        waitUntil("the player closes once the Camp is left", 10_000) { onAllNodes(inPlayer).fetchSemanticsNodes().isEmpty() }
+        assertEquals(emptyList(), nav().state.views)
+        assertEquals(CampPhase.LEFT, checkNotNull(made).camp.view.value.phase)
+    }
+
+    @Test
+    fun joinWithAnEmptyLibraryAndAHostThatSendsNoSongsSaysSo() = runComposeUiTest {
+        library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        joinedWithNothingPlayed(sends = false)
+        waitFor(hasText("Wren isn't sending songs") and inPlayer)
+        waitFor(hasText("Waiting for Wren") and inPlayer)
+        settle()
+        assertEquals(emptyList(), words().filter { "Playing your music" in it })
+        // The heart and More promise no download.
+        val greyed = onAllNodes(hasContentDescription("Wren isn't sending songs") and inPlayer)
+        greyed.assertCountEquals(2)
+        for (at in 0..1) greyed[at].assertIsNotEnabled()
+        onNode(hasContentDescription("Leave") and inPlayer).assertExists()
     }
 }
