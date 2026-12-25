@@ -1084,7 +1084,7 @@ class PlayerGraphIosTest {
             pump()
             assertEquals(waiting, asked)
             assertEquals(false, player.engine.playWhenReady)
-            library.value = Library.of(songs, Settings())
+            library.value = LibraryState.Ready(Library.of(songs, Settings()))
             until("playing") { player.playing.value }
             assertEquals(songs.size, player.engine.loaded.size)
             assertEquals(waiting + listOf("activate", "task ends"), asked)
