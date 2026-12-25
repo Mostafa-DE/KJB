@@ -36,7 +36,7 @@ import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
 
-/** `books.json` in the app: read once, a change before the read waits for it, every change stored. Made-up names only. */
+/** `books.json` in the app: read again till it can be, a change before the first read waits for it, every change stored. Made-up names only. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class BookStoreTest {
     private class MemoryBooks(var stored: BookState = BookState(), val fails: Boolean = false) : BookStorage {

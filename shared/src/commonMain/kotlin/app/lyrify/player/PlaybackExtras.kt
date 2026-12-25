@@ -28,10 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -392,6 +390,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
+    /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
+    var started = false
+
+    /** The library as read last ([followLibrary]), for a state read only later. */
+    private var library: LibraryState? = null
+
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
@@ -420,16 +424,32 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 _state.value = it
             }
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep(read) }
             _ready.value = true
             if (!refused) return@launch
-            val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
-            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            val stored = ReadAgain().read(storage::load)
+            val kept = if (started) stored.copy(part = null) else stored
             readable = true
             usualKept = kept.usual
-            val now = _state.value.over(kept, unplaced)
-            unplaced.retainAll(kept.places.keys)
+            // The library may know songs by new paths already, as the player may since: a song started goes by both.
+            val moved = library?.let(kept::followLibrary) ?: kept
+            library?.let { unplaced += kept.copy(places = kept.places.filterKeys(unplaced::contains)).followLibrary(it).places.keys }
+            val now = _state.value.over(moved, unplaced)
+            unplaced.retainAll(kept.places.keys + moved.places.keys)
             _state.value = now
+            keep(stored)
+        }
+    }
+
+    /**
+     * Each library read of [libraries], once the state is read or could not be: a moved song's state follows it, and songs
+     * gone leave (never on an empty read).
+     */
+    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+        _ready.first { it }
+        libraries.collect { read ->
+            library = read
+            change { it.followLibrary(read) }
         }
     }
 
@@ -457,7 +477,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         change { if (unread && song.path in it.places) it else it.withPlace(song, positionMs) }
     }
 
-    private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
+    /** Writes the state whenever it is not as [read]: also at once, when a late read changed nothing in it but the file has less. */
+    private suspend fun keep(read: SongState) = _state.dropWhile { it == read }.collect { writing.withLock { storage.save(_state.value) } }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {
@@ -641,6 +662,7 @@ class ExtrasDriver(
         lastMs = port.positionMs
         path.value = song?.path
         if (song == null) return
+        extras.started = true
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
@@ -677,6 +699,7 @@ class ExtrasDriver(
         // Named again: its length may be known only since the library was read.
         val song = songOf(was.uid) ?: was
         current = song
+        extras.chose(song.path)
         if (extras.state.value.part?.path != song.path) resume(song, startMs = 0, natural = false)
     }
 

@@ -271,6 +271,7 @@ abstract class OwnPlayerPort(
     }
 
     override fun toChapter(book: BookNow, index: Int) {
+        bookStore.chose(book.book)
         core.switch { it.toChapter(book, index, library(), core.now()) }
         play()
     }

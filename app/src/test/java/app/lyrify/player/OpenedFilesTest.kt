@@ -14,10 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -28,6 +27,7 @@ import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.lang.reflect.Proxy
 import kotlin.io.path.createTempDirectory
 
@@ -271,13 +271,15 @@ class OpenedFilesTest {
         }
     }
 
-    /** Queues that could not be read name no copy the sweep can trust: every batch stays, as `queues.json` does. */
+    /** Queues that could not be read name no copy the sweep can trust: every batch stays, as `queues.json` does, till they are read. */
     @Test
-    fun `queues that could not be read sweep no copy`() = runBlocking {
+    fun `queues that could not be read sweep no copy till they are`() = runBlocking {
         val root = File(cache, "opened").apply { deleteRecursively() }
         val batches = listOf("1000", "2000", "3000").onEach { File(root, "$it/0").mkdirs() }
+        val stored = QueueBook().play(listOf(SongRef("${root.path}/1000/0/Paper Lantern.mp3")), 0, QueueSource(SourceKind.ALBUM, "album:1", "1"), now = 1).book
+        val fails = AtomicBoolean(true)
         val storage = object : QueueStorage {
-            override suspend fun load(): Pair<QueueBook, Repeat> = throw IOException("read failed")
+            override suspend fun load(): Pair<QueueBook, Repeat> = if (fails.get()) throw IOException("read failed") else stored to Repeat.OFF
 
             override suspend fun saveBook(book: QueueBook): Boolean = true
 
@@ -285,10 +287,17 @@ class OpenedFilesTest {
         }
         val life = CoroutineScope(Dispatchers.Default + SupervisorJob())
         try {
-            OpenedFiles.watch(sweeping, PlayerCore(storage, life, wall = { 0 }), life)
-            // Longer than the watch needs to end; the queues are tried again for ever.
-            withTimeoutOrNull(2_000) { life.coroutineContext.job.children.forEach { it.join() } }
+            val core = PlayerCore(storage, life, wall = { 0 })
+            OpenedFiles.watch(sweeping, core, life)
+            core.ready.first { it }
+            // Many times what a sweep takes.
+            delay(300)
             assertEquals(batches, root.list()!!.sorted())
+
+            fails.set(false)
+            // The next try comes within seconds; a copy no queue holds goes then, the newest open stays.
+            withTimeout(30_000) { while (File(root, "2000").exists()) delay(10) }
+            assertEquals(listOf("1000", "3000"), root.list()!!.sorted())
         } finally {
             life.cancel()
         }
