@@ -12,14 +12,13 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
+import app.lyrify.library.scaled
+import app.lyrify.library.scaledCover
+import app.lyrify.library.scaledIn
 import app.lyrify.player.coverSample
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.alloc
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
@@ -30,19 +29,7 @@ import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorSpace
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
-import platform.CoreFoundation.CFDataCreate
-import platform.CoreFoundation.CFDictionaryCreateMutable
-import platform.CoreFoundation.CFDictionaryGetValue
-import platform.CoreFoundation.CFDictionaryRef
-import platform.CoreFoundation.CFDictionarySetValue
-import platform.CoreFoundation.CFNumberCreate
-import platform.CoreFoundation.CFNumberGetValue
 import platform.CoreFoundation.CFRelease
-import platform.CoreFoundation.CFStringRef
-import platform.CoreFoundation.kCFBooleanTrue
-import platform.CoreFoundation.kCFNumberIntType
-import platform.CoreFoundation.kCFTypeDictionaryKeyCallBacks
-import platform.CoreFoundation.kCFTypeDictionaryValueCallBacks
 import platform.CoreGraphics.CGBitmapContextCreate
 import platform.CoreGraphics.CGColorSpaceCreateWithName
 import platform.CoreGraphics.CGColorSpaceRelease
@@ -61,17 +48,7 @@ import platform.Foundation.NSItemProvider
 import platform.Foundation.NSLock
 import platform.Foundation.NSProgress
 import platform.Foundation.NSURL
-import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
-import platform.ImageIO.CGImageSourceCreateThumbnailAtIndex
-import platform.ImageIO.CGImageSourceCreateWithData
 import platform.ImageIO.CGImageSourceCreateWithURL
-import platform.ImageIO.CGImageSourceRef
-import platform.ImageIO.kCGImagePropertyPixelHeight
-import platform.ImageIO.kCGImagePropertyPixelWidth
-import platform.ImageIO.kCGImageSourceCreateThumbnailFromImageAlways
-import platform.ImageIO.kCGImageSourceCreateThumbnailWithTransform
-import platform.ImageIO.kCGImageSourceShouldCacheImmediately
-import platform.ImageIO.kCGImageSourceThumbnailMaxPixelSize
 import platform.PhotosUI.PHPickerConfiguration
 import platform.PhotosUI.PHPickerConfigurationAssetRepresentationModeCurrent
 import platform.PhotosUI.PHPickerFilter
@@ -86,7 +63,6 @@ import platform.darwin.NSObject
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.experimental.ExperimentalObjCRefinement
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.native.HiddenFromObjC
 
@@ -128,22 +104,10 @@ internal const val COVERS_KEPT = 32
 internal const val COVER_CLAIM_MAX = 1024
 
 private fun coverPicture(jpeg: ByteArray): ImageBitmap? =
-    pictureIn(jpeg, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } }
+    scaledIn(jpeg, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } }?.let(::drawn)
 
-/** The cover in a song's file or its folder's picture, [bytes], its longer side at most [px]; null for no picture, or a header claiming over [COVER_PIXELS_MAX]. */
-internal fun songCover(bytes: ByteArray, px: Int): ImageBitmap? =
-    pictureIn(bytes, turned = true) { shorter, longer -> if (shorter.toLong() * longer > COVER_PIXELS_MAX) null else min(longer, px) }
-
-/** 8000 x 8000: 256 MB should ImageIO hold it whole while it scales it, and [FileCovers] scales one at a time. */
-internal const val COVER_PIXELS_MAX = 64_000_000L
-
-private fun pictureIn(bytes: ByteArray, turned: Boolean, side: (shorter: Int, longer: Int) -> Int?): ImageBitmap? {
-    if (bytes.isEmpty()) return null
-    val data = bytes.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), bytes.size.convert()) } ?: return null
-    val source = CGImageSourceCreateWithData(data, null)
-    CFRelease(data)
-    return source?.let { picture(it, turned, side) }
-}
+/** [scaledCover], to draw. */
+internal fun songCover(bytes: ByteArray, px: Int): ImageBitmap? = scaledCover(bytes, px)?.let(::drawn)
 
 /**
  * The photo in the file at [url] (a picked one), turned as the camera held it, its shorter side scaled to [px] (never
@@ -155,8 +119,8 @@ internal fun photoAt(url: NSURL, px: Int): ImageBitmap? {
     val source = CGImageSourceCreateWithURL(file.reinterpret(), null)
     CFRelease(file)
     return source?.let {
-        picture(it, turned = true) { shorter, longer -> pickedSide(shorter, longer, px) }
-    }
+        scaled(it, turned = true) { shorter, longer -> pickedSide(shorter, longer, px) }
+    }?.let(::drawn)
 }
 
 /** The longer side [photoAt] reads a photo of [shorter] by [longer] at; null over [PICKED_PIXELS_MAX]. */
@@ -261,48 +225,11 @@ internal class PhotoPick(private val read: (NSItemProvider) -> Unit) :
 /** The pickers open, on the main thread. */
 internal val pickers = mutableSetOf<PhotoPick>()
 
-/**
- * The first image of [source], released after: its size read from its header, then ImageIO's thumbnail from the image
- * itself (never the small preview a file may carry) at the longest side [side] gives for the header's (null: none),
- * [turned] as the camera held it.
- */
-private fun picture(source: CGImageSourceRef, turned: Boolean, side: (shorter: Int, longer: Int) -> Int?): ImageBitmap? = try {
-    val header = CGImageSourceCopyPropertiesAtIndex(source, 0u, null)
-    val width = header?.let { number(it, kCGImagePropertyPixelWidth) }
-    val height = header?.let { number(it, kCGImagePropertyPixelHeight) }
-    header?.let(::CFRelease)
-    val longest = if (width == null || height == null || width <= 0 || height <= 0) null else side(min(width, height), max(width, height))
-    longest?.takeIf { it > 0 }?.let { thumbnail(source, it, turned) }?.let { image ->
-        try {
-            sRgb(image)
-        } finally {
-            CGImageRelease(image)
-        }
-    }
+/** [image] as [sRgb] has it, released after. */
+private fun drawn(image: CGImageRef): ImageBitmap? = try {
+    sRgb(image)
 } finally {
-    CFRelease(source)
-}
-
-private fun number(dictionary: CFDictionaryRef, key: CFStringRef?): Int? = memScoped {
-    val value = CFDictionaryGetValue(dictionary, key) ?: return null
-    val read = alloc<IntVar>()
-    if (CFNumberGetValue(value.reinterpret(), kCFNumberIntType, read.ptr)) read.value else null
-}
-
-private fun thumbnail(source: CGImageSourceRef, side: Int, turned: Boolean): CGImageRef? = memScoped {
-    val options = CFDictionaryCreateMutable(null, 4, kCFTypeDictionaryKeyCallBacks.ptr, kCFTypeDictionaryValueCallBacks.ptr)
-    val size = alloc<IntVar>().also { it.value = side }
-    val number = CFNumberCreate(null, kCFNumberIntType, size.ptr)
-    CFDictionarySetValue(options, kCGImageSourceThumbnailMaxPixelSize, number)
-    CFDictionarySetValue(options, kCGImageSourceCreateThumbnailFromImageAlways, kCFBooleanTrue)
-    CFDictionarySetValue(options, kCGImageSourceShouldCacheImmediately, kCFBooleanTrue)
-    if (turned) CFDictionarySetValue(options, kCGImageSourceCreateThumbnailWithTransform, kCFBooleanTrue)
-    try {
-        CGImageSourceCreateThumbnailAtIndex(source, 0u, options)
-    } finally {
-        CFRelease(number)
-        CFRelease(options)
-    }
+    CGImageRelease(image)
 }
 
 /** [image] drawn into sRGB pixels (an iPhone photo is Display P3), as a Compose bitmap. */
