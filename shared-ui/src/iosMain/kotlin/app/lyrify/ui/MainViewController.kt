@@ -142,7 +142,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
                                     // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
-                                    // so each page looks each time it comes to the front, not once.
+                                    // so each page looks each time it comes to the front, not once. Library also looks when it is pulled down.
                                     val shows = LocalLayerHeaded.current
                                     LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                     val page = shown.stack.lastOrNull()
