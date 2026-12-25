@@ -1,24 +1,35 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.waitUntil
+import app.lyrify.books.BookState
+import app.lyrify.books.BooksJson
+import app.lyrify.books.IosBooks
 import app.lyrify.data.IosStartedOver
 import app.lyrify.data.StartedOver
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
-import kotlin.test.assertEquals
+import app.lyrify.settings.SettingsJson
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
+import platform.posix.chmod
 import kotlin.test.AfterTest
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.BeforeTest
@@ -37,13 +48,13 @@ class SettingsIosTest {
     @BeforeTest
     fun open() {
         FileSystem.SYSTEM.createDirectories(folder)
+        letGo()
         own.start()
     }
 
     @AfterTest
     fun close() {
-        playlists.clear()
-        searches.clear()
+        letGo()
         own.close()
     }
 
@@ -64,42 +75,115 @@ class SettingsIosTest {
 
     @Test
     fun aHuddleKjbCouldNotReadIsToldOfAndStartFreshClearsItsNote() {
-        val file = folder / "huddle" / "huddle.json"
         FileSystem.SYSTEM.createDirectories(folder / "huddle")
-        FileSystem.SYSTEM.write(file) { writeUtf8("not a huddle") }
-        runBlocking { IosHuddleGraph.close() }
-        try {
-            // Read by its real store, which starts over and leaves the note where it does.
-            val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
-            val made = IosHuddleGraph.graph({ folder }, plist::get, { Offline }, documents = { own.songs }) { false }
-            assertFalse(runBlocking { made.huddle.state.first() }.standIn)
-            toldOfUntilStartFresh()
-            assertEquals(emptyList(), StartedOver.all(FileSystem.SYSTEM, folder / "huddle").map { it.store })
-        } finally {
-            runBlocking { IosHuddleGraph.close() }
-            FileSystem.SYSTEM.deleteRecursively(folder / "huddle")
-        }
+        FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") { writeUtf8("not a huddle") }
+        // Read by its real store, which starts over and leaves the note where it does.
+        assertFalse(runBlocking { huddle().huddle.state.first() }.standIn)
+        toldOfUntilStartFresh()
+        assertFalse(note("huddle").pending)
     }
 
     @Test
-    fun startFreshLeavesTheNoteOfAStoreThatStillCannotBeRead() = runTest {
+    fun startFreshLeavesTheNoticeForAStoreThatStillCannotBeReadAndTheNextOneClearsIt() = runComposeUiTest {
+        own.start(SettingsJson.encode(Settings()))
         // A folder in the file's place.
-        FileSystem.SYSTEM.createDirectories(own.folder / "datastore" / "playlists.json")
+        val file = own.folder / "datastore" / "playlists.json"
+        FileSystem.SYSTEM.createDirectories(file)
         playlists.mark()
-        assertTrue(IosStartedOver.startFresh(), "still told of")
-        assertTrue(playlists.pending)
+        note("settings").mark()
+        openSettings()
+        startFresh()
+        // Settings are asked last.
+        waitUntil("Start fresh asked no store", 10_000) { !note("settings").pending }
+        waitForIdle()
+        assertTrue(playlists.pending, "the note of playlists that cannot be read is gone")
+        FileSystem.SYSTEM.delete(file)
+        startFresh()
+        waitUntil("the notice stays", 10_000) { !told() }
+        assertFalse(playlists.pending)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun startFreshTappedBeforeTheBooksAreReadNeedsNoSecondTap() = runComposeUiTest {
+        // Started over a launch ago, and not to be read yet in this one.
+        val file = own.folder / "datastore" / "books.json"
+        FileSystem.SYSTEM.createDirectories(own.folder / "datastore")
+        FileSystem.SYSTEM.write(file) { writeUtf8(BooksJson.encode(BookState())) }
+        assertEquals(0, chmod(file.toString(), 0u))
+        IosBooks.store { own.folder }
+        note("books").mark()
+        openSettings()
+        startFresh()
+        waitUntil("Start fresh asked no store", 10_000) { !note("books").pending }
+        // The store tries again in a second, on the main queue, which runs only now.
+        assertEquals(0, chmod(file.toString(), 0x180u)) // 0600
+        assertTrue(mainUntil { !told() }, "one tap was not enough")
+        assertFalse(note("books").pending)
+    }
+
+    @Test
+    fun startFreshKeepsTheNoteOfTheOneStoreThatCannotBeRead() {
+        val files = mapOf(
+            "settings" to own.file,
+            "playlists" to own.folder / "datastore" / "playlists.json",
+            "books" to own.folder / "datastore" / "books.json",
+            RecentSearchesFile.NOTE to own.folder / "search-history.json",
+            "huddle" to folder / "huddle" / "huddle.json",
+        )
+        for ((store, file) in files) {
+            own.start(SettingsJson.encode(Settings()))
+            FileSystem.SYSTEM.delete(file, mustExist = false)
+            // A folder in the file's place.
+            FileSystem.SYSTEM.createDirectories(file)
+            own.start()
+            IosBooks.store { own.folder }
+            huddle()
+            files.keys.forEach { note(it).mark() }
+            // Off the main thread: books are asked on it.
+            val left = CoroutineScope(Dispatchers.Default).async { IosStartedOver.startFresh() }
+            assertTrue(mainUntil { left.isCompleted }, "with $store not to be read, Start fresh does not end")
+            assertEquals(listOf(store), files.keys.filter { note(it).pending }, "with $store not to be read")
+            letGo()
+            own.close()
+        }
+    }
+
+    /** The note of [store], where it leaves it. */
+    private fun note(store: String) = StartedOver(FileSystem.SYSTEM, if (store == "huddle") folder / "huddle" else folder, store)
+
+    /** The process's Huddle over its real files, with no network. */
+    private fun huddle(): IosHuddleGraph {
+        val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
+        return IosHuddleGraph.graph({ folder }, plist::get, { Offline }, documents = { own.songs }) { false }
+    }
+
+    /** Huddle and the books, which [own] does not let go, and every note. */
+    private fun letGo() {
+        runBlocking { IosHuddleGraph.close() }
+        FileSystem.SYSTEM.deleteRecursively(folder / "huddle")
+        IosBooks.close()?.let { work -> assertTrue(mainUntil { work.isCompleted }, "books not closed") }
+        StartedOver.all(FileSystem.SYSTEM, folder).forEach { it.clear() }
     }
 
     /** Settings opened, its notice over Playback, and none after Start fresh. */
     private fun toldOfUntilStartFresh() = runComposeUiTest {
+        openSettings()
+        onNodeWithText("KJB kept a copy and started over.", substring = true).assertExists()
+        startFresh()
+        waitUntil("the notice stays", 10_000) { !told() }
+    }
+
+    private fun ComposeUiTest.openSettings() {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph, LocalNavigator provides Navigator(NavState.start(DockTab.TOOLS))) {
                 LyrifyTheme { IosSettingsScreen(Settings(), null) }
             }
         }
-        waitFor(hasText("Some of your data could not be read"))
-        onNodeWithText("KJB kept a copy and started over.", substring = true).assertExists()
-        onNode(hasText("Start fresh") and hasClickAction()).performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(hasText("Some of your data could not be read")).fetchSemanticsNodes().isEmpty() }
+        waitUntil("no notice", 10_000) { told() }
     }
+
+    private fun ComposeUiTest.told() = onAllNodes(hasText("Some of your data could not be read")).fetchSemanticsNodes().isNotEmpty()
+
+    private fun ComposeUiTest.startFresh() = onNode(hasText("Start fresh") and hasClickAction()).performClick()
 }

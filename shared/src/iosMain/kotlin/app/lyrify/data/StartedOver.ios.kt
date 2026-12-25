@@ -5,6 +5,7 @@ package app.lyrify.data
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.search.IosSearch
 import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.settings.IosSettings
@@ -14,6 +15,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -36,7 +38,7 @@ object IosStartedOver {
     /** Recent searches keep no copy, so nothing is said of them. */
     private fun tells(note: StartedOver) = note.store != RecentSearchesFile.NOTE
 
-    /** Whether the store that left [note] reads again, as a backup asks it on Android; the answers to "Is this the song?" and the searches can't say. */
+    /** Whether the store that left [note] reads again, as a backup asks it on Android; the answers to "Is this the song?" can't say. */
     private suspend fun reads(note: StartedOver): Boolean = when (note.store) {
         "huddle" -> !IosHuddleGraph.graph().huddle.state.first().standIn
         "playlists" -> IosPlaylists.store().stored() != null
@@ -50,7 +52,17 @@ object IosStartedOver {
             IosPlayerGraph.graph.extras.ready.first { it }
             IosPlayerGraph.graph.extras.readable
         }
-        "books" -> withContext(Dispatchers.Main) { IosBooks.store().readable }
+        "books" -> withContext(Dispatchers.Main) {
+            // Ready only once books.json could be read, so not waited for without end, with the note gone meanwhile.
+            withTimeoutOrNull(BOOKS_WAIT_MS) { IosBooks.store().ready.first { it } } != null
+        }
+        RecentSearchesFile.NOTE -> IosSearch.recent().run {
+            state.first { it != null }
+            readable
+        }
         else -> true
     }
+
+    /** Past a store's second try, a second after the first. */
+    private const val BOOKS_WAIT_MS = 3_000L
 }
