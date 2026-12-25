@@ -730,9 +730,10 @@ class IosShellTest {
         runOnUiThread { registry = null }
         waitForIdle()
         runOnUiThread { registry = SaveableStateRegistry(kept) { true } }
-        waitFor(hasContentDescription("Playlists") and isSelectable())
-        assertEquals(here, checkNotNull(newestNavigator).state)
-        onNode(hasContentDescription("Playlists") and isSelectable()).assertIsSelected()
+        waitFor(hasContentDescription("Tools") and isSelectable())
+        // Covers & tags is a page of Tools: without it Tools itself is there, where Back from it goes.
+        assertEquals(here.select(DockTab.TOOLS), checkNotNull(newestNavigator).state)
+        onNode(hasContentDescription("Tools") and isSelectable()).assertIsSelected()
     }
 
     @Test

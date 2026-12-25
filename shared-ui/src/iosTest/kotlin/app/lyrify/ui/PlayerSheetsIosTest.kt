@@ -49,6 +49,7 @@ import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SongsTabSource
 import app.lyrify.player.Speed
 import app.lyrify.player.sleepAfter
+import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
@@ -111,6 +112,7 @@ class PlayerSheetsIosTest {
             CompositionLocalProvider(
                 LocalToasts provides rememberToastState(null),
                 LocalUiGraph provides graph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides remember { mutableStateOf(LedgerState()) },
             ) {
                 LyrifyTheme {
