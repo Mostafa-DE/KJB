@@ -1463,7 +1463,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]).
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },

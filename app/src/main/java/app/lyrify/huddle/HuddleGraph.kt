@@ -209,7 +209,7 @@ object HuddleGraph {
             // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.
             push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value, openCamps = { Lyrify.settings(app).settings.first().huddle.openCamps }).also { notifications ->
                 made.plug(notifications)
-                scope.launch { notifications.keepAddress() }
+                scope.launch { notifications.address.keep() }
             }
         }
     }.also { huddle = it }

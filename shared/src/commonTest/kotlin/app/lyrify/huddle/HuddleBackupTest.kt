@@ -64,7 +64,7 @@ class HuddleBackupTest {
         MemoryHuddleLog().also { assertTrue(it.keep(cards, plays, playsFrom = 0)) }
 
     /** The history in a list: [seal] reads only [cards] and [plays], in pages. */
-    private class MemoryHuddleLog : HuddleLog {
+    internal class MemoryHuddleLog : HuddleLog {
         private val kept = ArrayList<KeptCard>()
         private val played = ArrayList<FriendPlay>()
 
