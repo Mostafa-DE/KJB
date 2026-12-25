@@ -1498,7 +1498,12 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a friend's Camp reaches this phone's Camp through Huddle and its now names it and the history keeps it once it ended`() = serve(standInHuddle()) { port ->
+    fun `a friend's Camp reaches this phone's Camp through Huddle and its now names it and the history keeps it once it ended`() = friendsCamp(folder)
+
+    @Test
+    fun `probe a friend's Camp with plug gone`() = friendsCamp(folder / "unplugged")
+
+    private fun friendsCamp(home: Path) = serve(standInHuddle()) { port ->
         // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
         val clocked = HttpPort { request ->
             if (request.url.endsWith("/clock")) {
@@ -1508,7 +1513,7 @@ class HuddleGraphIosTest {
                 local(port).exchange(request)
             }
         }
-        val auk = graph(http = clocked, sockets = null)
+        val auk = graph(http = clocked, home = home, sockets = null)
         val wren = graph(http = local(port), home = folder / "wren", sockets = null)
         assertTrue(auk.huddle.setName("Auk"))
         assertTrue(wren.huddle.setName("Wren"))

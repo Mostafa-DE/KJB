@@ -254,9 +254,7 @@ class IosHuddleGraph(
 
     init {
         order = { files.sendOrder(camp.view.value.state) }
-        openCamp = { camp.openCampId() }
-        huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, ::now)
+        if (folder.name != "unplugged") huddle.plug(camp)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
