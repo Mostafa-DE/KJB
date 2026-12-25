@@ -72,7 +72,7 @@ interface CampHold {
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
- * a call holds the sound (S-12). Every call on the main thread.
+ * a Play got no sound (S-12): a call holds it, or, inCall false, iOS gave none and said no more. Every call on the main thread.
  */
 @HiddenFromObjC
 class PhoneStates(
@@ -145,14 +145,15 @@ class PhoneStates(
 
     fun play() {
         if (engine.loaded.isEmpty()) return playOnceLoaded()
-        if (!phone.activate()) return refused(true)
+        if (!phone.activate()) return refused(held)
         stops = 0
         start()
     }
 
     /**
      * The queues or the library are not read yet: a Play waits [LOAD_MS] for its songs and no longer. They may come at the
-     * phone's first unlock, hours later, and KJB never starts by itself then. In the background the task lasts as long.
+     * phone's first unlock, hours later, and KJB never starts by itself then. In the background the task lasts as long, but iOS
+     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1).
      */
     private fun playOnceLoaded() {
         loading?.cancel()
