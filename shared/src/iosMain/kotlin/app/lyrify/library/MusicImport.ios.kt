@@ -313,21 +313,24 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         /**
          * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
          * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; what is encoded
-         * gets them from [tags], with [title] and [artist] where the file has none. [run] runs an export and gives its error. One
-         * that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no reason to encode.
+         * gets them from [tags], with [title] and [artist] where the file has none; [reader] is what reads them, another only in
+         * tests. [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that
+         * and a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
             val own by lazy { tags(asset, to, title, artist, reader) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                // Stopped just as the first way failed: no tags to wait for.
+                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
                     if (preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
                 val session = session() ?: continue
-                // Stopped just as the first way failed, or while the tags were read: nobody would end this one.
+                // Stopped while the tags were read: nobody would end this one.
                 currentCoroutineContext().ensureActive()
                 error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
@@ -365,6 +368,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
             val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
             val read = reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read
+            if (read == null) phoneLog("import: a song's tags didn't load, so it has the Music app's title and artist alone")
             val song = read?.song ?: untagged
             // An M4A's cover is one of these two; a wrong type could fail the export.
             val cover = read?.let { reader.artwork(to) }?.let { bytes ->
