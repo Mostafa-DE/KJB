@@ -32,9 +32,11 @@ data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, v
 
     companion object {
         /** The picture of the song at [path], the library's or one a Camp or a friend brought; null when its file isn't there now. Blocking. */
-        fun of(path: String): SongPicture? {
-            val own = IosLibraryGraph.made?.source?.fileOf(SongRef(path))
-            val file = own ?: IosHuddleGraph.made?.fileOf(path) ?: return null
+        fun of(path: String): SongPicture? = of(path, IosLibraryGraph.made?.source?.fileOf(SongRef(path)), IosHuddleGraph.made?.fileOf(path))
+
+        /** As [of], from the library's [own] file of the song, or the one a Camp or a friend [brought]. */
+        internal fun of(path: String, own: Path?, brought: Path?): SongPicture? {
+            val file = own ?: brought ?: return null
             return try {
                 val now = FileSystem.SYSTEM.metadata(file)
                 SongPicture(file, now.size, now.lastModifiedAtMillis, own?.parent?.takeIf { it.name != "Download" && '/' in path.removePrefix(FolderSource.DOCUMENTS) })
