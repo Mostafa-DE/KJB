@@ -1420,6 +1420,7 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { player.engine.loaded.size == 2 }, "not loaded")
         player.setPlayWhenReady(true)
         assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
+        assertTrue(mainUntil(each = { output.render() }) { made.playing.value }, "Huddle was not told")
 
         val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
