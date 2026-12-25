@@ -1408,7 +1408,10 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
  * tests): what plays now, copies of songs by their audio's hash, and a host's controls.
  */
 interface CampPlayer {
-    /** The person started this Camp, joined it or tapped Rejoin: they ask for its sound (the iPhone's session, SlotCamp). */
+    /**
+     * The person joined this Camp or tapped Rejoin: they ask for its sound (the iPhone's session, SlotCamp). One who starts a
+     * Camp plays already, or is played ([control]).
+     */
     fun asked() = Unit
 
     /** What plays now; null for no song (a book, a podcast, nothing). */
@@ -2173,7 +2176,6 @@ class Camp(
             this.line = line
             goLive()
         }
-        player?.asked()
         if (!now.playing && !now.away) player?.control(CampAction.PLAY, null)
         log("camp: started, ${friends.size} invited")
         friends.forEach { friend -> link.post(friend.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = now.song, startedAt = serverNow, join = settings.join) } }

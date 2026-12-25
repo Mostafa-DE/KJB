@@ -168,7 +168,6 @@ class SlotCamp(
         front = on
         driver?.front(on)
         if (!on) return
-        engine.stayAwake(false)
         // With nothing running in the background iOS may have suspended KJB.
         if (engine.running) engine.rest() else if (!engine.sounds) scope.launch { camp.resumed() }
     }
@@ -188,10 +187,7 @@ class SlotCamp(
     // CampPlayer
 
     override fun asked() {
-        scope.launch {
-            phone().askedForCamp()
-            stir()
-        }
+        scope.launch { phone().askedForCamp() }
     }
 
     override suspend fun playing(): CampNow? {
