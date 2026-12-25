@@ -188,6 +188,25 @@ class SheetDismissTest {
     }
 
     @Test
+    fun theNextOfTheAisAsksShowsOnceTheOneBeforeItIsPutAway() {
+        // One window for all of them, so the ask that follows is in the sheet just put away.
+        var asks by mutableStateOf(emptyList<AiAsk>())
+        show { AiAskSheets(asks.firstOrNull(), onAllow = {}, onOpenAppInfo = {}, onAllowAddon = {}, onNotNow = { asks = asks.drop(1) }) }
+        val next = SHEET_WAYS.associateWith { way ->
+            asks = listOf(AiAsk.PROGRESS, AiAsk.BATTERY)
+            compose.settle()
+            compose.putSheetAway(way, text(R.string.ask_progress_title))
+            compose.sheetTimeToComeBack()
+            (asks to compose.sheetShows(text(R.string.setup_battery_title))).also {
+                asks = emptyList()
+                compose.settle()
+            }
+        }
+
+        assertEquals(SHEET_WAYS.associateWith { listOf(AiAsk.BATTERY) to true }, next)
+    }
+
+    @Test
     fun aSheetItsCallerClosesALittleLaterIsNotSeenAgain() {
         // As an answer to a Camp's ask: written first, and the sheet goes once it is.
         var asked by mutableStateOf(true)
