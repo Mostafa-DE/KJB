@@ -362,7 +362,9 @@ private suspend fun PointerInputScope.dragsDown(drag: DownDrag, edge: (Offset) -
 @Stable
 abstract class DownDrag {
     private val tracker = VelocityTracker()
-    private var finger = Offset.Zero
+
+    // Where the finger landed and its own moves since, for its speed; up to 4% ahead on what shrinks as it is dragged.
+    private var tracked = Offset.Zero
 
     // The finger on it: whether it landed outside the gesture edges (only then may a list hand its pull over), whether
     // the list under it has scrolled since, whether it follows the finger and by a list's pull, and how far down it has
@@ -392,13 +394,13 @@ abstract class DownDrag {
         flingTaken = false
         tracker.resetTracking()
         tracker.addPointerInputChange(down)
-        finger = down.position
+        tracked = down.position
     }
 
     /** Each move of that finger, whoever takes it: the speed it lets go at. */
     fun track(change: PointerInputChange) {
-        finger += change.positionChangeIgnoreConsumed()
-        tracker.addFinger(change, finger)
+        tracked += change.positionChangeIgnoreConsumed()
+        tracker.addFinger(change, tracked)
     }
 
     /** [dy] px further down (up when negative), between where it rests and [most]; returns how far it went. */

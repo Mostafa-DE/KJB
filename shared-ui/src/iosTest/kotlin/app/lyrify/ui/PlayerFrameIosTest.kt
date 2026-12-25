@@ -193,6 +193,15 @@ class PlayerFrameIosTest {
     }
 
     @Test
+    fun aFlickUpFromTheFootOpensTheQueueShortOfHalfWay() = runComposeUiTest {
+        showPlayer()
+        val from = handle().fetchSemanticsNode().boundsInRoot.center
+        pullBy(onRoot(), { from }, List(5) { -0.04f * onRoot().fetchSemanticsNode().size.height })
+        assertTrue(queue.state.currentValue)
+        assertEquals(0, closed)
+    }
+
+    @Test
     fun aFlickClosesThePlayerShortOfAQuarterAndASlowPullOrAFlickBackUpDoesNot() = runComposeUiTest {
         showPlayer()
         val gone = pulled({ onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot.run { topCenter + Offset(0f, height * 0.1f) } }) { closed == 1 }

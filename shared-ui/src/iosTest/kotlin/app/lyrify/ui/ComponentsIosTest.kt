@@ -87,10 +87,11 @@ class ComponentsIosTest {
                 }
             }
         }
-        // In dp. Past 56 dp Material closes at any speed over 0; short of them, as the flick is, only at a true one.
+        // In dp. Past 56 dp Material closes at any speed over 0, a rounding remainder too: only the flick, 60 less the
+        // slop (10 on an iPhone), needs a true one.
         val pulls = listOf(
             Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
-            Triple("a quick flick of 66 dp, the sheet short of its 56", List(6) { 11 }, true),
+            Triple("a quick flick of 60 dp", List(6) { 10 }, true),
             Triple("a slow pull of 50 dp", List(50) { 1 }, false),
             Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
         )

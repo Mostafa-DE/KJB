@@ -464,7 +464,7 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
         kept.clear()
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         if (!atTop()) return@awaitEachGesture
-        // Tracked from each change's own movement, not its place: the sheet, and this content with it, follows the finger.
+        // The sheet, and this content with it, follows the finger: the iPhone's tracker gets places made of its own moves ([addFinger]).
         val velocity = VelocityTracker().apply { addPointerInputChange(down) }
         var at = down.position
         val slop = viewConfiguration.touchSlop
