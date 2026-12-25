@@ -2,7 +2,9 @@
 
 package app.lyrify.library
 
+import app.lyrify.downloads.safeStem
 import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -42,6 +44,8 @@ import platform.AVFoundation.stringValue
 import platform.CoreMedia.CMTimeGetSeconds
 import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeDirectory
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.Foundation.NSUserDomainMask
@@ -63,7 +67,7 @@ import kotlin.time.Duration.Companion.seconds
  * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
+class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, settings: Flow<Settings>, nextLook: Duration = NEXT_LOOK) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -74,9 +78,44 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
             val observer = NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationWillEnterForegroundNotification, null, null) { _ -> trySend(Unit) }
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
+        move = ::moveWithoutReplacing,
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(
+        object : LibrarySource by source {
+            override fun stamp(): String? {
+                renameBackslashes(folder.toString(), top = true)
+                return source.stamp()
+            }
+        },
+        settings,
+        scope,
+        log = phoneLog,
+    )
+
+    /**
+     * Gives the folders, songs and .lrc files Finder put into the folder at [path] with a backslash in their name one both
+     * phones can have, as Okio can't name such a file, so the scan would leave it out. Nothing is ever replaced. The .lrc beside
+     * a song goes first, and when it can't be moved the song waits with it for the next scan.
+     */
+    private fun renameBackslashes(path: String, top: Boolean) {
+        val manager = NSFileManager.defaultManager
+        fun isFolder(at: String): Boolean = manager.attributesOfItemAtPath(at, null)?.get(NSFileType) == NSFileTypeDirectory
+        val names = manager.contentsOfDirectoryAtPath(path, null).orEmpty().map { it as String }
+            .filterNot { it.startsWith('.') || (top && it.equals(FolderSource.APP_DATA, ignoreCase = true)) }
+        val (folders, others) = names.partition { isFolder("$path/$it") }
+        folders.forEach { renameBackslashes("$path/$it", top = false) }
+        (folders.map { it to "" } + others.filter { it.substringAfterLast('.', "").lowercase() in FolderSource.READ }.map { name -> name.substringBeforeLast('.') to name.removePrefix(name.substringBeforeLast('.')) })
+            .filter { (stem) -> '\\' in stem }
+            .groupBy({ it.first }, { it.second })
+            .forEach { (stem, types) ->
+                val base = safeStem(stem, "Song")
+                val name = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
+                    .first { name -> types.none { manager.fileExistsAtPath("$path/$name$it") } }
+                // Refuses when something has the name by now.
+                types.sortedByDescending { it.equals(".lrc", ignoreCase = true) }.all { manager.moveItemAtPath("$path/$stem$it", "$path/$name$it", null) }
+            }
+    }
 
     init {
         scope.launch { repository.keepLooking(nextLook) }

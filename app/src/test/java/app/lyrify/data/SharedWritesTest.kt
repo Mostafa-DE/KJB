@@ -447,6 +447,8 @@ class SharedWritesTest {
             // huddle.json (DataStore), and a copy of an unreadable one, in the app's files.
             "huddle/HuddleStore.kt",
             "dupes/DuplicatesStore.kt",
+            // The iPhone's alone: songs picked there, copied into KJB's own Documents folder. Android never makes one.
+            "library/FolderSource.kt",
             "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",
