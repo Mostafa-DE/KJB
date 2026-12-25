@@ -922,7 +922,7 @@ class PlayerGraphIosTest {
         for (reset in listOf(false, true)) {
             val scope = MainScope()
             val states = PhoneStates(SlotEngine(SlotEngineTest.FakeNodeGraph(), object : SlotListener {}), FakePhone(), scope, player = {}, rebuild = {}, refused = {}, nowMs = { 0 }, log = {}, camp = camp)
-            val notices = phoneNotices(states) {}
+            val notices = phoneNotices(states, left = {}) {}
             post(UIApplicationDidEnterBackgroundNotification)
             if (reset) {
                 post(AVAudioSessionMediaServicesWereResetNotification)
@@ -988,6 +988,19 @@ class PlayerGraphIosTest {
         player.setPlayWhenReady(false)
         pump()
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a song's place still waiting for its write is stored as KJB is left`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        fun stored() = (folder / "queues.json").takeIf(FileSystem.SYSTEM::exists)?.let { QueuesJson.decode(FileSystem.SYSTEM.read(it) { readUtf8() })?.current?.index }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("the queue stored") { stored() == 0 }
+        player.core.change { it.at(it.current!!.items[1].uid, player.core.now()) }
+        post(UIApplicationDidEnterBackgroundNotification)
+        // By itself 10 s after the write before.
+        assertTrue(mainUntil(5.seconds, turns = 0) { stored() == 1 }, "not stored")
     }
 
     @Test
