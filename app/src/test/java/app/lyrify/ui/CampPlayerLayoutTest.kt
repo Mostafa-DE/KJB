@@ -4226,8 +4226,8 @@ class CampPlayerLayoutTest {
         val read = MutableSharedFlow<HuddleState>(replay = 1)
         fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
         headerReading(read) { notes ->
-            said(CampMoment.Said("camp-1", "s-wren", "riff"))
-            said(CampMoment.Dedicated("camp-1", "s-auk", "s-wren", null, "h-lantern"))
+            said(CampMoment.Said(campId, "s-wren", "riff"))
+            said(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-lantern"))
             compose.waitForIdle()
             assertEquals(0, bubbles())
             assertTrue(read.tryEmit(HuddleState(name = "Wren", self = "s-wren")))
@@ -4246,7 +4246,7 @@ class CampPlayerLayoutTest {
         val read = MutableSharedFlow<Settings>(replay = 1)
         fun bubbles() = compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size
         headerReading(flowOf(HuddleState(name = "Wren", self = "s-wren")), reading(read)) { notes ->
-            said(CampMoment.Said("camp-1", "s-auk", "shit"))
+            said(CampMoment.Said(campId, "s-auk", "shit"))
             compose.waitForIdle()
             assertEquals(0, bubbles())
             assertTrue(read.tryEmit(Settings(camp = CampSettings(cleanWords = true))))
@@ -4261,7 +4261,7 @@ class CampPlayerLayoutTest {
         // the settings, so nothing but its coming can start the wait's end.
         val read = MutableSharedFlow<HuddleState>(replay = 1)
         headerReading(read) {
-            said(CampMoment.Joined("camp-1", "s-auk"))
+            said(CampMoment.Joined(campId, "s-auk"))
             compose.waitForIdle()
             assertEquals(0, compose.onAllNodesWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().size)
             assertTrue(read.tryEmit(HuddleState()))
