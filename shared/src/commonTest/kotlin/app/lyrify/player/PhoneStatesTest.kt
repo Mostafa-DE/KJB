@@ -475,7 +475,7 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a queue emptied once a call had paused it starts nothing at the call's end but in a live Camp this phone follows`() {
+    fun `a queue still empty at the end of a call that had paused it starts nothing but in a live Camp this phone follows`() {
         val pauses = listOf(
             "ten minutes long" to { after(FollowPort.SUPPRESS_LIMIT_MS + 1) },
             "its task over" to {

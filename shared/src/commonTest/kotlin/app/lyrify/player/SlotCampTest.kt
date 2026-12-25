@@ -438,21 +438,27 @@ class SlotCampTest {
     }
 
     @Test
-    fun `the last song taken out or a song put on that cannot be read just as the Camp ends here stops the player`() = runTest {
+    fun `a song put on that cannot be read just as the Camp ends here is not waited for`() = runTest {
+        assertEquals(emptyList<String>(), goesOnAsTheCampEnds { kit ->
+            kit.graph.formats.remove(refs[3].path)
+            kit.core.change { it.play(listOf(refs[3]), 0, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        })
+    }
+
+    @Test
+    fun `the last song taken out just as the Camp ends here stops the player whether or not the follower still drives`() = runTest {
+        assertEquals(emptyList<String>(), goesOnAsTheCampEnds { it.removesPlaying() })
+    }
+
+    /** The ends of a Camp after which the player still means to play, [does] done in the very moment the Camp ends here. */
+    private suspend fun TestScope.goesOnAsTheCampEnds(does: (IPhone) -> Unit): List<String> {
         val ends = listOf<Pair<String, suspend (IPhone) -> Unit>>(
             "End" to { it.camp.end() },
             "Leave" to { it.camp.leave() },
             "the host's End" to { it.sim["wren"].camp.end() },
         )
-        val moments = listOf<Pair<String, (IPhone) -> Unit>>(
-            "taken out" to { it.removesPlaying() },
-            "not to be read" to { kit ->
-                kit.graph.formats.remove(refs[3].path)
-                kit.core.change { it.play(listOf(refs[3]), 0, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
-            },
-        )
         val goesOn = ArrayList<String>()
-        for ((moment, does) in moments) for (immediate in listOf(false, true)) {
+        for (immediate in listOf(false, true)) {
             for ((end, over) in ends) {
                 val hosts = end == "End"
                 val kit = if (hosts) hosting(immediate) else listening(immediate)
@@ -470,10 +476,10 @@ class SlotCampTest {
                 over(kit)
                 wait(5_000)
                 assertFalse(kit.slot.following)
-                if (kit.engine.playWhenReady) goesOn += "$moment, $end, immediate $immediate"
+                if (kit.engine.playWhenReady) goesOn += "$end, immediate $immediate"
             }
         }
-        assertEquals(emptyList<String>(), goesOn)
+        return goesOn
     }
 
     @Test
