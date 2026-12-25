@@ -120,15 +120,15 @@ class SaidTest {
         }, CoroutineScope(Dispatchers.Unconfined))
         val written = MutableStateFlow(false)
         compose.setContent {
-            val app = rememberAndroidUiGraph(toasts)
-            val graph = remember(app) {
-                object : UiGraph by app {
+            val base = rememberAndroidUiGraph(toasts)
+            val graph = remember(base) {
+                object : UiGraph by base {
                     override val extras = told
                     override val settings: SettingsStore = object : SettingsStore {
                         override val settings = flowOf(app.lyrify.settings.Settings())
                         override suspend fun update(change: (app.lyrify.settings.Settings) -> app.lyrify.settings.Settings) = true.also { written.value = true }
                     }
-                    override val player = object : PlayerUiPort by app.player {
+                    override val player = object : PlayerUiPort by base.player {
                         override val ui = MutableStateFlow<PlayerUi?>(null)
                         override val toRecent = left
                         override fun attach() = Unit
