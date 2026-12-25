@@ -447,6 +447,7 @@ class HuddleGraphIosTest {
 
     @AfterTest
     fun close() {
+        lookBetween = false
         held.value = false
         val engine = output?.engine
         output = null
@@ -627,7 +628,47 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `old the first friend starts Firebase and the last one gone has the address deleted and none made till the next`() = runBlocking {
+        lookBetween = true
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(made.huddle.setName("Wren"))
+        val rook = (made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) as Accepted.Joined).friend
+        made.addressed("wren-1")
+        assertEquals(listOf("start", "delete", "start", "register", "token"), firebase.steps.take(5))
+        assertNotNull(withTimeoutOrNull(10_000) { made.huddle.state.first { it.outbox.isEmpty() } }, "not told")
+
+        assertTrue(made.huddle.remove(rook.id))
+        assertTrue(mainUntil { firebase.deletes == 2 && firebase.address == null }, "not deleted: ${firebase.steps}")
+        val asked = firebase.steps.count { it == "token" }
+        assertFalse(mainUntil(1.seconds) { firebase.steps.count { it == "token" } > asked }, "asked for one with no friend")
+        assertNull(made.huddle.state.first().push)
+
+        assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
+        made.addressed("wren-2")
+    }
+
+    @Test
+    fun `old a new phone whose delete fails at first tells its first friend an address once KJB is opened again`() = runBlocking {
+        lookBetween = true
+        val made = launch(http = online)
+        firebase.fails = 4
+        startHuddle(firebase)
+        assertTrue(made.huddle.setName("Wren"))
+        assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
+        assertTrue(mainUntil { firebase.deletes == 1 })
+        assertFalse(mainUntil(500.milliseconds) { "token" in firebase.steps }, "asked before the delete was done")
+        firebase.fails = null
+        // The answer to the asking gets lost: Firebase's own telling of the address made brings it.
+        firebase.answers = false
+        post(UIApplicationWillEnterForegroundNotification)
+        made.addressed("wren-1")
+        assertEquals(2, firebase.deletes)
+    }
+
+    @Test
     fun `the first friend starts Firebase and the last one gone has the address deleted and none made till the next`() = runBlocking {
+        lookBetween = true
         val made = launch(http = online)
         startHuddle(firebase)
         assertTrue(made.huddle.setName("Wren"))
@@ -650,6 +691,7 @@ class HuddleGraphIosTest {
 
     @Test
     fun `a new phone whose delete fails at first tells its first friend an address once KJB is opened again`() = runBlocking {
+        lookBetween = true
         val made = launch(http = online)
         firebase.fails = 4
         startHuddle(firebase)

@@ -82,6 +82,8 @@ class PushAddress(
             // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
             val gone = huddle.partings
+            // Planted, never to land: what changes next comes between the two looks at the friends.
+            if (lookBetween && (!tokens.started || key.second != null)) withTimeoutOrNull(10_000) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
             val done = check(whileKept)
             if (done && whileKept) return
             val changed: suspend () -> Unit = { huddle.state.first { huddle.partings != gone || (it.friends.isNotEmpty() to it.push) != key } }
@@ -129,3 +131,6 @@ class PushAddress(
         private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
 }
+
+@kotlin.concurrent.Volatile
+internal var lookBetween = false
