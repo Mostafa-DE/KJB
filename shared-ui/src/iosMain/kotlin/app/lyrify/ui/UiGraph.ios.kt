@@ -333,7 +333,7 @@ internal object IosUiGraph : UiGraph {
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
     override fun playOn(): Boolean = false
 
     /** Never asked till U4i: Insights is off on the iPhone. */

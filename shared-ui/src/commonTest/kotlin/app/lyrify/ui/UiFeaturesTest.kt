@@ -43,6 +43,20 @@ class UiFeaturesTest {
     }
 
     @Test
+    fun eachRowOfThePlayersMenuGoesWithItsOwnFeatureAlone() {
+        val rows = mapOf(
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            on.copy(sendSongs = false) to listOf(SheetRow.SEND),
+            on.copy(suggestions = false) to listOf(SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
+            on.copy(outputPicker = false) to listOf(SheetRow.PLAY_ON),
+            on.copy(equalizer = false) to listOf(SheetRow.EQUALIZER),
+            on.copy(tones = false) to listOf(SheetRow.TONE, SheetRow.CUT),
+            on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
+        )
+        for ((features, gone) in rows) assertEquals(gone, playerRows.filterNot(features::offers))
+    }
+
+    @Test
     fun theIphonesDockHasNoDownloadsInsightsOrBooksAndNoOtherFeatureTakesATabOff() {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,

@@ -48,6 +48,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -59,11 +60,13 @@ import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.Library
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.PlayerGraph
@@ -95,6 +98,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -107,6 +111,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.ExperimentalResourceApi
+import org.jetbrains.compose.resources.ResourceReader
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getSystemResourceEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -122,7 +130,9 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import app.lyrify.settings.SettingsStore
+import app.lyrify.tags.CoverVersions
 import app.lyrify.stats.InteractionsPort
 import coil3.request.ImageResult
 
@@ -799,7 +809,7 @@ class PlayerViewTest {
         compose.onNodeWithTag(FIELD).assertIsNotFocused()
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun aFeatureAPlatformLeavesOutHasNoRowInThePlayersMenuAndNoCampfire() {
         // The iPhone's slots behind these rows draw nothing or are errors, and a Camp could not start there (h-4p).
         var all by mutableStateOf(true)
@@ -828,7 +838,7 @@ class PlayerViewTest {
         }
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun turningToTheLyricsAndTheirFullScreenAreNotedThroughTheGraphAndTurningBackIsNot() {
         val noted = mutableListOf<String>()
         over({ app ->
@@ -851,18 +861,20 @@ class PlayerViewTest {
         assertEquals(2, noted.size)
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun thePlayersShareOffersTheLyricsTheGraphsSlotReadForItsSong() {
+        // Its words are the ledger's alone, no file beside it.
+        val ledger = LedgerState(entries = mapOf(lantern.path to LedgerEntry(lantern.path, "Amber Lantern", durationMs = 200_000, status = LyricsStatus.PLAIN_ONLY, lrclibId = 7, updatedAt = 1)))
         var asked: String? = null
         over({ app ->
             object : UiGraph by app {
                 @Composable
-                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = LyricsShare.SYNCED.also { asked = path }
+                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = lyricsShare(lrc = null, entry).also { asked = path }
 
                 @Composable
                 override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
             }
-        }) { PlayerView(Settings()) }
+        }) { CompositionLocalProvider(LocalLedger provides rememberUpdatedState(ledger)) { PlayerView(Settings()) } }
         assertEquals(lantern.path, asked)
         compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.waitForIdle()
@@ -870,16 +882,20 @@ class PlayerViewTest {
         compose.waitForIdle()
         compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("sheet ${OpenSheet.ShareLyrics(lantern.ref, synced = true)}").assertExists()
+        compose.onNodeWithText("sheet ${OpenSheet.ShareLyrics(lantern.ref, synced = false)}").assertExists()
     }
 
     @OptIn(DelicateCoilApi::class)
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun theShellsPlayerAsksForAutoplaysMessageOnlyWhereSuggestionsAreAndReadsTheCoversAhead() {
         var on by mutableStateOf(false)
         var told = 0
         val read = CopyOnWriteArrayList<ImageRequest>()
         val loader = compose.activity.imageLoader
+        // A cover changed in Covers & tags, of a song no other test plays: the versions stay with the process.
+        val cedar = song("Music/Made up/Cedar Bell.mp3")
+        CoverVersions.bump(listOf(cedar.path))
+        loaded.value = playing(next = cedar)
         SingletonImageLoader.setUnsafe(object : ImageLoader by loader {
             override suspend fun execute(request: ImageRequest): ImageResult = ErrorResult(null, request, IllegalStateException("no covers here")).also { read += request }
         })
@@ -896,7 +912,7 @@ class PlayerViewTest {
             }) { rememberOwnNow() }
             assertEquals(0, told)
             // Each cover at the player's size, the bar's and the glow's, the song's own first.
-            assertEquals(coversAhead(loaded.value!!, emptyMap()).flatMap { art -> List(3) { art } }, read.map { it.data })
+            assertEquals(coversAhead(loaded.value!!, mapOf(cedar.path to 1)).flatMap { art -> List(3) { art } }, read.map { it.data })
             on = true
             compose.waitForIdle()
             assertTrue("not asked with suggestions on", told > 0)
@@ -905,7 +921,7 @@ class PlayerViewTest {
         }
     }
 
-    @Test
+    @Test(timeout = TIMEOUT_MS)
     fun theFirstQueuePushedToRecentIsSaidOnceAndKeptAsSaid() {
         val pushed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val says = mutableListOf<String>()
@@ -924,14 +940,42 @@ class PlayerViewTest {
         assertEquals(1, says.size)
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun theFlipHintClosedWhileItsWordsAreReadIsSaidAtTheNextOpeningAndOnlyOnce() = saidAtTheNextOpening("player_flip_hint", { it.flipHintShown }) { PlayerView(Settings()) }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun recentsHintClosedWhileItsWordsAreReadIsSaidAtTheNextPushAndOnlyOnce() = saidAtTheNextOpening("player_recent_hint", { it.recentQueueHintShown }) { rememberOwnNow() }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun thePlayersMenuHasNoKeepThisMoodOnTheLiveCampsQueueOnly() {
+        // A Camp's queue once another Camp is live, or none, is a queue like any other, as Queues.moodOn has it.
+        loaded.value = playing(QueueSource(SourceKind.CAMP, "camp-1", "Kit's Camp"))
+        over({ it }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        for (live in listOf(null, "camp-1", "camp-2")) {
+            liveCamp.value = live
+            compose.waitForIdle()
+            compose.onNode(hasText(sharedWords("suggest_more_like"))).assertExists()
+            assertEquals("$live", live != "camp-1", compose.onAllNodes(hasText(sharedWords("suggest_keep_mood"))).fetchSemanticsNodes().isNotEmpty())
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aPickedQueueIsNamedByItsSizeOverThePlayer() {
+        loaded.value = playing(QueueSource(SourceKind.PICKED, "picked", "3 songs"))
+        over({ it }) { PlayerView(Settings()) }
+        compose.onNodeWithText(sharedWords("player_from", sharedWords("lib_source_picked", sharedPlural("lib_songs", 2, "2")))).assertExists()
+    }
+
     private val lantern = song("Music/Made up/Amber Lantern.mp3", title = "Amber Lantern", artist = "Kit Calloway")
 
     /** What [over]'s player plays, and its settings. */
-    private val loaded = MutableStateFlow(
-        QueueBook().play(listOf(lantern.ref, song("Music/Made up/Birch Harbour.mp3").ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
-            .let { playerUi(it, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern, song("Music/Made up/Birch Harbour.mp3")), Settings()), now = 0) },
-    )
+    private val loaded = MutableStateFlow(playing())
+    private val liveCamp = MutableStateFlow<String?>(null)
     private val kept = MutableStateFlow(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
+
+    private fun playing(source: QueueSource = QueueSource(SourceKind.SONGS, "songs", ""), next: Song = song("Music/Made up/Birch Harbour.mp3")): PlayerUi? =
+        playerUi(QueueBook().play(listOf(lantern.ref, next.ref), 0, source, now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern, next), Settings()), now = 0)
 
     /** [content] over Android's graph as [change] gives it, with a player of its own playing [lantern] and settings of its own. */
     private fun over(change: (UiGraph) -> UiGraph, toRecent: SharedFlow<Unit> = MutableSharedFlow(), content: @Composable () -> Unit) {
@@ -951,6 +995,7 @@ class PlayerViewTest {
                             }
                             override val player = object : PlayerUiPort by app.player {
                                 override val ui = loaded
+                                override val liveCamp = this@PlayerViewTest.liveCamp
                                 override val toRecent = toRecent
 
                                 override fun attach() = Unit
@@ -966,6 +1011,66 @@ class PlayerViewTest {
             }
         }
         compose.waitForIdle()
+    }
+
+    /** [screen], closed while the words of its hint are still read, has neither said it nor kept it as said; opened again it does both, once. */
+    private fun saidAtTheNextOpening(hint: String, said: (PlayerUiSettings) -> Boolean, screen: @Composable () -> Unit) {
+        kept.value = Settings()
+        val words = sharedWords(hint)
+        val pushed = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val says = mutableListOf<String>()
+        var open by mutableStateOf(false)
+        val read = holdWords(hint)
+        fun opened() {
+            open = true
+            compose.waitForIdle()
+            compose.runOnIdle { pushed.tryEmit(Unit) }
+            compose.waitForIdle()
+        }
+        fun closed() {
+            open = false
+            compose.waitForIdle()
+        }
+        try {
+            over({ it }, toRecent = pushed) {
+                if (open) screen()
+                val toasts = LocalToasts.current
+                LaunchedEffect(toasts) { snapshotFlow { toasts.current?.toast?.text }.collect { if (it != null) says += it } }
+            }
+            opened()
+            closed()
+            assertEquals("said and kept while its words were read", emptyList<String>() to false, says to said(kept.value.playerUi))
+        } finally {
+            read.complete(Unit)
+        }
+        opened()
+        compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode(); says.isNotEmpty() }
+        assertTrue(said(kept.value.playerUi))
+        closed()
+        opened()
+        assertEquals(listOf(words), says)
+    }
+
+    /**
+     * Holds the read of :shared-ui's string [name] till what it gives completes, as when another thread is still at it: the
+     * resources share one read of a string among all who ask for it.
+     */
+    @OptIn(ExperimentalResourceApi::class)
+    private fun holdWords(name: String): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        val library = "org.jetbrains.compose.resources"
+        Class.forName("$library.ResourceCaches").run { getMethod("clear\$components_resources_library").invoke(getField("INSTANCE").get(null)) }
+        val reader = Class.forName("$library.ResourceReaderKt").getMethod("getDefaultResourceReader").invoke(null) as ResourceReader
+        val held = object : ResourceReader by reader {
+            override suspend fun readPart(path: String, offset: Long, size: Long): ByteArray {
+                gate.await()
+                return reader.readPart(path, offset, size)
+            }
+        }
+        val load = Class.forName("$library.StringResourcesKt").declaredMethods.single { it.name == "loadString" && it.parameterCount == 4 }.apply { isAccessible = true }
+        val words = sharedResources<StringResource>("getAllStringResources").getValue(name)
+        CoroutineScope(Dispatchers.Unconfined).launch { suspendCoroutineUninterceptedOrReturn<Any?> { load.invoke(null, words, held, getSystemResourceEnvironment(), it) } }
+        return gate
     }
 
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
@@ -1021,6 +1126,8 @@ class PlayerViewTest {
         const val NEXT = "Birch Harbour.mp3"
         const val FIELD = "field"
         const val BAR = "bar"
+        /** Each test on [over] ends within this or fails, never holding the build. */
+        const val TIMEOUT_MS = 60_000L
         const val THREE_FRAMES_MS = 48L
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L

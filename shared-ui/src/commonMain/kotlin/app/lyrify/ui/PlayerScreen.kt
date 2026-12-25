@@ -133,8 +133,10 @@ fun rememberOwnNow(): OwnNowSource {
     LaunchedEffect(connection) {
         connection.toRecent.collect {
             if (shown) return@collect
+            // Its words first: closed while they are read, it is not kept as said, and the next time says it.
+            val hint = getString(Res.string.player_recent_hint)
             store.update { it.copy(playerUi = it.playerUi.copy(recentQueueHintShown = true)) }
-            toasts.show(Toast(getString(Res.string.player_recent_hint), glyph(Glyph.HISTORY)))
+            toasts.show(Toast(hint, glyph(Glyph.HISTORY)))
         }
     }
     // The covers of the song playing and of the songs a skip brings in, read ahead here, the player open or not (the
@@ -246,8 +248,10 @@ fun PlayerView(settings: Settings) {
         val first = store.settings.first().playerUi
         // Already turned to the lyrics by a tap while it grew: the write may not be back yet, and the hint is not needed.
         if (!lyricsSide && flipHintOnOpen(first, bookOnceGrown != false)) {
+            // Its words first, as Recent's hint above.
+            val hint = getString(Res.string.player_flip_hint)
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
-            toasts.show(Toast(getString(Res.string.player_flip_hint), glyph(Glyph.LYRICS)))
+            toasts.show(Toast(hint, glyph(Glyph.LYRICS)))
         }
     }
 

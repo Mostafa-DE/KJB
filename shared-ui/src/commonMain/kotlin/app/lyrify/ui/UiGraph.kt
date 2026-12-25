@@ -402,7 +402,7 @@ data class UiFeatures(
     val lyricsLookup: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
-    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till U4c's output picker. */
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
     val outputPicker: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
@@ -425,7 +425,11 @@ data class UiFeatures(
         SheetRow.EQUALIZER -> equalizer
         SheetRow.TONE, SheetRow.CUT -> tones
         SheetRow.MOVE_TO_TRASH -> trash
-        else -> true
+        SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS,
+        // The lists' own, never in the player's menu.
+        SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.LYRICS, SheetRow.EDIT_TAGS,
+        SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+        -> true
     }
 }
 
