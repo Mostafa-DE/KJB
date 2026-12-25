@@ -620,6 +620,7 @@ class QueueStoreTest {
         val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
         advanceTimeBy(1_000)
         core.setRepeat(Repeat.ONE)
+        core.switch { it.play(album, 0, albumSource, 1_000) }
         files.hold = CompletableDeferred()
         files.reads = true
         advanceTimeBy(31_000)
@@ -627,6 +628,7 @@ class QueueStoreTest {
         val made = core.book.value
         core.savePlace(made.current!!.items[0].uid, 4_000)
         runCurrent()
+        assertFalse("nothing is being written", core.stored)
         assertNull(files.place)
 
         files.hold!!.complete(Unit)
