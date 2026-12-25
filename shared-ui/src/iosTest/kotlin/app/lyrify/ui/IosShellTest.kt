@@ -75,6 +75,7 @@ import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampVisit
+import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Friend
@@ -219,8 +220,8 @@ class IosShellTest {
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
         // Changed on purpose (U4c): a song's sheets and New playlist are on. Changed on purpose (U4e): Tools has its rows.
-        // Changed on purpose (U2h-b): friends' song files are on.
-        assertEquals(listOf("huddle", "photos", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U2h-b): friends' song files are on, and with them a song to send.
+        assertEquals(listOf("huddle", "photos", "sendSongs", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -277,7 +278,7 @@ class IosShellTest {
     }
 
     @Test
-    fun huddlesRowOnToolsPromisesNoSongsToSendBeforeKjbSendsThem() = runComposeUiTest {
+    fun huddlesRowOnToolsSaysWhatHuddleIsForNowThatKjbSendsSongs() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 IosApp()
@@ -285,7 +286,8 @@ class IosShellTest {
         }
         skipSetup()
         onNode(hasContentDescription("Tools") and isSelectable()).performClick()
-        waitFor(hasText("Huddle") and hasText("Invite a friend") and hasClickAction() and onScreen)
+        // Changed on purpose (sendSongs on): it said Invite a friend while the iPhone sent no songs.
+        waitFor(hasText("Huddle") and hasText("Send songs to friends") and hasClickAction() and onScreen)
     }
 
     @Test
@@ -1387,8 +1389,9 @@ class IosShellTest {
     }
 
     @Test
-    fun aFriendsMenuAndSheetOfferNoCampNoSongToSendAndNoJoinAndTheirSongPlays() = runComposeUiTest {
-        // U2h-a council r1 J: the iPhone has no Camp or song picker yet, so neither of a friend's sheets offers them.
+    fun aFriendsMenuAndSheetOfferNoCampAndNoJoinAndTheirSongPlays() = runComposeUiTest {
+        // U2h-a council r1 J: the iPhone has no Camp yet, so neither of a friend's sheets offers one.
+        // Changed on purpose (sendSongs on): the menu sends them a song.
         // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
         // Changed on purpose (U3h): Tide Line is here and the iPhone has its player, so it plays.
         val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
@@ -1398,7 +1401,7 @@ class IosShellTest {
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         coverPort = IosCovers
-        val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Wren's Camp", "Join")
+        val offered = listOf("Start a Camp with Wren", "Wren's Camp", "Join")
         try {
             runBlocking { graph.camp.received(wren, invite()) }
             assertEquals(CampPhase.INVITED, graph.camp.view.value.phase)
@@ -1408,6 +1411,7 @@ class IosShellTest {
                 }
             }
             waitFor(hasText("Remove from Huddle")) { "sheet = $sheet" }
+            onNodeWithText("Send Wren a song").assertExists()
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
 
             sheet = HuddleSheet.Peek(wren.id)
@@ -1419,6 +1423,132 @@ class IosShellTest {
             assertEquals(1, opened)
         } finally {
             graph.close()
+        }
+    }
+
+    /** The server a song file needs, each request it answers added to [asked]: a file made, a message taken. */
+    private fun taking(asked: MutableStateFlow<List<HttpRequest>>) = HttpPort { request ->
+        val answer = when {
+            request.url.endsWith("/files/create") -> """{"file":"$FILE","parts":1,"expiresAt":4000000000000,"urls":["https://bucket.test/0"]}"""
+            request.url.endsWith("/messages/send") -> "{}"
+            else -> return@HttpPort HttpAnswer.Unsent
+        }
+        asked.update { it + request }
+        HttpAnswer.Answered(201, emptyMap(), answer.encodeToByteArray())
+    }
+
+    /** The cards among [asked] as Wren's phone opens them. */
+    private fun cardsToWren(asked: List<HttpRequest>): List<Card> = asked.filter { it.url.endsWith("/messages/send") }.mapNotNull { request ->
+        val sealed = checkNotNull(HuddleCrypto.decode(Json.parseToJsonElement(checkNotNull(request.body).decodeToString()).jsonObject.getValue("data").jsonPrimitive.content))
+        val opened = checkNotNull(HuddleCrypto.open(checkNotNull(HuddleCrypto.decode(wren.outKey)), sealed, wren.outBox.encodeToByteArray()))
+        (Messages.decode(opened) as? Message.Share)?.card
+    }
+
+    /** A phone set to keep messages, so Undo is there until the test lets it go. */
+    private fun keptToasts() = ToastState(object : AccessibilityManager {
+        override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 3_600_000L
+    })
+
+    /** Send to Wren tapped on the open sheet: nothing goes while Undo shows, then Tide's file is asked for and its card goes, once. */
+    private fun ComposeUiTest.sendsTide(toasts: ToastState, asked: StateFlow<List<HttpRequest>>) {
+        val row = hasContentDescription("Send to Wren") and hasClickAction()
+        waitFor(row)
+        onNode(row).performClick()
+        // The send runs on the main queue, which Compose's own wait does not run.
+        mainUntil(10.seconds) { waitForIdle(); toasts.current != null }
+        assertEquals("Sent to Wren", toasts.current?.toast?.text)
+        assertFalse(mainUntil(1.seconds) { waitForIdle(); asked.value.any { it.url.endsWith("/files/create") } || cardsToWren(asked.value).isNotEmpty() }, "gone while Undo shows")
+        runOnUiThread { toasts.current?.dismiss() }
+        mainUntil(20.seconds) { waitForIdle(); cardsToWren(asked.value).isNotEmpty() }
+        val card = cardsToWren(asked.value).single()
+        assertEquals(listOf("SONG", "Tide", FILE, "mp3"), listOf(card.kind.name, card.songs.single().title, card.file?.fileId, card.file?.ext))
+        assertEquals(1, asked.value.count { it.url.endsWith("/files/create") }, "files made for one song")
+        assertNull(toasts.current?.toast?.text, "said after it went")
+    }
+
+    @Test
+    fun aSongPickedForAFriendFromTheirMenuGoesToThemWithItsFileOnceUndoIsGone() {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        own.start()
+        runComposeUiTest {
+            val asked = MutableStateFlow(emptyList<HttpRequest>())
+            val graph = OfflineGraph(taking(asked), HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"))
+            val toasts = keptToasts()
+            var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+            val nav = Navigator(NavState.start(DockTab.LIBRARY))
+            try {
+                setContent {
+                    CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalNavigator provides nav) {
+                        LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = {}, onPage = {}) { sheet = it } }
+                    }
+                }
+                waitFor(hasText("Remove from Huddle"))
+                onNodeWithText("Send Wren a song").performClick()
+                val tide = hasContentDescription("Tide, ", substring = true) and hasClickAction()
+                waitFor(tide) { "sheet = $sheet" }
+                onNode(tide).performClick()
+                sendsTide(toasts, asked)
+                assertNull(sheet)
+            } finally {
+                graph.close()
+            }
+        }
+    }
+
+    @Test
+    fun aSongsOwnSheetSendsItToAFriendWithItsFileOnceUndoIsGone() {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        own.start()
+        runComposeUiTest {
+            val asked = MutableStateFlow(emptyList<HttpRequest>())
+            val graph = OfflineGraph(taking(asked), HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"))
+            val toasts = keptToasts()
+            try {
+                setContent {
+                    CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
+                        IosApp()
+                    }
+                }
+                skipSetup()
+                val more = hasContentDescription("More for Tide") and onScreen
+                waitFor(more)
+                onNode(more).performClick()
+                waitFor(hasText("Song info"))
+                onNodeWithText("Send to a friend").performClick()
+                sendsTide(toasts, asked)
+            } finally {
+                graph.close()
+            }
+        }
+    }
+
+    @Test
+    fun aSongPickedForAFriendThatIsGoneSaysSoAndTheSongPickerIsBack() = runComposeUiTest {
+        val songs = listOf("Tide", "Glass").map { Song(SongRef("kjb-docs:/$it.mp3"), it, "Kit", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg") }
+        val made = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"))
+        val here = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
+        val graph = object : UiGraph by made {
+            override val library = here
+        }
+        val toasts = keptToasts()
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        try {
+            setContent {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
+                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = {}, onPage = null) { sheet = it } }
+                }
+            }
+            val tide = hasContentDescription("Tide, Kit", substring = true) and hasClickAction()
+            waitFor(tide)
+            onNode(tide).performClick()
+            waitFor(hasContentDescription("Send to Wren") and hasClickAction())
+            runOnUiThread { here.value = LibraryState.Ready(Library.of(songs.filter { it.title == "Glass" }, Settings())) }
+            mainUntil(10.seconds) { waitForIdle(); toasts.current != null }
+            assertEquals("The song isn't on your phone any more.", toasts.current?.toast?.text)
+            waitFor(hasContentDescription("Glass, Kit", substring = true) and hasClickAction())
+            assertEquals(HuddleSheet.SendTo(wren.id), sheet)
+        } finally {
+            made.close()
         }
     }
 
@@ -1607,6 +1737,7 @@ class IosShellTest {
 
     internal companion object {
         const val CAMP = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        const val FILE = "ZmlsZS1vbmUtMTIzNDU2Nw"
 
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "A".repeat(43) + "=", "A".repeat(43) + "=", "join-f1", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)

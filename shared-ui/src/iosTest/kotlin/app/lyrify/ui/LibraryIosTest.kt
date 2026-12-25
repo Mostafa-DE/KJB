@@ -457,10 +457,11 @@ class LibraryIosTest {
             onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("$title, Wren", substring = true))
         }
         val rows = listOf("Play next", "Add to…", "Shuffle", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
+        // Changed on purpose (sendSongs on): an album and a playlist go to a friend.
         listOf(
-            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Add to…", "Shuffle", "Go to artist")),
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Add to…", "Shuffle", "Send to a friend", "Go to artist")),
             Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Add to…", "Shuffle")),
-            Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
+            Triple(Page.Playlist("p1"), "More for this playlist", listOf("Send to a friend", "Rename", "Delete playlist")),
             // Changed on purpose (U3h): Mark as book came with the books. Changed on purpose (U4e): with Settings to take it back in, a folder has Hide folder.
             Triple(Page.Folder("Music"), "More for this folder", listOf("Mark as book", "Hide folder")),
         ).forEach { (shown, more, has) ->

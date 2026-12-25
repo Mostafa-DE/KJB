@@ -11,6 +11,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.TimeZone
 
 /** The lyrics list's sections on every platform; :app's SongFilterTest holds more of them, and its search and counts, on Android. */
@@ -60,8 +63,15 @@ class SongListTest {
     }
 
     @Test
-    fun aLibraryStillBeingReadIsNotAnEmptyOneToTheSongPicker() {
+    fun aLibraryStillBeingReadIsNotAnEmptyOneToTheSongPicker() = runTest {
         assertFalse(librarySongs(LibraryState.Loading).readable)
         assertTrue(librarySongs(LibraryState.Ready(Library.of(emptyList(), Settings()))).readable)
+    }
+
+    @Test
+    fun aLibrarysListForTheSongPickerIsNotMadeOnTheThreadThatAsks() = runTest {
+        val list = async(start = CoroutineStart.UNDISPATCHED) { librarySongs(LibraryState.Ready(Library.of(emptyList(), Settings()))) }
+        assertFalse(list.isCompleted, "made before the caller went on")
+        assertTrue(list.await().readable)
     }
 }

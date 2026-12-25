@@ -47,7 +47,9 @@ import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
@@ -651,6 +653,47 @@ class HuddleHostTest {
         at = "from"
         showing(sharedWords("huddle_play"))
         assertEquals("the card in Library's friends", sendSongs, shown(back))
+    }
+
+    @Test
+    fun aSongPickedForAFriendThatIsNotInTheLibrarySaysSoAndTheSongPickerIsBack() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        // Heard once, its file gone since: the lyrics list still has it.
+        val gone = LedgerEntry("Music/Made up/Made-up Shore.mp3", "Made-up Shore", "Made-up Band", durationMs = 200_000, status = LyricsStatus.SYNCED, updatedAt = 1)
+        val steps = mutableListOf<HuddleSheet?>()
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        lateinit var toasts: ToastState
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings()))) } }) {
+                toasts = LocalToasts.current
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState().put(gone)) }, onPlayer = {}, onPage = null) {
+                    steps += it
+                    sheet = it
+                }
+            }
+        }
+        waitFor(gone.title)
+        compose.onAllNodes(says(gone.title) and hasClickAction()).onFirst().performClick()
+        runCatching { pumped(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
+        waitFor(gone.title)
+        assertEquals("once, and the picker is asked for again", listOf(HuddleSheet.SendTo(wren.id, gone.path), HuddleSheet.SendTo(wren.id)), steps)
+    }
+
+    @Test
+    fun sendToAFriendForASongGoneMeanwhileSaysSoAndCloses() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        var closed = 0
+        lateinit var toasts: ToastState
+        compose.setContent {
+            Shell {
+                toasts = LocalToasts.current
+                SendToFriendSheet(emptyList(), CardKind.SONG, null) { closed++ }
+            }
+        }
+        runCatching { pumped(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
+        assertEquals(1, closed)
     }
 
     @Test

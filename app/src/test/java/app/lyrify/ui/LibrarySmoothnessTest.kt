@@ -139,6 +139,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -760,6 +761,32 @@ class LibrarySmoothnessTest {
         assertFalse(insights())
         compose.runOnIdle { page = Page.Playlist("p-road") }
         assertEquals(listOf(sharedWords("lib_rename"), sharedWords("lib_delete_playlist")), menu())
+    }
+
+    @Test(timeout = 60_000)
+    fun aPlaylistsMenuOffersToSendItOnceItHasASong() {
+        val app = uiGraph
+        val road = MutableStateFlow(Playlist("p-road", "Made-up road trip", emptyList(), createdAt = 1))
+        compose.setContent {
+            val graph = remember {
+                object : UiGraph by app {
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+                    override val playlists = object : PlaylistStore by app.playlists {
+                        override val state = road.map { PlaylistsState(playlists = listOf(it)) }
+                    }
+                }
+            }
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { CollectionPage(Page.Playlist("p-road")) } }
+        }
+        fun send() = compose.onAllNodesWithText(sharedWords("huddle_send")).fetchSemanticsNodes().size
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords("lib_more_playlist")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(sharedWords("lib_more_playlist")).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(sharedWords("lib_delete_playlist")).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("nothing in it to send", 0, send())
+        // A song added meanwhile, as from another list.
+        road.value = road.value.copy(songs = listOf(songs.first().ref))
+        runCatching { compose.waitUntil(10_000) { send() == 1 } }
+        assertEquals(1, send())
     }
 
     /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */
