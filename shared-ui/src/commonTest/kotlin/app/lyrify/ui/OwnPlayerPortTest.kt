@@ -107,7 +107,7 @@ class OwnPlayerPortTest {
         }
 
         public override var wordsRead: Job? = null
-        override fun sourceName(source: QueueSource, songs: Int): String = if (wordsRead?.isCompleted == false) source.name else "Album · ${source.name}"
+        override fun sourceName(source: QueueSource, songs: Int): String = "Album · ${source.name}"
         override suspend fun copyOf(path: String, library: Library): Song? = null
         override fun extras(): PlayerExtras = extras
         override fun playlists(): PlaylistStore = error("No queue is saved as a playlist here")
@@ -243,6 +243,17 @@ class OwnPlayerPortTest {
         port.rename(port.book.value.saved.first(), "Rook's boat")
         words.complete()
         assertEquals(listOf(null, "Harbour Glass", "Album · Harbour Glass", "Rook's boat"), port.book.value.saved.reversed().map { id -> port.book.value.queue(id)!!.name })
+    }
+
+    @Test
+    fun aNewQueueKeepsTheNameGivenWhenTheWordsCouldNotBeRead() = runTest {
+        val port = port()
+        val words = Job()
+        port.wordsRead = words
+        port.newQueue("Album · Harbour Glass", music.map { it.ref }, album)
+        words.completeExceptionally(IllegalStateException("no words"))
+        port.newQueue("Album · Harbour Glass", listOf(tide.ref), album)
+        assertEquals(List(2) { "Album · Harbour Glass" }, port.book.value.saved.map { id -> port.book.value.queue(id)!!.name })
     }
 
     @Test

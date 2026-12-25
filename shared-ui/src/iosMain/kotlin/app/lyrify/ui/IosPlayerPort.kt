@@ -83,7 +83,7 @@ internal class IosPlayerPort(
     override fun seekTo(positionMs: Long) = player.seekTo(positionMs)
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    override fun sourceName(source: QueueSource, songs: Int): String = if (words.isCompleted) words.getCompleted().source(source, songs) else source.name
+    override fun sourceName(source: QueueSource, songs: Int): String = words.getCompleted().source(source, songs)
 
     override val wordsRead: Job get() = words
 
