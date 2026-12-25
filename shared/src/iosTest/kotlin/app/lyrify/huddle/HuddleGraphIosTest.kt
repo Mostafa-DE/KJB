@@ -1002,10 +1002,17 @@ class HuddleGraphIosTest {
         assertEquals(CampPhase.HOSTING, player.campView.phase)
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
+        var fastest = 0f
+        fun look() {
+            if (made.camp.view.value.phase == CampPhase.HOSTING) fastest = maxOf(fastest, player.engine.speed)
+        }
         player.next()
-        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
-        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render() }) { player.core.book.value.current?.current?.song?.path == songs[1].path }, "not on the next song")
-        assertFalse(mainUntil(300.milliseconds, turns = 0, each = { output.render() }) { player.engine.speed > 1.2f }, "the song's own speed in the Camp")
+        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
+        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { player.core.book.value.current?.current?.song?.path == songs[1].path }, "not on the next song")
+        // Its own speed is on once the Camp is over: the extras had it all along.
+        val over = CoroutineScope(Dispatchers.Default).launch { made.camp.end() }
+        assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
+        assertTrue(fastest < 1.2f, "at $fastest in the Camp")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()

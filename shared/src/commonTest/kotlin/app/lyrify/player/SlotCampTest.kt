@@ -106,6 +106,9 @@ class SlotCampTest {
 
         private var inCall = false
 
+        /** The songs' folder is away: the queue finds none of them. */
+        var away = false
+
         /** How often the session went back. */
         var given = 0
         var tasked = false
@@ -163,7 +166,7 @@ class SlotCampTest {
             scope.runCurrent()
         }
 
-        fun sync(book: QueueBook) = bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } }
+        fun sync(book: QueueBook) = bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref && !away } }
 
         val playing: String? get() = core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path
         private val place: CampPlace? get() = camp.serverNow()?.let { now -> camp.view.value.timeline?.let { campPlace(it, now) } }
@@ -448,6 +451,25 @@ class SlotCampTest {
     @Test
     fun `the last song taken out just as the Camp ends here stops the player`() = runTest {
         assertEquals(emptyList<String>(), goesOnAsTheCampEnds { it.removesPlaying() })
+    }
+
+    @Test
+    fun `a Camp that ends in a held start on no song does not play the person's songs as their folder comes back`() = runTest {
+        val kit = invited()
+        kit.away = true
+        kit.joins()
+        wait(5_000)
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(10_000)
+        assertEquals(emptyList(), kit.engine.loaded)
+        assertTrue(kit.engine.campHolding && kit.engine.playWhenReady, "held on no song")
+        kit.sim["wren"].camp.end()
+        wait(1_000)
+        kit.away = false
+        kit.sync(kit.core.book.value)
+        wait(5_000)
+        assertTrue(kit.engine.loaded.isNotEmpty())
+        assertFalse(kit.engine.playWhenReady || kit.engine.isHeard)
     }
 
     /** The ends of a Camp after which the player still means to play, [does] done in the very moment the Camp ends here. */

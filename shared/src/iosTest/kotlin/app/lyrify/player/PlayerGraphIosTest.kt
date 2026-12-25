@@ -398,7 +398,7 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a live Camp's follower steps at once as the sound stops and as the queue goes and as a song cannot be read`() {
+    fun `a live Camp's follower steps at once as the sound comes back and as the queue goes and as a song cannot be read`() {
         val player = playingPast(1_000)
         val missed = mutableListOf<String>()
         fun steps(what: String, does: () -> Unit) {
@@ -406,7 +406,12 @@ class PlayerGraphIosTest {
             does()
             if (camp.stirs == stirs) missed += what
         }
-        steps("a Pause") { player.setPlayWhenReady(false) }
+        player.setPlayWhenReady(false)
+        steps("heard again") {
+            player.setPlayWhenReady(true)
+            until("heard again") { player.playing.value }
+        }
+        player.setPlayWhenReady(false)
         steps("the queue gone") {
             player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
             until("empty") { player.engine.loaded.isEmpty() }
@@ -738,6 +743,19 @@ class PlayerGraphIosTest {
         player.playAll()
         until("past $ms ms") { player.playing.value && player.engine.positionMs > ms }
         return player
+    }
+
+    @Test
+    fun `songs gone while they play leave the player paused at the place they went from once they are back`() {
+        val player = playingPast(3_000)
+        val left = player.engine.positionMs
+        library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        until("empty") { player.engine.loaded.isEmpty() }
+        until("the place in the queue") { player.core.book.value.current!!.positionMs >= left }
+        library.value = LibraryState.Ready(Library.of(songs, Settings()))
+        until("loaded again") { player.engine.loaded.size == 1 }
+        assertTrue(player.engine.positionMs in left..left + 500, "from $left to ${player.engine.positionMs}")
+        assertFalse(player.engine.playWhenReady)
     }
 
     @Test

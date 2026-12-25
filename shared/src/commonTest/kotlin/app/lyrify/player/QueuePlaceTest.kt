@@ -13,6 +13,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -138,13 +139,16 @@ class QueuePlaceTest {
         val core = PlayerCore(files, life, wall = { test.currentTime })
         val player = FakePlayer(core, clock = { test.currentTime })
         private val bridge = QueueBridge(player, stop = { player.pause() })
-        private val find: (SongRef) -> Song? = { ref -> library.firstOrNull { it.path == ref.path } }
+
+        /** The songs on the phone. */
+        val phone = MutableStateFlow(library)
+        private val find: (SongRef) -> Song? = { ref -> phone.value.firstOrNull { it.path == ref.path } }
 
         init {
             core.follow { player.at }
             life.launch {
                 core.ready.first { it }
-                core.book.collect { bridge.sync(it, find) }
+                combine(core.book, phone) { book, _ -> book }.collect { bridge.sync(it, find) }
             }
             life.launch { savePlaces(player.playing) { player.at?.let { core.savePlace(it.uid, it.positionMs) } } }
             test.runCurrent()
@@ -484,6 +488,25 @@ class QueuePlaceTest {
 
         kjb.resume(trip)
         assertPlaying(kjb, trip, current, 33_000)
+    }
+
+    @Test
+    fun `songs gone from the phone while they play leave the player paused at their place last saved once they are back`() = runTest {
+        val kjb = Kjb(this, Files())
+        val read = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(library, Settings())))
+        backgroundScope.launch { kjb.core.followLibrary(read) }
+        kjb.tap(songs, 3, songsTab)
+        kjb.listen(12_000)
+        val uid = kjb.player.at!!.uid
+        kjb.phone.value = emptyList()
+        runCurrent()
+        assertEquals(emptyList(), kjb.player.loaded)
+        read.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS }
+        kjb.phone.value = library
+        runCurrent()
+        assertEquals(PlayerAt(uid, PLACE_EVERY_MS), kjb.player.at)
+        assertFalse(kjb.player.playing.value)
     }
 
     @Test
