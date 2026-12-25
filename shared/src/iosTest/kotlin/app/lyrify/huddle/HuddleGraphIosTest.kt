@@ -1195,10 +1195,11 @@ class HuddleGraphIosTest {
         player.next()
         assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
         assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { player.core.book.value.current?.current?.song?.path == songs[1].path }, "not on the next song")
+        look()
         // Its own speed is on once the Camp is over: the extras had it all along.
         val over = CoroutineScope(Dispatchers.Default).launch { made.camp.end() }
         assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
-        assertTrue(fastest < 1.2f, "at $fastest in the Camp")
+        assertTrue(fastest in 0.8f..1.2f, "at $fastest in the Camp")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()

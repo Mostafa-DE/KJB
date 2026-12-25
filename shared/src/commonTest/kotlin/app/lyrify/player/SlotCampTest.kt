@@ -465,11 +465,34 @@ class SlotCampTest {
         assertTrue(kit.engine.campHolding && kit.engine.playWhenReady, "held on no song")
         kit.sim["wren"].camp.end()
         wait(1_000)
+        assertEquals(true to false, kit.engine.loaded.isEmpty() to kit.engine.playWhenReady, "paused as the Camp ends, on no song still")
         kit.away = false
         kit.sync(kit.core.book.value)
         wait(5_000)
         assertTrue(kit.engine.loaded.isNotEmpty())
         assertFalse(kit.engine.playWhenReady || kit.engine.isHeard)
+    }
+
+    @Test
+    fun `the Camp is heard again on a Rejoin after a step out in a held start on no song`() = runTest {
+        for (why in listOf(StepOut.OWN, StepOut.PAUSED)) {
+            val kit = invited()
+            kit.away = true
+            kit.joins()
+            wait(5_000)
+            kit.sim["wren"].camp.control(CampAction.NEXT)
+            wait(10_000)
+            assertTrue(kit.engine.loaded.isEmpty() && kit.engine.campHolding && kit.engine.playWhenReady, "$why: held on no song")
+            assertTrue(kit.camp.stepOut(why))
+            wait(1_000)
+            assertFalse(kit.engine.playWhenReady, "$why: the player waits for no song of its own")
+            kit.away = false
+            kit.sync(kit.core.book.value)
+            kit.camp.rejoin()
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, "$why")
+            kit.assertInStep()
+        }
     }
 
     /** The ends of a Camp after which the player still means to play, [does] done in the very moment the Camp ends here. */
