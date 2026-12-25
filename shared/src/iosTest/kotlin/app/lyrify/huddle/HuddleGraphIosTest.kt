@@ -1584,6 +1584,22 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `Kit sees the picture in the song's folder when the song has none of its own`() = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        val picture = assertNotNull(AvTagReader().artwork(tagged))
+        FileSystem.SYSTEM.createDirectories(folder / "Documents" / "Tide")
+        FileSystem.SYSTEM.write(folder / "Documents" / "Tide" / "AlbumArt.jpg") { write(picture) }
+        val (library, song) = lantern(FileSystem.SYSTEM.read(fixture("first-44-mono.mp3")) { readByteArray() }, "Tide/Paper Lantern.mp3")
+        launch(http = kits(), library = library)
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
+        if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
+        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
+        assertContentEquals(friendsCover(picture), nows.firstNotNullOf { it.cover }.jpeg)
+    }
+
+    @Test
     fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
