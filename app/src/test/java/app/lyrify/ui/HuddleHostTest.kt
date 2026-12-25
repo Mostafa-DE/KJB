@@ -1191,17 +1191,22 @@ class HuddleHostTest {
         showing(sharedWords("huddle_paste"))
         compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
         compose.onNodeWithText(sharedWords("huddle_privacy_title")).performClick()
-        fun says(vararg parts: String) {
-            compose.waitForIdle()
-            compose.onNodeWithText(parts.joinToString(" ") { sharedWords("huddle_privacy$it") }).assertExists()
+        val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_open", "_camp_files", "_camp_requests", "_invite")
+        fun saysAllBut(vararg left: String) {
+            val said = all - left.toSet()
+            runCatching { compose.waitUntil(5_000) { all.filter { shown(sharedWords("huddle_privacy$it")) } == said } }
+            assertEquals(said, all.filter { shown(sharedWords("huddle_privacy$it")) })
         }
-        says("", "_plays", "_server", "_wake", "_camp", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertExists()
+        saysAllBut("_wake_iphone")
         change = { it.copy(wakesItself = false) }
-        says("", "_plays", "_server", "_wake_iphone", "_camp", "_lyrics", "_invite")
-        change = { it.copy(camp = false) }
-        says("", "_plays_no_camp", "_server", "_wake", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertDoesNotExist()
+        saysAllBut("_wake")
+        change = { it.copy(sendSongs = false) }
+        saysAllBut("_wake_iphone", "_songs")
+        change = { it.copy(songFiles = false) }
+        saysAllBut("_wake_iphone", "_files", "_copy")
+        // An iPhone as it is.
+        change = { it.copy(camp = false, wakesItself = false, sendSongs = false, songFiles = false) }
+        saysAllBut("_wake", "_songs", "_files", "_copy", "_camp", "_camp_open", "_camp_files", "_camp_requests")
     }
 
     @Test

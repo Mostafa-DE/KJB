@@ -533,15 +533,15 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says all that goes with each song you play, and the open Camp you are in only where there are Camps`() {
-        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val camp = ", and which Camp you are in while friends can join it or ask to"
-        val plays = checkNotNull(Regex("""<string name="huddle_privacy_plays">([^<]*)</string>""").find(strings)).groupValues[1]
-        assertTrue(
-            plays,
-            "so each song you play goes to them too, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped$camp, unless you stop sharing with them or listen privately." in plays,
-        )
-        assertTrue("""<string name="huddle_privacy_plays_no_camp">${plays.replace(camp, "")}</string>""" in strings)
+    fun `What leaves your phone says all that goes with each song you play, and names each setting as its row does`() {
+        val words = Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()).associate { it.groupValues[1] to it.groupValues[2] }
+        val plays = words.getValue("huddle_privacy_plays")
+        assertTrue(plays, "They see each song you play, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped." in plays)
+        for ((text, rows) in mapOf(
+            "huddle_privacy_plays" to listOf("huddle_share_plays"),
+            "huddle_privacy_copy" to listOf("set_huddle_ask", "set_huddle_ask_auto"),
+            "huddle_privacy_camp_files" to listOf("camp_auto_send"),
+        )) for (row in rows) assertTrue("$text names $row", words.getValue(row) in words.getValue(text))
     }
 
     @Test
@@ -811,7 +811,7 @@ class HuddleScreenTest {
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         val privacy = Regex("""<string name="huddle_privacy(?:_(?!title)\w+)?">([^<]*)</string>""").findAll(strings).joinToString(" ") { it.groupValues[1] }
-        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint", "name of an album or playlist", "whether you already have the song", "kind and size", "internet address", "version of KJB", "which app installed KJB", "An invite link holds", "dedicate with a note", "ask the host to invite")) {
+        for (said in listOf("In a Camp", "reactions", "that you are there", "its host's friends", "synced lyrics", "fingerprint", "When you send a song, album or playlist, its name goes", "whether you already have the song", "kind and size", "internet address", "version of KJB", "which app installed it", "which version of KJB you have", "address Apple gives your phone", "An invite link holds", "dedicated with a note", "friends you ask to invite", "aren't your friends", "KJB asks you first", "A Camp sends song files by itself")) {
             assertTrue(said, privacy.contains(said))
         }
         val api = File("../huddle-server/API.md").readText()
