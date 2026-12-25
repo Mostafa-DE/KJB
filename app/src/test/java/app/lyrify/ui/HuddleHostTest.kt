@@ -735,10 +735,13 @@ class HuddleHostTest {
         }
         val sendTo = sharedWords("huddle_send_to", "Wren")
         val search = sharedWords("search_hint")
+        val none = sharedWords("lib_playlist_none_shown_title")
         for ((state, told) in listOf(LibraryState.Loading to search, ready to sendTo, LibraryState.Loading to search, ready to sendTo)) {
             library.value = state
-            fun said() = listOf(sendTo, search).filter(::shown)
+            fun said() = listOf(sendTo, search, none).filter(::shown)
             runCatching { pumped(5_000) { said() == listOf(told) } }
+            // A list made of the unread library would say it has none within this second.
+            if (told == search) runCatching { pumped(1_000) { shown(none) } }
             assertEquals("$state", listOf(told), said())
             assertEquals("the pick is kept", picked, sheet)
         }
@@ -1438,8 +1441,9 @@ class HuddleHostTest {
             asks("Rook")
             val send = asked("Rook").single().actions.first()
             assertEquals(activity.getString(R.string.huddle_file_send_again), send.title.toString())
-            // Read now, and a song no KJB plays.
+            // Read now, and a song no KJB plays: here, so not gone, but none to send.
             library(SongsRead.Songs(listOf(wma)))
+            inTime("the look for the song") { assertNull(HuddleGraph.files(activity).canSend(HuddleGraph.files(activity).asks.value.single { it.friendId == "f-asks-Rook" })) }
             send.actionIntent.send()
             runCatching { pumped(10_000) { ShadowToast.shownToastCount() > 0 } }
             assertEquals(sharedWords("huddle_file_not_sent"), ShadowToast.getTextOfLatestToast())

@@ -8760,7 +8760,7 @@ class SongFilesTest {
 
     @Test
     fun `a friend's ask for a song no KJB plays, or one over 150 MB, is answered not here and not kept, whatever Song requests from friends says`() = runTest(timeout = 30.seconds) {
-        for (askFirst in listOf(true, false)) for (ext in listOf("wma", "aiff", "M4B", "mp3")) {
+        for (askFirst in listOf(true, false)) for (ext in listOf("wma", "aif", "aiff", "M4B", "mp3")) {
             val sender = Side("sender-$askFirst-$ext", FakeFiles { 1_000L }, listOf(wren))
             sender.phone.library += sender.song(Random(92).nextBytes(100_000), at = "Paper Lantern.$ext").let { if (ext == "mp3") tooBig(it) else it }
             sender.phone.askFirst = askFirst
