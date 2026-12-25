@@ -495,7 +495,8 @@ class PhoneFilesIosTest {
         write("Tide Bell.mp3", bytes)
         write("Low Sun.mp3", bytes)
         write("Low Sun.lrc", "mine".encodeToByteArray())
-        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED))
+        val sent = assertNotNull(Messages.lyrics("[00:10.00]Tide bell\n[00:14.50]Over the harbour\n[00:19.00]Low tide", lantern.durationMs, status = null))
+        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, sent)
         assertEquals(listOf("Low Sun.lrc", "Low Sun.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
 
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow(), originOf = ::originOf)
