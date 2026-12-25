@@ -297,7 +297,11 @@ data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
 
 /** Whether the library as it is read holds a book ([DockOffers.books]); null until it is read. */
 @HiddenFromObjC
-fun booksOffered(state: LibraryState): Boolean? = null
+fun booksOffered(state: LibraryState): Boolean? = when (state) {
+    is LibraryState.Ready -> state.library.books.isNotEmpty()
+    LibraryState.Unreadable -> false
+    LibraryState.Loading -> null
+}
 
 /**
  * Hide while scrolling, once for the whole shell (user 2026-11-18): a nested scroll connection on the page layer, so it

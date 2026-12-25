@@ -116,9 +116,12 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            val features = LocalUiGraph.current.features
+            val graph = LocalUiGraph.current
+            val features = graph.features
+            val library by graph.library.collectAsState()
+            val offers = DockOffers(downloads = false, books = booksOffered(library))
             val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-            val items = remember(dock, features) { dockItems(dock, features::offers) }
+            val items = remember(dock, features, offers) { dockItems(dock) { features.offers(it) && offers.offers(it) } }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
             val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
             val swipe = remember { BackSwipe() }
@@ -145,7 +148,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 LocalNavigator provides nav,
                 LocalLedger provides ledger,
                 LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
-                LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+                LocalDockBar provides DockBar(items, offered = offers, huddleLive = rememberHuddleLive()),
                 LocalDoubleTaps provides doubleTaps,
                 LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
             ) {
