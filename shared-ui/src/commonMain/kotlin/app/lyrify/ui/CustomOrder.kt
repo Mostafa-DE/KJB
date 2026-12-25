@@ -68,6 +68,7 @@ import app.lyrify.library.needsPlays
 import app.lyrify.library.songOrder
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.ListSort
+import app.lyrify.settings.LyricsFilter
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import app.lyrify.sharedui.Res
@@ -245,9 +246,13 @@ internal fun LibrarySettings.withoutPlays(): LibrarySettings {
 
 /**
  * These settings as a phone with [features] shows them ([rememberLibraryUi]). A list stores its way round with the key this
- * has, so a stored sort by plays goes once its stand-in is turned round.
+ * has, so a stored sort by plays goes once its stand-in is turned round. A phone that looks no lyrics up knows of no
+ * song's, so Show, which it doesn't offer, hides none there.
  */
-internal fun LibrarySettings.shownWith(features: UiFeatures): LibrarySettings = if (features.playCounts) this else withoutPlays()
+internal fun LibrarySettings.shownWith(features: UiFeatures): LibrarySettings {
+    val sorted = if (features.playCounts) this else withoutPlays()
+    return if (features.lyricsLookup) sorted else sorted.copy(songFilter = LyricsFilter.ALL)
+}
 
 /** One choice of a few in a sort sheet: the chosen one on the brand's container with a check. */
 @Composable

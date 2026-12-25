@@ -211,7 +211,7 @@ class SongActionsTest {
             listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.SEND, CollectionRow.GO_TO_ARTIST, CollectionRow.COVERS_TAGS, CollectionRow.EDIT_ALBUM),
             albumRows(artistPage = true, coversTags = true),
         )
-        // An album artist without a page has no Go to artist; until its slot is filled, no Covers & tags.
+        // An album artist without a page has no Go to artist; a phone without Covers & tags has no row for it.
         assertEquals(listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.SEND, CollectionRow.EDIT_ALBUM), albumRows(artistPage = false, coversTags = false))
         // A phone without the song sheets, Send, and Edit tags.
         assertEquals(listOf(CollectionRow.PLAY_NEXT, CollectionRow.SHUFFLE, CollectionRow.GO_TO_ARTIST), albumRows(artistPage = true, coversTags = false, addTo = false, send = false, edit = false))

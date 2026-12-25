@@ -7,6 +7,7 @@ import androidx.datastore.core.DataStoreFactory
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.core.okio.OkioSerializer
 import androidx.datastore.core.okio.OkioStorage
+import app.lyrify.data.ReadAgain
 import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
@@ -83,7 +84,7 @@ internal class OkioQueueFiles(
      */
     private val placeWrites = io.limitedParallelism(1)
 
-    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it till it is. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
         val book = store.data.first()
         val text = try {
@@ -137,13 +138,15 @@ internal class OkioQueueFiles(
 
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
- * and the operations the screens and the player's session ask for. Read from storage once ([ready]); every change of the
- * book is stored (`queues.json`, see [keep]), while the place of the queue playing is kept apart ([savePlace],
- * `playback.json`, on every song start and pause and every 10 s while playing) and folded into the book before the next
- * change, so the book is not rewritten every 10 s. Each place carries when it was said; on a restart the newer of the two
- * wins ([withPlace]). Main thread only. A change asked for before the queues are read waits for them. While this phone
- * hosts a Camp or is a member of one, its copy of the Camp queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any
- * other write that would edit it, play it or jump in it is refused ([touches]; u3 fix 3).
+ * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
+ * later when it could not be then, and written with what was made meanwhile ([stored] once it is); every change of the book
+ * is stored (`queues.json`, see [keep]), while the place of the queue playing is kept apart ([savePlace], `playback.json`, on
+ * every song start and pause and every 10 s while playing) and folded into the book before the next change, so the book is
+ * not rewritten every 10 s. Each place
+ * carries when it was said; on a restart the newer of the two wins ([withPlace]). Main thread only. A change asked for
+ * before the queues are read waits for them. While this phone hosts a Camp or is a member of one, its copy of the Camp
+ * queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any other write that would edit it,
+ * play it or jump in it is refused ([touches]; u3 fix 3).
  */
 class PlayerCore(
     private val storage: QueueStorage,
@@ -173,9 +176,13 @@ class PlayerCore(
     /** The place of the queue playing saved since the last change of the book (the book holds it after that). */
     val place: StateFlow<PlaybackPlace?> = live.asStateFlow()
 
-    /** False once the queues could not be read: nothing is written over them this run, and nothing they name is let go. */
-    var stored = true
-        private set
+    private val _stored = MutableStateFlow(true)
+
+    /**
+     * False while the queues could not be read ([readLater]), or were and are not in the file yet with what this run made:
+     * nothing is written over them, no place is told, and nothing they name is let go.
+     */
+    val stored: Boolean get() = _stored.value
 
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
@@ -197,23 +204,56 @@ class PlayerCore(
             }
             // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
             if (read == null) log("queues not read: ${failure?.let { it::class.simpleName }}")
-            stored = read != null
+            _stored.value = read != null
             read?.let { (book, repeat) ->
                 _book.value = book
                 _repeat.value = repeat
             }
-            // A change that waited for the queues lands before [keep] runs: it is told what the file holds.
+            // A change that waited for the queues may land before [keep] begins: told what the file holds, it stores that change too.
             val kept = _book.value
             _ready.value = true
-            if (stored) launch { keep(kept) }
+            if (stored) launch { keep(kept) } else if (failure is IOException) readLater()
         }
     }
 
     /**
-     * Writes the book after each change from [read] on, the newest each time. A change of the queues themselves (their songs, names and
-     * lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song starting, skips) is
-     * written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at once on a [flush]:
-     * a run of skips is two writes, not one each. A kill can lose places only, and `playback.json` holds the one playing.
+     * The queues once their file can be read: an iPhone woken before its first unlock refuses it. What was made meanwhile
+     * plays on, over them ([QueueBook.over]).
+     */
+    private suspend fun readLater() {
+        val (kept, repeat) = ReadAgain().read(storage::load)
+        while (true) {
+            val before = _book.value
+            // The place first: [over] says the queue playing played now, which is newer than its place.
+            val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+            var said = live.value
+            // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
+            var written = book === kept || storage.saveBook(book)
+            if (_book.value !== before) continue
+            _book.value = book
+            if (_repeat.value == Repeat.OFF) _repeat.value = repeat
+            var last = book
+            // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
+            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told, and a book
+            // changed as it was written is written again first.
+            while (!written || _book.value !== last) {
+                combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
+                last = _book.value
+                said = live.value
+                written = storage.saveBook(last)
+            }
+            _stored.value = true
+            setRepeat(_repeat.value)
+            return keep(last)
+        }
+    }
+
+    /**
+     * Writes the book after each change from [read] on, the newest each time. A change of the queues themselves (their
+     * songs, names and lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song
+     * starting, skips) is written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at
+     * once on a [flush]: a run of skips is two writes, not one each. A kill can lose places only, and `playback.json`
+     * holds the one playing.
      */
     private suspend fun keep(read: QueueBook) {
         var written = read
@@ -236,7 +276,7 @@ class PlayerCore(
     /**
      * [change] for a restore or an import, worked out on [work] (off the main thread: a merge walks every saved queue)
      * from the book as it is, and put in unless the book changed meanwhile, when it is worked out again; after [tries]
-     * such changes, here. Written at once ([writeNow]). False while `queues.json` could not be read (the change would live
+     * such changes, here. Written at once ([writeNow]). False while the queues are not [stored] (the change would live
      * in memory only, and be lost), or when it was not written: then it is taken back, as the caller reports it not
      * stored (an import takes back what it added beside it).
      */
@@ -285,10 +325,19 @@ class PlayerCore(
      */
     fun upkeep(change: (QueueBook) -> QueueBook): Boolean = changed(own = false, change)
 
-    /** Each library read of [libraries], once the queues are read: moved songs take their new path, and songs gone leave the saved queues. */
+    /** Returns once the queues were read, at the start or later, and are in the file ([stored]). */
+    suspend fun awaitStored() {
+        _ready.first { it }
+        _stored.first { it }
+    }
+
+    /**
+     * Each library read of [libraries], once the queues are read, and the last one again for queues read later: moved songs
+     * take their new path, and songs gone leave the saved queues.
+     */
     suspend fun followLibrary(libraries: Flow<LibraryState>) {
         _ready.first { it }
-        libraries.collect { state ->
+        combine(libraries, _stored) { state, _ -> state }.collect { state ->
             val library = (state as? LibraryState.Ready)?.library ?: return@collect
             // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the answers
             // are taken, and a song queued meanwhile is looked up there.
@@ -306,10 +355,14 @@ class PlayerCore(
             queues = after.queues.map { queue -> before.queue(queue.id)?.takeIf(copy) ?: queue },
             jumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.jumps else after.jumps,
             leftJumps = if (after.currentId == before.currentId && before.current?.let(copy) == true) before.leftJumps else after.leftJumps,
-        ).let { book -> book.queues.filter { copy(it) && before.queue(it.id) == null && it.id != book.currentId }.fold(book) { made, queue -> made.delete(queue.id) } }
+        ).withoutCopies(before)
         if (!touches(before, kept)) put(kept)
         false
     }
+
+    /** Without the copies of this phone's Camp queue that [before] has not: there is one of a Camp. */
+    private fun QueueBook.withoutCopies(before: QueueBook): QueueBook =
+        queues.filter(copy).filter { before.queue(it.id) == null }.fold(this) { book, queue -> book.delete(queue.id) }
 
     /**
      * A change that may move the queue left into Recent; null [change] results change nothing. The user's [move] to the
@@ -432,18 +485,19 @@ class PlayerCore(
 
     /** The queue playing is at song [uid], [positionMs] in, now: `playback.json` at once, the book at the next change. */
     fun savePlace(uid: Long, positionMs: Long, queueId: String? = _book.value.currentId) {
-        val place = placed(uid, positionMs, queueId) ?: return
+        val place = placed(uid, positionMs, queueId)?.takeIf { stored } ?: return
         scope.launch { storage.savePlace(place) }
     }
 
     /** As [savePlace], written before it returns: the service's last word as it ends. Blocks for one small file. */
     fun savePlaceNow(uid: Long, positionMs: Long) {
-        val place = placed(uid, positionMs, _book.value.currentId) ?: return
+        val place = placed(uid, positionMs, _book.value.currentId)?.takeIf { stored } ?: return
         runBlocking { storage.savePlace(place) }
     }
 
+    /** The live place now, for a queue left; only the file waits till the queues are [stored]. */
     private fun placed(uid: Long, positionMs: Long, queueId: String?): PlaybackPlace? {
-        if (!_ready.value || !stored) return null
+        if (!_ready.value) return null
         return PlaybackPlace(queueId, uid, positionMs, _repeat.value, at = wall()).also { live.value = it }
     }
 

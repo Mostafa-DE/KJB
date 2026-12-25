@@ -90,17 +90,17 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
-// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
+// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt, PlayerSheets.kt and PlayerChips.kt.
 
 // The menus
 
-/** A book row of the song or folder menu acted on: [change] to the books in [store], then its toast, whose Undo puts the marks back. */
+/** A book row of the song or folder menu acted on: [change] to the books in [store], then its toast, whose Undo takes back what it changed. */
 @HiddenFromObjC
 suspend fun ToastState.markBooks(store: BookStore, marked: Boolean, change: (BookState) -> BookState) {
     val before = store.state.value.marks
     store.change(change)
     val undo = show(Toast(getString(if (marked) Res.string.book_marked else Res.string.book_unmarked), glyph(Glyph.AUTO_STORIES), action = getString(Res.string.player_undo)))
-    if (undo) store.change { it.copy(marks = before) }
+    if (undo) store.change { it.copy(marks = it.marks.undone(before, change(BookState(marks = before)).marks)) }
 }
 
 /**
@@ -309,12 +309,14 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
             SheetAction(glyph(Glyph.REPLAY), stringResource(Res.string.book_start_over)) {
+                store.chose(book)
                 store.change { it.startOver(book) }
                 onDismiss()
             }
         }
         if (state.entryOf(book)?.finished != true) {
             SheetAction(glyph(Glyph.CHECK), stringResource(Res.string.book_mark_finished)) {
+                store.chose(book)
                 store.change { it.markFinished(book) }
                 onDismiss()
             }

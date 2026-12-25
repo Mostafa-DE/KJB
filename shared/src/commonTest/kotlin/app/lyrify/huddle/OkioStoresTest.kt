@@ -7,7 +7,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -101,7 +103,7 @@ class OkioStoresTest {
         val newer = """{"schemaVersion":99,"name":"Kit"}"""
         write(file, newer)
         val store = store()
-        assertEquals(HuddleState(), store.state.first())
+        assertEquals(HuddleState(standIn = true), store.state.first())
         // So a backup leaves Huddle out rather than keep an empty one (Android's HuddleFiles.readable).
         assertFalse(store.readable)
         assertEquals(newer, files.read(file) { readUtf8() })
@@ -182,7 +184,7 @@ class OkioStoresTest {
         write(file, "not huddle")
         var full = true
         val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
-        assertEquals(HuddleState(), store.state.first())
+        assertEquals(HuddleState(standIn = true), store.state.first())
         assertFalse(store.readable)
         assertEquals("not huddle", files.read(file) { readUtf8() })
 
@@ -257,7 +259,7 @@ class OkioStoresTest {
         val shown = mutableListOf<HuddleState>()
         backgroundScope.launch { store.state.toList(shown) }
         advanceTimeBy(8_000)
-        assertEquals(listOf(HuddleState()), shown)
+        assertEquals(listOf(HuddleState(standIn = true)), shown)
         assertFalse(store.readable)
         assertEquals(listOf("huddle unreadable: IOException"), logged)
 
@@ -266,8 +268,20 @@ class OkioStoresTest {
         assertEquals(wren, store.state.first())
         runCurrent()
         assertEquals(8_000, currentTime)
-        assertEquals(listOf(HuddleState(), wren), shown)
+        assertEquals(listOf(HuddleState(standIn = true), wren), shown)
         assertTrue(store.readable)
+    }
+
+    @Test
+    fun `a Huddle that is really empty comes after the one standing in for it also where equal ones are told once`() = runTest {
+        write(file, HuddleJson.encode(HuddleState()))
+        val phone = Locked()
+        val shown = store(scope = backgroundScope, fileSystem = phone).state.stateIn(backgroundScope, SharingStarted.Eagerly, null)
+        runCurrent()
+        assertEquals(HuddleState(standIn = true), shown.value)
+        phone.locked = false
+        advanceTimeBy(1_001)
+        assertEquals(HuddleState(), shown.value)
     }
 
     @Test
@@ -287,7 +301,7 @@ class OkioStoresTest {
         assertTrue(store.change { it.also(changed::add).copy(push = "token-wren") })
         assertEquals(listOf(wren), changed.distinct())
         runCurrent()
-        assertEquals(listOf(HuddleState(), wren.copy(push = "token-wren")), shown)
+        assertEquals(listOf(HuddleState(standIn = true), wren.copy(push = "token-wren")), shown)
         assertEquals(HuddleJson.encode(wren.copy(push = "token-wren")), files.read(file) { readUtf8() })
     }
 

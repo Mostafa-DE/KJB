@@ -414,19 +414,18 @@ class HuddleHostTest {
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
         }
         assertNull(shadowOf(activity).lastRequestedPermission)
-        var holdCancelled = false
+        var updateCancelled = false
         compose.setContent {
             Shell(graph = { app ->
                 object : UiGraph by app {
                     override val settings = object : SettingsStore by app.settings {
-                        // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this call.
-                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also {
-                            try {
-                                withTimeoutOrNull(10_000) { awaitCancellation() }
-                            } catch (e: CancellationException) {
-                                holdCancelled = true
-                                throw e
-                            }
+                        // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this
+                        // call, now and then already in the store's own update: DataStore shows a change before it answers.
+                        override suspend fun update(change: (Settings) -> Settings) = try {
+                            app.settings.update(change).also { withTimeoutOrNull(10_000) { awaitCancellation() } }
+                        } catch (e: CancellationException) {
+                            updateCancelled = true
+                            throw e
                         }
                     }
                 }
@@ -435,8 +434,8 @@ class HuddleHostTest {
         runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
-        runCatching { pumped(5_000) { holdCancelled } }
-        assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", holdCancelled)
+        runCatching { pumped(5_000) { updateCancelled } }
+        assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", updateCancelled)
     }
 
     @Test
@@ -547,6 +546,29 @@ class HuddleHostTest {
             // Wren's open Camp, once the sheet is up: its row, Join or what the host's KJB needs first.
             camps.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
             compose.waitForIdle()
+            assertEquals(camp, shown(sharedWords("camp_queue", "Wren")))
+        } finally {
+            camps.putView(CampView())
+        }
+    }
+
+    @Test
+    fun aPhoneWithoutTheCampShowsNoOpenCampOnTheHuddlePage() = inviteCard(camp = false)
+
+    @Test
+    fun aPhoneWithTheCampShowsAnOpenCampOnTheHuddlePage() = inviteCard(camp = true)
+
+    /** Wren's open Camp in the Huddle page's card, there only with [camp] (U2h-b). */
+    private fun inviteCard(camp: Boolean) {
+        val activity = compose.activity
+        val camps = HuddleGraph.camp(activity)
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        try {
+            camps.putView(CampView(CampPhase.INVITED, invites = listOf(CampInvite("Y2FtcC1vbmUtMTIzNDU2Nw", wren.id, "Wren", tideCard, System.currentTimeMillis() - 60_000, CampJoin.FREE))))
+            compose.setContent {
+                Shell(graph = { app -> object : UiGraph by app { override val features = app.features.copy(camp = camp) } }) { HuddlePage(onBack = {}) }
+            }
+            showing(sharedWords("huddle_inbox_title"))
             assertEquals(camp, shown(sharedWords("camp_queue", "Wren")))
         } finally {
             camps.putView(CampView())
@@ -867,6 +889,63 @@ class HuddleHostTest {
             compose.waitForIdle()
         }
         assertEquals(listOf("copy", "no ${file.fileId}", "get ${file.fileId}"), done)
+    }
+
+    @Test
+    fun aSongHereAlreadyThatThisPhoneCannotPlaySaysSoOnItsCardItsSheetAnAlbumsRowAndARecentPlay() {
+        // U2h-c council r2: the same audio came before in a format the iPhone can't play, so it is not in the library, and
+        // getting it again would bring the same. In a format it plays, all four are as they were.
+        val file = SongFile("h-tide", "opus", "Zm9vYmFyYmF6cXV4MTIzNA", "host", 4_000_000, 4, Long.MAX_VALUE)
+        val now = System.currentTimeMillis()
+        val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file))
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up Reef"))))
+        val incoming = MutableStateFlow(emptyMap<String, IncomingFile>())
+        var at by mutableStateOf("postcard")
+        runBlocking {
+            HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
+            assertTrue(history().keep(listOf(card, album), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), playsFrom = 0))
+        }
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles { override val cards = incoming }
+                    }
+                },
+            ) {
+                when (at) {
+                    "postcard" -> KeptPostcard(card, "Wren", friendColor(wren.id), cardMatcher(emptyList()), tilt = 0f, onOpen = {}, onPlay = {})
+                    "sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "album" -> ReceivedHost(album.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "play" -> HuddleHistoryPage(Page.HuddlePlays(wren.id))
+                }
+            }
+        }
+        val cannotPlay = sharedWords("huddle_file_cannot_play")
+        val found = sharedWords("huddle_found")
+        val notHere = sharedWords("huddle_not_found")
+        val copy = sharedWords("huddle_get_copy", "Wren")
+        // An album's row says Not in your library of any song not matched, before its file's words.
+        val expected = listOf(
+            "postcard opus" to listOf(cannotPlay),
+            "sheet opus" to listOf(cannotPlay),
+            "album opus" to listOf(cannotPlay, notHere),
+            "play opus" to listOf(cannotPlay),
+            "postcard mp3" to listOf(notHere),
+            "sheet mp3" to listOf(copy, notHere),
+            "album mp3" to listOf(found, notHere),
+            "play mp3" to listOf(found),
+        )
+        val said = expected.map { (name, words) ->
+            val (place, ext) = name.split(' ')
+            at = place
+            incoming.value = mapOf(file.fileId to IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = "kjb-docs:/Made-up Tide.$ext", at = now, had = true))
+            compose.waitForIdle()
+            compose.waitUntil("$name says ${words.first()}", 5_000) { shown(words.first()) }
+            name to listOf(cannotPlay, found, copy, notHere).filter(::shown)
+        }
+        assertEquals(expected, said)
     }
 
     @Test

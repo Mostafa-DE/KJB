@@ -104,7 +104,10 @@ interface SlotListener {
 
     fun onPlayingChanged(playing: Boolean) {}
 
-    /** The last song ended with Repeat off. The owner parks (at the first song, paused, but for a Camp's follower), as on Android. */
+    /**
+     * The last song ended with Repeat off, or the queue was emptied, as on Media3. The owner parks (at the first song,
+     * paused, but for a Camp's follower), as on Android.
+     */
     fun onEnded() {}
 
     /** The song could not be played; [next] is the song it would play after it, -1 for none. */
@@ -230,6 +233,7 @@ class SlotEngine(
             return opened?.takeIf { it.uid == currentUid() }?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
         }
 
+    /** How fast it plays; 1 as recorded. */
     val speed: Float get() = rate
 
     /** From a render to the speaker ([NodeGraph.pathDelayUs]). */
@@ -255,6 +259,8 @@ class SlotEngine(
         promoteIfStarted()
         val before = currentUid()
         this.items = items
+        // A restored queue may name another song by the same uid.
+        opened = null
         failedInARow = 0
         if (items.isEmpty() || index < 0) {
             drop()
@@ -264,6 +270,7 @@ class SlotEngine(
             // Nothing is left to play: a pause of the player's own, so the graph may rest and a Camp hears no one's Pause.
             if (playWhenReady) pauseAtQueueEnd()
             silence()
+            if (before != null) tell { onEnded() }
             return@entry
         }
         start(index, positionMs, before)

@@ -34,6 +34,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -111,6 +112,7 @@ import app.lyrify.sharedui.huddle_link_copied
 import app.lyrify.sharedui.huddle_name_title
 import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_not_now
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_note_quoted
 import app.lyrify.sharedui.huddle_send_song_to
 import app.lyrify.sharedui.huddle_share_link
@@ -183,6 +185,7 @@ fun InviteTicketSheet(card: Card?, onDismiss: () -> Unit) {
         onDismiss = onDismiss,
         spacing = 14.dp,
         padding = 16.dp,
+        room = false,
         footer = {
             LyrifyButton(
                 stringResource(Res.string.huddle_share_link),
@@ -325,7 +328,10 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val huddle = rememberHuddle()
-    val state = rememberHuddleState() ?: return
+    val read = rememberHuddleState()
+    // Waits, not drawn, while huddle.json can't be read, and says so: nobody is asked their name again.
+    if (read?.standIn == true) LaunchedEffect(Unit) { lifecycle.launch { toasts.say(Res.string.huddle_not_read) } }
+    val state = read?.takeUnless { it.standIn } ?: return
     val invite = remember(link) { huddle.parse(link) }
     if (invite == null) {
         HelpSheet(stringResource(Res.string.huddle_title), stringResource(Res.string.huddle_accept_bad), onDismiss = onDismiss)

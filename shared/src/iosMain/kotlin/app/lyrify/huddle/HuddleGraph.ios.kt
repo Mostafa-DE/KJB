@@ -4,8 +4,11 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.phoneLog
+import app.lyrify.settings.IosSettings
+import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
 import app.lyrify.stats.PlaysSchema
@@ -28,17 +31,35 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.channels.onSuccess
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.onTimeout
 import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.withContext
+import okio.FileHandle
 import okio.FileSystem
+import okio.ForwardingFileSystem
 import okio.Path
 import okio.Path.Companion.toPath
+import okio.Sink
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
 import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileProtectionCompleteUntilFirstUserAuthentication
+import platform.Foundation.NSFileProtectionKey
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSProcessInfo
@@ -47,19 +68,21 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.NSUserDomainMask
 import platform.Foundation.create
 import platform.Network.nw_path_get_status
+import platform.Network.nw_path_is_constrained
 import platform.Network.nw_path_is_equal
+import platform.Network.nw_path_is_expensive
 import platform.Network.nw_path_monitor_cancel
 import platform.Network.nw_path_monitor_create
 import platform.Network.nw_path_monitor_set_queue
 import platform.Network.nw_path_monitor_set_update_handler
 import platform.Network.nw_path_monitor_start
-import platform.Network.nw_path_monitor_t
 import platform.Network.nw_path_status_satisfied
 import platform.Network.nw_path_t
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UIKit.UIImage
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
@@ -74,15 +97,19 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) and no song files yet (design I2c-D1); Android's SharedPlays,
- * unmetered and matcher come with the items that bring plays, Camp and song files. Its files are in [folder] (I2c-D3): plays.db with the
- * started-over notes, and huddle-photos; huddle.json, which holds the keys, in a folder of its own that iCloud backups
- * leave out, as Android keeps keys out of its backups. The folder carries the mark: a file's would go with DataStore's
- * next write, which puts a new file in its place. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays and matcher come with the
+ * items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
+ * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
+ * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
+ * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
+ * [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
     val folder: Path,
+    documents: Path,
+    library: IosLibraryGraph,
+    settings: Flow<Settings>,
     host: String,
     domain: String,
     /** The app's version, as KJB's User-Agent names it (app/Lyrify.kt's USER_AGENT). */
@@ -92,6 +119,11 @@ class IosHuddleGraph(
     sockets: SocketPort? = KtorSockets(),
     /** Android's HuddlePush.RETRY_MS: the first wait before a push token huddle.json could not keep is tried again. */
     retryMs: Long = RETRY_MS,
+    /** Asks iOS for time to finish in the background, told once that is up; what it answers gives the time back. */
+    private val awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
+    unlocked: UnlockedFiles = UnlockedFiles(),
+    /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
+    private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -111,11 +143,16 @@ class IosHuddleGraph(
 
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
+    /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
+    val hosts: List<String> = listOf(host, domain)
+
+    private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log)
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
-        HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log),
+        client,
         host,
-        listOf(host, domain),
+        hosts,
         ::now,
         SecureRandom(),
         scope,
@@ -133,19 +170,104 @@ class IosHuddleGraph(
      */
     val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
 
+    /** KJB is in the foreground ([watch]). */
+    internal val front = MutableStateFlow(false)
+
+    /** Sound keeps KJB running, the player's or a paused Camp's hold: set by IosPlayerGraph, so song files go on behind it (F-22). */
+    internal val playing = MutableStateFlow(false)
+
+    /** The phone's network, for song files ([watch]). */
+    internal val network = MutableStateFlow(FileNetwork.NONE)
+
+    /** A part of a song file may begin: KJB is in front or [playing] (F-22). */
+    private val open = combine(front, playing) { front, playing -> front || playing }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** What is under way of song files now, each with its [Share]: runs that don't only wait, parts going up, cards not posted yet. */
+    private val underWay = MutableStateFlow(0)
+
+    private val jobs = SongFileJobs(scope, network, open, log, run = ::transfer)
+
+    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
+
+    /** Friends' song files, sent and received, as Android's HuddleGraph makes them; what was under way goes on. */
+    val files: SongFiles = SongFiles(
+        object : FileFriends {
+            override suspend fun friends(): List<Friend> = huddle.state.first().friends
+
+            override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean {
+                val id = huddle.send(friendId, card, lyrics = lyrics) ?: return false
+                val share = Share().apply { take() }
+                scope.launch {
+                    try {
+                        posted(id)
+                    } finally {
+                        share.end()
+                    }
+                }
+                return true
+            }
+
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+        },
+        client,
+        client,
+        phone,
+        keys / "received",
+        keys / "huddle-files.json",
+        host,
+        hosts,
+        ::now,
+        SecureRandom(),
+        scope,
+        log,
+        fileSystem = unlocked,
+    )
+
+    /** Before any save, so it takes nothing of one under way. */
+    private val cleared = scope.launch { phone.clearCutShort() }
+
+    init {
+        huddle.plug(files)
+        scope.launch {
+            cleared.join()
+            files.start()
+        }
+        scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(files::wifiOnlyChanged) }
+    }
+
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }
 
-    /** Held so the phone keeps telling it each network change. */
-    private var networks: nw_path_monitor_t = null
+    /** Left in iCloud backups, as the settings are: no key in it. */
+    internal val answers = OkioCardAnswers(FileSystem.SYSTEM, folder / "datastore" / "card-answers.json", folder, scope, ::now, ::syncFile, log)
+
+    /** [yes] to "Is this the song?" for a friend's [song] and the copy at [path], kept for good ([CardAnswer]), as Android's Downloads.answer. */
+    fun answer(song: CardSong, path: String, yes: Boolean) {
+        scope.launch { answers.answered(song, path, yes) }
+    }
+
+    /**
+     * Whether the phone's network is Wi-Fi or another unmetered one, as Android's: never cellular, a personal hotspot, or
+     * one in Low Data Mode, the iPhone's word for a network to treat as metered. False until the phone tells ([watch]).
+     */
+    val unmetered: StateFlow<Boolean> = network.map { it == FileNetwork.WIFI }.stateIn(scope, SharingStarted.Eagerly, false)
+
+    /** Ends [paths]; null till [watch] began it. */
+    private var networks: (() -> Unit)? = null
     private var observers = emptyList<NSObjectProtocol>()
+
+    /** Gives back the background time [finishParts] asked for; null while it has none. Main queue only. */
+    private var finishing: (() -> Unit)? = null
 
     /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() {
         // Queued after watch's block, so a front rule not yet installed is still taken down.
         dispatch_async(dispatch_get_main_queue()) {
             observers.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
-            networks?.let(::nw_path_monitor_cancel)
+            networks?.invoke()
+            finishing?.invoke()
+            // A [finishParts] still queued asks for no more.
+            finishing = {}
         }
         scope.coroutineContext.job.cancelAndJoin()
         plays.close()
@@ -153,31 +275,170 @@ class IosHuddleGraph(
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
+    /** One count of [underWay], taken and given back once however often it is asked to. */
+    private inner class Share {
+        private val lock = SynchronizedObject()
+        private var held = false
+
+        fun take() = synchronized(lock) {
+            if (!held) underWay.update { it + 1 }
+            held = true
+        }
+
+        fun end() = synchronized(lock) {
+            if (held) underWay.update { it - 1 }
+            held = false
+        }
+
+        /** Taken once KJB is in front or [playing], both read where [finishParts] reads them: nothing begins after it has looked. */
+        suspend fun begin() {
+            while (!withContext(Dispatchers.Main) { (front.value || playing.value).also { if (it) take() } }) {
+                combine(front, playing) { front, playing -> front || playing }.first { it }
+            }
+        }
+    }
+
+    /** A song file's run in its [turn], under way but for the time it only waits: for a place, an answer, or its next part to begin. */
+    private inner class Run(private val turn: FileTurn) : FileTurn {
+        val own = Share()
+        private val lock = SynchronizedObject()
+
+        /** Its parts not begun yet: with one of them, only the parts going up are under way. Under [lock]. */
+        private var waiting = 0
+
+        private fun wait(more: Int) = synchronized(lock) {
+            waiting += more
+            if (waiting > 0) own.end() else own.take()
+        }
+
+        override fun leave() {
+            own.end()
+            turn.leave()
+        }
+
+        override suspend fun take() {
+            try {
+                turn.take()
+                own.begin()
+            } finally {
+                // Cancelled as a Camp needs the song, the run goes on: under way too.
+                own.take()
+            }
+        }
+
+        override suspend fun <T> part(work: suspend () -> T): T {
+            val share = Share()
+            try {
+                wait(1)
+                try {
+                    share.begin()
+                } finally {
+                    wait(-1)
+                }
+                return work()
+            } finally {
+                share.end()
+            }
+        }
+    }
+
+    /**
+     * One run of a song file, with what ends it (an upload's done and card, a download's save) under way too. A download stops
+     * [between] its parts while none may begin, but not after the last; an upload's wait on their own ([Run.part]).
+     */
+    private suspend fun transfer(fileId: String, sending: Boolean, turn: FileTurn, between: suspend () -> Unit): FileStep {
+        cleared.join()
+        val run = Run(turn)
+        try {
+            run.own.begin()
+            return if (sending) {
+                files.upload(fileId, run)
+            } else {
+                files.receive(fileId, run) { got, records ->
+                    if (got < records) {
+                        run.own.end()
+                        between()
+                        run.own.begin()
+                    }
+                }
+            }
+        } finally {
+            run.own.end()
+        }
+    }
+
+    /**
+     * Back once the card [id] is posted, its hold ended as KJB leaves the front: iOS may stop KJB before it is over. One the
+     * server did not answer goes again every [CARD_AGAIN_MS] behind the front; in front or [playing] Huddle's own tries send
+     * it. One it refused (the friend's mailbox is full) stays in the outbox for KJB's next sync, as on Android.
+     */
+    private suspend fun posted(id: String) {
+        while (true) {
+            combine(huddle.state, front, playing) { state, front, playing -> !(front || playing) || state.outbox.none { it.id == id } }.first { it }
+            if (huddle.sendNow(id)) return
+            delay(CARD_AGAIN_MS)
+        }
+    }
+
+    /**
+     * What is under way of song files is finished in the background (F-22), as KJB leaves the front or the music stops: iOS
+     * gives the time for it till the last is done, or till its time is up, once each time. Main queue only.
+     */
+    private fun finishParts() {
+        if (front.value || playing.value || underWay.value == 0) {
+            finishing?.invoke()
+            finishing = null
+        } else if (finishing == null) {
+            var end = {}
+            end = awake {
+                end()
+                finishing = {}
+            }
+            finishing = end
+        }
+    }
+
     /**
      * Android's front rule (I2c-D7): Huddle syncs while KJB is in the foreground, as from Android's ON_START to ON_STOP, from
-     * now when it is ([started]); and its live link hears each new network the phone moves to, as Android's onAvailable
-     * tells it. On the main queue, where UIKit is read.
+     * now when it is ([started]), song files go on with it, those that waited at once; and its live link hears each new
+     * network the phone moves to, as Android's onAvailable tells it, and [network] with it. On the main queue, where UIKit is
+     * read.
      */
     private fun watch(started: () -> Boolean) = dispatch_async(dispatch_get_main_queue()) {
-        var front: Job? = null
+        var sync: Job? = null
         val center = NSNotificationCenter.defaultCenter
         observers = listOf(
-            center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ -> front = front ?: huddle.syncWhileInFront() },
+            center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
+                sync = sync ?: huddle.syncWhileInFront()
+                front.value = true
+                finishParts()
+                scope.launch { files.resume() }
+            },
             center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
-                front?.cancel()
-                front = null
+                sync?.cancel()
+                sync = null
+                front.value = false
+                // Here, not as the flows tell it: iOS may stop KJB soon after this returns.
+                finishParts()
             },
         )
-        if (started()) front = huddle.syncWhileInFront()
+        if (started()) {
+            sync = huddle.syncWhileInFront()
+            front.value = true
+        }
+        scope.launch {
+            combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
+        }
         var last: nw_path_t = null
-        networks = nw_path_monitor_create().also { monitor ->
-            // Not the first path, the one KJB started on, nor a lost or unchanged one.
-            nw_path_monitor_set_update_handler(monitor) { path ->
-                if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
-                last = path
+        networks = paths { path ->
+            network.value = when {
+                nw_path_get_status(path) != nw_path_status_satisfied -> FileNetwork.NONE
+                nw_path_is_expensive(path) || nw_path_is_constrained(path) -> FileNetwork.METERED
+                else -> FileNetwork.WIFI
             }
-            nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
-            nw_path_monitor_start(monitor)
+            // Not the first path, the one KJB started on, nor a lost or unchanged one.
+            if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
+            last = path
         }
     }
 
@@ -189,7 +450,7 @@ class IosHuddleGraph(
 
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
-         * front rule; [folder] and [http] are read only when it is made. A debug build launched with [OFFLINE] in its
+         * front rule; what makes it is read only then. A debug build launched with [OFFLINE] in its
          * [arguments] (the UI tests) sends nothing and has no live link, over the test's own folder ([launchFolder]); a
          * release build ignores it, and nothing changes the host.
          */
@@ -198,19 +459,33 @@ class IosHuddleGraph(
             folder: () -> Path = ::kjbFolder,
             plist: (String) -> String? = { NSBundle.mainBundle.objectForInfoDictionaryKey(it) as? String },
             http: () -> HttpPort = ::KtorHttp,
+            documents: (home: Path) -> Path = { home -> IosLibraryGraph.documents(home) },
+            library: (documents: Path) -> IosLibraryGraph = { documents -> IosLibraryGraph.graph { documents } },
+            settings: () -> Flow<Settings> = { IosSettings.store().settings },
             arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
+            awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
+            paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
                 val offline = offlineFolder(arguments(), debug)
+                // Before any song: a test binary has no Info.plist of KJB's, so one that names no folder ends here.
+                val host = info(plist, "KJBHuddleHost", HUDDLE_HOST)
+                val home = offline ?: folder()
+                val songs = documents(home)
                 IosHuddleGraph(
-                    offline ?: folder(),
-                    info(plist, "KJBHuddleHost", HUDDLE_HOST),
+                    home,
+                    songs,
+                    library(songs),
+                    settings(),
+                    host,
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
                     if (offline != null) NoNetwork else http(),
                     if (offline != null) null else KtorSockets(),
+                    awake = awake,
+                    paths = paths,
                 )
             }.also { graph ->
                 made = graph
@@ -299,9 +574,43 @@ class IosHuddleGraph(
         const val OFFLINE = "-KJBHuddleOffline"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
+
+        /** Android's huddle_file_name. */
+        private const val NO_NAME = "Song from a friend"
+        private const val CARD_AGAIN_MS: Long = 2_000
         private const val RETRY_MS: Long = 60_000
         private const val RETRY_MAX_MS: Long = 60 * 60_000
     }
+}
+
+/**
+ * The file system song files' book, parts and maps are made in: each file marked as it is made ([mark]), still empty, to be
+ * read and written while the phone is locked, from its first unlock after a restart on. That is iOS's default, said by name.
+ */
+@HiddenFromObjC
+class UnlockedFiles(private val mark: (Path) -> Unit = ::readableLocked) : ForwardingFileSystem(FileSystem.SYSTEM) {
+    override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle = super.openReadWrite(file, mustCreate, mustExist).also { mark(file) }
+
+    override fun sink(file: Path, mustCreate: Boolean): Sink = super.sink(file, mustCreate).also { mark(file) }
+}
+
+private fun readableLocked(file: Path) {
+    if (!NSFileManager.defaultManager.setAttributes(mapOf<Any?, Any?>(NSFileProtectionKey to NSFileProtectionCompleteUntilFirstUserAuthentication), file.toString(), null)) phoneLog("song file: its protection not set")
+}
+
+/** The phone's own network paths, watched while what it answers is held. */
+internal fun pathMonitor(heard: (nw_path_t) -> Unit): () -> Unit {
+    val monitor = nw_path_monitor_create()
+    nw_path_monitor_set_update_handler(monitor, heard)
+    nw_path_monitor_set_queue(monitor, dispatch_get_main_queue())
+    nw_path_monitor_start(monitor)
+    return { nw_path_monitor_cancel(monitor) }
+}
+
+/** UIApplication's background task; nothing to give back when iOS has no time to give. */
+private fun backgroundTask(expired: () -> Unit): () -> Unit {
+    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("song files", expired)
+    return { if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task) }
 }
 
 /** Huddle started as KJB launches (KJBApp.swift), Firebase or not, off the main thread as Android's MainActivity starts its graph. */

@@ -20,6 +20,9 @@ object LyricsTagFixtures {
         return id.encodeToByteArray() + size + byteArrayOf((flags shr 8).toByte(), flags.toByte()) + body
     }
 
+    /** [bytes] with ID3v2 unsynchronisation: a 0x00 after each 0xFF. */
+    fun unsynced(bytes: ByteArray): ByteArray = Buffer().apply { bytes.forEach { writeByte(it.toInt()); if (it == 0xFF.toByte()) writeByte(0) } }.readByteArray()
+
     /** An ID3v2.2 frame: a three-letter id and a three-byte size. */
     fun frame22(id: String, body: ByteArray): ByteArray =
         id.encodeToByteArray() + byteArrayOf((body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body

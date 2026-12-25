@@ -28,7 +28,7 @@ class QueueFiles internal constructor(
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : QueueStorage {
-    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it till it is. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
         val book = store.data.first()
         val place = places.load()
@@ -92,11 +92,7 @@ object PlayerGraph {
         val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
-            // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
-            scope.launch {
-                created.ready.first { it }
-                LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library) } }
-            }
+            scope.launch { created.followLibrary(LibraryGraph.repository(app).state) }
         }
     }.also { extras = it }
 

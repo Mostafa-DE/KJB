@@ -371,7 +371,8 @@ class CampTurns(
     /**
      * The follower drove the player at the last turn; and [hushed], the player waits paused where its Play brings it back
      * into the timeline (the user's own Pause, another app's sound): the Camp's gain stays down from then till the follower
-     * placed it ([CampFollower.placing]), so that Play is never heard at the old place (cs1 item 14).
+     * placed it ([CampFollower.placing]), so that Play is never heard at the old place (cs1 item 14), but while the Camp's
+     * song cannot play here: what plays then is heard.
      */
     private var followed = false
     private var hushed = false
@@ -531,7 +532,7 @@ class CampTurns(
                 make = make,
             )
         }
-        // Back in the timeline: the follower's next step places the player at once.
+        // Back in the timeline: the follower places the player at its next step that finds the Camp's song playable here.
         if (!followed) follower.back()
         followed = true
         hushed = false

@@ -2,6 +2,8 @@ package app.lyrify.ui
 
 import android.content.ContentProvider
 import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.database.Cursor
 import android.database.MatrixCursor
@@ -17,9 +19,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -29,7 +36,15 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
+import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -66,6 +81,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -77,6 +94,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.io.path.createTempDirectory
 
 /**
@@ -346,11 +364,20 @@ class SongMenuSheetTest {
             }
             val books = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, tale, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
             val sheets = SongSheets(OpenSheet.Menu(tale.ref, SheetPlace.List))
-            compose.setContent { Shell { SongSheetsHost(sheets, books) } }
+            // Set by the second song's read alone: KJB reads the first's QuickTime chapters itself, and asks Media3 when a file has none.
+            val media3Asked = AtomicBoolean()
+            val watched = object : ContextWrapper(compose.activity) {
+                override fun getApplicationContext(): Context {
+                    if (Thread.currentThread().stackTrace.any { it.className.startsWith("androidx.media3.") }) media3Asked.set(true)
+                    return super.getApplicationContext()
+                }
+            }
+            compose.setContent { Shell { CompositionLocalProvider(LocalContext provides watched) { SongSheetsHost(sheets, books) } } }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
-            // The second song's chapters are read on Dispatchers.IO too: filesRead returns only once that read is over.
+            assertFalse("Media3 asked for the first song", media3Asked.get())
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
-            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Plain Lantern").fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.waitForIdle(); media3Asked.get() }
+            // That read is on Dispatchers.IO now: filesRead returns only once it is over.
             filesRead()
             compose.onNodeWithText(sharedWords("book_mark")).assertExists()
             compose.onAllNodesWithText(sharedWords("book_looks_like")).assertCountEquals(0)
@@ -383,7 +410,7 @@ class SongMenuSheetTest {
         compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
         compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(text(R.string.stats_not_played)).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(text(R.string.stats_not_played))).assertExists()
-        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_never))).assertExists()
+        compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(sharedWords("stats_never"))).assertExists()
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -400,7 +427,7 @@ class SongMenuSheetTest {
             val times = compose.activity.resources.getQuantityString(R.plurals.stats_played_times, 3, "3")
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(times).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(hasText(sharedWords("lib_info_plays")) and hasText(times)).assertExists()
-            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(text(R.string.stats_yesterday))).assertExists()
+            compose.onNode(hasText(sharedWords("lib_info_last_played")) and hasText(sharedWords("stats_yesterday"))).assertExists()
         } finally {
             made.set(StatsGraph, before)
         }
@@ -566,6 +593,28 @@ class SongMenuSheetTest {
         assertEquals(null, said(Shared.Opened))
     }
 
+    @Test(timeout = TIMEOUT_MS)
+    fun undoOfMarkAsBookTakesBackThatMarkAloneNotOneThatCameMeanwhile() {
+        val books = BooksGraph.store(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); books.ready.value }
+        val before = books.state.value
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.List))
+        try {
+            compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ui) } } }
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords("book_mark")).performScrollTo().performClick()
+            settle()
+            assertEquals(before.marks.songs + bell.path, books.state.value.marks.songs)
+            // As the marks kept in books.json come, when it could not be read at first.
+            compose.runOnUiThread { books.change { it.markFolder("Music/Rips", emptyList(), on = true) } }
+            compose.onNodeWithText(sharedWords("player_undo")).performClick()
+            settle()
+            assertEquals(before.marks.copy(folders = before.marks.folders + "Music/Rips"), books.state.value.marks)
+        } finally {
+            compose.runOnUiThread { books.change { before } }
+        }
+    }
+
     /**
      * Returns once every file read begun on [Dispatchers.IO] is over, and what it read is drawn: the song sheet shows
      * nothing when it knows the song's `.lrc`, or that it has no chapters. IO runs this many at once, so with all of them
@@ -610,6 +659,68 @@ class SongMenuSheetTest {
         assertEquals(0 to 0, mores() to holds())
         assertEquals(0, addAlls())
         compose.onNodeWithContentDescription("Tide Bell", substring = true).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aLongSheetsLastRowStandsClearOfAMessage() {
+        lastRowClearOfAMessage(OpenSheet.Menu(bell.ref))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aLongSheetsLastRowStandsClearOfAMessageInLargeWords() {
+        assertTrue(lastRowClearOfAMessage(OpenSheet.Menu(bell.ref)) > TOAST_HEIGHT)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortSheetsLastRowStandsClearOfAMessage() {
+        lastRowClearOfAMessage(OpenSheet.More(listOf(bell.ref)))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aShortSheetsLastRowStandsClearOfAMessageInLargeWords() {
+        assertTrue(lastRowClearOfAMessage(OpenSheet.More(listOf(bell.ref))) > TOAST_HEIGHT)
+    }
+
+    /**
+     * Move to trash, the last row of [sheet], ends above a message, and a finger on its last dp, beside Undo, is the row's:
+     * Undo's touch is higher than the message. Gives the message's height.
+     */
+    private fun lastRowClearOfAMessage(sheet: OpenSheet): Dp {
+        val (sheets, row, message) = messageOver(sheet, "lib_move_to_trash")
+        assertTrue("the last row to ${row.bottom}, the message from ${message.top}", row.bottom <= message.top)
+        val undo = compose.onNodeWithText("Undo").getUnclippedBoundsInRoot()
+        compose.onNodeWithText(sharedWords("lib_move_to_trash")).performTouchInput { click(Offset((undo.left + undo.width / 2 - row.left).toPx(), (row.height - 1.dp).toPx())) }
+        compose.waitForIdle()
+        assertEquals(OpenSheet.Trash(listOf(bell.ref)), sheets.open)
+        return message.height
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSheetOfWordsKeepsNoRoomForAMessage() {
+        // Song info: nothing under the message to tap, so its last line ends at the sheet's end as ever.
+        val (_, line, message) = messageOver(OpenSheet.Info(bell.ref), "lib_lyrics")
+        assertTrue("the last line to ${line.bottom}, the message from ${message.top}", line.bottom > message.top)
+    }
+
+    /**
+     * [sheet] scrolled to its end, then a message over it: [last], its last line, stays where it was, so nothing moves under
+     * a finger. Gives the sheets, and where that line and the message are.
+     */
+    private fun messageOver(sheet: OpenSheet, last: String): Triple<SongSheets, DpRect, DpRect> {
+        val toasts = ToastState()
+        val sheets = SongSheets(sheet)
+        compose.setContent { Shell { CompositionLocalProvider(LocalToasts provides toasts) { SongSheetsHost(sheets, ui) } } }
+        settle()
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        settle()
+        val before = compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot()
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        assertEquals("the last line as the message comes", before, compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot())
+        return Triple(sheets, before, compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot())
     }
 
     /** The songs as a list page shows them, with its song sheets. */

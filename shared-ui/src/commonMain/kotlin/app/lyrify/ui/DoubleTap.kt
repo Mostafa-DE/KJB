@@ -446,6 +446,10 @@ fun Modifier.doubleTapHost(taps: DoubleTaps): Modifier = this then DoubleTapHost
 fun Modifier.doubleTapFavourite(target: FavouriteTarget?, onSecond: (() -> Unit)? = null, waiting: WaitingTap? = null): Modifier =
     this then DoubleTapElement(target, onSecond, waiting)
 
+/** The zIndex of a shell's [HeartPops]: over its page layer (at most 2) and the views. */
+@HiddenFromObjC
+const val HEARTS_Z: Float = 3f
+
 /**
  * Where [taps]' hearts pop: put it last in the host's content. It takes no room and draws each heart at its finger,
  * wherever this sits, over the content before it ([modifier]'s zIndex where its siblings have one). A heart grows in

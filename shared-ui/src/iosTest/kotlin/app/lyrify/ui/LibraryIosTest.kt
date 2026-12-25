@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -44,6 +45,8 @@ import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -70,11 +73,12 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
 
 /** The Library's shared screens on the iPhone (U4b). */
 @OptIn(ExperimentalTestApi::class)
 class LibraryIosTest {
-    private val own = OwnSettings()
+    private val own = OwnSettings(library = true)
 
     /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
     private val offline = OfflineGraph()
@@ -324,7 +328,7 @@ class LibraryIosTest {
             val ledger = remember { mutableStateOf(LedgerState()) }
             CompositionLocalProvider(
                 LocalToasts provides rememberToastState(null),
-                LocalUiGraph provides IosUiGraph,
+                LocalUiGraph provides offline,
                 LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides ledger,
             ) {
@@ -384,7 +388,7 @@ class LibraryIosTest {
         val made = Library.of(listOf(song), Settings())
         // Sorted by plays, as a backup of a phone that keeps them brings.
         own.start(SettingsJson.encode(Settings(library = LibrarySettings(albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true))))
-        val graph = object : UiGraph by IosUiGraph {
+        val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
         }
         var artists by mutableStateOf(false)
@@ -422,11 +426,14 @@ class LibraryIosTest {
     }
 
     @Test
-    fun anAlbumsAnArtistsAndAFoldersPageShowTheirSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
-        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
-        val made = Library.of(listOf(song), Settings())
-        val graph = object : UiGraph by IosUiGraph {
+    fun everyCollectionsPageShowsItsSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, "Shanty", "Music/", Clock.System.now().toEpochMilliseconds(), null, 4_000_000, "audio/mpeg")
+        val made = Library.of(listOf(song, song.copy(ref = SongRef("Music/loose.mp3"), title = "Loose Tide", album = null, genre = null)), Settings())
+        val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
+            override val playlists = object : PlaylistStore by IosUiGraph.playlists {
+                override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Low Road", listOf(song.ref), createdAt = 1)), favouriteSongs = listOf(song.ref)))
+            }
         }
         var page by mutableStateOf<Page.CollectionPages>(Page.Album(made.albums.single().key))
         coverPort = IosCovers
@@ -438,33 +445,43 @@ class LibraryIosTest {
                 LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides ledger,
             ) {
-                LyrifyTheme {
-                    rememberLibraryUi()?.let { ui ->
-                        when (val shown = page) {
-                            is Page.Album -> AlbumPage(ui, made, shown.key)
-                            is Page.Artist -> ArtistPage(ui, made, shown.name)
-                            is Page.Folder -> FolderPage(ui, made, shown.path)
-                            else -> MissingPage(ui)
-                        }
-                    }
-                }
+                LyrifyTheme { CollectionPage(page) }
             }
         }
-        val rows = listOf("Play next", "Add to…", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "More like this")
+        fun scrollTo(title: String) {
+            // The list has nothing to scroll to until its songs are in order (rememberInOrder, off the main thread).
+            waitUntil(timeoutMillis = 10_000) { onAllNodes(hasAnyAncestor(hasScrollToIndexAction())).fetchSemanticsNodes().isNotEmpty() }
+            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("$title, Wren", substring = true))
+        }
+        val rows = listOf("Play next", "Add to…", "Shuffle", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
         listOf(
-            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Go to artist")),
-            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next")),
-            Triple(Page.Folder("Music"), "More for this folder", listOf("Hide folder")),
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Shuffle", "Go to artist")),
+            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Shuffle")),
+            Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
         ).forEach { (shown, more, has) ->
             page = shown
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
-            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
-            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds"))
+            scrollTo("Made-up Tide")
             onNodeWithContentDescription(more).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(has, rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }, more)
         }
-        page = Page.UnknownAlbum
+        // Changed on purpose (U4b council r1): Hide folder was all a folder's menu had, with no way back but its Undo.
+        page = Page.Folder("Music")
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Music").fetchSemanticsNodes().isNotEmpty() }
+        scrollTo("Made-up Tide")
+        onNodeWithContentDescription("More for this folder").assertDoesNotExist()
+        listOf(BuiltInList.FAVOURITES to "Favourites", BuiltInList.RECENTLY_ADDED to "Recently added").forEach { (list, title) ->
+            page = Page.BuiltIn(list)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() && onAllNodesWithContentDescription("Made-up Tide, Wren", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        listOf(Triple(Page.Genre("Shanty"), "Shanty", "Made-up Tide"), Triple(Page.UnknownAlbum, "Unknown album", "Loose Tide")).forEach { (shown, name, title) ->
+            page = shown
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            scrollTo(title)
+        }
+        page = Page.Album("gone")
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("It was moved, renamed or deleted.").fetchSemanticsNodes().isNotEmpty() }
     }
 

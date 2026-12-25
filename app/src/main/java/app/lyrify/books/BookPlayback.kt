@@ -10,21 +10,17 @@ import app.lyrify.player.OpenedFiles
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerGraph
-import app.lyrify.player.PlayerPort
 import app.lyrify.player.ServicePart
 import app.lyrify.player.SourceKind
-import app.lyrify.player.Speed
 import app.lyrify.player.partScope
 import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.NoPlayEvents
 import app.lyrify.stats.PlayEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -47,7 +43,10 @@ suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf
     // Play pressed meanwhile: it goes on as it is, and becomes the book at its next pause.
     if (!paused()) return
     val was = book.value.currentId
-    switch { it.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()) }
+    switch { queues ->
+        queues.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now())
+            .also { made -> playingBook(made?.book?.current, library)?.let { books.opened(it.book, queues.current!!.updatedAt) } }
+    }
     if (book.value.currentId != was) books.change { it.keptFor(book.value, library, now()) }
 }
 
@@ -62,12 +61,6 @@ suspend fun PlayerCore.openedIntoBooks(library: Flow<LibraryState>, paused: Stat
         openedIntoBook(known, books, { path -> copyOf(known, path) }) { paused.value }
     }
 }
-
-/** The speed of the book playing, as `books.json` has it; null while music plays: the player's speed follows it (player/PlaybackExtras.kt). */
-fun bookSpeeds(core: PlayerCore, library: StateFlow<LibraryState>, store: BookStore): Flow<Speed?> =
-    combine(core.book, library, store.state) { queues, state, books ->
-        playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.let { books.speedOf(it.book) }
-    }.distinctUntilChanged()
 
 /**
  * The play counter's events ([next]) without a book part's: a play whose song [isBook] when it starts is never logged
@@ -88,116 +81,6 @@ class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEven
     }
 }
 
-/**
- * Keeps the place of the book playing in `books.json` ([store]) from the player ([port]): every [BOOK_SAVE_EVERY_MS]
- * while it plays, at every pause, when a part plays to its end and the next starts, as the service stops, and when
- * music or another book takes over, where it was last seen (to the second); the book's last part played to its end
- * makes it finished. [playing] names the book and part playing now, null for music. Main thread.
- */
-class BookDriver(
-    private val port: PlayerPort,
-    private val playing: () -> PlayingBook?,
-    private val store: BookStore,
-    private val clock: () -> Long,
-) {
-    private val sounding = MutableStateFlow(false)
-
-    /** The book's part last seen playing, and where: at a song change the player is in the next song already. */
-    private var current: PlayingBook? = null
-    private var lastMs: Long = 0
-
-    /** Runs until cancelled. */
-    suspend fun run() {
-        sounding.collectLatest { on ->
-            var looked = 0L
-            while (on) {
-                delay(LOOK_EVERY_MS)
-                look()
-                looked += LOOK_EVERY_MS
-                if (looked % BOOK_SAVE_EVERY_MS == 0L) keep()
-            }
-        }
-    }
-
-    /**
-     * A song started. Music or another book after a book keeps that book where it was last seen, or at its next part
-     * when its part played to its end. A part that followed the one before by itself is kept at once. A jump in the
-     * book (Continue, a chapter) is kept at the next save, never at once, as the player may not stand at its place yet.
-     */
-    fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
-        val left = current
-        val leftMs = lastMs
-        val now = playing()
-        current = now
-        lastMs = port.positionMs
-        if (left != null && left.book.id != now?.book?.id) {
-            leave(left, leftMs, natural)
-        } else if (natural && !lap) {
-            keep()
-        }
-    }
-
-    fun playingChanged(playing: Boolean) {
-        sounding.value = playing
-        look()
-        if (!playing) keep()
-    }
-
-    /** The user jumped inside the part playing, to [toMs] (a chapter, 30 s): kept at once, so nothing after it loses it. */
-    fun seeked(toMs: Long) {
-        val now = seen() ?: return
-        current = now
-        lastMs = toMs
-        store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
-    }
-
-    /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
-    fun ended() {
-        val now = playing() ?: return
-        store.change { it.finished(now.book, clock()) }
-    }
-
-    /** The service stops. */
-    fun stopped() = keep()
-
-    private fun keep() {
-        val now = playing() ?: return
-        val at = BookPlace(now.partIndex, port.positionMs)
-        store.change { it.withPlace(now.book, at, clock()) }
-    }
-
-    /** Notes the part playing and where. */
-    private fun look() {
-        val now = seen() ?: return
-        current = now
-        lastMs = port.positionMs
-    }
-
-    /** The book's part playing, unless the player is in another one it has not said it started yet. */
-    private fun seen(): PlayingBook? {
-        val now = playing() ?: return null
-        val was = current
-        return now.takeIf { was == null || was.book.id == now.book.id && was.partIndex == now.partIndex }
-    }
-
-    /** The player left [left]'s book at [atMs] of its part, or ([natural]) at the end of it: the next part, or finished. */
-    private fun leave(left: PlayingBook, atMs: Long, natural: Boolean) {
-        val book = left.book
-        store.change { state ->
-            when {
-                !natural -> state.withPlace(book, BookPlace(left.partIndex, atMs), clock())
-                left.partIndex < book.parts.lastIndex -> state.withPlace(book, BookPlace(left.partIndex + 1, 0), clock())
-                else -> state.finished(book, clock())
-            }
-        }
-    }
-
-    private companion object {
-        /** How often the place is noted while a book plays. */
-        const val LOOK_EVERY_MS: Long = 1_000
-    }
-}
-
 /** Book mode in the service: [BookDriver] on the engine, and the chapters of the book playing read. */
 class BookPart : ServicePart {
     private var scope: CoroutineScope? = null
@@ -211,7 +94,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)

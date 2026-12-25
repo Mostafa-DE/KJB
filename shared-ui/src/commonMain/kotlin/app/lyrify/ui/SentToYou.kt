@@ -151,7 +151,7 @@ fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
 /** Each song once, COMING as the card's own chip says. */
 internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
     val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
-        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.stage) == Have.COMING }
+        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.shown) == Have.COMING }
     val on = coming.mapTo(HashSet()) { it.second }
     return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }

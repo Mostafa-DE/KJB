@@ -167,6 +167,24 @@ class HuddleTest {
     }
 
     @Test
+    fun `a card told to go now goes before its hold is over, once, and no other does`() = runTest {
+        val (wren, wrenState) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, _) = friends(wren, juniper)
+        val id = wren.send(juniperOnWren.id, song)!!
+        val other = wren.send(juniperOnWren.id, song)!!
+        server.online = false
+        assertFalse(wren.sendNow(id))
+        server.online = true
+        assertTrue(wren.sendNow(id))
+        assertEquals(listOf(other), wrenState.now.outbox.map { it.id })
+        assertEquals(1, server.waiting(juniperOnWren.outBox).size)
+        assertTrue("gone already", wren.sendNow(id))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertEquals(2, server.waiting(juniperOnWren.outBox).size)
+    }
+
+    @Test
     fun `a card sent without network waits on the phone and goes at the next sync`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")

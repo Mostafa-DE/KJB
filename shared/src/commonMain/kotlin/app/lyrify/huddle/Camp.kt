@@ -343,12 +343,13 @@ class CampFollower(private val ticks: () -> Long) {
     /**
      * The player is back in the Camp's timeline ([back]: a Play after a pause, a Rejoin; a call over), and its next step
      * that finds it playing places it at once, no settle and no second read, so the place it stopped at is never played on
-     * (cs1 item 14). [wasHeld], the last step found it held by the phone.
+     * (cs1 item 14). It waits while the Camp's song cannot play here ([otherMusic]). [wasHeld], the last step found it held
+     * by the phone.
      */
     private var placeNow = false
     private var wasHeld = false
 
-    /** The last step found the Camp's song not playable here, so what plays plays on, heard: it has no place to wait for. */
+    /** The last step found the Camp's song not playable here: what plays plays on and is heard, waiting for no place in the timeline. */
     private var otherMusic = false
 
     /** When (server ms) the Camp's song started by the last step's playing timeline, or null after a pause ([moved]). */
@@ -886,7 +887,7 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * The player comes back to the timeline (a Play after a pause of its own or another app's, a Rejoin): its next step
-     * places it at once ([placing]; cs1 item 14).
+     * places it at once, or the first one that finds the Camp's song playable here ([placing]; cs1 item 14).
      */
     fun back() {
         placeNow = true

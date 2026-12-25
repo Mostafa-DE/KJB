@@ -6,6 +6,8 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.phoneLog
 import app.lyrify.sinceBootNanos
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -49,6 +51,7 @@ import platform.AVFAudio.setActive
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
@@ -67,8 +70,8 @@ internal interface BackgroundTasks {
     val leftSeconds: Double
 }
 
-private object AppTasks : BackgroundTasks {
-    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName("player", expired)
+internal class AppTasks(private val name: String) : BackgroundTasks {
+    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName(name, expired)
 
     override fun end(task: ULong) = UIApplication.sharedApplication.endBackgroundTask(task)
 
@@ -78,7 +81,7 @@ private object AppTasks : BackgroundTasks {
 /** [Phone] over AVAudioSession and [tasks]; [expired] is called as iOS ends the task early. Main thread only. */
 internal class IosPhone(
     private val expired: () -> Unit,
-    private val tasks: BackgroundTasks = AppTasks,
+    private val tasks: BackgroundTasks = AppTasks("player"),
     private val nowMs: () -> Long = { sinceBootNanos() / 1_000_000 },
 ) : Phone {
     private val session = AVAudioSession.sharedInstance()
@@ -140,13 +143,25 @@ internal fun outputOf(type: String?, name: String): OutputKey = when (type) {
 internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSObjectProtocol> {
     val center = NSNotificationCenter.defaultCenter
 
+    val lock = SynchronizedObject()
+    val waiting = ArrayDeque<() -> Unit>()
+    fun next() = synchronized(lock) { waiting.removeFirstOrNull() }
+
     // In the order they come, and never waited for: iOS posts some on threads of its own, the engine's from inside it.
     fun sound(name: String?, act: ((String?) -> ULong?) -> Unit) = center.addObserverForName(name, null, null) { notice ->
-        dispatch_async(dispatch_get_main_queue()) { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } }
+        synchronized(lock) { waiting.addLast { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } } }
+        dispatch_async(dispatch_get_main_queue()) { next()?.invoke() }
     }
 
-    // At once: KJB may be suspended when this returns, its task not begun.
-    fun front(name: String?, front: Boolean) = center.addObserverForName(name, null, null) { _ -> states.inFront(front) }
+    // Without a queue, as only then Apple promises it told before UIKit's post on the main thread returns: KJB may be
+    // suspended after it, its task not begun. The sound's still waiting go first, as they were posted.
+    fun front(name: String?, front: Boolean) = center.addObserverForName(name, null, null) { _ ->
+        fun tell() {
+            while (true) (next() ?: break)()
+            states.inFront(front)
+        }
+        if (NSThread.isMainThread) tell() else dispatch_async(dispatch_get_main_queue()) { tell() }
+    }
 
     return listOf(
         sound(AVAudioSessionInterruptionNotification) { told ->

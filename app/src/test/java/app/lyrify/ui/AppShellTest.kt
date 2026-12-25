@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
+import android.media.MediaRouter2
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
@@ -100,6 +101,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import java.lang.reflect.Proxy
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -126,6 +128,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
@@ -227,6 +230,42 @@ class AppShellTest {
         assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
         pressBack()
         assertEquals(emptyList<Page>(), nav.state.pages)
+    }
+
+    @Test
+    fun aBackSwipePassesOverATabThePhoneDoesNotOfferAndIsNoneWhenOnlyThatIsLeft() {
+        // Opened with no way back kept, so only the tabs before Huddle say where Back goes: Tools' root, but for the rule.
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS).open(Page.Huddle()), offers = { it != DockTab.TOOLS })
+        lateinit var pages: SeekableTransitionState<PageLayer>
+        compose.setContent {
+            pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            CompositionLocalProvider(LocalNavigator provides nav) {
+                PagesBack(nav, pages, swipe, reduced = false)
+                PageLayers(pages, swipe, rtl = false, reduced = false) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", DockTab.PLAYLISTS, pages.targetState.tab)
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(NavState.start(DockTab.PLAYLISTS), nav.state)
+        assertFalse("nothing is left: the phone's back leaves the app", back.hasEnabledCallbacks())
+        compose.runOnUiThread {
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.select(DockTab.PLAYLISTS)
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.back()
+        }
+        compose.waitForIdle()
+        assertEquals(DockTab.PLAYLISTS, nav.state.tab)
+        assertFalse("Tools, empty, is not left behind", back.hasEnabledCallbacks())
     }
 
     @Test
@@ -691,6 +730,29 @@ class AppShellTest {
         assertEquals(PhoneSettings.ACTION_BLUETOOTH_SETTINGS, Shadows.shadowOf(app).nextStartedActivity?.action)
     }
 
+    // Android 15, this class's own, takes 14's branch too: another SDK would keep a sandbox of its own (see below).
+    @Test
+    fun playOnFromAndroid14OpensTheSystemsSwitcherAndThePanelOnlyWhenItSaysNo() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        var opens = true
+        // Robolectric's switcher always says no, so the phone's service behind it is stood in for.
+        val service = Class.forName("android.media.IMediaRouterService")
+        val answers = Proxy.newProxyInstance(service.classLoader, arrayOf(service)) { _, method, _ -> if (method.name == "showMediaOutputSwitcherWithRouter2") opens else null }
+        val router = MediaRouter2.getInstance(app)
+        val before = ReflectionHelpers.getField<Any?>(router, "mMediaRouterService")
+        ReflectionHelpers.setField(router, "mMediaRouterService", answers)
+        try {
+            assertTrue(graph.playOn())
+            assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
+            opens = false
+            assertTrue(graph.playOn())
+            assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
+        } finally {
+            ReflectionHelpers.setField(router, "mMediaRouterService", before)
+        }
+    }
+
     // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
     // another ~100 MB there (UpdatesTest ran out of memory).
     @Test
@@ -1030,7 +1092,7 @@ class AppShellTest {
     /** Council u7 (2026-12-02): Back during a playlist's delete, then the delete's own Back, left a second page. */
     @Test
     fun `a deleted playlist goes back only from its own page on top`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
         val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(deleted)")
         assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
     }
