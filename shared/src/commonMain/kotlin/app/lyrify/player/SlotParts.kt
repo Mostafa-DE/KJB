@@ -116,8 +116,9 @@ internal class SlotParts(
     /** The song playing left the queue with none after it (`ServicePart.queueStopped` in :app). */
     fun queueStopped() = sleep.queueEnded()
 
-    /** The player closes. */
+    /** The player closes, a timer with it. */
     fun stopped() {
+        extras.sleep.value = null
         driver.stopped()
         book.stopped()
     }

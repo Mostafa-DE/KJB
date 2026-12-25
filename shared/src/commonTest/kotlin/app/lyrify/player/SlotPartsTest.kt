@@ -124,6 +124,9 @@ class SlotPartsTest {
             test.runCurrent()
         }
 
+        /** The player closes. */
+        fun close() = parts.stopped()
+
         /** Slot [slot] rendered [ms] of what it was given, and the player's tick after it. */
         fun rendered(ms: Long, slot: Int = 0) {
             graph.render(slot, ms * 48, atNs = graph.nowNs + 1_000)
@@ -291,6 +294,15 @@ class SlotPartsTest {
         runCurrent()
         rig.remove()
         assertEquals(emptyList(), rig.engine.loaded)
+        assertNull(rig.extras.sleep.value)
+    }
+
+    @Test
+    fun aTimerEndsWithThePlayer() = runTest {
+        val rig = Rig(this, songs)
+        rig.play(list)
+        rig.extras.sleep.value = sleepFor(minutes = 30, now = currentTime)
+        rig.close()
         assertNull(rig.extras.sleep.value)
     }
 

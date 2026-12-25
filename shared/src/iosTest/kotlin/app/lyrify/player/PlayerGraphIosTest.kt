@@ -368,6 +368,22 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a pause in the sleep timer's fade holds the volume and the screens keep the song's length`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.extras.sleep.value = sleepAfter(1)
+        player.playAll()
+        until("fading") { player.playing.value && player.engine.volume < 0.2f }
+        player.setPlayWhenReady(false)
+        val faded = player.engine.volume
+        pump()
+        assertTrue(player.engine.volume in 0f..faded, "paused at $faded, now ${player.engine.volume}")
+        assertEquals(8_100L, player.transport.value.durationMs)
+        assertEquals(PausedBy.USER, player.states.pausedFor)
+    }
+
+    @Test
     fun `a timer by songs ends when the song playing leaves the queue with none after it`() {
         val player = player()
         until("the queues read") { player.core.ready.value }
