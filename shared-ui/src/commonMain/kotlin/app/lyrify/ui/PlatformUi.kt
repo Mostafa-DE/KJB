@@ -13,9 +13,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
@@ -100,6 +103,12 @@ internal enum class Glyph {
  */
 @Composable
 internal expect fun SheetWindowExit()
+
+/**
+ * Tracks [change]'s finger, now [at] by its own movement since it landed, on something that goes along with it: Compose
+ * 1.13.0 reads it on the screen on Android, but on the iPhone inside that something, where it hardly moves.
+ */
+internal expect fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset)
 
 /** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
 @Composable

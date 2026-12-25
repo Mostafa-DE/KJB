@@ -21,6 +21,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -53,7 +54,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSDate
@@ -310,16 +310,16 @@ class SongSheetsIosTest {
                 assertNull(sheets.open)
 
                 runOnIdle { sheets.show(OpenSheet.AddTo(listOf(lantern.ref), null, "Paper Lantern")) }
-                waitFor("New playlist")
-                onNodeWithText("New queue").assertExists()
-                onNodeWithText("Add to the Camp").assertDoesNotExist()
-                onNodeWithText("New playlist").performScrollTo().performClick()
+                // Rows that open something say their words as one description (NavRow).
+                waitTill("New playlist is there") { onAllNodesWithContentDescription("New playlist").fetchSemanticsNodes().isNotEmpty() }
+                onNodeWithContentDescription("New queue").assertExists()
+                onNodeWithContentDescription("Add to the Camp", substring = true).assertDoesNotExist()
+                onNodeWithContentDescription("New playlist").performScrollTo().performClick()
                 waitFor("Create")
                 onNodeWithText("Create").performClick()
                 waitTill("New playlist closes") { sheets.open == null }
-                // The sheet closes first; the write starts only as the screen's own work runs, which runBlocking would hold up.
-                waitForIdle()
-                assertEquals(listOf(listOf(lantern.ref)), runBlocking { withTimeout(10.seconds) { graph.playlists.state.first { it.playlists.isNotEmpty() } } }.playlists.map { it.songs })
+                // The sheet closes first, then the playlist is written.
+                waitTill("the playlist holds the song") { runBlocking { graph.playlists.state.first() }.playlists.map { it.songs } == listOf(listOf(lantern.ref)) }
             }
         } finally {
             offline.close()
