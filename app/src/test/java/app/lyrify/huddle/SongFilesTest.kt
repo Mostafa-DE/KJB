@@ -887,23 +887,28 @@ class SongFilesTest {
             assertTrue(camp.start(listOf(friend.id), CampSettings()))
             val campId = checkNotNull(camp.view.value.campId)
             camp.received(friend, Message.CampSignal("m-join", 1, campId, CampSignalType.JOIN))
-            suspend fun ask(stay: Long, cards: Int) {
-                camp.received(friend, Message.CampSignal("m-need$cards", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
-                withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (host.friends.cards.size < cards) delay(5) } }
-                // The send over, not only its card gone.
-                withContext(Dispatchers.IO) { delay(200) }
-                assertEquals("cards of ask $cards", cards, host.friends.cards.size)
+            fun files() = host.friends.cards.map { it.second.file!! }
+            // An ask that comes before the send of the one before is over makes no card of its own: asked till [done].
+            suspend fun ask(stay: Long, done: () -> Boolean) {
+                withContext(Dispatchers.IO) {
+                    withTimeoutOrNull(10_000) {
+                        while (!done()) {
+                            camp.received(friend, Message.CampSignal("m-need", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
+                            delay(20)
+                        }
+                    }
+                }
+                assertTrue("in stay $stay: ${files()}", done())
             }
-            ask(stay = 1, cards = 1)
+            ask(stay = 1) { files().isNotEmpty() }
             server.grants = false
-            ask(stay = 1, cards = 2)
+            ask(stay = 1) { files().size > 1 }
             server.grants = true
-            ask(stay = 2, cards = 3)
+            val first = files().first()
+            ask(stay = 2) { files().any { it.token != first.token } }
             assertEquals("files made", 1, server.calls.count { it == "create" })
-            val (first, again, rejoined) = host.friends.cards.map { it.second.file!! }
-            assertEquals(first, again)
-            assertEquals(first.fileId, rejoined.fileId)
-            assertTrue("the old token was given back", rejoined.token != first.token)
+            assertEquals("a card for each stay, the old token was given back", 2, files().distinct().size)
+            assertEquals("one file", 1, files().distinctBy { it.fileId }.size)
         } finally {
             live.cancel()
             logs.forEach(JdbcHuddleLog::close)

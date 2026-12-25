@@ -278,12 +278,19 @@ internal class FakePlayer(private val clock: () -> Long, private val boot: () ->
     /** How long a song's hash takes to read, by hash, for [copy]. */
     var copyMs = mapOf<String, Long>()
 
+    /** The next looks for a [copy] cut short, as by the system that stops the sync they run in. */
+    var copyCuts = 0
+
     /** Whether a copy waits till the test goes on with [copyHeld]; a cancel meanwhile does not end it (its read under way). */
     var holdsCopy = false
     var copyHeld: Continuation<Unit>? = null
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         copyMs[hash]?.let { delay(it) }
+        if (copyCuts > 0) {
+            copyCuts--
+            throw CancellationException("the sync stopped")
+        }
         if (holdsCopy) suspendCoroutine { copyHeld = it }
         return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
     }
@@ -376,12 +383,19 @@ internal class FakeFiles : CampFiles {
     /** The next sends the server gives no answer to: no file made, no card. */
     var sendsLost = 0
 
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
+    /** The sends begun, a card's again too. */
+    var tries = 0
+
+    private suspend fun answered(): Boolean {
+        tries++
         delay(sendMs)
-        if (sendsLost > 0) {
-            sendsLost--
-            return false
-        }
+        if (sendsLost == 0) return true
+        sendsLost--
+        return false
+    }
+
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
+        if (!answered()) return false
         booked += song
         delay(postMs)
         friendIds.forEach { card(song, it, campId) }
@@ -389,6 +403,7 @@ internal class FakeFiles : CampFiles {
     }
 
     override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean {
+        if (!answered()) return false
         card(song, friendId, campId)
         return again.add(Triple(song, listOf(friendId), campId))
     }
