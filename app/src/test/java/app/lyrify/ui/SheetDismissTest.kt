@@ -220,9 +220,10 @@ class SheetDismissTest {
     @Test
     fun aSheetWhoseScreenIsBeingLeftIsNotSeenAgainAndComesBackWithTheScreen() {
         // Save to KJB's screen finishes by its sheet's onDismiss, and is drawn on for a while.
-        show { LyrifySheet(onDismiss = { compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED) }) { Text("Save to KJB") } }
+        show { LyrifySheet(onDismiss = {}) { Text("Save to KJB") } }
         compose.settle()
         compose.putSheetAway("scrim", "Save to KJB")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.sheetTimeToComeBack()
         assertFalse("seen on a screen being left", compose.sheetShows("Save to KJB"))
 
