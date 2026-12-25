@@ -599,9 +599,9 @@ class SongFiles(
     /**
      * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
      * song's card alone at once; the others theirs once the upload is done, or at once for a Camp; a friend on 4.4 at once,
-     * its file on request (u6). [again]: as [cardAgain].
+     * its file on request (u6).
      */
-    suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null, again: Boolean = false): SendAnswer {
+    suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null): SendAnswer {
         if (song.sizeBytes > Messages.FILE_MAX_BYTES) return SendAnswer.TOO_BIG
         // A friend's Get <name>'s copy of it waiting on the Huddle page: this answers it, as its Send would, naming the song
         // as their ask does and to a KJB that asked for a file (Grok review, Opus).
@@ -609,7 +609,7 @@ class SongFiles(
         // A book that cannot be read may hold one: nothing goes.
         val asks = if (campId == null) (book() ?: return SendAnswer.NO_ANSWER).asks.filter { it.fileId == null && it.friendId in friendIds && copyOf(it.song, listOf(song)) != null }.associateBy { it.friendId }.values else emptyList()
         val askers = asks.associate { it.friendId to it.song }
-        val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }.map { if (it.id in askers) asker(it) else it }, note, campId, onRequest = campId == null, askers = askers, again = again)
+        val answer = send(song.path, Messages.song(song), friends.friends().filter { it.id in friendIds }.map { if (it.id in askers) asker(it) else it }, note, campId, onRequest = campId == null, askers = askers)
         if (answer == SendAnswer.SENT && asks.isNotEmpty()) change { book -> book.copy(asks = book.asks - asks.toSet()) }
         return answer
     }
@@ -620,14 +620,11 @@ class SongFiles(
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean =
         phone.song(song)?.let { send(it, friendIds, campId = campId) } == SendAnswer.SENT
 
-    override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean =
-        phone.song(song)?.let { send(it, listOf(friendId), campId = campId, again = true) } == SendAnswer.SENT
-
     /** A Camp's member waits on it as the host's side does on a kept Camp song's: till [STALL_END_MS] with none of it going up. */
     override fun uploading(hash: String): Boolean =
         sentFiles.value.any { sent -> sent.hash == hash && sent.owner != null && !sent.done && uploadedAt[sent.fileId]?.let { clock() - it < STALL_END_MS } == true }
 
-    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap(), again: Boolean = false): SendAnswer {
+    private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
         // The Camp this send is for, as [fetch]'s.
         val camp = camps.load()
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
@@ -645,15 +642,9 @@ class SongFiles(
         val lyrics = if (takers.any { it.level >= Messages.LYRICS_LEVEL }) phone.lyricsOf(path, song.durationMs) else null
         val cards = takers.map { WaitingCard(it.id, card.note, campId, askers[it.id] ?: song, if (it.level >= Messages.LYRICS_LEVEL) lyrics else null) }
         return sending.getOrPutAtomic(hash) { Mutex() }.withLock {
-            val there = (book() ?: return SendAnswer.NO_ANSWER).sent.filter { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }
-            // Asked for again by one friend who holds its token: the same card, the server not asked, so none of its answers
-            // makes a second file.
-            if (again) there.lastOrNull { cards.single().friendId in it.tokens }?.let { sent ->
-                return if (friends.send(cards.single().friendId, cardOf(sent, cards.single()), cards.single().lyrics)) SendAnswer.SENT else SendAnswer.NO_ANSWER
-            }
             // Sent before and still there for a while: granted to these friends too, the newest first (one that ended keeps a
             // card for its upload, Grok review).
-            val left = there.lastOrNull()?.let { grant(it, takers, cards, askers, camp) } ?: takers
+            val left = (book() ?: return SendAnswer.NO_ANSWER).sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers, camp) } ?: takers
             if (left.isEmpty()) return SendAnswer.SENT
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
