@@ -572,7 +572,7 @@ class HuddleGraphIosTest {
     fun `a song Kit adds to the iPhone's Camp goes in when the iPhone plays it and one it can't is never fetched`() = runBlocking {
         val (file, sealed) = friendsFile(audio(300_000))
         val player = FakePlayer({ sinceBootNanos() / 1_000_000 })
-        val made = camped(SongServer(file.size, listOf(sealed)), KtorSockets(), player, CampSettings(membersAdd = true))
+        val made = camped(SongServer(file.size, listOf(sealed)), null, player, CampSettings(membersAdd = true))
         val campId = checkNotNull(made.camp.view.value.campId)
         val member = made.huddle.state.first().friends.first { it.id == "f-kit" }
         for (added in listOf(file.copy(hash = "h-opus", ext = "opus", fileId = "song-file-copper-moon"), file)) {
@@ -889,7 +889,7 @@ class HuddleGraphIosTest {
     }
 
     /** Wren hosting a Camp of Kit and Auk with [settings], on a graph with [http] and [sockets]; the music is [player]'s. */
-    private suspend fun camped(http: HttpPort, sockets: SocketPort, player: FakePlayer = FakePlayer({ sinceBootNanos() / 1_000_000 }), settings: CampSettings = CampSettings()): IosHuddleGraph {
+    private suspend fun camped(http: HttpPort, sockets: SocketPort?, player: FakePlayer = FakePlayer({ sinceBootNanos() / 1_000_000 }), settings: CampSettings = CampSettings()): IosHuddleGraph {
         val friends = listOf("kit", "auk").map { kit.copy(id = "f-$it", name = it, outBox = "out-$it", inBox = "in-$it", joinId = "join-$it", self = "s-$it", level = Messages.LEVEL) }
         befriend(friends = friends)
         val made = graph(http = http, sockets = sockets)
