@@ -46,7 +46,7 @@ class SheetDismissTest {
         compose.waitForIdle()
     }
 
-    private fun show(next: (String) -> String? = { null }) {
+    private fun show() {
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme {
@@ -54,7 +54,7 @@ class SheetDismissTest {
                         LyrifySheet(
                             onDismiss = {
                                 turnedAway += name
-                                asked = next(name)
+                                asked = null
                             },
                         ) { Text("$name asks to join") }
                     }
@@ -68,7 +68,8 @@ class SheetDismissTest {
     @Test
     fun aSheetPutAwayAnswersForWhatItShowsNowAndNotForWhatItOpenedWith() {
         show()
-        for (way in listOf("content", "handle", "scrim", "back")) {
+        val ways = listOf("content", "handle", "scrim", "back")
+        val answered = ways.associateWith { way ->
             turnedAway.clear()
             asked = "Wren"
             settle()
@@ -83,8 +84,9 @@ class SheetDismissTest {
                 else -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
             }
             settle()
-
-            assertEquals(way, listOf("Auk"), turnedAway)
+            turnedAway.toList()
         }
+
+        assertEquals(ways.associateWith { listOf("Auk") }, answered)
     }
 }
