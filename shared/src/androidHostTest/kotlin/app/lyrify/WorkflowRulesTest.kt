@@ -111,6 +111,10 @@ class WorkflowRulesTest {
             "- run: curl -T export.plist https://files.example" to listOf("sign: sends something: curl -T export.plist https://files.example"),
         )
         assertEquals(steps, steps.mapValues { broken("$GOOD\n      ${it.key}") })
+    }
+
+    @Test
+    fun `the sign job has no outputs`() {
         assertEquals(listOf("sign: has outputs"), broken(GOOD.replace("    environment: testflight", "    environment: testflight\n    outputs:\n      team: KJB")))
     }
 
