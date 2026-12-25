@@ -210,6 +210,9 @@ class CoversIosTest {
         halfASecond()
         val begun = counted.reads.value
         assertEquals(3, begun.size, "the others wait")
+        // Those three go on, so these get no further than the line for a read, and leave it.
+        shown = all.subList(3, 6)
+        halfASecond()
         shown = all.takeLast(1)
         waitForIdle()
         counted.go.value = true
@@ -290,17 +293,22 @@ class CoversIosTest {
     }
 
     @Test
-    fun threeCoversOf3000PxReadAtOnceTakeUnder100Mb() = runComposeUiTest {
+    fun threeCoversOf3000PxReadAtOnceTakeUnder100Mb() = largeCovers(3)
+
+    @Test
+    fun aScreenOfTwelveCoversOf3000PxTakesUnder100MbToo() = largeCovers(12)
+
+    private fun largeCovers(count: Int) = runComposeUiTest {
         // 5 MB each, as a real one's: comments of 64 KB after the JPEG's first two bytes, which take no part in the picture.
         val comment = byteArrayOf(-1, -2, -1, -1) + ByteArray(65_533)
         val large = green(3_000).let { jpeg -> Buffer().write(jpeg, 0, 2).apply { repeat(76) { write(comment) } }.write(jpeg, 2, jpeg.size - 2).readByteArray() }
-        val all = List(3) { "Low Harbour/$it.flac" }.onEach { write(it, flac(large)) }
+        val all = List(count) { "Low Harbour/$it.flac" }.onEach { write(it, flac(large)) }
         val counted = Counted()
         var shown by mutableStateOf(emptyList<String>())
         setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
-        val more = growth("three reads of a 3,000 px cover") {
+        val more = growth("$count covers of 3,000 px") {
             shown = all
-            waitUntil("all three are in memory", 20_000) { counted.covers.bytes == 3 * 192 * 192 * 4 }
+            waitUntil("all are in memory", 30_000) { counted.covers.bytes == count * 192 * 192 * 4 }
         }
         assertTrue(shows(Color.Green))
         assertTrue(more < 100_000_000, "$more bytes more")

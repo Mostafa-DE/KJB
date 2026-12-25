@@ -31,7 +31,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
@@ -72,8 +74,11 @@ internal open class FileCovers(
     internal var bytes = 0
         private set
 
-    private val files = Dispatchers.IO.limitedParallelism(READS)
-    private val scope = CoroutineScope(SupervisorJob() + files)
+    /** A place has one from its look at the file till its cover is scaled, so no more whole pictures than these are in memory. */
+    private val turns = Semaphore(READS)
+
+    /** The reads, apart from the places: one begun goes on when its place has left, and the next waits for it. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(READS))
     private val readings = mutableMapOf<SongPicture, Reading>()
 
     /** One cover is scaled at a time, so at most one large one is in memory, and a step two places wait for is scaled once. */
@@ -125,8 +130,8 @@ internal open class FileCovers(
      * The cover of the song at [path] for a place of [step], from memory while the file is as it was; null when the file can't be
      * found or read now, which is asked again the next time. A place that goes while its read waits its turn takes it back.
      */
-    private suspend fun load(path: String, step: Int): Kept? {
-        val picture = withContext(files) { find(path) } ?: return null
+    private suspend fun load(path: String, step: Int): Kept? = turns.withPermit {
+        val picture = withContext(Dispatchers.IO) { find(path) } ?: return null
         fun ready() = inMemory(path, step)?.takeIf { it.picture == picture && it.fills(step) }
         ready()?.let { return it }
         val reading = readings.getOrPut(picture) { Reading(scope.async { read(picture) }) }
@@ -134,7 +139,7 @@ internal open class FileCovers(
         try {
             val found = reading.found.await() ?: return null
             return scaling.withLock {
-                ready() ?: keep(path, Kept(picture, step, (found as? CoverFound.Own)?.let { withContext(files) { songCover(it.cover, step) } }))
+                ready() ?: keep(path, Kept(picture, step, (found as? CoverFound.Own)?.let { withContext(Dispatchers.IO) { songCover(it.cover, step) } }))
             }
         } finally {
             if (--reading.waiting == 0) {
@@ -166,7 +171,7 @@ internal open class FileCovers(
         /** What is counted for a song known to have no cover. */
         private const val NONE_BYTES = 200
 
-        /** Files read at once. */
+        /** Files read at once, and whole pictures in memory. */
         private const val READS = 3
     }
 }
