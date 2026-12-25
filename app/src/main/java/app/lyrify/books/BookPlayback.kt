@@ -133,7 +133,7 @@ class BookDriver(
     private var failed = false
 
     /** Runs until cancelled. */
-    suspend fun run() = coroutineScope {
+    suspend fun run(): Unit = coroutineScope {
         launch { store.state.collect { goBack() } }
         sounding.collectLatest { on ->
             var looked = 0L
