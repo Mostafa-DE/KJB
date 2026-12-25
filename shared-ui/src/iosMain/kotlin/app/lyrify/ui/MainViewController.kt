@@ -140,7 +140,7 @@ internal fun IosApp() {
  * The bottom bar holding the tabs [settings] switch on that the graph's features offer, over their pages as Android's
  * shell draws them. Library, Playlists and Favourites (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their
  * screens; any other tab offered shows its header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar
- * is the Now bar, which opens the player (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's
+ * is the Now bar, which opens the player (U3h). Tools has a row for each of its pages the iPhone has (U4e). The Camp's
  * bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
@@ -210,6 +210,10 @@ private fun IosShell(settings: Settings) {
                                     DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)
                                     DockTab.SEARCH -> SearchPage()
                                     DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                    DockTab.TOOLS -> {
+                                        val huddle = huddleRow()
+                                        ToolsScreen(listOf(ToolRow(Tool.HUDDLE, huddle?.line, badge = huddle?.badge), ToolRow(Tool.SETTINGS, null)), nav::open)
+                                    }
                                     else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                 }
                             }

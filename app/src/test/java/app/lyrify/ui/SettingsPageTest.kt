@@ -190,7 +190,7 @@ class SettingsPageTest {
             CompositionLocalProvider(LocalDockBar provides DockBar(offered = DockOffers(downloads = true, books = true))) { BottomBarScreen(Settings(), onChange = {}) {} }
         }
         val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
     }
 
     @Test

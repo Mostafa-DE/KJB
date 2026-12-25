@@ -418,7 +418,7 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    /** The Tools tab with Settings in it, and Hide folder, whose way back is there. */
     val tools: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */

@@ -59,6 +59,7 @@ import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -151,8 +152,8 @@ class PlayerShellIosTest {
     }
 
     /** Past onboarding and the tour, with the player's hints said, which would come over what is looked at. */
-    private fun start(display: DisplaySettings = DisplaySettings()) =
-        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
+    private fun start(display: DisplaySettings = DisplaySettings(), tourSeen: Boolean = true) =
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = tourSeen), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
 
     @AfterTest
     fun close() {
@@ -306,6 +307,48 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Close the player") and onScreen)
         waitFor(bar)
         assertEquals(emptyList(), nav().state.views)
+    }
+
+    @Test
+    fun theTourFindsEachThingItNamesPlaysTheSongAndDoneEndsItForGood() = runComposeUiTest {
+        start(tourSeen = false)
+        // Held: the tour asks for a frame for as long as it shows, so nothing here is ever idle.
+        mainClock.autoAdvance = false
+        val graph = graph()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
+        }
+        fun step(title: String, go: SemanticsMatcher) {
+            val there = { onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() && onAllNodes(go).fetchSemanticsNodes().isNotEmpty() }
+            val came = runCatching {
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    there()
+                }
+            }.isSuccess
+            assertTrue(came, "the tour has no $title with ${go.description}")
+            // A step whose control is not there is passed after a second and a half.
+            mainClock.advanceTimeBy(3_000)
+            assertTrue(there(), "the tour went past $title: it found nothing to point at")
+            onNode(go).performClick()
+        }
+        val next = hasText("Next") and hasClickAction()
+        step("Your music", next)
+        step("Play a song", hasContentDescription("Play Bell Buoy"))
+        step("Play a song", hasContentDescription("Open the player"))
+        assertEquals(listOf("play"), player.asked)
+        step("Synced lyrics", next)
+        step("Find anything", next)
+        step("More tools", hasText("Done") and hasClickAction())
+        val seen = runCatching {
+            waitUntil(timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() })?.nav?.tourSeen == true
+            }
+        }.isSuccess
+        assertTrue(seen, "the tour seen is not kept")
+        mainClock.autoAdvance = true
+        waitFor(hasContentDescription("Tools") and isSelectable())
     }
 
     @Test

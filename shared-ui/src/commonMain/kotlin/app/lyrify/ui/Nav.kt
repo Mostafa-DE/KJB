@@ -622,7 +622,7 @@ data class NavState(
 
     /**
      * The state with no tab at its root that the phone does not offer ([offers]): it leaves the history, and shown, the
-     * last tab there takes its place, or Library. On the iPhone Tools holds Huddle's page and has nothing under it.
+     * last tab there takes its place, or Library.
      */
     fun offering(offers: (DockTab) -> Boolean): NavState {
         val before = history.filter { offers(it) || pagesOf(it).isNotEmpty() }

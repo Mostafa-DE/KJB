@@ -37,17 +37,17 @@ final class LaunchTest: XCTestCase {
         atShell.name = "U2b shell"
         atShell.lifetime = .keepAlways
         add(atShell)
-        for (tag, name) in [("bar PLAYLISTS", "Playlists"), ("bar SEARCH", "Search"), ("bar LIBRARY", "Library")] {
+        for (tag, name) in [("bar PLAYLISTS", "Playlists"), ("bar SEARCH", "Search"), ("bar TOOLS", "Tools"), ("bar LIBRARY", "Library")] {
             let tab = app.buttons[tag]
             XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             XCTAssertEqual(tab.label, name)
             tab.tap()
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
-        // The bar holds those three only: Tools waits for its rows (U4e's e-7), and the tabs the default leaves off, Downloads
-        // among them, are not on it. Huddle is at the end of every header instead.
+        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it.
+        // Huddle is at the end of every header instead.
         let bar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'bar '")).allElementsBoundByIndex.map { $0.identifier }
-        XCTAssertEqual(bar.sorted(), ["bar LIBRARY", "bar PLAYLISTS", "bar SEARCH"])
+        XCTAssertEqual(bar.sorted(), ["bar LIBRARY", "bar PLAYLISTS", "bar SEARCH", "bar TOOLS"])
         // U2h-a: the header's Huddle opens on its name step; a name shows the empty Huddle, with no Camp to start.
         let unnamed = app.buttons["Huddle, not joined yet"]
         XCTAssertTrue(unnamed.waitForExistence(timeout: 60), "a fresh install's Huddle has no name")

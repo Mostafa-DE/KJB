@@ -26,6 +26,7 @@ import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -195,8 +197,8 @@ class IosShellTest {
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on. Changed on purpose (U4c):
-        // Play on has Apple's picker.
-        assertEquals(listOf("huddle", "photos", "player", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Play on has Apple's picker. Changed on purpose (U4e): Tools has its rows.
+        assertEquals(listOf("huddle", "photos", "player", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -246,13 +248,94 @@ class IosShellTest {
         }
         skipSetup()
         onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
-        for (tab in listOf("Playlists", "Search", "Library")) {
+        // Changed on purpose (U4e): Tools was not there, as it was a header over nothing (U4b council r1).
+        for (tab in listOf("Playlists", "Search", "Tools", "Library")) {
             onNode(hasContentDescription(tab) and isSelectable()).performClick()
             waitForIdle()
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
-        // Changed on purpose (U4b council r1): Tools was a header over nothing. Nor is it a button in Library's top bar.
-        for (tab in listOf("Downloads", "Tools")) onNodeWithContentDescription(tab).assertDoesNotExist()
+        onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun toolsHasARowForEachOfItsPagesTheIphoneHasAndSettingsRowsOpenTheirsWithAWayBack() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        val back = hasContentDescription("Back") and onScreen
+        fun row(name: String) = hasText(name) and hasClickAction() and onScreen
+        waitFor(row("Settings"))
+        val nav = checkNotNull(newestNavigator)
+        val root = nav.state
+        // A page that gets its screen has to get its row here too.
+        assertEquals(
+            listOf(Tool.HUDDLE, Tool.SETTINGS),
+            Tool.entries.filter { tool ->
+                runOnUiThread {
+                    nav.open(tool.page)
+                    (nav.state != root).also { if (it) nav.back() }
+                }
+            },
+        )
+        assertEquals(root, nav.state)
+        onNode(row("Huddle")).performClick()
+        waitFor(hasText("Pick your name") and onScreen)
+        waitForIdle()
+        onNode(back).performClick()
+        waitFor(row("Settings"))
+        waitForIdle()
+        onNode(row("Settings")).performClick()
+        for (name in listOf("Library tabs", "Folders to skip", "Split artists", "Bottom bar", "Licences")) {
+            waitFor(hasText("Settings") and !hasClickAction() and onScreen) { "Settings, before $name" }
+            waitForIdle()
+            onNode(hasScrollToNodeAction() and onScreen).performScrollToNode(hasText(name) and hasClickAction())
+            onNode(row(name)).performClick()
+            waitFor(hasText(name) and !hasClickAction() and onScreen) { "on the page of $name" }
+            waitForIdle()
+            onNode(back).performClick()
+        }
+        waitForIdle()
+        onNode(back).performClick()
+        waitForIdle()
+        assertEquals(root, nav.state)
+    }
+
+    @Test
+    fun showTourInSettingsClosesItAndStartsTheTour() = runComposeUiTest {
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true))))
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasContentDescription("Tools") and isSelectable())
+        val nav = checkNotNull(newestNavigator)
+        runOnUiThread { nav.open(Page.Settings()) }
+        waitFor(hasScrollToNodeAction() and onScreen)
+        waitForIdle()
+        val show = hasText("Show tour") and hasClickAction()
+        onNode(hasScrollToNodeAction() and onScreen).performScrollToNode(show)
+        // Held from here: the tour asks for a frame for as long as it shows.
+        mainClock.autoAdvance = false
+        onNode(show and onScreen).performClick()
+        assertTrue(
+            runCatching {
+                waitUntil(timeoutMillis = 10_000) {
+                    mainClock.advanceTimeByFrame()
+                    onAllNodes(hasText("Your music")).fetchSemanticsNodes().isNotEmpty()
+                }
+            }.isSuccess,
+            "the tour never came",
+        )
+        assertEquals(emptyList(), nav.state.pages)
     }
 
     @Test
@@ -416,7 +499,8 @@ class IosShellTest {
         // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and (U3h) Playlists'
         // Queues, which PlayerShellIosTest opens.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
+            // Changed on purpose (U4e): with Settings to take it back in, a folder has its "⋯" with Hide folder.
+            !hasContentDescription("More for this folder") and !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
@@ -485,7 +569,7 @@ class IosShellTest {
     }
 
     @Test
-    fun huddleOpenedTwiceFromLibraryGoesBackToLibraryAndNeverToAnEmptyTools() = runComposeUiTest {
+    fun huddleOpenedTwiceFromLibraryGoesBackToLibraryThenToToolsWithItsRows() = runComposeUiTest {
         coverPort = IosCovers
         val edge = DirectNavigationEventInput()
         val owner = object : NavigationEventDispatcherOwner {
@@ -512,10 +596,11 @@ class IosShellTest {
         onNode(hasContentDescription("Back") and onScreen).performClick()
         waitForIdle()
         onNode(library).assertIsSelected()
+        // Changed on purpose (U4e): Tools, where Huddle was opened, has rows now, so Back goes on to it, as on Android.
         runOnUiThread { edge.backCompleted() }
         waitForIdle()
-        onNode(library).assertIsSelected()
-        waitFor(huddle)
+        onNode(hasContentDescription("Tools") and isSelectable()).assertIsSelected()
+        waitFor(hasText("Settings") and hasClickAction() and onScreen)
     }
 
     @Test
