@@ -513,8 +513,11 @@ interface SongTools {
     fun openSongCoversTags(song: Song, nav: Navigator)
 }
 
-/** Whether a song's sheets and the player's "⋯" have [row]: its feature is on and, for a row the app's own tools answer, they are here ([UiGraph.songTools]). */
-fun UiGraph.offers(row: SheetRow): Boolean = features.offers(row) && when (row) {
+/**
+ * Whether a song's sheets and the player's "⋯" have [row]: its feature is on and, for a row the app's own tools answer, they
+ * are here ([UiGraph.songTools]). Without a trash, Move to trash's row deletes ([UiGraph.deleteSongs]).
+ */
+fun UiGraph.offers(row: SheetRow): Boolean = if (row == SheetRow.MOVE_TO_TRASH && deleteSongs != null) features.songSheets else features.offers(row) && when (row) {
     SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
     SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.FAVOURITE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD,
     SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER,

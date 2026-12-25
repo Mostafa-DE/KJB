@@ -205,7 +205,7 @@ internal object IosUiGraph : UiGraph {
     /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
     override val songTools: SongTools? = null
 
-    override val deleteSongs: (suspend (List<Song>) -> Deleted?)? = null
+    override val deleteSongs: suspend (List<Song>) -> Deleted? = { IosLibraryGraph.graph().delete(it, IosPlayerGraph.graph.core, playlists) }
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
