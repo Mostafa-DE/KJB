@@ -249,7 +249,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     private val writing = Mutex()
 
     /** The books that stay where they are, whatever place is read later ([chose], [heard]), by id, with what was [kept] here then. */
-    private val chosen = HashMap<String, Pair<BookPlace, Long?>>()
+    private val chosen = HashMap<String, Triple<BookPlace, Long?, Boolean>>()
 
     /** By the kept places, once read: whether a book tapped or opened before that stays where it is ([tapped], [opened]), by id. */
     private val stays = HashMap<String, (BookState) -> Boolean>()
@@ -292,7 +292,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
 
     /**
      * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by Next, Previous, its chapter or
-     * the book's own queue): the kept place does not take it from there.
+     * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
      */
     fun chose(book: Book) {
         if (book.id !in chosen) chosen[book.id] = kept(book)
@@ -301,10 +301,11 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
 
     /**
      * The person tapped a [part] in a list: it plays from its start, or, the kept place in it, from there ([bookStart]),
-     * also when that place is read only later. Not [moved]: that part plays on, a place it stays at already stays.
+     * also when that place is read only later. When the part played already it plays on (not [moved]), so the tap counts
+     * only for a book started for want of its place: one that stays where it is, or was not heard yet, is left so.
      */
     fun tapped(part: PlayingBook, moved: Boolean) {
-        if (moved || part.book.id !in chosen) startedAnew(part.book) { it.placeOf(part.book).partIndex != part.partIndex }
+        if (moved || part.book.id in unplaced) startedAnew(part.book) { it.placeOf(part.book).partIndex != part.partIndex }
     }
 
     /**
@@ -316,14 +317,15 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         if (newer(_state.value)) startedAnew(book, newer)
     }
 
-    private fun startedAnew(book: Book, stays: (BookState) -> Boolean) {
+    private fun startedAnew(book: Book, staying: (BookState) -> Boolean) {
         if (readable) return chose(book)
         // The last start counts, but once a chosen place was kept, that is the book's: the start went by it.
         if (chosen[book.id] == kept(book)) chosen -= book.id
-        this.stays[book.id] = stays
+        stays[book.id] = staying
     }
 
-    private fun kept(book: Book): Pair<BookPlace, Long?> = _state.value.placeOf(book) to _state.value.entryOf(book)?.lastPlayedAt
+    private fun kept(book: Book): Triple<BookPlace, Long?, Boolean> =
+        _state.value.entryOf(book).let { Triple(_state.value.placeOf(book), it?.lastPlayedAt, it?.finished == true) }
 
     /**
      * Whether [book] was started before its place could be read, and is to go on from the kept one now: till the player

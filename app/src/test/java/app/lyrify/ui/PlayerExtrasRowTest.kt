@@ -1201,8 +1201,8 @@ class PlayerExtrasRowTest {
     fun theCoversSwipeToTheKeptPartBeforeTheBooksPlaceIsReadMeansItsStart() =
         toTheKeptPart(from = 0, to = 1) { compose.onNodeWithContentDescription(sharedWords("book_cover", "Tide Bell 1")).performTouchInput { swipeLeft() } }
 
-    @Test
-    fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { book, _ ->
+    /** A long press on [book]'s card on the Books tab, then its row [action]. */
+    private fun onItsCard(book: Book, action: String) {
         player(book.parts, book.parts.first(), { LibraryPage() }) { QueueBook().play(listOf(book.parts.first().ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
         val tab = hasText(sharedWords("library_tab_books")) and hasClickAction()
         waitFor { compose.onAllNodes(tab).fetchSemanticsNodes().isNotEmpty() }
@@ -1212,8 +1212,18 @@ class PlayerExtrasRowTest {
         val shown = compose.onAllNodesWithContentDescription(book.title, substring = true)
         shown[shown.fetchSemanticsNodes().lastIndex].performTouchInput { longClick() }
         compose.waitForIdle()
-        compose.onNodeWithText(sharedWords("book_start_over")).performClick()
+        compose.onNodeWithText(sharedWords(action)).performClick()
         compose.waitForIdle()
+    }
+
+    @Test
+    fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { book, _ -> onItsCard(book, "book_start_over") }
+
+    @Test
+    fun aBookMarkedFinishedAndHeardAgainBeforeItsPlaceIsReadStaysThere() = chosenBeforeTheRead(BookPlace(0, 20_000)) { book, books ->
+        onItsCard(book, "book_mark_finished")
+        // Played again from its start, as the book driver keeps it.
+        compose.runOnUiThread { books.change { it.withPlace(book, BookPlace(0, 20_000), now = 3) } }
     }
 
     private companion object {
