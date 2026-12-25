@@ -320,8 +320,8 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
  * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
  * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page or the Queue
  * panel). With no [toasts], its messages go to the page's slot. The content ends with [room] for a message ([toastRoom]),
- * always there, so the last row's buttons never lie under its Undo; a [list] keeps that room as its own end padding, and a
- * sheet with nothing to tap in its content needs none.
+ * always there, so the last row's buttons never lie under its Undo; a [list] ends with [SHEET_END] only and keeps the rest
+ * as its own end padding, and a sheet with nothing to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(

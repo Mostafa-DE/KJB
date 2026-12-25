@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -649,16 +650,19 @@ class ReorderHandleTest {
         assertTrue(lastButtonsClearOfAMessage(count = 2) > TOAST_HEIGHT)
     }
 
-    /** The host's Camp queue of [count] songs: its last song's heart and Take out under a message. Gives the message's height. */
+    /**
+     * The host's Camp queue of [count] songs: its last row under a message, and its list short of Add a song by the 12 dp
+     * every sheet's content ends with and the button's own 8. Gives the message's height.
+     */
     private fun lastButtonsClearOfAMessage(count: Int): Dp {
         campQueue(host = true, count = count)
         val takeOut = sharedWords("camp_take_out", "Lantern Moss $count")
         // Its title and who controls it, then the songs.
         val message = messageOverTheEnd(count + 1, takeOut)
-        val hearts = compose.onAllNodesWithContentDescription(sharedWords("player_not_on_phone"))
-        val lowest = List(hearts.fetchSemanticsNodes().size) { hearts[it].getUnclippedBoundsInRoot().bottom }.max()
-        assertTrue("the last heart to $lowest, the message from ${message.top}", lowest <= message.top)
-        compose.onNodeWithContentDescription(takeOut).performClick()
+        val list = compose.onNode(hasScrollToIndexAction()).getUnclippedBoundsInRoot()
+        val add = compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot()
+        assertEquals("the list to ${list.bottom}, Add a song from ${add.top}", 20f, (add.top - list.bottom).value, 0.5f)
+        compose.onNodeWithContentDescription(takeOut).performTouchInput { click() }
         settle()
         assertEquals((1L until count).toList(), ids())
         return message.height
@@ -675,32 +679,34 @@ class ReorderHandleTest {
         assertTrue(queueSheetsLastButtonsClearOfAMessage() > TOAST_HEIGHT)
     }
 
-    /** The player's Queue sheet of 30 songs: its last song's "⋯" under a message. Gives the message's height. */
+    /** The player's Queue sheet of 30 songs: its last row under a message. Gives the message's height. */
     private fun queueSheetsLastButtonsClearOfAMessage(): Dp {
         queue(30, page = false)
         val more = compose.activity.getString(R.string.queue_song_more, "Lantern Moss 30.mp3")
         // Its head, then the songs.
         val message = messageOverTheEnd(30, more)
-        compose.onNodeWithContentDescription(more).performClick()
+        compose.onNodeWithContentDescription(more).performTouchInput { click() }
         settle()
         compose.onNodeWithText(compose.activity.getString(R.string.queue_remove)).assertExists()
         return message.height
     }
 
     /**
-     * The open list scrolled to its [last] row, then a message over it: [button], one of that row's, stays where it was and
-     * ends above the message, so a tap meant for it never lands on Undo. Gives where the message is.
+     * The open list scrolled to its [last] row, then a message over it: that row, whose [button] names it, stays where it was
+     * and ends above the message, so a tap meant for it never lands on Undo. Gives where the message is.
      */
     private fun messageOverTheEnd(last: Int, button: String): DpRect {
         compose.onNode(hasScrollToIndexAction()).performScrollToIndex(last)
         settle()
-        val before = compose.onNodeWithContentDescription(button).getUnclippedBoundsInRoot()
+        fun row() = compose.onNodeWithContentDescription(button).onParent().getUnclippedBoundsInRoot()
+        val before = row()
+        assertTrue("the row's height ${before.height}", before.height in 60.dp..100.dp)
         compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
         compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
         settle()
         val message = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
-        assertEquals("the last row as the message comes", before, compose.onNodeWithContentDescription(button).getUnclippedBoundsInRoot())
-        assertTrue("$button to ${before.bottom}, the message from ${message.top}", before.bottom <= message.top)
+        assertEquals("the last row as the message comes", before, row())
+        assertTrue("$button: its row to ${before.bottom}, the message from ${message.top}", before.bottom <= message.top)
         return message
     }
 

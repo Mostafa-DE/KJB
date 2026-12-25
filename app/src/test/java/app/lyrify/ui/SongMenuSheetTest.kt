@@ -12,9 +12,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -26,9 +28,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.width
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -502,11 +507,15 @@ class SongMenuSheetTest {
         assertTrue(lastRowClearOfAMessage(OpenSheet.More(listOf(bell.ref))) > TOAST_HEIGHT)
     }
 
-    /** Move to trash, the last row of [sheet], ends above a message and takes a tap while it is up. Gives the message's height. */
+    /**
+     * Move to trash, the last row of [sheet], ends above a message, and a finger on its last dp, beside Undo, is the row's:
+     * Undo's touch is higher than the message. Gives the message's height.
+     */
     private fun lastRowClearOfAMessage(sheet: OpenSheet): Dp {
         val (sheets, row, message) = messageOver(sheet, "lib_move_to_trash")
         assertTrue("the last row to ${row.bottom}, the message from ${message.top}", row.bottom <= message.top)
-        compose.onNodeWithText(sharedWords("lib_move_to_trash")).performClick()
+        val undo = compose.onNodeWithText("Undo").getUnclippedBoundsInRoot()
+        compose.onNodeWithText(sharedWords("lib_move_to_trash")).performTouchInput { click(Offset((undo.left + undo.width / 2 - row.left).toPx(), (row.height - 1.dp).toPx())) }
         compose.waitForIdle()
         assertEquals(OpenSheet.Trash(listOf(bell.ref)), sheets.open)
         return message.height

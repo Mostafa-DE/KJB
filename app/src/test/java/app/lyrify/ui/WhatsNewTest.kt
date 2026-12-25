@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -291,6 +292,14 @@ class WhatsNewTest {
     }
 
     // The sheet
+
+    @Test
+    fun `nothing over its buttons takes a tap, so it keeps no room there for a message`() {
+        compose.setContent { Shell { WhatsNewSheet(listOf(older)) {} } }
+        val dots = compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 1, 2)).getUnclippedBoundsInRoot()
+        val next = compose.onNodeWithText(text(R.string.tour_next)).getUnclippedBoundsInRoot()
+        assertTrue("the dots to ${dots.bottom}, Next from ${next.top}", next.top - dots.bottom < TOAST_HEIGHT)
+    }
 
     @Test
     fun `TalkBack reaches only the card shown, the others measured but silent`() {

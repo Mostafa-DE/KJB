@@ -824,7 +824,7 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
         ) {
             toast.icon?.let { ToneCircle(it, toast.tone ?: Tone.NONE, size = 24.dp) }
             Text(toast.text, style = MaterialTheme.typography.bodyMedium, color = chrome.onToast, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            // The action keeps to the pill's height; Compose still widens its touch to 48 dp.
+            // The action keeps to the pill's height; Compose still widens its touch to 48 dp, though never over a row it reaches.
             toast.action?.let {
                 Text(
                     it,
