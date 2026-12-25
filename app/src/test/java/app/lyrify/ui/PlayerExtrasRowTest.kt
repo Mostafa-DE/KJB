@@ -72,6 +72,12 @@ import app.lyrify.player.Suggested
 import app.lyrify.player.sleepAfter
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.stats.FakePlayLog
+import app.lyrify.stats.InteractionKind
+import app.lyrify.stats.InteractionLog
+import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.Target
+import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
@@ -555,6 +561,31 @@ class PlayerExtrasRowTest {
         assertEquals(listOf("play on", "opened ${playing.path}", "share [Copper Sky]", "share []"), asked)
     }
 
+    @Test
+    fun songInfoFromThePlayerIsNotedAsItsSongOpened() {
+        val activity = compose.activity
+        val kept = FakePlayLog()
+        val noting = CoroutineScope(Dispatchers.Unconfined)
+        val made = StatsGraph::class.java.getDeclaredField("interactions").apply { isAccessible = true }
+        val before = made.get(StatsGraph)
+        made.set(StatsGraph, InteractionLog(kept, noting))
+        try {
+            // The app's own graph, without the song sheet itself.
+            val graph = object : UiGraph by AndroidUiGraph(activity, activity.resources, toasts) {
+                @Composable
+                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+            }
+            val ui = moodUi(seed)
+            val sheets = sheets(ui, graph)
+            compose.runOnIdle { assertTrue(sheets.route(PlayerRoute.SONG_INFO, ui, Settings().library, null)) }
+            compose.waitUntil("Song info is noted", 10_000) { kept.interactions.isNotEmpty() }
+            assertEquals(listOf(InteractionKind.OPEN to Target(TargetKind.SONG, seed.path)), kept.interactions.map { it.kind to it.target })
+        } finally {
+            made.set(StatsGraph, before)
+            noting.cancel()
+        }
+    }
+
     /** The player's sheets over [ui], none open yet. */
     private fun sheets(ui: PlayerUi, graph: UiGraph = uiGraph): PlayerExtrasUi {
         lateinit var extras: PlayerExtrasUi
@@ -584,7 +615,7 @@ class PlayerExtrasRowTest {
             compose.onNodeWithText(tapped).performClick()
             compose.waitForIdle()
             val timer = extras.sleep.value as SleepTimer.ByTime
-            assertEquals(minutes, timer.minutes)
+            assertEquals(minutes to (sheet == ExtrasSheet.SLEEP_MINUTES), timer.minutes to timer.custom)
             assertTrue("$tapped ends ${timer.endsAt - before} ms from the tap", timer.endsAt - minutes * 60_000 in before..SystemClock.elapsedRealtime())
         }
     }

@@ -94,12 +94,6 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
-import app.lyrify.stats.FakePlayLog
-import app.lyrify.stats.InteractionKind
-import app.lyrify.stats.InteractionLog
-import app.lyrify.stats.StatsGraph
-import app.lyrify.stats.Target
-import app.lyrify.stats.TargetKind
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
@@ -699,29 +693,17 @@ class AppShellTest {
         // Robolectric's switcher always says no, so the phone's service behind it is stood in for.
         val service = Class.forName("android.media.IMediaRouterService")
         val answers = Proxy.newProxyInstance(service.classLoader, arrayOf(service)) { _, method, _ -> if (method.name == "showMediaOutputSwitcherWithRouter2") opens else null }
-        ReflectionHelpers.setField(MediaRouter2.getInstance(app), "mMediaRouterService", answers)
-        assertTrue(graph.playOn())
-        assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
-        opens = false
-        assertTrue(graph.playOn())
-        assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
-    }
-
-    @Test
-    fun songInfoFromThePlayerIsNotedAsItsSongOpened() {
-        val app = compose.activity
-        val path = "Music/Made up/Copper Sky.mp3"
-        val kept = FakePlayLog()
-        val scope = CoroutineScope(Dispatchers.Unconfined)
-        val made = StatsGraph::class.java.getDeclaredField("interactions").apply { isAccessible = true }
-        val before = made.get(StatsGraph)
-        made.set(StatsGraph, InteractionLog(kept, scope))
+        val router = MediaRouter2.getInstance(app)
+        val before = ReflectionHelpers.getField<Any?>(router, "mMediaRouterService")
+        ReflectionHelpers.setField(router, "mMediaRouterService", answers)
         try {
-            AndroidUiGraph(app, app.resources, ToastState()).songOpened(path)
-            assertEquals(listOf(InteractionKind.OPEN to Target(TargetKind.SONG, path)), kept.interactions.map { it.kind to it.target })
+            assertTrue(graph.playOn())
+            assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
+            opens = false
+            assertTrue(graph.playOn())
+            assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
         } finally {
-            made.set(StatsGraph, before)
-            scope.cancel()
+            ReflectionHelpers.setField(router, "mMediaRouterService", before)
         }
     }
 

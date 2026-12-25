@@ -235,8 +235,7 @@ class PlayerSheetsIosTest {
         val folder = ui.copy(book = QueueBook(listOf(queue), "f"), queue = queue, item = queue.items[0], song = parts[0], positionMs = 0, durationMs = 600_000, library = shelf)
         setContent { CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme { ChapterSheet(folder) {} } } }
         onNodeWithText("Harbour Lights").performClick()
-        waitForIdle()
-        assertEquals(listOf("toChapter Folder Book 2"), player.taps)
+        waitUntil("the chapter's file plays", 10_000) { player.taps == listOf("toChapter Folder Book 2") }
     }
 
     @Test
