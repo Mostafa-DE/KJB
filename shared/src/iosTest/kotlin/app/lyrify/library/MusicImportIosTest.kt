@@ -12,6 +12,14 @@ import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.get
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.value
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -25,20 +33,29 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.Buffer
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import platform.AVFAudio.AVAudioFile
+import platform.AVFAudio.AVAudioPCMBuffer
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVAssetExportSession
 import platform.AVFoundation.AVAssetExportSessionStatusCancelled
 import platform.AVFoundation.AVAssetExportSessionStatusExporting
+import platform.AVFoundation.AVAssetTrack
 import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.formatDescriptions
+import platform.AVFoundation.tracksWithMediaType
+import platform.CoreMedia.CMFormatDescriptionGetMediaSubType
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -62,6 +79,10 @@ import platform.darwin.NSObject
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
 import kotlin.io.encoding.Base64
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -75,6 +96,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTime
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
 class MusicImportIosTest {
@@ -733,5 +755,99 @@ class MusicImportIosTest {
         assertTrue(NSError.errorWithDomain(NSCocoaErrorDomain, NSFileWriteOutOfSpaceError, null).noRoom())
         assertTrue(over(posix(ENOSPC)).noRoom())
         assertFalse(over(posix(ENOENT)).noRoom())
+    }
+
+    @Test
+    fun `PROBE what becomes of a WAV and an AIFF`() = runBlocking<Unit> {
+        /** Every question for itself: what one throws, or a minute without an answer, hides no later line. */
+        suspend fun ask(what: String, answer: suspend () -> Any?) = println("PROBE $what: ${try { withTimeout(60.seconds) { answer() } } catch (e: Throwable) { "threw $e" }}")
+        fun text(id: String, text: String) = LyricsTagFixtures.frame(id, byteArrayOf(0) + text.encodeToByteArray(), version = 3)
+        val id3 = TagFixtures.id3v2(text("TIT2", "File Title") + text("TPE1", "File Artist") + text("TALB", "File Album") + text("TRCK", "4/9") + text("TYER", "2003"))
+        fun sound(bits: Int, little: Boolean): ByteArray = Buffer().apply {
+            for (frame in 0 until FRAMES) for (hertz in listOf(440, 660)) {
+                val value = (sin(2 * PI * hertz * frame / 44_100) / 2 * ((1 shl (bits - 1)) - 1)).roundToInt()
+                val bytes = List(bits / 8) { value shr (8 * it) }
+                (if (little) bytes else bytes.reversed()).forEach { writeByte(it) }
+            }
+        }.readByteArray()
+        fun wav(bits: Int, tag: ByteArray?): ByteArray = TagFixtures.chunk("RIFF", "WAVE".encodeToByteArray() +
+            TagFixtures.chunk("fmt ", Buffer().writeShortLe(1).writeShortLe(2).writeIntLe(44_100).writeIntLe(44_100 * bits / 4).writeShortLe(bits / 4).writeShortLe(bits).readByteArray(), little = true) +
+            TagFixtures.chunk("data", sound(bits, little = true), little = true) + (tag?.let { TagFixtures.chunk("id3 ", it, little = true) } ?: ByteArray(0)), little = true)
+        fun aiff(bits: Int): ByteArray = TagFixtures.chunk("FORM", "AIFF".encodeToByteArray() +
+            TagFixtures.chunk("COMM", Buffer().writeShort(2).writeInt(FRAMES).writeShort(bits).writeShort(0x400E).writeShort(44_100).write(ByteArray(6)).readByteArray(), little = false) +
+            TagFixtures.chunk("SSND", ByteArray(8) + sound(bits, little = false), little = false) + TagFixtures.chunk("ID3 ", id3, little = false), little = false)
+
+        val made = mapOf("16.wav" to wav(16, id3), "bare.wav" to wav(16, null), "24.wav" to wav(24, id3), "16.aiff" to aiff(16), "24.aiff" to aiff(24))
+        made.forEach { (name, bytes) -> FileSystem.SYSTEM.write(temporary / name) { write(bytes) } }
+        val sources = made.keys.map { temporary / it } + listOf("paper-comet-v23.mp3", "northbound-tide.m4a").map { tagged / it }
+        suspend fun look(what: String, path: Path) {
+            ask("$what bytes") { FileSystem.SYSTEM.metadataOrNull(path)?.size }
+            ask("$what format") { format(path) }
+            ask("$what AVAudioFile") { played(path) }
+            ask("$what tags") {
+                val named = Song(SongRef("probe"), "by its file name", artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
+                when (val read = AvTagReader().read(path, named, 10_000)) {
+                    is TagsRead.Read -> read.song.run { "$title, $artist, $album, track $track, $year, $durationMs ms" }
+                    else -> read
+                }
+            }
+            ask("$what payload") { PayloadHash.of(path)?.run { "$format ${sha256.take(16)} layout ${layout?.take(16)}" } }
+        }
+        for (source in sources) {
+            look("${source.name} itself", source)
+            // As the Music app's songs are, then with the passing on refused.
+            for (forced in listOf(false, true)) {
+                val what = "${source.name} ${if (forced) "encoded" else "as imported"}"
+                val files = List(2) { temporary / "$it-$forced-${source.name}.m4a" }
+                files.forEachIndexed { turn, to ->
+                    ask("$what export $turn") {
+                        val tried = mutableListOf<String>()
+                        val took = measureTime {
+                            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(source.toString()), options = null), to, "Music Title", "Music Artist") { session ->
+                                if (forced && session.presetName == AVAssetExportPresetPassthrough) {
+                                    NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+                                } else {
+                                    MusicImport.exported(session).also { tried += "${session.presetName} status ${session.status} error $it" }
+                                }
+                            }
+                        }
+                        "$tried in $took"
+                    }
+                }
+                look(what, files.first())
+                ask("$what twice the same payload") { files.map { PayloadHash.of(it) }.let { (one, two) -> one != null && one == two } }
+            }
+        }
+        println("PROBE done")
+    }
+
+    private fun code(four: UInt): String = List(4) { ((four shr (24 - 8 * it)) and 0xFFu).toInt().toChar() }.joinToString("")
+
+    /** The formats of the sound in the file at [path], as its asset tells them. */
+    private fun format(path: Path): List<String> = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null).tracksWithMediaType(AVMediaTypeAudio)
+        .flatMap { (it as AVAssetTrack).formatDescriptions }.map { code(CMFormatDescriptionGetMediaSubType(CFBridgingRetain(it)?.reinterpret())) }
+
+    /** The file at [path] read to its end as the player opens it. */
+    private fun played(path: Path): String = memScoped {
+        val error = alloc<ObjCObjectVar<NSError?>>()
+        val file = try {
+            AVAudioFile(forReading = NSURL.fileURLWithPath(path.toString()), error = error.ptr)
+        } catch (_: NullPointerException) {
+            return@memScoped "REFUSED ${error.value}"
+        }
+        val buffer = AVAudioPCMBuffer(pCMFormat = file.processingFormat, frameCapacity = 8_192u)
+        var read = 0L
+        var loudest = 0f
+        while (file.framePosition < file.length) {
+            if (!file.readIntoBuffer(buffer, error.ptr) || buffer.frameLength == 0u) break
+            read += buffer.frameLength.toLong()
+            buffer.floatChannelData?.get(0)?.let { left -> for (i in 0 until buffer.frameLength.toInt()) loudest = maxOf(loudest, abs(left[i])) }
+        }
+        "opens as ${file.fileFormat.streamDescription?.pointed?.mFormatID?.let(::code)}, ${file.fileFormat.sampleRate} Hz, ${file.fileFormat.channelCount} channels, length ${file.length}, read $read of $FRAMES made, loudest $loudest, error ${error.value}"
+    }
+
+    private companion object {
+        /** Two seconds and a bit, no whole number of any codec's packets. */
+        const val FRAMES = 88_211
     }
 }
