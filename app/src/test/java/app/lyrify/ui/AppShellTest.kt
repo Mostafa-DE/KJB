@@ -47,6 +47,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -102,6 +103,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
@@ -989,11 +991,11 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
-        compose.setContent {
+        setContent {
             val app = rememberAndroidUiGraph(toasts)
             val graph = remember(app) {
                 change(
@@ -1150,17 +1152,26 @@ class AppShellTest {
     @Test
     fun aRecapFromInsightsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1", fromInsights = true))
 
+    @Test
+    fun aRecapRestoredOverThePlayerSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.Player, FullScreen.CampRecap("c-1"), restored = true)
+
+    @Test
+    fun aRecapRestoredOverSettingsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1"), over = Page.Settings(), restored = true)
+
     /**
-     * [views] opened one over the other on the real shell, the last a Camp's recap: a message up as it opens is said while it
-     * is still read, and then its Save the setlist is tapped.
+     * [views] opened one over the other on the real shell, [over] a page, the last a Camp's recap: a message up as it opens is
+     * said while it is still read, and then its Save the setlist is tapped; [restored]: once Android ended KJB and it is back.
+     * The recap closed, the next message is said on what was under it.
      */
-    private fun recapSaysItsSave(vararg views: FullScreen) {
+    private fun recapSaysItsSave(vararg views: FullScreen, over: Page? = null, restored: Boolean = false) {
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
         val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Wren", null, 200_000), 1_764_000_000_000, 200_000)))
         val loaded = playerUi(QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
         val read = CompletableDeferred<CampRecap>()
+        val playing = MutableStateFlow<PlayerUi?>(loaded)
         val toasts = ToastState()
-        showShell(Tour(), track = null, toasts = toasts, change = { app ->
+        val restoration = StateRestorationTester(compose)
+        showShell(Tour(), track = null, toasts = toasts, setContent = restoration::setContent, change = { app ->
             object : UiGraph by app {
                 override val settings = object : SettingsStore by app.settings {
                     // The player's hint said before: it would take the message's place.
@@ -1170,7 +1181,7 @@ class AppShellTest {
                     override suspend fun recapOf(campId: String): CampRecap? = read.await()
                 }
                 override val player = object : PlayerUiPort by app.player {
-                    override val ui = MutableStateFlow(loaded)
+                    override val ui = playing
 
                     override suspend fun awaitNothingLoaded() = awaitCancellation()
 
@@ -1181,6 +1192,7 @@ class AppShellTest {
         val tab = hasContentDescription("Library") and isSelectable()
         val save = hasText("Save the setlist 🎸")
         compose.waitUntil("the shell shows", 10_000) { said(tab) }
+        over?.let { page -> compose.runOnUiThread { checkNotNull(newestNavigator).open(page) } }
         views.dropLast(1).forEach { view ->
             compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
             compose.waitUntil("$view shows", 10_000) { said(hasContentDescription("Close the player")) }
@@ -1196,11 +1208,22 @@ class AppShellTest {
         assertTrue("a message up as the recap is read is said", said(hasText("Kit ended the Camp")))
         read.complete(recap)
         compose.waitUntil("the recap shows", 10_000) { said(save) }
+        if (restored) {
+            // The player is back before its queues are read.
+            playing.value = null
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitUntil("the recap is back", 10_000) { said(save) }
+            playing.value = loaded
+        }
         compose.waitForIdle()
         compose.onNode(save).performScrollTo().performClick()
         val saved = hasText("Saved as a playlist", substring = true)
         compose.waitUntil("the message shows", 10_000) { compose.onAllNodes(saved, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the message is said", said(saved))
+        compose.runOnUiThread { checkNotNull(newestNavigator).close(views.last()) }
+        scope.launch { toasts.show("Wren joined the Camp") }
+        compose.waitForIdle()
+        assertTrue("the next message is said on what was under the recap", said(hasText("Wren joined the Camp")))
         scope.cancel()
     }
 
