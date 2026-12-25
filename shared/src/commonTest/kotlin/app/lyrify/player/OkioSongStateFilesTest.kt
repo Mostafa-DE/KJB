@@ -77,6 +77,7 @@ class OkioSongStateFilesTest {
     @Test
     fun `what was set while the file could not be read is in it after though nothing kept is added to it`() = runTest {
         val talk = SongRef("/storage/emulated/0/Music/Night Ferry Talk.mp3", 7)
+        val lost = mutableListOf<String>()
         fun late(name: String, before: SongState, meanwhile: PlayerExtras.() -> Unit) {
             val at = folder / "$name.json"
             files.write(at) { writeUtf8(SongStateJson.encode(before)) }
@@ -93,12 +94,13 @@ class OkioSongStateFilesTest {
             advanceTimeBy(31_000)
             assertTrue(extras.readable, name)
             assertEquals(set, extras.state.value, name)
-            assertEquals(set, SongStateJson.decode(files.read(at) { readUtf8() }), name)
+            if (SongStateJson.decode(files.read(at) { readUtf8() }) != set) lost += name
         }
         late("place", SongState().withPlace(talk, 600_000)) { change { it.withPlace(talk, 20_000) } }
         late("usual", SongState(usual = Speed(1.25f))) { change { it.copy(usual = Speed(1.5f)) } }
         late("speed", SongState(speeds = mapOf(talk.path to Speed(1.25f)))) { change { it.copy(speeds = mapOf(talk.path to Speed(1.5f))) } }
         late("part", SongState(part = AbPart(talk.path, 0, 9_000))) { change { it.copy(part = AbPart(talk.path, 60_000, 90_000)) } }
         late("part let go", SongState(part = AbPart(talk.path, 0, 9_000))) { played = true }
+        assertEquals(emptyList(), lost, "not in the file")
     }
 }
