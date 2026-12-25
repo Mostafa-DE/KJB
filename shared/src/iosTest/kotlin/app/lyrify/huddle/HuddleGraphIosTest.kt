@@ -1057,13 +1057,21 @@ class HuddleGraphIosTest {
         assertEquals(listOf("asked", "given back"), tasks, "asked for while it plays")
         IosHuddleGraph.sounding.value = false
         assertEquals(listOf("asked", "given back", "asked"), tasks, "up before the music")
+        server.let.value = 5
+        assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
+    }
+
+    @Test
+    fun `iOS's time used up while music plays is asked for anew as it stops`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        sending(server)
+        post(UIApplicationDidEnterBackgroundNotification)
         IosHuddleGraph.sounding.value = true
         expire()
         IosHuddleGraph.sounding.value = false
-        assertEquals(listOf("asked", "given back", "asked", "given back", "asked"), tasks, "up while it played")
+        assertEquals(listOf("asked", "given back", "asked"), tasks, "up while it played")
         server.let.value = 5
-        assertTrue(mainUntil { tasks.size == 6 }, "$tasks")
-        assertEquals("given back", tasks.last())
+        assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
     }
 
     @Test
