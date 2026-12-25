@@ -158,7 +158,8 @@ gets covers from the Cover Art Archive and archive.org.
   friends you share your plays with also see that you are in it.
 - A Camp sends song files by itself. The host's phone sends a song to anyone in the Camp who doesn't have it, unless
   the host turned off Send songs friends don't have. A song you add goes to the host if they don't have it. A song's
-  synced lyrics go with it, locked, if the KJB that gets it can read them.
+  synced lyrics go with it, locked, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made
+  them.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,
   never from whom, or what your friend sent. On Android the wake-up is empty, and KJB then fetches what came from its
   own server, locked. On iPhone Apple's push service delivers it, it always says the same, and KJB fetches what came
@@ -169,6 +170,7 @@ gets covers from the Cover Art Archive and archive.org.
   Android, the phone's brand, model and Android version, what kind of device it is and which app installed KJB; on
   iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
   gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
+  On iPhone Apple sees it too: the phone stays connected to Apple for every app's notifications.
 - When a friend taps Get your copy on a song, KJB asks you first, unless you set Settings > Huddle > Song requests from
   friends to Send automatically. If you don't have the song, your phone tells them so by itself. It also tells a friend
   who sends you a song file whether you already have the song.

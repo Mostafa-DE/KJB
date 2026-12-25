@@ -133,6 +133,7 @@ import app.lyrify.sharedui.huddle_privacy
 import app.lyrify.sharedui.huddle_privacy_address
 import app.lyrify.sharedui.huddle_privacy_camp
 import app.lyrify.sharedui.huddle_privacy_camp_files
+import app.lyrify.sharedui.huddle_privacy_camp_files_iphone
 import app.lyrify.sharedui.huddle_privacy_camp_open
 import app.lyrify.sharedui.huddle_privacy_camp_requests
 import app.lyrify.sharedui.huddle_privacy_camp_songs
@@ -721,7 +722,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             Res.string.huddle_privacy_camp.takeIf { features.camp },
             Res.string.huddle_privacy_camp_songs.takeIf { features.camp },
             Res.string.huddle_privacy_camp_open.takeIf { features.camp },
-            Res.string.huddle_privacy_camp_files.takeIf { features.camp },
+            (if (features.ai) Res.string.huddle_privacy_camp_files else Res.string.huddle_privacy_camp_files_iphone).takeIf { features.camp },
             Res.string.huddle_privacy_camp_requests.takeIf { features.camp },
             Res.string.huddle_privacy_invite,
         )
