@@ -6791,9 +6791,12 @@ class CampTest {
 
     @Test
     fun `a Camp over while an iPhone was frozen ends in its history at the look before with none of the hours since`() = runTest {
-        // The look that finds it over is the first one, or one after it, the gate's sync still out as the first came.
-        for ((lookMs, syncMs) in listOf(20_000L to 0L, 1_000L to 10_000L)) {
-            val (net, log) = loggedFrozen(18_000_000, lookMs) { it["wren"].link.online = false }
+        // The look that finds it over is the first one, or one after it, the gate's sync still out as the first came; its host
+        // gone, or its end told by that sync.
+        val gone: (Net) -> Unit = { it["wren"].link.online = false }
+        val ended: (Net) -> Unit = { net -> backgroundScope.launch { net["wren"].camp.end() } }
+        for ((lookMs, syncMs, over) in listOf(Triple(20_000L, 0L, gone), Triple(1_000L, 10_000L, gone), Triple(1_000L, 10_000L, ended))) {
+            val (net, log) = loggedFrozen(18_000_000, lookMs, over)
             val kit = net["kit"]
             kit.link.syncMs = syncMs
             wait(5_000)
@@ -6812,19 +6815,86 @@ class CampTest {
 
     @Test
     fun `a Camp that goes on after an iPhone was frozen counts on without the time frozen and ends when it ends`() = runTest {
-        // Left by the person before the first look, which comes with Wren's state 1 s after the thaw, and after it, then ended by
-        // its host once it is known to go on.
-        for ((afterMs, inMs) in listOf(500L to 90_000L, 10_000L to 99_000L, 130_000L to 219_000L)) {
+        // Heard again 1 s after the thaw, then left by the person or ended by its host, soon and late.
+        for ((afterMs, left) in listOf(10_000L to true, 10_000L to false, 130_000L to false)) {
             val (net, log) = loggedFrozen(240_000, lookMs = 30_000)
             val kit = net["kit"]
             wait(afterMs)
             assertEquals(CampPhase.LISTENING, kit.view.phase)
-            if (afterMs > 60_000) net["wren"].camp.end() else kit.camp.leave()
+            if (left) kit.camp.leave() else net["wren"].camp.end()
             runCurrent()
-            assertEquals(if (afterMs > 60_000) CampPhase.ENDED else CampPhase.LEFT, kit.view.phase)
+            assertEquals(if (left) CampPhase.LEFT else CampPhase.ENDED, kit.view.phase)
             val kept = checkNotNull(log.recapOf(camp(net)))
-            assertEquals(listOf(kit.bootMs(), inMs), listOf(kept.endedAt, kept.inMs), "$afterMs ms after the thaw")
+            assertEquals(listOf(kit.bootMs(), 90_000 + afterMs - 1_000), listOf(kept.endedAt, kept.inMs), "$afterMs ms after the thaw")
         }
+    }
+
+    @Test
+    fun `a Camp the person leaves before an iPhone back from a freeze heard of it again ends at the look before`() = runTest {
+        val (net, log) = loggedFrozen(18_000_000, lookMs = 1_000)
+        val kit = net["kit"]
+        kit.link.syncMs = 10_000
+        wait(5_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        kit.camp.leave()
+        runCurrent()
+        assertEquals(CampPhase.LEFT, kit.view.phase)
+        val kept = checkNotNull(log.recapOf(camp(net)))
+        assertEquals(listOf(90_000L, 90_000L), listOf(checkNotNull(kept.endedAt) - kept.startedAt, kept.inMs))
+    }
+
+    @Test
+    fun `an iPhone frozen again before it heard of its Camp ends a Camp gone at the look before the first freeze`() = runTest {
+        for (againMs in listOf(25_000L, 18_000_000L)) {
+            val (net, log) = loggedFrozen(18_000_000, lookMs = 1_000) { it["wren"].link.online = false }
+            val kit = net["kit"]
+            kit.link.online = false
+            wait(5_000)
+            net.freeze("kit")
+            wait(againMs)
+            net.thaw("kit")
+            // Past a minute since the first look back.
+            wait(Camp.WAITING_MS - 5_000)
+            assertEquals(CampPhase.LISTENING, kit.view.phase)
+            wait(10_000)
+            assertEquals(CampPhase.ENDED, kit.view.phase)
+            val kept = checkNotNull(log.recapOf(camp(net)))
+            assertEquals(listOf(90_000L, 90_000L), listOf(checkNotNull(kept.endedAt) - kept.startedAt, kept.inMs), "frozen $againMs ms the second time")
+        }
+    }
+
+    @Test
+    fun `each short visit an iPhone hears its Camp in counts however long it was frozen between`() = runTest {
+        val (net, log) = loggedFrozen(3_600_000, lookMs = 30_000)
+        val kit = net["kit"]
+        wait(40_000)
+        repeat(2) {
+            net.freeze("kit")
+            wait(3_600_000)
+            net.thaw("kit")
+            wait(40_000)
+        }
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        val kept = checkNotNull(log.recapOf(camp(net)))
+        // Heard again 1 s into each.
+        assertEquals(listOf(kit.bootMs(), 90_000L + 3 * 39_000), listOf(kept.endedAt, kept.inMs))
+    }
+
+    @Test
+    fun `a song that starts soon after an iPhone heard its Camp again is in its history at once`() = runTest {
+        val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000)
+        val kit = net["kit"]
+        // Heard again after 1 s, the song 5 s later.
+        wait(6_000)
+        net["wren"].player.now = CampNow(bell, "h-bell", 0, true, listOf(CampSong(ferry, "h-ferry")), move = 1)
+        net["wren"].camp.changed()
+        wait(2_000)
+        assertEquals(bell, kit.view.state?.song)
+        val song = checkNotNull(log.campHistorySince(0)).songs.last()
+        assertEquals("h-bell", song.hash)
+        assertTrue(kit.bootMs() - song.at <= 2_000, "${kit.bootMs() - song.at} ms ago")
     }
 
     @Test
