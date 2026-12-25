@@ -78,9 +78,10 @@ tasks.withType<Test>().configureEach {
     // NameOrderTest's orders are en_US's; a build machine in another language would reorder them.
     systemProperty("user.language", "en")
     systemProperty("user.country", "US")
-    // SharedSourceRulesTest reads this module's and :shared-ui's sources: a change there runs the tests again instead of reusing a result.
+    // SharedSourceRulesTest reads this module's, :shared-ui's and the iPhone app's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir("../shared-ui/src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("uiSources")
+    inputs.dir("../iosApp/Sources").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("swiftSources")
     // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
     // LyricsIndexStatementsTest reads the app's lyrics index statements.
