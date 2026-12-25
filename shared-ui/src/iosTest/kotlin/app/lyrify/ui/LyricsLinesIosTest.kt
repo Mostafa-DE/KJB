@@ -54,6 +54,7 @@ import app.lyrify.player.SongsTabSource
 import app.lyrify.settings.LyricsAlign
 import app.lyrify.settings.LyricsSettings
 import app.lyrify.settings.LyricsSize
+import app.lyrify.settings.LyricsWeight
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import kotlin.test.AfterTest
@@ -139,7 +140,7 @@ class LyricsLinesIosTest {
 
     @Test
     fun plainLyricsAreInTheSizeAndAlignmentChosenAndTheirOwnWeightAndColour() = runComposeUiTest(testTimeout = 60.seconds) {
-        own.start(SettingsJson.encode(Settings(lyrics = LyricsSettings(textSize = LyricsSize.XL, textAlign = LyricsAlign.CENTRE))))
+        own.start(SettingsJson.encode(Settings(lyrics = LyricsSettings(textSize = LyricsSize.XL, textWeight = LyricsWeight.BOLD, textAlign = LyricsAlign.CENTRE))))
         val sung = listOf("Paper lanterns rise", "Over the harbour glass")
         var ink = Color.Unspecified
         show {
@@ -149,7 +150,7 @@ class LyricsLinesIosTest {
         val drawn = { sung.map { layoutOf(it).layoutInput.style } }
         // The settings are read off the main thread.
         waitUntil("both lines in the size and alignment chosen", timeoutMillis = 5_000) { drawn().all { it.fontSize == PanelStill.fontSize * 1.36f && it.textAlign == TextAlign.Center } }
-        assertEquals(List(2) { FontWeight.Normal to ink }, drawn().map { it.fontWeight to it.color })
+        assertEquals(List(2) { FontWeight(560) to ink }, drawn().map { it.fontWeight to it.color })
     }
 
     @Test
