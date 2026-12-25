@@ -150,9 +150,9 @@ fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Bo
 enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVERS_TAGS, EDIT_ALBUM, RENAME_ARTIST, MERGE_WITH }
 
 /**
- * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Covers & tags when
- * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]). [addTo], [send] and [edit]: what
- * this phone's KJB has ([UiFeatures]).
+ * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Play next while
+ * there is one ([playNext], [rememberPlayNextTo]). [coversTags], [addTo], [send] and [edit]: what this phone's KJB has
+ * ([UiFeatures]).
  */
 fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true, addTo: Boolean = true, send: Boolean = true, edit: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
     when (row) {
