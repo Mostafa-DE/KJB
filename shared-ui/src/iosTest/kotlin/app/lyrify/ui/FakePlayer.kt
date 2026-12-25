@@ -81,7 +81,10 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override fun resume(queueId: String) = Unit
     override fun playFromStart(queueId: String) = Unit
     override fun jump(queueId: String, index: Int) = Unit
-    override fun toChapter(book: BookNow, index: Int) = Unit
+    override fun toChapter(book: BookNow, index: Int) {
+        taps += "toChapter ${book.book.title} $index"
+    }
+
     override fun move(queueId: String, from: Int, to: Int): Boolean = false
     override fun remove(queueId: String, uid: Long): Undo? = null
 }
