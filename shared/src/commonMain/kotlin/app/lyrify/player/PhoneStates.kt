@@ -254,7 +254,8 @@ class PhoneStates(
 
     fun interruptionEnded(mayResume: Boolean) {
         if (!held && !resumes) return
-        if (resumes && mayResume && phone.activate()) {
+        // An emptied queue would leave the next one to start by itself; a live Camp brings its own songs.
+        if (resumes && mayResume && (holds || engine.loaded.isNotEmpty()) && phone.activate()) {
             stops = 0
             return start()
         }

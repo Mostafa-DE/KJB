@@ -327,6 +327,39 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a queue emptied once a call had paused it starts nothing at the call's end but in a live Camp`() {
+        val pauses = listOf(
+            "ten minutes long" to { after(FollowPort.SUPPRESS_LIMIT_MS + 1) },
+            "its task over" to {
+                states.inFront(false)
+                states.taskExpired()
+                states.inFront(true)
+            },
+        )
+        for ((what, paused) in pauses) {
+            playing()
+            call()
+            paused()
+            assertFalse(engine.playWhenReady, what)
+            engine.load(emptyList(), -1, 0)
+            forget()
+            callEnds()
+            assertEquals(emptyList(), activations, what)
+            engine.load(items, 0, 0)
+            assertFalse(engine.playWhenReady, "$what, the next queue started by itself")
+        }
+
+        playing()
+        call()
+        after(FollowPort.SUPPRESS_LIMIT_MS + 1)
+        engine.load(emptyList(), -1, 0)
+        camp.holds = true
+        forget()
+        callEnds()
+        assertEquals(listOf("activate true"), activations)
+    }
+
+    @Test
     fun `back in front with no end told KJB is held while something else sounds and paused once nothing does and an end told then plays on`() {
         playing()
         call()
