@@ -86,6 +86,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.LibraryTabSetting
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
@@ -525,7 +526,7 @@ class IosShellTest {
 
     @Test
     fun addMusicOpensFromTheMenuOnEveryTabOfLibrary() {
-        own.start(SettingsJson.encode(Settings(library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
         val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, "Sea songs", "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
             override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
@@ -538,7 +539,6 @@ class IosShellTest {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
-            skipSetup()
             waitFor(hasText(tab) and isSelectable()) { "for $tab" }
             onNode(hasText(tab) and isSelectable()).performScrollTo().performClick()
             waitForIdle()
