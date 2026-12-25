@@ -365,6 +365,51 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `a tick between a seek and its first render tells no stop but one with no render for a second does`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        heard.clear()
+        engine.seek(0, 60_000)
+        engine.tick()
+        graph.render(0, 480, atNs = 80_000_000)
+        engine.tick()
+        assertEquals(listOf("seeked 10000 60000"), heard)
+        engine.seek(0, 90_000)
+        graph.nowNs += 1_000_000_000
+        engine.tick()
+        assertEquals("playing false", heard.last())
+    }
+
+    @Test
+    fun `a pause and a call and a graph that stopped between a seek and its first render are told as a stop`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        engine.seek(0, 60_000)
+        engine.tick()
+        engine.setPlayWhenReady(false)
+        assertEquals("playing false", heard.last())
+        engine.setPlayWhenReady(true)
+        graph.render(0, 480, atNs = 2_000)
+        engine.tick()
+        assertEquals("playing true", heard.last())
+        engine.suppressed = true
+        engine.seek(0, 90_000)
+        engine.tick()
+        assertEquals("playing false", heard.last())
+        engine.suppressed = false
+        engine.playAgain()
+        graph.render(0, 480, atNs = 3_000)
+        engine.tick()
+        assertEquals("playing true", heard.last())
+        engine.seek(0, 120_000)
+        graph.stopItself()
+        engine.tick()
+        assertEquals("playing false", heard.last())
+    }
+
+    @Test
     fun `F-14 a memory warning keeps only the current and next song`() {
         playing(index = 1)
         engine.memoryWarning()
@@ -857,6 +902,37 @@ class SlotEngineTest {
         assertEquals(-1, engine.index)
         assertFalse(engine.isPlaying)
         assertEquals(listOf("stop 0"), graph.calls)
+    }
+
+    @Test
+    fun `the length stays known over a pause and is no other song's`() {
+        graph.formats[songs[1].path] = SongFormat(48_000, frames(200))
+        playing()
+        engine.setPlayWhenReady(false)
+        assertEquals(180_000L, engine.durationMs)
+        engine.apply(Edit.Replace(0, Projected(1, song("Music/Harbour Glass/Disc 1/01 Paper Lantern 1.flac", album = "Harbour Glass", track = 1, durationMs = 180_000))))
+        assertEquals(180_000L, engine.durationMs, "paused, its file moved")
+        engine.seek(1, 0)
+        assertEquals(0L, engine.durationMs)
+        engine.setPlayWhenReady(true)
+        engine.setPlayWhenReady(false)
+        assertEquals(200_000L, engine.durationMs, "paused after a Play of the song sought")
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(196), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        engine.setPlayWhenReady(false)
+        assertEquals(2 to 180_000L, engine.index to engine.durationMs, "paused in the song that followed")
+        engine.load(emptyList(), -1, 0)
+        assertEquals(0L, engine.durationMs)
+        // As a restore into an empty app brings queues with uids of their own.
+        engine.load(listOf(Projected(3, songs[3])), 0, 0)
+        assertEquals(0L, engine.durationMs, "another song by the same uid")
+        graph.formats[songs[3].path] = SongFormat(48_000, frames(210))
+        engine.setPlayWhenReady(true)
+        engine.setPlayWhenReady(false)
+        assertEquals(210_000L, engine.durationMs, "that song paused after its Play")
     }
 
     @Test

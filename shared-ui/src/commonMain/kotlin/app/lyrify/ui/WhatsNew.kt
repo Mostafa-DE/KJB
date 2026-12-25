@@ -324,6 +324,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
     LyrifySheet(
         onDismiss = onDismiss,
         padding = 0.dp,
+        room = false,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                 if (tryIt != null) {

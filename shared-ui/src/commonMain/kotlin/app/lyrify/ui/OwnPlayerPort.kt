@@ -4,8 +4,8 @@ package app.lyrify.ui
 
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
-import app.lyrify.books.asBook
 import app.lyrify.books.resumeIntoBook
+import app.lyrify.books.switchAsBook
 import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
 import app.lyrify.huddle.CampView
@@ -57,7 +57,7 @@ import kotlin.native.HiddenFromObjC
 /**
  * KJB's own player as the screens use it, but for what plays the sound (on Android, PlayerConnection): queue changes
  * straight into the model ([PlayerCore]), which the player applies; a book's file started from a list or a queue plays
- * its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
+ * its book ([switchAsBook], by the library [read] and [bookStore], `books.json`). Main thread only.
  */
 @HiddenFromObjC
 abstract class OwnPlayerPort(
@@ -113,8 +113,11 @@ abstract class OwnPlayerPort(
 
     protected abstract fun pause()
 
-    /** A source as the app names it, of [songs] songs. */
+    /** A source as the app names it, of [songs] songs. Asked only once [wordsRead] is over, and not when it failed. */
     protected abstract fun sourceName(source: QueueSource, songs: Int): String
+
+    /** The read of the words [sourceName] needs; null where they are always there. */
+    protected open val wordsRead: Job? get() = null
 
     /** The library's own song of a file another app opened (its cache copy at [path]), null for none. */
     protected abstract suspend fun copyOf(path: String, library: Library): Song?
@@ -190,6 +193,7 @@ abstract class OwnPlayerPort(
             }
         }
         extras().jumpingTo = song.path
+        library?.bookOf(song.path)?.let(bookStore::chose)
         if (core.switch { it.toBookmark(song.path, positionMs, library, core.now()) ?: it.toSpot(song, positionMs, picked(), core.now()) }) play()
     }
 
@@ -233,10 +237,19 @@ abstract class OwnPlayerPort(
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->
         val from = source ?: picked()
-        // The source's own name as the name keeps the queue named after its source, as Rename can change later.
-        val own = name.trim().takeUnless { it == sourceName(from, songs.distinctBy { song -> song.path }.size) }
-        book.newQueue(own, songs, from, core.now())?.let { made ->
+        val given = name.trim()
+        // The source's own name as the name keeps the queue named after its source, as Rename can change later. Words that could
+        // not be read name no source.
+        val asItsSource = { wordsRead?.isCancelled != true && given == sourceName(from, songs.distinctBy { song -> song.path }.size) }
+        val reading = wordsRead?.takeUnless { it.isCompleted }
+        book.newQueue(given.takeIf { reading != null || !asItsSource() }, songs, from, core.now())?.let { made ->
             val id = made.book.saved.first()
+            if (reading != null) {
+                scope.launch {
+                    reading.join()
+                    if (asItsSource()) core.upkeep { now -> now.copy(queues = now.queues.map { if (it.id == id && it.name == given) it.copy(name = null) else it }) }
+                }
+            }
             made.book to Undo { core.change { it.delete(id) } }
         }
     }
@@ -273,6 +286,7 @@ abstract class OwnPlayerPort(
     }
 
     override fun toChapter(book: BookNow, index: Int) {
+        bookStore.chose(book.book)
         core.switch { it.toChapter(book, index, library(), core.now()) }
         play()
     }
@@ -310,12 +324,7 @@ abstract class OwnPlayerPort(
         if (campAsks(camp(), source)) _campPick.value = CampPicked(songs(), 0, source, own) else own()
     }
 
-    /**
-     * [change], or the book's own queue when the song it starts is a book's file ([asBook]): a book always plays as a book.
-     * The user's [move] is noted as [PlayerCore.switch] notes it. False when refused (the host's copy of its Camp queue).
-     */
-    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
-        core.switch(move) { book -> book.asBook(change(book), library(), bookStore.state.value, core.now()) }
+    private fun switchAsBook(move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean = core.switchAsBook({ library() }, bookStore, move, change)
 
     /** The library as read now, not as [library] last passed it on: a book started right after the read is known. */
     private fun library(): Library? = (read.value as? LibraryState.Ready)?.library

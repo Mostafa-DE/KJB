@@ -36,6 +36,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -47,6 +48,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -73,8 +75,9 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true, lyricsLookup = true, selectLyrics = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -192,10 +195,25 @@ class AndroidUiGraph(
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = app.lyrify.ui.rememberSongLyrics(path, entries, book)
 
     @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = app.lyrify.ui.rememberLyricsShare(path, entry)
+
+    @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = app.lyrify.ui.LyricsSearchSheet(track, onDismiss)
 
     @Composable
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = app.lyrify.ui.QuoteSheet(quote, onDismiss)
+
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = app.lyrify.ui.rememberReason(song, after)
+
+    @Composable
+    override fun SmartShuffleCard() = app.lyrify.ui.SmartShuffleCard()
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = app.lyrify.ui.AutoplayCard(queue)
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = app.lyrify.ui.AutoplayMessage(ui)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 
@@ -231,6 +249,12 @@ class AndroidUiGraph(
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {
         val m3u = rememberM3uActions()
         return { close -> PlaylistsM3uRows(m3u, close) }
+    }
+
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit {
+        val m3u = rememberM3uActions()
+        return { playlist, close -> PlaylistExportRow(m3u, playlist, close) }
     }
 
     @Composable

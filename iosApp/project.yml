@@ -41,6 +41,8 @@ targets:
         KJBHuddleHost: kjb-huddle.up.railway.app
         KJBHuddleDomain: huddle.kjb.mostafade.com
         UILaunchScreen: {}
+        # Music plays on with KJB in the background or the phone locked.
+        UIBackgroundModes: [audio]
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         # Compose Multiplatform needs it (F-K16).
         CADisableMinimumFrameDurationOnPhone: true
@@ -50,6 +52,8 @@ targets:
         # Never shown, KJB asks for neither: Compose looks whether the phone has them, and App Store Connect asks for a text.
         NSCameraUsageDescription: KJB does not use the camera.
         NSMicrophoneUsageDescription: KJB does not use the microphone.
+        # S-3, a draft (design.md section 15): iOS shows it when KJB first asks for the Music app's songs, and ends an app without it.
+        NSAppleMusicUsageDescription: KJB adds songs you downloaded in the Music app. It never changes them.
     settings:
       base:
         # The neutral bundle ID of design.md 10.2 (draft): it names neither the friend nor their domain.

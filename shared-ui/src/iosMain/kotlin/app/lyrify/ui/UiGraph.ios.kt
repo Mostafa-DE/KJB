@@ -23,6 +23,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
+import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -38,6 +39,7 @@ import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -52,6 +54,7 @@ import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -100,20 +103,25 @@ import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U3h, U4m. */
+/**
+ * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
+ * ([IosLibraryGraph.graph]), its settings kept ([IosSettings]), its playlists and Favourites ([IosPlaylists]) and its
+ * books with their files' chapters ([IosBooks]); the rest idle until U3h.
+ */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
     )
 
     override val settings: SettingsStore
         get() = IosSettings.store()
 
-    override val library: StateFlow<LibraryState> = MutableStateFlow(LibraryState.Loading)
+    override val library: StateFlow<LibraryState> get() = IosLibraryGraph.graph().repository.state
 
     override val playlists: PlaylistStore
         get() = IosPlaylists.store()
@@ -240,11 +248,9 @@ internal object IosUiGraph : UiGraph {
     override val extras: PlayerExtras
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets its extras with I3's engine at U3h (u-plan.md D4).")
 
-    override val books: BookStore
-        get() = error("No player on the iPhone's screens yet: IosUiGraph gets the books with I3's engine at U3h (u-plan.md D4).")
+    override val books: BookStore get() = IosBooks.store()
 
-    /** Never asked till U3h: no Books tab on the iPhone. */
-    override fun readChapters(book: Book) = Unit
+    override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
@@ -314,6 +320,10 @@ internal object IosUiGraph : UiGraph {
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
         error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
 
+    /** None yet: the iPhone's Share is the song's file alone. */
+    @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable
     override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone: ask only while UiFeatures.lyricsLookup is on.")
@@ -322,13 +332,26 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = Unit
 
+    /** Never asked, as [rememberWhyThis]. */
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
     override fun playOn(): Boolean = false
 
     /** Never asked till U4i: Insights is off on the iPhone. */
@@ -349,6 +372,10 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = {}
 
+    /** Never asked: [UiFeatures.backupFiles] is off. */
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { _, _ -> }
+
     /** No way out to offer: KJB's own folder needs no access the user gives. */
     @Composable
     override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
@@ -360,7 +387,7 @@ internal object IosUiGraph : UiGraph {
 
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = IosHuddleGraph.graph().answer(song, path, yes)
 
-    override val shareSheet: ShareSheet = IosShareSheet { keyRoot() }
+    override val shareSheet: ShareSheet = IosShareSheet(::keyRoot)
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
     override fun copyText(label: String, text: String): Boolean {
@@ -404,21 +431,8 @@ internal fun shareFrom(root: () -> UIViewController?, items: List<Any>): Boolean
         return shown
     }
     val top = topController(root())?.takeIf { it !is UIActivityViewController } ?: return false
-    top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
+    top.presentViewController(shareSheetOn(top, UIActivityViewController(items, null)), animated = true, completion = null)
     return true
-}
-
-/**
- * The share sheet for [items], to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
- * [top]'s screen: iOS stops an app that names no place for one.
- */
-@OptIn(ExperimentalForeignApi::class)
-internal fun shareSheetOn(top: UIViewController, items: List<Any>): UIActivityViewController = UIActivityViewController(items, null).also { sheet ->
-    sheet.popoverPresentationController?.let { popover ->
-        popover.sourceView = top.view
-        popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
-        popover.permittedArrowDirections = 0u
-    }
 }
 
 /** The key window's root controller; null without a window. */
@@ -431,6 +445,19 @@ internal fun topController(root: UIViewController?): UIViewController? {
     return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
 }
 
+/**
+ * [sheet], ready to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
+ * [top]'s screen: iOS stops an app that names no place for one.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIViewController = sheet.also {
+    it.popoverPresentationController?.let { popover ->
+        popover.sourceView = top.view
+        popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
+        popover.permittedArrowDirections = 0u
+    }
+}
+
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
 internal object IosCovers : CoverPort {
     override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
@@ -440,4 +467,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun backdropReady(art: SongArt): Boolean = false
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
 }

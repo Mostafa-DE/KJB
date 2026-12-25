@@ -437,6 +437,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
+            room = false,
             // No room for buttons where none shows: without the player, only Send back and a song not here have one.
             footer = if (other == null && !graph.features.player && !(answerable && (offer == PeekOffer.Missing || offer is PeekOffer.Play && graph.features.sendSongs))) null else ({
                 when {

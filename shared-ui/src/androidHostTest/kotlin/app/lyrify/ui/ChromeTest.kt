@@ -43,6 +43,7 @@ import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -53,6 +54,7 @@ import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
@@ -716,8 +718,9 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
         )
 
         override val settings = object : SettingsStore {
@@ -805,10 +808,25 @@ class ChromeTest {
         override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = error("ChromeTest shows no lyrics")
 
         @Composable
+        override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = error("ChromeTest shows no lyrics")
+
+        @Composable
         override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
 
         @Composable
         override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberReason(song: Song, after: Song?): String? = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SmartShuffleCard() = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayMessage(ui: PlayerUi?) = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
@@ -828,6 +846,9 @@ class ChromeTest {
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
+
+        @Composable
+        override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
 
         @Composable
         override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
@@ -850,6 +871,9 @@ class ChromeTest {
 
         @Composable
         override fun backdropReady(art: SongArt): Boolean = false
+
+        @Composable
+        override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = error("ChromeTest plays nothing")
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

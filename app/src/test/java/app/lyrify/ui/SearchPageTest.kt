@@ -264,6 +264,8 @@ class SearchPageTest {
                 override fun forget(words: String) {
                     forgotten += words
                 }
+
+                override fun lyrics(path: String) = error("Search shows no lyrics")
             }
             override val player = object : PlayerUiPort by uiGraph.player {
                 override fun play(songs: List<SongRef>, start: Int, source: QueueSource) {

@@ -3,9 +3,13 @@
 package app.lyrify.library
 
 import app.lyrify.NormalForm
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
+import app.lyrify.player.mainUntil
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.tags.TagFixtures
@@ -13,6 +17,7 @@ import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
@@ -73,7 +78,7 @@ class LibraryGraphIosTest {
         IosLibraryGraph(folder, { path, song, _ ->
             asRead(song)
             TagsRead.Read(song).also { synchronized(lock) { read += path.name } }
-        }, flowOf(Settings()), nextLook)
+        }, flowOf(Settings()), nextLook = nextLook)
     }
     private val graph by lazyGraph
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
@@ -155,23 +160,71 @@ class LibraryGraphIosTest {
 
     @Test
     fun `KJB's songs are in the app's Documents folder`() {
-        assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
+        val phones = IosLibraryGraph.documents(IosHuddleGraph.kjbFolder())
+        assertTrue(phones.toString().endsWith("/Documents") && !phones.toString().startsWith(IosHuddleGraph.kjbFolder().toString()), phones.toString())
+        assertEquals(phones, IosLibraryGraph.documents())
+        assertEquals(folder / "Documents", IosLibraryGraph.documents(folder), "a test's own")
+    }
+
+    private fun closeBooks() {
+        val work = IosBooks.close() ?: return
+        assertTrue(mainUntil { work.isCompleted }, "books not closed")
+    }
+
+    @Test
+    fun `an empty folder gets one file that says what it is for and which is no song`() = runBlocking {
+        fun names() = FileSystem.SYSTEM.list(folder).map { it.name }
+        FileSystem.SYSTEM.createDirectory(folder / ".Trash")
+        IosLibraryGraph.putHint(folder)
+        assertEquals(listOf(".Trash", "Put your songs here.txt"), names())
+        assertEquals(emptyList(), songs { _, song, _ -> TagsRead.Read(song) })
+
+        // Never over what is there, and not again beside a song.
+        FileSystem.SYSTEM.write(folder / "Put your songs here.txt") { writeUtf8("mine") }
+        IosLibraryGraph.putHint(folder)
+        assertEquals("mine", FileSystem.SYSTEM.read(folder / "Put your songs here.txt") { readUtf8() })
+        FileSystem.SYSTEM.delete(folder / "Put your songs here.txt")
+        write("Tide Bell.mp3")
+        IosLibraryGraph.putHint(folder)
+        assertEquals(listOf(".Trash", "Tide Bell.mp3"), names())
+    }
+
+    @Test
+    fun `a folder that cannot be listed gets no file and stops nothing`() {
+        assertNull(runCatching { IosLibraryGraph.putHint(folder / "gone") }.exceptionOrNull())
+        assertEquals(emptyList(), FileSystem.SYSTEM.list(folder))
     }
 
     @Test
     fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
         IosSettings.close()
-        IosSettings.store { folder / "KJB" }
+        // Its dot keeps it out of the songs, and of what putHint finds there.
+        IosSettings.store { folder / ".KJB" }
+        closeBooks()
+        val books = IosBooks.store { folder / ".KJB" }
         try {
             write("Tide Bell.mp3")
             val made = IosLibraryGraph.graph { folder }
             assertSame(made, IosLibraryGraph.graph { folder / "another" })
-            val state = withTimeout(10.seconds) { made.repository.state.first { it is LibraryState.Ready } } as LibraryState.Ready
-            assertEquals(listOf("Tide Bell"), state.library.all.map(Song::title))
+            // The books are read on the main queue, so it runs meanwhile.
+            fun library() = (made.repository.state.value as? LibraryState.Ready)?.library
+            assertTrue(mainUntil { library() != null }, "not read")
+            val song = library()!!.all.single()
+            assertEquals("Tide Bell", song.title)
+            assertNull(library()!!.bookOf(song.path))
+            books.change { it.copy(marks = BookMarks(songs = setOf(song.path))) }
+            assertTrue(mainUntil { library()?.bookOf(song.path) != null }, "marked a book, still a song")
             IosLibraryGraph.close()
             assertNotSame(made, IosLibraryGraph.graph { folder })
+            IosLibraryGraph.close()
+
+            // A start with nothing in the folder.
+            FileSystem.SYSTEM.delete(folder / "Tide Bell.mp3")
+            IosLibraryGraph.graph { folder }
+            withTimeout(10.seconds) { while (!FileSystem.SYSTEM.exists(folder / "Put your songs here.txt")) delay(20) }
         } finally {
             IosLibraryGraph.close()
+            closeBooks()
             IosSettings.close()
         }
     }
@@ -246,15 +299,16 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a broken file is not read and lists by its name`() {
+    fun `a broken file is not read and lists by its name and an empty one is left out`() {
+        // No song till it has bytes (FolderSource): never asked for its tags.
         write("empty.mp3", ByteArray(0))
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))
         write("noise.flac", Random(2).nextBytes(20_000))
         val read = mutableListOf<TagsRead>()
         val listed = songs { path, song, limitMs -> AvTagReader().read(path, song, limitMs).also { synchronized(lock) { read += it } } }
 
-        assertEquals(listOf("cut", "empty", "noise"), listed.map { it.title })
-        assertEquals(List<TagsRead>(3) { TagsRead.Unreadable }, read)
+        assertEquals(listOf("cut", "noise"), listed.map { it.title })
+        assertEquals(List<TagsRead>(2) { TagsRead.Unreadable }, read)
     }
 
     @Test

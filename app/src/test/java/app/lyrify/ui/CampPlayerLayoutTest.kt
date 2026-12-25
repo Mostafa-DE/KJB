@@ -484,12 +484,12 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { Box(Modifier.width(312.dp)) { CampRow(hosting, ui(own), onQueue = {}, onLibrary = {}, onMore = { more = it }, onEnd = { ended++ }) } } }
         val activity = compose.activity
         // fx5 (items 5, 6): no "Camp" (the header's gear opens Camp settings); End first, on the side away from Next and skip.
-        val order = listOf(sharedWords("camp_end"), sharedWords("player_queue"), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), activity.getString(R.string.player_more))
+        val order = listOf(sharedWords("camp_end"), sharedWords("player_queue"), activity.getString(R.string.lib_favourite_song), activity.getString(R.string.camp_add_song), sharedWords("player_more"))
         val lefts = order.map { words -> compose.onNode(hasText(words) or hasContentDescription(words)).getBoundsInRoot().left }
         assertEquals(lefts.sorted(), lefts)
         compose.onNodeWithContentDescription(activity.getString(R.string.lib_favourite_song)).performClick()
         compose.waitUntil(10_000) { runBlocking { LibraryGraph.favourites(activity).songs.first() }.any { it.path == own } }
-        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.onNodeWithContentDescription(sharedWords("camp_end")).performClick()
         compose.runOnIdle {
             assertEquals(own, more?.path)
@@ -505,7 +505,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         compose.onNodeWithContentDescription(activity.getString(R.string.camp_leave)).assertExists()
         // Their own copy: as the host's.
-        compose.onNodeWithContentDescription(activity.getString(R.string.player_more)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.runOnIdle { assertEquals(own, more?.path) }
         // The host's copy still arriving: both wait, and say why, TalkBack too.
         more = null
@@ -2842,7 +2842,7 @@ class CampPlayerLayoutTest {
         // The owner's 4.2 r7: End, Queue, Add song and More had words under them, the heart none, so it sat higher.
         assertTrue(compose.onAllNodes(hasAnyAncestor(hasTestTag(CAMP)) and hasText("", substring = true), useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         val row = compose.onNodeWithTag(CAMP).getBoundsInRoot()
-        val buttons = (listOf(sharedWords("camp_end"), sharedWords("player_queue")) + listOf(R.string.lib_favourite_song, R.string.camp_add_song, R.string.player_more).map(activity::getString)).map { words ->
+        val buttons = (listOf(sharedWords("camp_end"), sharedWords("player_queue")) + listOf(R.string.lib_favourite_song, R.string.camp_add_song).map(activity::getString) + sharedWords("player_more")).map { words ->
             compose.onNode(hasAnyAncestor(hasTestTag(CAMP)) and hasContentDescription(words)).getBoundsInRoot()
         }
         val normalRow = compose.onNodeWithTag(NORMAL).getBoundsInRoot()

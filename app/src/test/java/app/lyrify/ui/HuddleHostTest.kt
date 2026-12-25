@@ -415,19 +415,18 @@ class HuddleHostTest {
             Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) }
         }
         assertNull(shadowOf(activity).lastRequestedPermission)
-        var holdCancelled = false
+        var updateCancelled = false
         compose.setContent {
             Shell(graph = { app ->
                 object : UiGraph by app {
                     override val settings = object : SettingsStore by app.settings {
-                        // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this call.
-                        override suspend fun update(change: (Settings) -> Settings) = app.settings.update(change).also {
-                            try {
-                                withTimeoutOrNull(10_000) { awaitCancellation() }
-                            } catch (e: CancellationException) {
-                                holdCancelled = true
-                                throw e
-                            }
+                        // Stored, then held until the screen has the stored mark: that restarts the ask's effect, which cancels this
+                        // call, now and then already in the store's own update: DataStore shows a change before it answers.
+                        override suspend fun update(change: (Settings) -> Settings) = try {
+                            app.settings.update(change).also { withTimeoutOrNull(10_000) { awaitCancellation() } }
+                        } catch (e: CancellationException) {
+                            updateCancelled = true
+                            throw e
                         }
                     }
                 }
@@ -436,8 +435,8 @@ class HuddleHostTest {
         runCatching { pumped(5_000) { shadowOf(activity).lastRequestedPermission != null } }
         assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), shadowOf(activity).lastRequestedPermission?.requestedPermissions?.toList())
         inTime("the stored asked mark") { Lyrify.settings(activity).settings.first { it.nav.huddleNotificationsAsked } }
-        runCatching { pumped(5_000) { holdCancelled } }
-        assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", holdCancelled)
+        runCatching { pumped(5_000) { updateCancelled } }
+        assertTrue("the hold ends as the stored mark restarts the ask's effect, not by its 10 s", updateCancelled)
     }
 
     @Test

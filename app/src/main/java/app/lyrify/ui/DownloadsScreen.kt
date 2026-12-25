@@ -563,6 +563,7 @@ private fun DownloadSheet(item: DownloadItem, onDismiss: () -> Unit) {
     val vpn = vpnOn()
     LyrifySheet(
         onDismiss = onDismiss,
+        room = false,
         footer = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 when (state) {
