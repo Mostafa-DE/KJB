@@ -355,6 +355,27 @@ class CoversIosTest {
     }
 
     @Test
+    fun aRowThatJustCameReadsItsFileOnceHoweverLongItsFirstFramesLast() = runComposeUiTest {
+        write("Low Harbour/tide.flac", flac(green()))
+        val counted = Counted()
+        counted.go.value = false
+        var shown by mutableStateOf(false)
+        setContent { LyrifyTheme { Column(Modifier.fillMaxSize()) { if (shown) SongCover(art("Low Harbour/tide.flac")) } } }
+        mainClock.autoAdvance = false
+        shown = true
+        // Time enough in each frame for a read to begin, as between two of a phone's.
+        repeat(3) {
+            mainClock.advanceTimeByFrame()
+            halfASecond()
+        }
+        mainClock.autoAdvance = true
+        counted.go.value = true
+        waitFor(Color.Green, "it is drawn")
+        assertEquals(listOf("tide.flac"), counted.reads.value)
+        assertEquals(1, counted.looks.value.size)
+    }
+
+    @Test
     fun aCoverInMemoryIsThereInTheFirstFrameAndASongKnownToHaveNoneIsNotReadAgain() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green()))
         write("Low Water/reed.wav", wav())
