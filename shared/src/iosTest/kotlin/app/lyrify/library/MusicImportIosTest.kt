@@ -89,8 +89,13 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
+
+/** How long iOS may take to encode a two second song: mostly under a second, but 19 s and nearly a minute were seen on a busy Mac. */
+private val ENCODED = 2.minutes
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
 class MusicImportIosTest {
@@ -549,8 +554,8 @@ class MusicImportIosTest {
         }
         wav(temporary / "tone.wav", 44_100, tone)
         val sessions = mutableListOf<AVAssetExportSession>()
-        suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
-            withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
+        suspend fun waitFor(what: String, within: Duration = 10.seconds, done: () -> Boolean) = assertNotNull(
+            withTimeoutOrNull(within) { while (!done()) delay(5.milliseconds) },
             "not $what: ${sessions.map { "status ${it.status}, ${it.progress} done" }}",
         )
         val running = launch {
@@ -564,7 +569,7 @@ class MusicImportIosTest {
                 }
             }
         }
-        waitFor("encoding") { sessions.any { it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
+        waitFor("encoding", within = ENCODED) { sessions.any { it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
         running.cancel()
         waitFor("stopped") { running.isCompleted }
         waitFor("ended by iOS") { sessions.single().status != AVAssetExportSessionStatusExporting }
@@ -849,7 +854,7 @@ class MusicImportIosTest {
         ::giveBack
     }
 
-    private suspend fun MusicImport.ended(): Adding? = withTimeout(10.seconds) { adding.first { it is Adding.Ended } }
+    private suspend fun MusicImport.ended(): Adding? = withTimeout(ENCODED) { adding.first { it is Adding.Ended } }
 
     @Test
     fun `an export that iOS cut off runs once more and neither that nor a full phone is encoded`() = runBlocking {
