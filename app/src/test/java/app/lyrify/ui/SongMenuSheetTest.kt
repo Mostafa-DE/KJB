@@ -31,6 +31,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -481,9 +482,19 @@ class SongMenuSheetTest {
             compose.waitForIdle()
             return (words + "Bridge").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }.sortedBy { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         }
+        // From the last thing to tap to the sheet's end.
+        fun under(): Float {
+            val sheet = compose.onNode(hasScrollAction())
+            sheet.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+            settle()
+            val rows = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollAction()))
+            return (sheet.getUnclippedBoundsInRoot().bottom - List(rows.fetchSemanticsNodes().size) { rows[it].getUnclippedBoundsInRoot().bottom }.max()).value
+        }
         assertEquals(listOf(words[0], words[1], "Bridge", words[2], words[3]), shown())
+        val end = under()
         out = false
         assertEquals("with no row under them", listOf(words[0], words[1], "Bridge"), shown())
+        assertEquals("the line goes with the rows", end, under(), 0.5f)
     }
 
     @Test(timeout = TIMEOUT_MS)
