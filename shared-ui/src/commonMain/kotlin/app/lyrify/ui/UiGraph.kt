@@ -395,6 +395,8 @@ data class UiFeatures(
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** What only Android's player does to the sound: Volume levelling, its boost and the Gapless playback switch. Off on the iPhone in release 1. */
+    val playerSound: Boolean,
     /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
     val mediaService: Boolean,
     /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
