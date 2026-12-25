@@ -4011,6 +4011,8 @@ class Camp(
                         joined = joined + Joined(friend.id, friend.shownName, friend.self, CampMemberState.LISTENING, meets = friend.level >= Messages.MEET_LEVEL)
                         log("camp: ${joined.size} listening")
                     }
+                    // Their Camp's copies went as they left, its LEAVE heard or not: what they ask for now goes to them again.
+                    sentFiles.removeAll { it.startsWith("${friend.id}/") }
                     null
                 }
                 else -> {
