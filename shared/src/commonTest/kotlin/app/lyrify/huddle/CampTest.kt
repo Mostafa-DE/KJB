@@ -6637,31 +6637,6 @@ class CampTest {
     }
 
     @Test
-    fun `a JOIN and a REJOIN sent again that take 10 s are no freeze`() = runTest {
-        val net = camped(listOf("kit"), iphones = setOf("rook"))
-        val rook = net["rook"]
-        assertTrue(net["wren"].camp.invite("f-rook"))
-        runCurrent()
-        rook.link.slowTo["f-wren"] = 10_000
-        launch { rook.camp.join(camp(net)) }
-        wait(30_000)
-        assertTrue(net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "rook" } > 1)
-        assertEquals(CampPhase.LISTENING, rook.view.phase)
-        assertEquals(emptyList(), rook.link.thawCalls)
-
-        rook.link.slowTo.clear()
-        assertTrue(rook.camp.stepOut(StepOut.PAUSED))
-        wait(1_000)
-        rook.link.online = false
-        rook.camp.rejoin()
-        rook.link.online = true
-        rook.link.slowTo["f-wren"] = 10_000
-        wait(60_000)
-        assertTrue(net.signals(CampSignalType.REJOIN, to = "wren").any { it.from == "rook" }, "the first was lost")
-        assertEquals(emptyList(), rook.link.thawCalls)
-    }
-
-    @Test
     fun `with no resumeGapMs a freeze changes nothing and the Camp never syncs T-A11-6`() = runTest {
         val net = camped()
         net.freeze("kit")
@@ -7436,6 +7411,31 @@ class CampTest {
         val before = net.sent.size
         wait(2_000)
         assertTrue(net.sent.drop(before).none { it.from == "wren" && it.message is Message.CampState }, "not sent again while its gate holds")
+    }
+
+    @Test
+    fun `a JOIN and a REJOIN sent again that take 10 s are no freeze`() = runTest {
+        val net = camped(listOf("kit"), iphones = setOf("rook"))
+        val rook = net["rook"]
+        assertTrue(net["wren"].camp.invite("f-rook"))
+        runCurrent()
+        rook.link.slowTo["f-wren"] = 10_000
+        launch { rook.camp.join(camp(net)) }
+        wait(30_000)
+        assertTrue(net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "rook" } > 1)
+        assertEquals(CampPhase.LISTENING, rook.view.phase)
+        assertEquals(emptyList(), rook.link.thawCalls)
+
+        rook.link.slowTo.clear()
+        assertTrue(rook.camp.stepOut(StepOut.PAUSED))
+        wait(1_000)
+        rook.link.online = false
+        rook.camp.rejoin()
+        rook.link.online = true
+        rook.link.slowTo["f-wren"] = 10_000
+        wait(60_000)
+        assertTrue(net.signals(CampSignalType.REJOIN, to = "wren").any { it.from == "rook" }, "the first was lost")
+        assertEquals(emptyList(), rook.link.thawCalls)
     }
 
     @Test
