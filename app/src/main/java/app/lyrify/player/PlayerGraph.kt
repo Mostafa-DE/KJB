@@ -35,8 +35,19 @@ class QueueFiles internal constructor(
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
 
+    /** A write of the queues failed since the last one that worked: told once, not at each try. */
+    private var failing = false
+
     override suspend fun saveBook(book: QueueBook): Boolean =
-        writeWithRetries(onFailure = { log("queues not written: ${it.javaClass.simpleName}") }) { store.updateData { book } }
+        writeWithRetries(onFailure = {
+            if (!failing) log("queues not written: ${it.javaClass.simpleName}")
+            failing = true
+        }) { store.updateData { book } }.also { written ->
+            if (written && failing) {
+                failing = false
+                log("queues written again")
+            }
+        }
 
     override suspend fun savePlace(place: PlaybackPlace) {
         withContext(io) { places.save(place) }

@@ -119,11 +119,16 @@ class OkioQueueFilesTest {
     @Test
     fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
-        val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val tries = MutableStateFlow(0)
+        val store = queues(sync = {
+            tries.update { it + 1 }
+            throw IOException("not synced")
+        })
         val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
         assertEquals(before, store.load())
-        assertEquals(4, logged.count { it == "queues not written: IOException" })
+        assertEquals(4, tries.value)
+        assertEquals(listOf("queues not written: IOException"), logged)
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
     }
@@ -164,10 +169,14 @@ class OkioQueueFilesTest {
     }
 
     @Test
-    fun `a queues file that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+    fun `a queues file that cannot be written gives false and never throws and is logged once and once more when it is written again`() = runBlocking {
         write(folder / "datastore", "a file where the folder should be")
-        assertFalse(queues().saveBook(book()))
-        assertEquals(4, logged.count { it.startsWith("queues not written: ") })
+        val queues = queues()
+        repeat(2) { assertFalse(queues.saveBook(book())) }
+        assertTrue(logged.single().startsWith("queues not written: "))
+        files.delete(folder / "datastore")
+        repeat(2) { assertTrue(queues.saveBook(book())) }
+        assertEquals(listOf("queues written again"), logged.drop(1))
     }
 
     @Test

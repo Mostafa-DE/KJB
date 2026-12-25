@@ -97,8 +97,19 @@ internal class OkioQueueFiles(
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
 
+    /** A write of the queues failed since the last one that worked: told once, not at each try. */
+    private var failing = false
+
     override suspend fun saveBook(book: QueueBook): Boolean =
-        writeWithRetries(onFailure = { log("queues not written: ${it::class.simpleName}") }) { store.updateData { book } }
+        writeWithRetries(onFailure = {
+            if (!failing) log("queues not written: ${it::class.simpleName}")
+            failing = true
+        }) { store.updateData { book } }.also { written ->
+            if (written && failing) {
+                failing = false
+                log("queues written again")
+            }
+        }
 
     /** Aside, then moved over: the place before stays when it cannot be written. */
     override suspend fun savePlace(place: PlaybackPlace) {
@@ -253,17 +264,24 @@ class PlayerCore(
      * songs, names and lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song
      * starting, skips) is written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at
      * once on a [flush]: a run of skips is two writes, not one each. A kill can lose places only, and `playback.json`
-     * holds the one playing.
+     * holds the one playing. A book not written (a full disk) is tried again at the next [flush] or change, or
+     * by itself after that calm, then twice as long each time up to [REFUSED_MAX_MS].
      */
     private suspend fun keep(read: QueueBook) {
         var written = read
+        var again = PLACES_EVERY_MS
         while (true) {
             _book.first { it !== written }
             val asked = flushes.value
             // The book as it is once the lock is held (a restore's write may have held it), and the calm counts from it.
-            val book = writing.withLock { _book.value.also { storage.saveBook(it) } }
-            written = book
+            val book = writing.withLock { _book.value.also { if (storage.saveBook(it)) written = it } }
             withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
+            if (written === book) {
+                again = PLACES_EVERY_MS
+            } else {
+                withTimeoutOrNull(again - PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || now !== book }.first { it } }
+                again = (again * 2).coerceAtMost(REFUSED_MAX_MS)
+            }
         }
     }
 
@@ -524,6 +542,9 @@ class PlayerCore(
 
 /** A book change that only moves places waits at most this long after the write before ([PlayerCore.flush] sooner). */
 private const val PLACES_EVERY_MS: Long = 10_000
+
+/** The longest wait before a book not written is tried again by itself ([PlayerCore.keep]). */
+private const val REFUSED_MAX_MS: Long = 5 * 60_000
 
 /**
  * Whether [after] is [before] with only places moved: each queue's song, position and last play, and both jump counts,
