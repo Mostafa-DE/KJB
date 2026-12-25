@@ -151,7 +151,6 @@ internal open class FileCovers(
         } finally {
             if (--reading.waiting == 0) {
                 readings.remove(picture)
-                reading.found.cancel()
             }
         }
     }

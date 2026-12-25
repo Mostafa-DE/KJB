@@ -620,7 +620,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         } else {
             // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
             // Under one that holds its place it waits instead, and only its action, tapped as it fades, ends it ([ToastPill]).
-            if (toast.holds && up?.toast?.holds == false) waiting = up else up?.result?.complete(End.REPLACED)
+            up?.result?.complete(End.REPLACED)
             current = shown
             shown.begun.complete()
         }

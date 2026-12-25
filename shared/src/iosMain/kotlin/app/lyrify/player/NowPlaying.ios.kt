@@ -195,7 +195,7 @@ internal class NowPlaying(
 
     private fun play(): MPRemoteCommandHandlerStatus {
         soundRefused = false
-        player.setPlayWhenReady(true)
+        player.setPlayWhenReady(true, tapped = true)
         return when {
             soundRefused -> MPRemoteCommandHandlerStatusCommandFailed
             // A live Camp waiting at a song's end takes the Play and stays paused till its next song.
