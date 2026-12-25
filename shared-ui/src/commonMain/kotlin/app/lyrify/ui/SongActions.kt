@@ -150,22 +150,31 @@ fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Bo
 enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVERS_TAGS, EDIT_ALBUM, RENAME_ARTIST, MERGE_WITH }
 
 /**
- * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Covers & tags when
- * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]).
+ * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Play next while
+ * there is one ([playNext], [rememberPlayNextTo]). [coversTags], [addTo], [send] and [edit]: what this phone's KJB has
+ * ([UiFeatures]).
  */
-fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
+fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true, addTo: Boolean = true, send: Boolean = true, edit: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
     when (row) {
         CollectionRow.PLAY_NEXT -> playNext
+        CollectionRow.ADD_TO -> addTo
+        CollectionRow.SEND -> send
         CollectionRow.GO_TO_ARTIST -> artistPage
         CollectionRow.COVERS_TAGS -> coversTags
+        CollectionRow.EDIT_ALBUM -> edit
         CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH -> false
         else -> true
     }
 }
 
-/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]). */
-fun artistRows(playNext: Boolean = true): List<CollectionRow> =
-    listOfNotNull(CollectionRow.PLAY_NEXT.takeIf { playNext }, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH)
+/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]); [addTo] and [edit] as [albumRows]'. */
+fun artistRows(playNext: Boolean = true, addTo: Boolean = true, edit: Boolean = true): List<CollectionRow> = listOfNotNull(
+    CollectionRow.PLAY_NEXT.takeIf { playNext },
+    CollectionRow.ADD_TO.takeIf { addTo },
+    CollectionRow.SHUFFLE,
+    CollectionRow.RENAME_ARTIST.takeIf { edit },
+    CollectionRow.MERGE_WITH.takeIf { edit },
+)
 
 /** What the rows of an album's or an artist's "⋯" do, each on the page's collection. */
 interface CollectionActions {

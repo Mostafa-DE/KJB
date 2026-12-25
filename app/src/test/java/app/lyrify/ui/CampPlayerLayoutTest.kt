@@ -1150,7 +1150,7 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { Column(Modifier.width(312.dp).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, onChapters = {}) } } }
         val activity = compose.activity
         // fx5 (item 8): no Share or Send beside the title.
-        compose.onNodeWithContentDescription(activity.getString(R.string.share)).assertDoesNotExist()
+        compose.onNodeWithContentDescription(sharedWords("share")).assertDoesNotExist()
         compose.onNodeWithContentDescription(activity.getString(R.string.huddle_send)).assertDoesNotExist()
         val title = compose.onNodeWithText(song.title).getBoundsInRoot()
         assertEquals(312f, (title.right - title.left).value, 1f)
@@ -3529,7 +3529,7 @@ class CampPlayerLayoutTest {
         compose.waitUntil(5_000) { camp.view.value.suggestions.isEmpty() }
         compose.onNodeWithText(suggests).assertDoesNotExist()
         camp(hosting.copy(suggestions = listOf(bell)))
-        compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction()).performClick()
+        compose.onNode(hasText(sharedWords("lib_add")) and hasClickAction()).performClick()
         compose.waitUntil(5_000) { toasts.current?.toast?.text == sharedWords("camp_suggest_added", "Brass Bell") }
         assertEquals(emptyList<CampSuggestion>(), camp.view.value.suggestions)
     }
@@ -4458,7 +4458,7 @@ class CampPlayerLayoutTest {
         val tide = CampSuggestion("sg-2", "f-kit", "Kit", CampSong(CardSong("Tide Bell", "Rook Ellery", null, 190_000), "h-tide"))
         compose.setContent { Shell(1f) { CampBars() } }
         camp(hosting.copy(suggestions = listOf(bell, tide)))
-        val add = compose.onNode(hasText(activity.getString(R.string.lib_add)) and hasClickAction())
+        val add = compose.onNode(hasText(sharedWords("lib_add")) and hasClickAction())
         // Both taps before the next frame: a touch moves the test clock on, a click action does not.
         val click = add.fetchSemanticsNode().config[SemanticsActions.OnClick].action!!
         compose.runOnUiThread {

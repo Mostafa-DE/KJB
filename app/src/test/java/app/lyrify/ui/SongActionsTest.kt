@@ -211,8 +211,10 @@ class SongActionsTest {
             listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.SEND, CollectionRow.GO_TO_ARTIST, CollectionRow.COVERS_TAGS, CollectionRow.EDIT_ALBUM),
             albumRows(artistPage = true, coversTags = true),
         )
-        // An album artist without a page has no Go to artist; until its slot is filled, no Covers & tags.
+        // An album artist without a page has no Go to artist; a phone without Covers & tags has no row for it.
         assertEquals(listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.SEND, CollectionRow.EDIT_ALBUM), albumRows(artistPage = false, coversTags = false))
+        // A phone without the song sheets, Send, and Edit tags.
+        assertEquals(listOf(CollectionRow.PLAY_NEXT, CollectionRow.SHUFFLE, CollectionRow.GO_TO_ARTIST), albumRows(artistPage = true, coversTags = false, addTo = false, send = false, edit = false))
     }
 
     @Test
@@ -221,6 +223,7 @@ class SongActionsTest {
             listOf(CollectionRow.PLAY_NEXT, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH),
             artistRows(),
         )
+        assertEquals(listOf(CollectionRow.PLAY_NEXT, CollectionRow.SHUFFLE), artistRows(addTo = false, edit = false))
     }
 
     @Test
@@ -376,10 +379,10 @@ class SongActionsTest {
         assertTrue(host.contains("val playNext = rememberPlayNextTo() != null"))
         assertTrue(host.contains("rows = sheetRows(step.place, album != null, artists.isNotEmpty(), SongSheetSlots.coversTags != null, cut, suggested, playNext),"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("camp.takeIf { playNext.value == PlayNextTo.CAMP }?.add(songs)"))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()
         assertTrue(collections.contains("if (rememberPlayNextTo() == null) return null"))
-        assertTrue(collections.contains("playNext = playSongsNext != null),"))
-        assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null),"))
+        assertTrue(collections.contains("            playNext = playSongsNext != null,\n"))
+        assertTrue(collections.contains("rows = artistRows(playNext = playSongsNext != null, "))
         val more = File("src/main/java/app/lyrify/ui/QueuesPage.kt").readText().substringAfter("private fun QueueMoreSheet(").substringBefore("\n}\n")
         assertTrue(more.contains("val playNext = rememberPlayNextTo()"))
         assertTrue(more.contains("if (playNext != null) ActionRow(R.drawable.ic_queue_play_next"))

@@ -3,7 +3,6 @@
 <resources>
     <!-- The list header -->
     <string name="lib_shuffle">Shuffle</string>
-    <string name="lib_play">Play</string>
     <!-- The word under a list's count. -->
     <plurals name="lib_noun_songs">
         <item quantity="one">song</item>
@@ -21,8 +20,6 @@
     <string name="lib_after">%1$s · %2$s</string>
 
     <!-- Sorting -->
-    <string name="lib_sort_title">Title</string>
-    <string name="lib_sort_track">Track</string>
     <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
     <string name="lib_sort_custom">Custom order</string>
     <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
@@ -35,7 +32,6 @@
     <!-- The tabs and their pages -->
     <string name="lib_unreadable_title">Can\'t read your songs</string>
     <string name="lib_unreadable">Turn on All files access in Settings.</string>
-    <string name="lib_unknown_album">Unknown album</string>
     <!-- The Favourites row at the top of Songs, with no favourite songs. -->
     <string name="lib_none_yet">None yet</string>
     <string name="lib_queues">Queues</string>
@@ -66,15 +62,11 @@
         <item quantity="one">Its %d song is hidden or not on this phone.</item>
         <item quantity="other">Its %d songs are hidden or not on this phone.</item>
     </plurals>
-    <string name="lib_gone_title">Not on your phone</string>
-    <string name="lib_gone">It was moved, renamed or deleted.</string>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>
     <!-- Every heart's label while it is on: a song's, or an album, artist, folder or playlist page's. -->
     <string name="lib_unfavourite">Remove from Favourites</string>
-    <string name="lib_more_album">More for this album</string>
-    <string name="lib_more_artist">More for this artist</string>
     <string name="lib_more_playlist">More for this playlist</string>
     <string name="lib_edit_album">Edit album</string>
     <string name="lib_rename">Rename</string>
@@ -96,7 +88,6 @@
 
     <!-- The song sheet -->
     <string name="lib_play_next">Play next</string>
-    <string name="lib_favourite">Favourite</string>
     <string name="lib_edit_tags">Edit tags</string>
     <string name="lib_trash_changed">This song changed. Try again.</string>
 
@@ -112,8 +103,7 @@
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
 
-    <!-- Selection -->
-    <string name="lib_add">Add</string>
+    <!-- A queue's swipe -->
     <string name="lib_more">More</string>
 
     <!-- A toast's action after a change that can be taken back -->

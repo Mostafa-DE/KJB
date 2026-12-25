@@ -142,7 +142,7 @@ internal fun SelectableLyrics(
             withContext(NonCancellable) {
                 val all = lyricsTextOf(context, path, title, artist, entry)
                 if (all == null) {
-                    toasts.say(resources, Shared.NoLyrics)
+                    toasts.say(Shared.NoLyrics)
                 } else {
                     copy(context.applicationContext, resources.getString(R.string.lyrics_copy_all), all)
                     // Android 13 and later show their own note when something is copied.
@@ -286,7 +286,6 @@ private const val KJB_ITEMS_ORDER = 50
 @Composable
 internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val resources = LocalResources.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val layer = rememberGraphicsLayer()
@@ -297,7 +296,7 @@ internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
         footer = {
             LyrifyButton(
                 stringResource(R.string.insights_share),
-                onClick = { scope.launch { toasts.say(resources, sharePicture(context, layer, "quote", quote.title)) } },
+                onClick = { scope.launch { toasts.say(sharePicture(context, layer, "quote", quote.title)) } },
                 Modifier.fillMaxWidth(),
                 icon = R.drawable.ic_share,
             )

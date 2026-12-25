@@ -48,6 +48,7 @@ import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
@@ -68,6 +69,7 @@ import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.Messages
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -78,6 +80,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.albumKey
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -97,6 +100,20 @@ import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
+import app.lyrify.tags.CoversTags
+import app.lyrify.tags.CoversTagsStore
+import app.lyrify.tags.FakeAlbumSource
+import app.lyrify.tags.TagDirs
+import app.lyrify.tags.TagsGraph
+import app.lyrify.tags.UndoStore
+import app.lyrify.tags.lookup.AlbumMatch
+import app.lyrify.tags.lookup.Credit
+import app.lyrify.tags.lookup.Lookup
+import app.lyrify.tags.lookup.MbMedium
+import app.lyrify.tags.lookup.MbRelease
+import app.lyrify.tags.lookup.MbTrack
+import app.lyrify.tags.lookup.MetaAnswer
+import app.lyrify.tags.lookup.Proposal
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -122,12 +139,15 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.io.File
 import java.time.ZoneId
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.datetime.toKotlinYearMonth
 import kotlin.coroutines.ContinuationInterceptor
+import kotlin.io.path.createTempDirectory
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -547,6 +567,121 @@ class LibrarySmoothnessTest {
         compose.waitUntil(10_000) { stored.value.library.listSorts[SongList.FOLDER] == ListSort(SortSongs.FILE_NAME, reversed = true) }
         changed { compose.onNode(hasText("File name") and isSelected()).performClick() }
         assertEquals(ListSort(SortSongs.FILE_NAME, reversed = true), stored.value.library.listSorts[SongList.FOLDER])
+    }
+
+    @Test(timeout = 60_000)
+    fun anAlbumsAnArtistsAndAFoldersPageOfferOnlyWhatThisPhoneHasAndTheirRowsGoToItsGraph() {
+        val app = uiGraph
+        val asked = mutableListOf<String>()
+        var has by mutableStateOf(app.features)
+        var page by mutableStateOf<Page.CollectionPages>(Page.Album(albumKey(songs.first())!!))
+        compose.setContent {
+            val graph = remember(has) {
+                object : UiGraph by app {
+                    override val features = has
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+
+                    @Composable
+                    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = remember(name) {
+                        object : ArtistEdits {
+                            override fun rename() { asked += "rename $name" }
+
+                            override fun merge() { asked += "merge $name" }
+                        }
+                    }
+
+                    override fun openAlbumCoversTags(song: Song, nav: Navigator) { asked += "covers ${song.title}" }
+
+                    @Composable
+                    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Text("book ${folder.name}")
+                }
+            }
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(page, has) { CollectionPage(page) } } }
+        }
+        fun shown(vararg words: String) = words.filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
+        fun open(menu: String, row: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(menu)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords(menu)).performClick()
+            compose.waitUntil(10_000) { shown(row).isNotEmpty() }
+        }
+        val album = arrayOf("lib_play_next", "lib_add_to", "huddle_send", "player_menu_artist", "tools_covers", "lib_edit_album")
+        val artist = arrayOf("lib_play_next", "lib_add_to", "edit_rename_artist", "edit_merge_with")
+        val less = app.features.copy(songSheets = false, sendSongs = false, coversTags = false, tagEditing = false, suggestions = false, books = false)
+
+        open("lib_more_album", "lib_play_next")
+        compose.onNodeWithText("5 songs · 16 min").assertExists()
+        assertEquals(album.toList() + "suggest_more_like", shown(*album, "suggest_more_like"))
+        compose.onNodeWithText(sharedWords("tools_covers")).performClick()
+        compose.runOnIdle { page = Page.Artist("Made-up artist") }
+        open("lib_more_artist", "lib_play_next")
+        assertEquals(artist.toList() + "suggest_more_like", shown(*artist, "suggest_more_like"))
+        compose.onNodeWithText(sharedWords("edit_rename_artist")).performClick()
+        open("lib_more_artist", "edit_merge_with")
+        compose.onNodeWithText(sharedWords("edit_merge_with")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("covers Kit made-up song 1", "rename Made-up artist", "merge Made-up artist"), asked)
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        open("lib_more_folder", "lib_hide_folder")
+        compose.onNodeWithText("book Made up").assertExists()
+
+        compose.runOnIdle { has = less; page = Page.Album(albumKey(songs.first())!!) }
+        open("lib_more_album", "lib_play_next")
+        assertEquals(listOf("lib_play_next", "player_menu_artist"), shown(*album, "suggest_more_like"))
+        compose.runOnIdle { page = Page.Artist("Made-up artist") }
+        open("lib_more_artist", "lib_play_next")
+        assertEquals(listOf("lib_play_next"), shown(*artist, "suggest_more_like"))
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        open("lib_more_folder", "lib_hide_folder")
+        assertEquals(0, compose.onAllNodesWithText("book Made up").fetchSemanticsNodes().size)
+    }
+
+    /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */
+    @Test(timeout = 60_000)
+    fun theCollectionMenusOpenTheAppsOwnRenameMergeCoversAndBooks() {
+        useLibrary(songs)
+        useCovers(songs)
+        lateinit var nav: Navigator
+        var page by mutableStateOf<Page.CollectionPages>(Page.Artist("Made-up artist"))
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                nav = LocalNavigator.current
+                if (nav.state.pages.lastOrNull() == Page.CoversTags) CoversTagsPage() else key(page) { CollectionPage(page) }
+            }
+        }
+        fun shows(text: String) {
+            runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+            assertTrue(text, compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty())
+        }
+        fun menu(words: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(words)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords(words)).performClick()
+        }
+        fun tap(row: String) {
+            shows(sharedWords(row))
+            compose.onNodeWithText(sharedWords(row)).performClick()
+        }
+        try {
+            menu("lib_more_artist")
+            tap("edit_merge_with")
+            shows(compose.activity.getString(R.string.edit_merge_artists))
+            // An artist no page shows: the sheet goes, and none is left for another test.
+            compose.runOnIdle { openRename("") }
+            menu("lib_more_artist")
+            tap("edit_rename_artist")
+            shows(compose.activity.getString(R.string.edit_next))
+        } finally {
+            compose.runOnIdle { openRename("") }
+        }
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        menu("lib_more_folder")
+        shows(sharedWords("book_mark"))
+        compose.runOnIdle { page = Page.Album(albumKey(songs.first())!!) }
+        menu("lib_more_album")
+        tap("tools_covers")
+        compose.waitForIdle()
+        assertEquals(Page.CoversTags, nav.state.pages.lastOrNull())
+        // The album's review, no song ticked: from a song's sheet that song would be.
+        shows(compose.activity.resources.getQuantityString(R.plurals.tags_change_songs, 0, 0))
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
@@ -971,7 +1106,7 @@ class LibrarySmoothnessTest {
             runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
             compose.setContent { Shell(written, lyricsOnce = true) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
-            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", sharedWords("lib_sort_title"))).onFirst().performClick()
             val plain = sharedWords("lib_filter_plain")
             compose.waitUntil(5_000) { compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.runOnUiThread { written.value = LedgerState(entries = Counted(written.value.entries + (songs[1].path to synced(songs[1]))) { reads += Thread.currentThread() }) }
@@ -1254,7 +1389,7 @@ class LibrarySmoothnessTest {
             compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
             compose.mainClock.autoAdvance = false
-            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", sharedWords("lib_sort_title"))).onFirst().performClick()
             val plain = sharedWords("lib_filter_plain")
             run {
                 repeat(500) {
@@ -1437,13 +1572,45 @@ class LibrarySmoothnessTest {
         libraryBack = { LibraryGraph.putRepository(before) }
     }
 
+    /** The app's Covers & tags looks [songs]' album up as a made-up release of the same songs, and changes nothing. */
+    private fun useCovers(songs: List<Song>) {
+        val credit = Credit(listOf(Credit.Part("Made-up artist")))
+        val tracks = songs.mapIndexed { i, song -> MbTrack("t$i", "r$i", i + 1, song.title, song.durationMs, credit) }
+        val release = MbRelease("made-up", "Made up", credit, releaseGroup = null, trackCount = tracks.size, media = listOf(MbMedium(1, "CD", tracks.size, tracks)))
+        val folder = createTempDirectory("kjb-covers").toFile()
+        val covers = CoversTags(
+            songs = { songs },
+            source = FakeAlbumSource().apply {
+                answer = { Lookup.Done(Proposal.Ready(AlbumMatch.match(it, release))) }
+                previewOf = { MetaAnswer.NotFound }
+            },
+            write = { _, _, _, _, _ -> error("nothing is changed here") },
+            undoEntry = { error("nothing is undone here") },
+            undo = UndoStore(TagDirs(folder) {}),
+            store = CoversTagsStore(File(folder, "covers-tags.json")),
+            lyrics = { _, _ -> },
+            coversChanged = {},
+            access = { true },
+            scope = scope,
+        )
+        val field = TagsGraph::class.java.getDeclaredField("coversTags").apply { isAccessible = true }
+        val before = field.get(TagsGraph)
+        field.set(TagsGraph, covers)
+        coversBack = {
+            field.set(TagsGraph, before)
+            folder.deleteRecursively()
+        }
+    }
+
     private var libraryBack: () -> Unit = {}
+    private var coversBack: () -> Unit = {}
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @After
     fun putTheLibraryBack() {
         libraryBack()
         scope.cancel()
+        coversBack()
     }
 
     /**
