@@ -26,6 +26,7 @@ import java.io.File
 class QueueScreensTest {
     private val player = File("src/main/res/values/strings_player.xml").readText()
     private val library = File("src/main/res/values/strings_library.xml").readText()
+    private val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText()
 
     /** The text of the string or plurals [name] in [resources]; null when there is none. */
     private fun named(resources: String, name: String): String? =
@@ -111,11 +112,11 @@ class QueueScreensTest {
 
     @Test
     fun `the Queue sheet's other queues say what they are, so they never read as lyrics`() {
-        assertEquals("Other queues", named(player, "queue_others"))
-        val hint = checkNotNull(named(player, "queue_others_hint"))
+        assertEquals("Other queues", named(shared, "queue_others"))
+        val hint = checkNotNull(named(shared, "queue_others_hint"))
         assertTrue(hint, "waiting to play" in hint)
         assertTrue(hint, hint.length <= 60)
-        assertNull(named(player, "queue_recent"))
+        assertNull(named(player, "queue_recent") ?: named(shared, "queue_recent"))
     }
 
     @Test

@@ -5,6 +5,8 @@ package app.lyrify.books
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Move
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
@@ -15,6 +17,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Switched
 import app.lyrify.player.skipAmounts
 import app.lyrify.settings.PlaybackSettings
+import kotlinx.coroutines.flow.first
 
 /** A book's jumps back and forward, whatever the music's "Skip amounts". */
 const val BOOK_SKIP_MS: Long = 30_000
@@ -92,12 +95,18 @@ fun QueueBook.toBookmark(path: String, positionMs: Long, library: Library?, now:
 
 /**
  * Chapter [index] of the book playing ([book]) from its start ([chapterPlace]), for the player's chapter Next and
- * Previous, a chapter's tap and the cover's swipe: the book's own queue goes there ([playBookAt]), its part put back
- * first when it was taken out of the queue, so no chapter is ever out of reach (BC1). That queue is the one the player
- * plays as the book, found by its key in [library] as [playingBook] does: also one saved under the book's id before PF10.
+ * Previous, a chapter's tap and the cover's swipe ([toPlace]), so no chapter is ever out of reach (BC1).
  */
 fun QueueBook.toChapter(book: BookNow, index: Int, library: Library?, now: Long): Switched =
-    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == book.book.id })
+    toPlace(BookStart(book.book, chapterPlace(book, index)), library, now)
+
+/**
+ * The book playing goes to [start] ([playBookAt]) in its own queue, a part taken out of the queue put back first. That
+ * queue is the one the player plays as the book, found by its key in [library] as [playingBook] does: also one saved
+ * under the book's id before PF10.
+ */
+fun QueueBook.toPlace(start: BookStart, library: Library?, now: Long): Switched =
+    playBookAt(start, now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == start.book.id })
 
 /**
  * [switched], what a list's tap or a queue's song, Resume or Play from start made of this book of queues; or, when the song
@@ -111,6 +120,23 @@ fun QueueBook.asBook(switched: Switched, library: Library?, state: BookState, no
     if (playingBook(queue, library)?.book?.id == start.book.id) return switched
     return playBook(start, now)
 }
+
+/**
+ * A list's tap, a queue's song or Play from start, in the app or the car ([change]), or the book's own queue when the song
+ * it starts is a book's file ([asBook], by the [library] as it is then and [books]): a book always plays as a book. The
+ * user's [move] is noted as [PlayerCore.switch] notes it, and the part it plays told to [books] ([BookStore.tapped]).
+ * False when refused (the host's copy of its Camp queue).
+ */
+fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Move = Move.PICK, change: (QueueBook) -> Switched): Boolean =
+    switch(move) { queues ->
+        val known = library()
+        val made = change(queues)
+        queues.asBook(made, known, books.state.value, now()).also { started ->
+            val part = playingBook(started.book.current, known)?.takeIf { made.book !== queues } ?: return@also
+            // "Play from start" on the book's own queue means its start, also when the kept place is in that part.
+            if (move == Move.START && started === made) books.chose(part.book) else books.tapped(part)
+        }
+    }
 
 /**
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
@@ -186,3 +212,20 @@ fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByC
  * song of a book's [queue], as [playsAsBook] decides then: a book resumed in its queue on a cold start is no music play.
  */
 fun playIsBook(path: String, queue: Queue?, library: Library?): Boolean = isBookPart(path, library) || library == null && inBook(queue)
+
+/**
+ * "Resume" on queue [queueId] from the queues pages ([resumeAsBook]), once the queues are read: an "Opened file" queue's
+ * cache copy is looked up by [copyOf] first, and the place an Opened file queue goes on at as its book is kept in
+ * `books.json` ([books], [keptFor]). False, changing nothing, when another queue started while the copy was looked up:
+ * the later start wins. Like any Resume, a queue started ([Move.START]) for the play counter. Main thread.
+ */
+suspend fun PlayerCore.resumeIntoBook(queueId: String, library: Library?, books: BookStore, copyOf: suspend (String) -> Song?): Boolean {
+    ready.first { it }
+    val was = book.value.currentId
+    val item = book.value.queue(queueId)?.takeIf { it.source.kind == SourceKind.OPENED }?.current?.song
+    val copy = if (library != null && item != null) copyOf(item.path) else null
+    if (book.value.currentId != was) return false
+    switch(Move.START) { it.resumeAsBook(queueId, library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()) }
+    if (item != null) books.change { it.keptFor(book.value, library, now()) }
+    return true
+}

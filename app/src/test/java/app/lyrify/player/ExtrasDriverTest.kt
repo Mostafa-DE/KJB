@@ -247,6 +247,44 @@ class ExtrasDriverTest {
         }
     }
 
+    @Test
+    fun `a part read only after a song started is let go, so nothing jumps nor loops by itself, and with none started it is back`() = runTest {
+        val part = AbPart(long.path, 60_000, 90_000)
+        listOf(long, short, null).forEach { started ->
+            val disk = FailingRead(SongState(places = mapOf(other.path to 10_000L), part = part))
+            val port = FakeExtrasPort()
+            val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+            val run = Run(port, MemoryStorage(), extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+            backgroundScope.launch { run.driver.run() }
+            runCurrent()
+            started?.let { run.start(it) }
+            run.driver.playingChanged(started != null)
+            disk.fails = false
+            advanceTimeBy(31_000)
+
+            assertTrue(extras.readable)
+            assertEquals("${started?.path}", emptyList<Pair<Int, Long>>(), port.seeks)
+            assertEquals("${started?.path}", part.takeIf { started == null }, extras.state.value.part)
+            assertEquals("${started?.path}", part.takeIf { started == null }, disk.stored.part)
+        }
+    }
+
+    @Test
+    fun `a song's own speed set before song state is read only later goes with the song when its file moves`() = runTest {
+        val disk = FailingRead(SongState(places = mapOf(long.path to 60_000L), ids = mapOf(long.path to 101L)))
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        runCurrent()
+        extras.change { it.copy(usual = Speed(1.5f)).thisSongOnly(other.song, on = true, usualBefore = Speed()) }
+        disk.fails = false
+        advanceTimeBy(2_000)
+
+        val moved = other.song.copy(path = "/storage/emulated/0/Music/Harbour Glass/Loose Thread.mp3")
+        extras.change { state -> state.refresh { song -> if (song.mediaStoreId == moved.mediaStoreId) moved else song.takeIf { it.path == long.path } } }
+        runCurrent()
+        assertEquals(mapOf(moved.path to Speed(1.5f)), extras.state.value.speeds)
+        assertEquals(extras.state.value, disk.stored)
+    }
+
     // Books (books/BookPlayback.kt)
 
     @Test

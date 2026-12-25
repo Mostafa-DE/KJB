@@ -4,6 +4,7 @@ import androidx.datastore.core.IOException as DataStoreIOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
@@ -58,14 +59,14 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
 }
 
 /**
- * This as the IOException it is, or null for anything else. On the iPhone DataStore's (a CorruptionException it could not
- * start over from) is a class of its own, not okio's; on Android both are java.io's.
+ * This as okio's IOException, or null when it is no IOException. On the iPhone DataStore has an IOException class of its
+ * own, thrown when it cannot start a damaged file over (CorruptionException); on Android both are java.io's.
  */
 internal fun Throwable.asIOException(): IOException? = this as? IOException ?: (this as? DataStoreIOException)?.let { IOException(it.message, it) }
 
 /**
  * A store's data read again after a failed read, for as long as it is collected ([reading]): an iPhone woken before its
- * first unlock cannot read files yet. One per store.
+ * first unlock cannot read files yet, and a damaged file cannot be started over while there is no room. One per store.
  */
 internal class ReadAgain {
     /** Counts what [worked]: the file can be read then, so no collector waits longer. */
@@ -88,6 +89,9 @@ internal class ReadAgain {
             },
         )
     }
+
+    /** What [load] gives, once it can. */
+    suspend fun <T : Any> read(load: suspend () -> T): T = reading<T?>(flow { emit(load()) }) { null }.filterNotNull().first()
 
     private companion object {
         const val FIRST_WAIT_MS: Long = 1_000

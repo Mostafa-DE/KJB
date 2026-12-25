@@ -92,6 +92,15 @@ import app.lyrify.settings.DockTab
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+/** Queues (the queue playing, then Recent), or one queue's page; [root]: Queues as the bar's own item (KJB 3.1). */
+@Composable
+fun QueuePage(page: Page.QueuePages, root: Boolean = false) {
+    when (page) {
+        Page.Queues -> QueuesPage(root)
+        is Page.Queue -> OneQueuePage(page.id)
+    }
+}
+
 /**
  * The Queues page: the queue playing, then the pinned queues and Recent ([QueuesList]); each opens the queue's page. As
  * the bar's item ([root]) it has the bar's header and no Back, and its icon tapped again goes to the top. A queue swiped
@@ -502,7 +511,7 @@ private fun QueueLine(queue: Queue, book: QueueBook, ticked: Boolean?, actions: 
     val context = LocalContext.current
     val name = queueLabel(context, book, queue)
     val size = pluralStringResource(R.plurals.queue_songs, queue.items.size, queue.items.size)
-    val line = stringResource(R.string.queue_line, size, place(context, queue, ui = null))
+    val line = stringResource(R.string.queue_line, size, place(queue, ui = null))
     val reduced = LocalReducedMotion.current
     Row(
         verticalAlignment = Alignment.CenterVertically,

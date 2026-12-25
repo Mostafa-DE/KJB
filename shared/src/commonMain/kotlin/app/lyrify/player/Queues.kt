@@ -668,10 +668,11 @@ data class QueueBook(
     /**
      * These queues, made while the [kept] ones could not be read, with all of those: these keep their ids and uids, so the
      * player goes on, the kept ones get new ones. The one playing here plays on, and the kept one that was playing is left
-     * for it as from a tap ([switchTo]); with none playing here, it plays.
+     * for it as from a tap ([switchTo]); with none playing here, it plays. With nothing made here the kept ones stay as they
+     * are; a queue made and deleted counts, as its Undo may still come.
      */
     fun over(kept: QueueBook, now: Long): QueueBook {
-        if (queues.isEmpty()) return kept
+        if (this == QueueBook()) return kept
         val ids = kept.queues.withIndex().associate { (i, queue) -> queue.id to "q${nextId + i}" }
         val theirs = kept.queues.map { queue ->
             queue.copy(id = ids.getValue(queue.id), items = queue.items.map { it.copy(uid = nextUid + it.uid) }, unshuffled = queue.unshuffled?.map { nextUid + it })

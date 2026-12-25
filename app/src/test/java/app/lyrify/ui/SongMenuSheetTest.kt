@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import app.lyrify.R
+import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -419,6 +420,28 @@ class SongMenuSheetTest {
             compose.onAllNodesWithContentDescription("Lyrics file, The synced .lrc, as it is").assertCountEquals(0)
         } finally {
             folder.deleteRecursively()
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun undoOfMarkAsBookTakesBackThatMarkAloneNotOneThatCameMeanwhile() {
+        val books = BooksGraph.store(compose.activity)
+        compose.waitUntil(30_000) { shadowOf(Looper.getMainLooper()).idle(); books.ready.value }
+        val before = books.state.value
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.List))
+        try {
+            compose.setContent { Shell { Box { ToastSlot(); SongSheetsHost(sheets, ui) } } }
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords("book_mark")).performScrollTo().performClick()
+            settle()
+            assertEquals(before.marks.songs + bell.path, books.state.value.marks.songs)
+            // As the marks kept in books.json come, when it could not be read at first.
+            compose.runOnUiThread { books.change { it.markFolder("Music/Rips", emptyList(), on = true) } }
+            compose.onNodeWithText(text(R.string.player_undo)).performClick()
+            settle()
+            assertEquals(before.marks.copy(folders = before.marks.folders + "Music/Rips"), books.state.value.marks)
+        } finally {
+            compose.runOnUiThread { books.change { before } }
         }
     }
 

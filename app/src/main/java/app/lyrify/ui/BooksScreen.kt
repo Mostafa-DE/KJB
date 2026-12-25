@@ -98,13 +98,13 @@ fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != Librar
 
 // The menus
 
-/** A book row of the song or folder menu acted on: [change] to `books.json`, then its toast, whose Undo puts the marks back. */
+/** A book row of the song or folder menu acted on: [change] to `books.json`, then its toast, whose Undo takes back what it changed. */
 internal suspend fun ToastState.markBooks(context: Context, resources: Resources, marked: Boolean, change: (BookState) -> BookState) {
     val store = BooksGraph.store(context)
     val before = store.state.value.marks
     store.change(change)
     val undo = show(Toast(resources.getString(if (marked) R.string.book_marked else R.string.book_unmarked), R.drawable.ic_auto_stories, action = resources.getString(R.string.player_undo)))
-    if (undo) store.change { it.copy(marks = before) }
+    if (undo) store.change { it.copy(marks = it.marks.undone(before, change(BookState(marks = before)).marks)) }
 }
 
 /**
@@ -322,6 +322,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
         Text(book.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp).semantics { heading() })
         if (bookStatus(book, state) !is BookStatus.NotStarted) {
             SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over)) {
+                store.chose(book)
                 store.change { it.startOver(book) }
                 onDismiss()
             }

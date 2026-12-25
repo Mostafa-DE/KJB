@@ -25,11 +25,13 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.settings.SettingsStore
 import app.lyrify.suggestions.SuggestionsGraph
 import kotlinx.coroutines.Job
@@ -46,7 +48,7 @@ class AndroidUiGraph(
     override val features: UiFeatures = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, suggestions = true,
+        huddle = true, photos = true, songSheets = true, suggestions = true,
     )
 
     override suspend fun addFavourite(target: FavouriteTarget) {
@@ -108,6 +110,18 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = app.lyrify.ui.rememberWhyThis(ui)
+
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = app.lyrify.ui.rememberReason(song, after)
+
+    @Composable
+    override fun SmartShuffleCard() = app.lyrify.ui.SmartShuffleCard()
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = app.lyrify.ui.AutoplayCard(queue)
+
+    @Composable
+    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = SongSheetsHost(sheets, ui, onActed)
 
     override suspend fun smartShuffleOneIn(): Int = SuggestionsGraph.suggestions(context).mix().oneIn
 

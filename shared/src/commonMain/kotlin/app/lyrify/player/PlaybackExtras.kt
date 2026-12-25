@@ -4,6 +4,7 @@ package app.lyrify.player
 
 import app.lyrify.books.Book
 import app.lyrify.data.ReadAgain
+import app.lyrify.data.asIOException
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
@@ -14,21 +15,20 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okio.IOException
 import kotlin.math.abs
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -63,6 +63,12 @@ data class Speed(val speed: Float = 1f, val keepPitch: Boolean = true, val semit
  * made (ms since 1970), 0 for one made before KJB kept that (3.1.1 and earlier): Tools > Bookmarks lists the newest first.
  */
 data class Bookmark(val id: Long, val positionMs: Long, val note: String, val addedAt: Long = 0)
+
+/** [mark] as it is among these: under its id, or the new one it got as song state was read after it was made ([SongState.over]). */
+fun List<Bookmark>.same(mark: Bookmark): Bookmark? {
+    val here = filter { it.positionMs == mark.positionMs && it.addedAt == mark.addedAt }
+    return here.find { it.id == mark.id } ?: here.find { it.addedAt > 0 }
+}
 
 /** A bookmark with the song it is in: a list of a book's bookmarks holds several parts. */
 data class SongMark(val song: SongRef, val mark: Bookmark)
@@ -134,6 +140,9 @@ data class SongState(
         if (list.none { it.id == id }) return this
         return copy(bookmarks = bookmarks + (path to list.map { if (it.id == id) it.copy(note = note.trim().take(MAX_NOTE)) else it }))
     }
+
+    /** [withNote] on [mark] itself, whatever its id is by now ([same]). */
+    fun withNote(path: String, mark: Bookmark, note: String): SongState = bookmarksOf(path).same(mark)?.let { withNote(path, it.id, note) } ?: this
 
     /**
      * This state, set while the [kept] one could not be read, over that: what was set for a song wins over what was kept for
@@ -354,6 +363,10 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     var readable: Boolean = false
         private set
 
+    /** The usual speed as `song-state.json` had it, when it could be read only later: a Speed sheet opened before did not know it. */
+    var usualKept: Speed? = null
+        private set
+
     /** The sleep timer: set from the player, run and ended by the service (`SleepDriver`). */
     val sleep: MutableStateFlow<SleepTimer?> = MutableStateFlow(null)
 
@@ -369,6 +382,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
+    /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
+    var started = false
+
+    /** Whether the state read only later is in. */
+    private val late = MutableStateFlow(false)
+
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
@@ -382,7 +401,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             } catch (e: Exception) {
                 // Read as nothing kept, so the player still plays; the file is left as it is, nothing written over it.
                 log("song state not read: ${e::class.simpleName}")
-                refused = e is IOException
+                refused = e.asIOException() != null
                 null
             }
             read?.let { _state.value = it }
@@ -391,11 +410,22 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             _ready.value = true
             if (!refused) return@launch
-            val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
+            val kept = ReadAgain().read(storage::load).let { if (started) it.copy(part = null) else it }
             launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             readable = true
+            usualKept = kept.usual
             _state.value = _state.value.over(kept)
+            late.value = true
         }
+    }
+
+    /**
+     * Each library read of [libraries], once the state is read, and the last one again for a state read later: a moved song's
+     * state follows it, and songs gone leave (never on an empty read).
+     */
+    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+        _ready.first { it }
+        combine(libraries, late) { library, _ -> library }.collect { library -> change { it.followLibrary(library) } }
     }
 
     private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
