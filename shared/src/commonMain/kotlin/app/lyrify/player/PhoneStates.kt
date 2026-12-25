@@ -7,6 +7,9 @@ import app.lyrify.audio.OutputKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -126,6 +129,11 @@ class PhoneStates(
 
     /** The output KJB last played on, or the person last chose. */
     private var output = phone.output
+
+    private val _route = MutableStateFlow(output)
+
+    /** The output now, by which "My speaker is late" is kept. Not [output], the one before while iOS fell back to the speaker by itself. */
+    val route: StateFlow<OutputKey> = _route.asStateFlow()
 
     /** The background task runs. */
     private var tasked = false
@@ -302,9 +310,12 @@ class PhoneStates(
         if (!front) silent()
     }
 
+    /** Reads the output into [route]; alone it is for a change nobody chose. */
+    fun routed(): OutputKey = phone.output.also { _route.value = it }
+
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
-        output = phone.output
+        output = routed()
         camp?.rerouted()
         if (lost && loading?.isActive == true) {
             loading?.cancel()
@@ -380,6 +391,8 @@ class PhoneStates(
                 else -> Unit
             }
         }
+        // Suspended, KJB may not have been told.
+        routed()
         camp?.stop()
         camp?.front(true)
         untilPerson = false
@@ -403,7 +416,7 @@ class PhoneStates(
         untilPerson = false
         yields = !front
         camp?.stop()
-        output = phone.output
+        output = routed()
         // Before the Play: a hold that begins in it is not heard.
         release()
         player(true)

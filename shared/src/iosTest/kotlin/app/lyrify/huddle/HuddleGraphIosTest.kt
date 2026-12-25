@@ -1083,14 +1083,14 @@ class HuddleGraphIosTest {
     }
 
     /** The iPhone's player over [songs], heard on [output], with [made]'s Camp and song files. */
-    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput, attached: Boolean = true): IosPlayerGraph {
+    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput, attached: Boolean = true, settings: Settings = Settings(), route: () -> OutputKey = { OutputKey(OutputKind.WIRED) }): IosPlayerGraph {
         val books = object : BookStorage {
             override suspend fun load() = BookState()
 
             override suspend fun save(state: BookState) = true
         }
         val phone = object : Phone {
-            override val output = OutputKey(OutputKind.WIRED)
+            override val output: OutputKey get() = route()
             override val taskLeftMs = 30_000L
             override val othersSound = false
 
@@ -1103,7 +1103,7 @@ class HuddleGraphIosTest {
             override fun endTask() = Unit
         }
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
-        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
+        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(settings), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
@@ -1198,6 +1198,40 @@ class HuddleGraphIosTest {
         val over = CoroutineScope(Dispatchers.Default).launch { made.camp.end() }
         assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
         assertTrue(fastest < 1.2f, "at $fastest in the Camp")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a Camp starts where the output KJB plays on now is heard by its own My speaker is late`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val library = library()
+        longSong(folder / "Documents", "long-48000-0.wav")
+        library.repository.refresh()
+        val song = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.size == 1 } as LibraryState.Ready }.library.songs.single().copy(durationMs = 8_100)
+        val made = graph(http = SongServer(1), library = library)
+        val output = OfflineOutput()
+        var route = OutputKey(OutputKind.WIRED)
+        val buds = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
+        // Far more than the settings take, so no slow Mac hides it.
+        val player = player(made, listOf(song), output, settings = Settings(camp = CampSettings(lateMs = mapOf(buds.id to LATE)))) { route }
+        player.core.switch { it.play(listOf(song.ref), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        assertTrue(mainUntil { player.engine.loaded.size == 1 }, "not loaded")
+        player.setPlayWhenReady(true)
+        player.seekTo(LATE.toLong())
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard")
+        route = buds
+        player.states.outputChanged(lost = false)
+        assertEquals(buds, player.output.value)
+
+        // Nothing is rendered from here on: the player stays just past its place, however long the start takes.
+        val before = sinceBootNanos() / 1_000_000
+        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
+        assertTrue(mainUntil(20.seconds) { started.isCompleted && made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
+        val state = checkNotNull(made.camp.view.value.state)
+        val beganMs = state.serverMs - state.positionMs - (checkNotNull(made.camp.serverNow()) - (sinceBootNanos() / 1_000_000 - before))
+        assertTrue(beganMs > -LATE / 2, "the song began $beganMs ms after the start was asked for")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
@@ -1508,5 +1542,7 @@ class HuddleGraphIosTest {
 
         /** All that Dispatchers.IO runs at once (coroutines 1.11.0, nativeMain/Dispatchers.kt). */
         const val IO_THREADS = 64
+
+        const val LATE = 4_000
     }
 }

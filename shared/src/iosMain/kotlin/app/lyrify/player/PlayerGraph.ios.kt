@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.CampAction
@@ -164,6 +165,9 @@ class IosPlayerGraph internal constructor(
         front = front,
     )
 
+    /** The output KJB plays on. */
+    val output: StateFlow<OutputKey> get() = states.route
+
     /** The place last told, till the sound of it is out: the screens count on from what they are told. */
     private var ahead: Long? = null
 
@@ -211,7 +215,7 @@ class IosPlayerGraph internal constructor(
             favourites,
             huddle::hashOf,
             preferred = { song -> huddle.files.incoming.value.values.any { it.saved == song.path } },
-            lateMs = { settings.value.camp.lateMs[phone.output.id]?.toLong() ?: 0 },
+            lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 },
             scope,
             // The Camp's own two clocks (IosHuddleGraph.camp).
             bootMs = { sinceBootNanos() / 1_000_000 },

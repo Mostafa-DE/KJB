@@ -48,6 +48,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.SecureRandom
+import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
@@ -1282,6 +1283,8 @@ internal class OfflineGraph(
 
     /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
     override val player = FakePlayer()
+
+    override val output = MutableStateFlow(OutputKey.SPEAKER)
 
     override val extras = PlayerExtras(object : SongStateStorage {
         override suspend fun load() = SongState()

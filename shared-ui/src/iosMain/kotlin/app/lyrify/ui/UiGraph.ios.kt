@@ -199,7 +199,7 @@ internal object IosUiGraph : UiGraph {
 
     override val chapterReader: ChapterReader get() = IosBooks.reader
 
-    override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
+    override val output: StateFlow<OutputKey> get() = IosPlayerGraph.graph.output
 
     /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
     override val songTools: SongTools? = null

@@ -1144,6 +1144,7 @@ class PlayerGraphIosTest {
             until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
             assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
             if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
+            assertEquals(OutputKey.SPEAKER, player.output.value, "reason $reason")
         }
     }
 
