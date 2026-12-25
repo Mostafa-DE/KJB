@@ -78,7 +78,6 @@ class PushAddress(
         var wait = RETRY_MS
         while (true) {
             // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
-            // A friend who goes while it waits on Firebase can get the old address written back, the key then unchanged.
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
             if (check(whileKept)) return
             withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
@@ -106,8 +105,8 @@ class PushAddress(
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false
         }
-        if (!huddle.setPush(token)) {
-            log("huddle push: wake-up address not kept (not_written), tried again later")
+        if (!huddle.setPush(token, over = state)) {
+            log("huddle push: wake-up address not kept (not_written, or a friend went), tried again")
             return@withLock false
         }
         // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here,

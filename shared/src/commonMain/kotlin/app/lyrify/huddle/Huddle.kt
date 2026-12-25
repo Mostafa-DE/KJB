@@ -692,17 +692,20 @@ class Huddle(
     /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
-     * False when it could not be written.
+     * False when it could not be written, or when the address kept is no longer that of [over], the state it was asked for
+     * in: a friend who went meanwhile knows it.
      */
-    suspend fun setPush(token: String?): Boolean {
+    suspend fun setPush(token: String?, over: HuddleState? = null): Boolean {
         photos.load()
         var changed = false
+        var late = false
         val kept = storage.change { state ->
             changed = token != state.push
-            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+            late = changed && over != null && state.push != over.push
+            if (changed && !late) state.copy(push = token).toldEveryFriend(clock()) else state
         }
-        if (kept && changed) flush()
-        return kept
+        if (kept && changed && !late) flush()
+        return kept && !late
     }
 
     /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
