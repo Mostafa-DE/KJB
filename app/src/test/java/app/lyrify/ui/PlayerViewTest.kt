@@ -900,7 +900,7 @@ class PlayerViewTest {
         val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
         val both = Library.of(listOf(lantern, birch), Settings())
         fun plays(at: Int) = playerUi(QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), both, now = 0)
-        var forGood by mutableStateOf(true)
+        var forGood by mutableStateOf(false)
         val done = mutableListOf<String>()
         over({ app ->
             object : UiGraph by app {
@@ -925,19 +925,20 @@ class PlayerViewTest {
             loaded.value = plays(1)
             compose.waitForIdle()
         }
-        for (words in listOf(listOf("lib_song_delete", "Delete “Amber Lantern”?", "lib_song_delete"), listOf("lib_move_to_trash", sharedPlural("dupes_trash_title", 1, "1"), "dupes_trash_confirm"))) {
+        // The trash first: it says nothing here, and a delete's message lies over the menu's end, where these rows are.
+        for (words in listOf(listOf("lib_move_to_trash", sharedPlural("dupes_trash_title", 1, "1"), "dupes_trash_confirm"), listOf("lib_song_delete", "Delete “Amber Lantern”?", "lib_song_delete"))) {
             openedThenNext()
             compose.onNodeWithText(sharedWords(words[0])).performScrollTo().performClick()
             compose.waitForIdle()
             compose.onNodeWithText(words[1]).assertExists()
             compose.onNodeWithText(sharedWords(words[2])).performClick()
             compose.waitForIdle()
-            forGood = false
+            forGood = true
         }
         openedThenNext()
         compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
         compose.waitUntil("the song is shared", 5_000) { done.size == 3 }
-        assertEquals(listOf("delete [Amber Lantern]", "trash [Amber Lantern]", "share [Amber Lantern]"), done)
+        assertEquals(listOf("trash [Amber Lantern]", "delete [Amber Lantern]", "share [Amber Lantern]"), done)
     }
 
     @Test(timeout = TIMEOUT_MS)
