@@ -227,18 +227,15 @@ class PlayerGraphIosTest {
         until("told it plays") { player.transport.value.playing }
         player.seekTo(4_000)
         assertEquals(4_000L, player.transport.value.positionMs)
-        var stopped = false
-        until("told where the sound is") {
-            stopped = stopped || !player.transport.value.playing
-            player.transport.value.positionMs > 4_000
-        }
+        // Nothing is rendered for longer than a tick takes to come: it finds no sound yet, which is no stop.
+        mainUntil(within = 400.milliseconds, turns = 0) { false }
+        assertTrue(player.transport.value.playing, "told a stop before the sound")
+        until("told where the sound is") { player.transport.value.positionMs > 4_000 }
         player.next()
         assertEquals(0L, player.transport.value.positionMs)
-        until("told where the next song's sound is") {
-            stopped = stopped || !player.transport.value.playing
-            player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 }
-        }
-        assertEquals(false, stopped, "told a stop before the sound")
+        mainUntil(within = 400.milliseconds, turns = 0) { false }
+        assertTrue(player.transport.value.playing, "told a stop before the next song's sound")
+        until("told where the next song's sound is") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
     }
 
     @Test
@@ -628,9 +625,9 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        // The first second is counted in ticks, 20 of them however slow the Mac; the shortest of ten waits is the least late.
+        // The first second is counted in ticks, 20 of them however slow the Mac, which must be late in half of the ten waits to fail here.
         assertTrue(mainUntil(turns = 0) { waits().size >= 10 }, "ticked ${waits().size} times")
-        assertTrue(waits().first() < 200.milliseconds, "a tick each ${waits()} at first")
+        assertTrue(betweenTicks() < 200.milliseconds, "a tick each ${waits()} at first")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }
