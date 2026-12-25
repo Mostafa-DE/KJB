@@ -1478,7 +1478,7 @@ class SongFiles(
     override suspend fun onDisk(path: String): Boolean = withContext(io) { phone.isFile(path) }
 
     /**
-     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. True: its Send can go.
      * Null while the library, or for a RESEND the book, cannot be read, which says nothing either way (fx16), and for a song
      * here whose file never goes ([goes]), its ask kept before that was known ([answer]): it is not gone.
      */

@@ -362,13 +362,14 @@ class SongAskReceiver : BroadcastReceiver() {
         }
         val pending = goAsync()
         val send = intent.getBooleanExtra(EXTRA_SEND, false)
+        // Finished on the main thread, after the toast: KJB may be stopped once its receiver is.
         HuddleGraph.files(context).reply(friendId, song, send) { answered ->
             if (answered) {
                 PhoneNotices(context).answered(friendId, song)
             } else if (send) {
                 context.mainExecutor.execute { Toast.makeText(context, R.string.huddle_file_not_sent, Toast.LENGTH_LONG).show() }
             }
-        }.invokeOnCompletion { pending.finish() }
+        }.invokeOnCompletion { context.mainExecutor.execute { pending.finish() } }
     }
 
     companion object {
