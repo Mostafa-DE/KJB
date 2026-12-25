@@ -271,7 +271,7 @@ class SheetDismissTest {
         val bottom = compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom
         // Material takes a sheet for hidden from half of its way down. Work of half a second ends while the sheet is away.
         val slid = listOf("flick", "scrim", "back").flatMap { way -> listOf(0.1f, 0.7f).flatMap { part -> listOf(500L, 3_000L).map { Triple(way, part, it) } } }
-        val seen = slid.associateWith { (way, part, work) ->
+        for ((way, part, work) in slid) {
             val row = "$way, work of $work ms from $part of its way"
             away = 0
             compose.mainClock.autoAdvance = false
@@ -287,14 +287,11 @@ class SheetDismissTest {
             busy = false
             compose.mainClock.autoAdvance = true
             compose.sheetTimeToComeBack()
-            val back = away to compose.sheetShows(words)
+            assertEquals("$row: asks answered and in sight, back", 0 to true, away to compose.sheetShows(words))
             compose.putSheetAway("scrim", words)
-            val done = away to compose.sheetShows(words)
+            assertEquals("$row: asks answered and in sight, put away", 1 to false, away to compose.sheetShows(words))
             compose.sheetTimeToComeBack()
-            back to done
         }
-
-        assertEquals("asks answered and in sight, back, then put away", slid.associateWith { (0 to true) to (1 to false) }, seen)
     }
 
     @Test
@@ -306,6 +303,7 @@ class SheetDismissTest {
         show { if (asked) LyrifySheet(onDismiss = {}, dismissible = !works) { Text(words) } }
         // By one finger, or with a second one still on it: that one's lift, so many frames after the sheet left, can stop the show that brings it back.
         val rises = listOf(true to null, false to null) + (58..66).map { true to it }
+        val lifts = mutableListOf<Pair<Boolean, Boolean>>()
         val up = rises.associateWith { (fromTheStart, lift) ->
             works = fromTheStart
             compose.settle()
@@ -334,7 +332,10 @@ class SheetDismissTest {
             assertTrue("not to be put away from the start $fromTheStart, a second finger's lift $lift: it left", left)
             lift?.let { frames ->
                 repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+                val inSight = compose.sheetShows(words)
                 compose.onNodeWithText(words).performTouchInput { up(1) }
+                compose.mainClock.advanceTimeBy(300)
+                lifts += inSight to compose.sheetShows(words)
             }
             compose.mainClock.advanceTimeBy(2_000)
             compose.sheetShows(words).also {
@@ -345,6 +346,9 @@ class SheetDismissTest {
         }
 
         assertEquals("up two seconds later", rises.associateWith { true }, up)
+        // A frame apart, so between these two one of them stopped the show unseen.
+        assertEquals("the first lift, too early to stop it: in sight then, and soon after", false to true, lifts.first())
+        assertTrue("the last lift: it was in sight", lifts.last().first)
     }
 
     @Test

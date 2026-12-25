@@ -877,7 +877,7 @@ private val EMPTY_RISE = 8.dp
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
 
-/** How long a sheet put away and still asked for stays away: an answer may be written before its sheet goes (a Camp's asks). */
+/** How long a sheet out of sight and still asked for stays there: an answer may be written before its sheet goes (a Camp's asks). */
 private const val SHEET_BACK_MS = 1_000L
 
 /** The space under a sheet's content that keeps no room for a message. */
