@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
@@ -588,6 +589,9 @@ interface HuddleStorage {
 
     /** [change] applied and written; false when it could not be written, never throws for that. [change] may run more than once. */
     suspend fun change(change: (HuddleState) -> HuddleState): Boolean
+
+    /** Returns once [state] is what was kept, no longer an empty Huddle standing in for it; at once where nothing reads it again. */
+    suspend fun untilRead() = Unit
 }
 
 /**
@@ -650,6 +654,10 @@ internal class OkioHuddleFiles(
     override val state: Flow<HuddleState> = reads.reading(store.data.onEach { readable = true }) { e ->
         log("huddle unreadable: ${e::class.simpleName}")
         HuddleState(standIn = true)
+    }
+
+    override suspend fun untilRead() {
+        state.first { readable }
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =

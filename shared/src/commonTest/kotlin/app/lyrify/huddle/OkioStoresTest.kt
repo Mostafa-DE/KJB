@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileHandle
 import okio.FileMetadata
 import okio.FileSystem
@@ -32,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -176,6 +178,19 @@ class OkioStoresTest {
         assertFalse(store.change { wren })
         assertEquals(HuddleState(), store.state.first())
         assertEquals(emptyList(), files.list(checkNotNull(file.parent)))
+    }
+
+    @Test
+    fun `what waits for huddle_json to be read goes on once the phone was unlocked and not before`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val phone = Locked()
+        val store = store(fileSystem = phone)
+        val waits = launch(Dispatchers.Default) { store.untilRead() }
+        assertEquals(HuddleState(), store.state.first())
+        assertNull(withTimeoutOrNull(300) { waits.join() }, "still locked")
+        phone.locked = false
+        withTimeout(10_000) { waits.join() }
+        assertEquals(wren, store.state.first())
     }
 
     /** Holds what a start over does to the file. It passes with the sync at the move too, so it does not prove the close. */

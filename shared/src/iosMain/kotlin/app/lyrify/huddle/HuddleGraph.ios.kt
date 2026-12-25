@@ -5,7 +5,6 @@ package app.lyrify.huddle
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
 import app.lyrify.library.IosLibraryGraph
-import app.lyrify.library.SongRef
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -88,7 +87,10 @@ import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.darwin.dispatch_get_main_queue
+import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.QOS_CLASS_UTILITY
+import platform.posix.clock_gettime_nsec_np
+import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -97,8 +99,8 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays and matcher come with the
- * items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
+ * ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays and matcher come
+ * with the items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
  * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
  * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
  * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
@@ -164,12 +166,6 @@ class IosHuddleGraph(
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
-    /**
-     * The Camp the screens read until I2d's song files (U2h-b): never plugged into [huddle], so no Camp message reaches it
-     * and it stays idle, offering no invite to join. Its log is [history], as Android's.
-     */
-    val camp = Camp(campLink(huddle), NoCampFiles, scope, ticks = ::sinceBootNanos, bootMs = { sinceBootNanos() / 1_000_000 }, log = log)
-
     /** KJB is in the foreground ([watch]). */
     internal val front = MutableStateFlow(false)
 
@@ -185,7 +181,11 @@ class IosHuddleGraph(
     /** What is under way of song files now, each with its [Share]: runs that don't only wait, parts going up, cards not posted yet. */
     private val underWay = MutableStateFlow(0)
 
-    private val jobs = SongFileJobs(scope, network, open, log, run = ::transfer)
+    /** The files [camp] needs, first to last: none known till it is made below. */
+    @Volatile
+    private var order: () -> List<String> = { emptyList() }
+
+    private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 
     private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
 
@@ -233,6 +233,28 @@ class IosHuddleGraph(
             files.start()
         }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(files::wifiOnlyChanged) }
+    }
+
+    /**
+     * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
+     * Not plugged into Huddle: it hears no invite till U2h-b plugs it in. [scope] is a SupervisorJob, so work that fails there
+     * ends nothing of the Camp.
+     */
+    val camp = Camp(
+        campLink(huddle),
+        files,
+        scope,
+        // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
+        ticks = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong() },
+        bootMs = { sinceBootNanos() / 1_000_000 },
+        log = log,
+        keeps = { settings.first().camp.keep },
+        resumeGapMs = RESUME_GAP_MS,
+        dropSocket = { socket?.networkChanged() },
+    )
+
+    init {
+        order = { files.sendOrder(camp.view.value.state) }
     }
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
@@ -437,7 +459,10 @@ class IosHuddleGraph(
                 else -> FileNetwork.WIFI
             }
             // Not the first path, the one KJB started on, nor a lost or unchanged one.
-            if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) socket?.networkChanged()
+            if (last != null && nw_path_get_status(path) == nw_path_status_satisfied && !nw_path_is_equal(path, last)) {
+                socket?.networkChanged()
+                camp.networkChanged()
+            }
             last = path
         }
     }
@@ -577,6 +602,7 @@ class IosHuddleGraph(
 
         /** Android's huddle_file_name. */
         private const val NO_NAME = "Song from a friend"
+        private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
         private const val RETRY_MS: Long = 60_000
         private const val RETRY_MAX_MS: Long = 60 * 60_000
@@ -629,23 +655,4 @@ fun pushToken(token: String?) {
 /** A UI test's network: every request goes nowhere. */
 private object NoNetwork : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
-}
-
-/** No Camp song files until I2d: nothing goes, nothing comes, and no room for any. */
-private object NoCampFiles : CampFiles {
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
-
-    override fun uploading(hash: String): Boolean = false
-
-    override fun room(size: Long): Boolean = false
-
-    override fun fetch(file: SongFile, how: CampFetch) = Unit
-
-    override fun playable(hash: String): SongRef? = null
-
-    override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = false
-
-    override fun played(hash: String) = Unit
-
-    override fun ended() = Unit
 }

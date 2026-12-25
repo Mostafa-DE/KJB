@@ -740,8 +740,10 @@ class Huddle(
     /**
      * Ends your friend requests (F2) but those in the Camp [keepCampId]: each is taken back on the server ([takeBack]), and
      * one without an answer stays, ended, until a sync hears it ([joins]); an accept that beat the end still makes the friend.
+     * Waits while huddle.json cannot be read (an iPhone not unlocked since its restart), as it would find none to end.
      */
     suspend fun endRequests(keepCampId: String? = null) {
+        storage.untilRead()
         requests.withLock { one.withLock { cancelRequestNow { it.campId != keepCampId } } }
     }
 

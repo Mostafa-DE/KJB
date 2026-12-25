@@ -332,6 +332,7 @@
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <string name="camp_handed">%1$s has the mic. You left the Camp.</string>
     <string name="camp_not_handed">%1$s just left, so the Camp is still yours.</string>
+    <string name="camp_not_handed_yet">Couldn't hand the Camp to %1$s yet. Try again in a moment.</string>
     <!-- Camp settings' personal part (4.5, social). -->
     <string name="camp_just_you">Just you</string>
     <string name="camp_clean_words">Clean words</string>
