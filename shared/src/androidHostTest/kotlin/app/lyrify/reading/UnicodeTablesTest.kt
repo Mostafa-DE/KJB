@@ -24,6 +24,16 @@ class UnicodeTablesTest {
         assertEquals(listOf('a'.code, 0x69, 0x10D70), listOf('A'.code, 0x130, 0x10D50).map { UNICODE.lower.getValue(it) })
     }
 
+    @Test
+    fun `the spacing marks newer than Unicode 13 are spacing marks and not in the table`() {
+        val marks = LATER_SPACING_MARKS.flatten()
+        assertEquals(23, marks.size)
+        assertEquals(emptyList<Int>(), marks.filter { classOf(it) != CharClass.OTHER })
+        // Java 21 knows Unicode 15's.
+        assertEquals(setOf(Character.COMBINING_SPACING_MARK.toInt()), marks.filter(Character::isDefined).map(Character::getType).toSet())
+        assertEquals(8, marks.count(Character::isDefined))
+    }
+
     private companion object {
         const val PINNED = "6926e02bd1a4d3ec945daf1da89682fca9b1d23bb9c54506e3c1a04de0e23e17"
     }

@@ -16,6 +16,7 @@ import app.lyrify.normalize
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.reading.CharClass
+import app.lyrify.reading.LATER_SPACING_MARKS
 import app.lyrify.reading.UNICODE
 import app.lyrify.reading.Utf16
 import app.lyrify.reading.classOf
@@ -44,8 +45,8 @@ data class LibraryHits(
  * "&" as "and", a few letters that have no decomposition as their plain letter ("ø" as "o"), invisible format
  * characters dropped, and every run of anything but letters and digits as one space, trimmed. TrackNames.normalize's
  * rules, one character at a time so a match maps back to the text ([match]). A letter or mark newer than the phone's own
- * Unicode goes by KJB's table ([classOf]), so every phone finds it. The lyrics index stores its lines folded so: a change
- * to a character phones know needs a new SqliteLyricsIndexStore.SCHEMA.
+ * Unicode goes by KJB's tables ([classOf], [LATER_SPACING_MARKS]), so every phone finds it. The lyrics index stores its
+ * lines folded so: any change here needs a new SqliteLyricsIndexStore.SCHEMA.
  */
 fun fold(text: String): String = fold(text, places = null)
 
@@ -198,7 +199,7 @@ private fun foldPoint(point: Int): String = buildString {
         val part = Utf16.codePointAt(parts, at)
         at += Utf16.size(part)
         when {
-            isMarkOrFormatCodePoint(part) || classOf(part) == CharClass.MARK -> Unit
+            isMarkOrFormatCodePoint(part) || classOf(part) == CharClass.MARK || LATER_SPACING_MARKS.any { part in it } -> Unit
             part == '&'.code -> append(" and ")
             isLetterOrDigitCodePoint(part) || classOf(part) == CharClass.LETTER -> {
                 val lower = lowerCodePoint(part).let { UNICODE.lower[it] ?: it }

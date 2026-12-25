@@ -1,6 +1,8 @@
 package app.lyrify
 
+import app.lyrify.reading.CharClass
 import app.lyrify.reading.Utf16
+import app.lyrify.reading.classOf
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -141,12 +143,13 @@ internal actual fun syncFile(path: Path) {
 actual fun sinceBootNanos(): Long = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()).toLong()
 
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
-// non-base characters M.
+// non-base characters M. It has no Tangut among its letters, so KJB's own table is asked too.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().isLetter()
 } else {
     NSCharacterSet.letterCharacterSet.longCharacterIsMember(codePoint.toUInt()) &&
-        !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt())
+        !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) ||
+        classOf(codePoint) == CharClass.LETTER
 }
 
 // Foundation's alphanumerics are L, M and N, its control characters Cc and Cf. A number stands as a letter: titles have
@@ -164,7 +167,7 @@ internal actual fun regexText(text: String): String = if (text.none(Char::isSurr
             NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u0301\u0301"
             NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u2060\u2060"
             // Its two halves among the Yi syllables, letters hardly any tag has, or in the private use area: a pair of its own.
-            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt())) '\uA000' else '\uE000')
+            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt()) || isLetterCodePoint(codePoint)) '\uA000' else '\uE000')
                 .let { "${it + codePoint / 0x400}${it + codePoint % 0x400}" }
         }
         append(kind)
