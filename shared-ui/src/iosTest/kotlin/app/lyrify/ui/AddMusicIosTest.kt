@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -9,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
@@ -24,6 +26,9 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import app.lyrify.library.Adding
 import app.lyrify.library.Imported
 import app.lyrify.library.MusicAppSong
@@ -31,6 +36,7 @@ import app.lyrify.library.SongRef
 import platform.Foundation.NSURL
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 
 /** The Add music sheet over a made-up import; the pickers and the Music app's own list are for a real iPhone (I6). */
 @OptIn(ExperimentalTestApi::class)
@@ -40,10 +46,10 @@ class AddMusicIosTest {
     private val told = mutableListOf<String>()
     private val nothing = Imported(emptyList(), emptyList(), emptyList(), emptyList())
 
-    private fun ComposeUiTest.show(songs: List<MusicAppSong>? = emptyList()) = setContent {
+    private fun ComposeUiTest.show(songs: List<MusicAppSong>? = emptyList(), width: Dp = Dp.Unspecified) = setContent {
         CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
             LyrifyTheme {
-                Box(Modifier.fillMaxSize()) {
+                Box(Modifier.widthIn(max = width).fillMaxSize()) {
                     ToastSlot(Modifier.align(Alignment.BottomCenter))
                     AddMusicSheet(
                         open, adding, { songs },
@@ -177,18 +183,41 @@ class AddMusicIosTest {
 
         adding = Adding.Ended(nothing.copy(alreadyThere = listOf(SongRef("kjb-docs:/Kite.mp3")), failed = listOf("Rook.mp3")), stopped = false)
         await("1 song was here already, 1 left out")
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        onNodeWithText("1 song was here already, 1 left out").assertDoesNotExist()
+        assertEquals(listOf("seen"), told, "let go with a song left out")
     }
 
     @Test
     fun `no room for songs nobody could count is told without a number`() = runComposeUiTest {
         open = false
         show()
-        adding = Adding.Ended(nothing.copy(songs = listOf(SongRef("kjb-docs:/Kite.mp3")), failed = listOf("Rook.mp3"), noRoom = null), stopped = false)
+        adding = Adding.Ended(nothing.copy(failed = listOf("Rook.mp3"), noRoom = null), stopped = false)
         await("No room for everything")
         onNodeWithText("Details").performClick()
         await("No room for everything. Free up some space, then add the rest again.")
-        onNodeWithText("Added 1 song").assertExists()
         assertEquals(emptyList(), told)
+    }
+
+    @Test
+    fun `songs that came before the room ran out are told of on one line and the end waits for the sheet`() = runComposeUiTest {
+        open = false
+        // The narrowest iPhone.
+        show(width = 375.dp)
+        adding = Adding.Ended(nothing.copy(songs = List(12) { SongRef("kjb-docs:/$it.mp3") }, noRoom = null), stopped = false)
+        await("Added 12 songs, no more room")
+        val laid = mutableListOf<TextLayoutResult>()
+        onNodeWithText("Added 12 songs, no more room", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        assertFalse(laid.single().hasVisualOverflow, "cut")
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        onNodeWithText("Added 12 songs, no more room").assertDoesNotExist()
+        assertEquals(emptyList(), told)
+
+        open = true
+        await("Added 12 songs")
+        onNodeWithText("No room for everything. Free up some space, then add the rest again.").assertExists()
     }
 
     @Test
