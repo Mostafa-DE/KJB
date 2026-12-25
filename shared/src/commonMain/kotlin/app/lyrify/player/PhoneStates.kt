@@ -81,7 +81,7 @@ class PhoneStates(
     private val scope: CoroutineScope,
     private val player: (Boolean) -> Unit,
     private val rebuild: () -> Unit,
-    private val refused: () -> Unit,
+    private val refused: (inCall: Boolean) -> Unit,
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
     private val camp: CampHold? = null,
@@ -145,7 +145,7 @@ class PhoneStates(
 
     fun play() {
         if (engine.loaded.isEmpty()) return playOnceLoaded()
-        if (!phone.activate()) return refused()
+        if (!phone.activate()) return refused(true)
         stops = 0
         start()
     }
@@ -245,7 +245,7 @@ class PhoneStates(
         if (loading?.isActive == true) {
             loading?.cancel()
             waited()
-            refused()
+            refused(true)
         }
         if (!engine.playWhenReady && (held || !holds)) return
         stopWaiting()

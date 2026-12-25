@@ -106,6 +106,9 @@ class PhoneStatesTest {
     private val logged = mutableListOf<String>()
     private var refusals = 0
 
+    /** Whether a call was told as the reason of the last one. */
+    private var refusedInCall = false
+
     /** A live Camp's follower drives the player. */
     private var following = false
     private var rebuilt = 0
@@ -126,7 +129,10 @@ class PhoneStatesTest {
             newGraph = SlotEngineTest.FakeNodeGraph().apply { formats += graph.formats }
             engine.replace(newGraph)
         },
-        refused = { refusals++ },
+        refused = { inCall ->
+            refusals++
+            refusedInCall = inCall
+        },
         nowMs = { time.testScheduler.currentTime + keptMs },
         log = { logged += it },
         camp = camp,
@@ -317,6 +323,29 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a Play whose songs come once KJB is left and to whom iOS then refuses the sound ends as not playing with nothing held`() {
+        states.play()
+        after(1_000)
+        states.inFront(false)
+        after(2_000)
+        // No call: iOS may let no app begin its sound in the background.
+        phone.free = false
+        engine.load(items, 0, 0)
+        after(1_000)
+        assertEquals(listOf("task begins", "deactivate, engine running false", "activate false", "task ends"), asked)
+        assertFalse(engine.playWhenReady || engine.running || states.suppressed)
+        assertEquals(1 to false, refusals to refusedInCall)
+
+        phone.free = true
+        states.inFront(true)
+        after(60_000)
+        assertFalse(engine.playWhenReady, "started by itself")
+        states.play()
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(1, refusals)
+    }
+
+    @Test
     fun `each end of a Play's wait in the background ends its task and back in front the wait goes on without one`() {
         val ends = listOf(
             "its time" to { after(PhoneStates.LOAD_MS) },
@@ -384,7 +413,7 @@ class PhoneStatesTest {
         after(60_000)
         assertFalse(engine.playWhenReady, "started by itself")
         assertEquals(emptyList(), asked)
-        assertEquals(1, refusals)
+        assertEquals(1 to true, refusals to refusedInCall)
         states.play()
         assertTrue(engine.playWhenReady)
     }
@@ -943,7 +972,7 @@ class PhoneStatesTest {
         playing()
         call()
         states.play()
-        assertEquals(1, refusals)
+        assertEquals(1 to true, refusals to refusedInCall)
         assertTrue(states.suppressed)
         assertEquals(emptyList(), starts)
 
