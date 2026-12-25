@@ -6,6 +6,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
 import app.lyrify.player.CoverFound
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
 import app.lyrify.ui.picture
@@ -3955,13 +3956,15 @@ class HuddleTest {
         val music = song("Music/Paper Lantern.mp3")
         val book = song("Audiobooks/Quiet Orchard.m4b")
         val marked = song("Music/Night Readings/01 Lantern Keeper.mp3")
+        // Marked and hidden: in no book of the library, and no song of it.
+        val hidden = song("Music/Night Readings/02 Quiet Orchard.mp3")
         val podcast = song("Podcasts/Tide Talk.mp3", isPodcast = true)
         var reads = 0
         val library = flow {
             reads++
             emit(LibraryState.Loading)
             delay(1_000)
-            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, podcast), Settings(), BookMarks(songs = setOf(marked.path)))))
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref))), BookMarks(songs = setOf(marked.path, hidden.path)))))
         }
         val favourites = flowOf(listOf(music.ref))
         val (wren, _) = phone("Wren")
@@ -3975,7 +3978,7 @@ class HuddleTest {
         juniper.sharePlays(wrenOnJuniper.id, true)
         assertEquals(Messages.song(music) to true, juniper.sharedSong(music.path, library, favourites))
         assertEquals(Messages.song(music) to false, juniper.sharedSong(music.path, library, flowOf(emptyList())))
-        for (none in listOf(book, marked, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
+        for (none in listOf(book, marked, hidden, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
 
         val gone = song("Music/Brass Bell.mp3")
         assertNull(juniper.sharedSong(gone.path, library, favourites))

@@ -480,7 +480,7 @@ class Huddle(
      * ([CoverFound.NoArt] for none; null when it could not be read now, as for a read that throws, and read again once the
      * song keeps playing [COVER_AFTER_MS] from its next now that plays), and one read within [COVER_WAIT_MS] goes at once
      * with a now of its own; one read later, or one a friend did not get, goes with the song's next now that plays.
-     * Called in the player's order. Its job is over once each friend got it or no more tries follow, a newer one's too.
+     * Called in the player's order. Its job is over once each friend got it, a newer one replaced it, or its last try is made.
      */
     fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?): Job =
         tell(nows.incrementAndFetch(), state, positionMs, at, coverOf, songOf)
