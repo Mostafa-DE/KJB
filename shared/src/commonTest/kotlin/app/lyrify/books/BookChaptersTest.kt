@@ -69,12 +69,11 @@ class BookChaptersTest {
     @Test
     fun `a chapter time is read only from digits that make a number and the chapters around it are kept`() {
         assertEquals(3_723_500L, chapterTime("\u0661:\u0660\u0662:\u0660\u0663.\u0665"), "Arabic digits")
-        val ogg = listOf(
-            "CHAPTER001" to "00:00:00.000", "CHAPTER002" to "00:00:0\uD835\uDFD2.000",
-            "CHAPTER003" to "\uD835\uDFCE:00:05.000", "CHAPTER004" to "00:0\uD835\uDFCE:06.000",
-            "CHAPTER005" to "00:00:07.\uD835\uDFD3", "CHAPTER006" to "00:00:08.000",
+        val comments = listOf(
+            "CHAPTER001" to "00:00:00.000", "CHAPTER002" to "00:00:0\uD835\uDFD2.000", "CHAPTER003" to "\uD835\uDFCE:00:05.000",
+            "CHAPTER004" to "00:0\uD835\uDFCE:06.000", "CHAPTER005" to "00:00:07.\uD835\uDFD3", "CHAPTER006" to "00:00:08.000",
         )
-        assertEquals(listOf(Chapter(0, 8_000, null), Chapter(8_000, 12_000, null)), oggChapters(ogg, 12_000))
+        assertEquals(listOf(Chapter(0, 8_000, null), Chapter(8_000, 12_000, null)), oggChapters(comments, 12_000))
     }
 
     // A file's marks

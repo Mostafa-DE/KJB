@@ -396,7 +396,7 @@ data class UiFeatures(
     val phoneAccess: Boolean,
     /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
     val crashReports: Boolean,
-    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
     val lyricsLookup: Boolean,
     /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
     val selectLyrics: Boolean,

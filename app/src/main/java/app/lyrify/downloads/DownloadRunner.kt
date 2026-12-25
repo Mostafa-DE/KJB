@@ -279,7 +279,7 @@ class DownloadFiles(
         val ext = DownloadFolders.extension(file.name, item.kind)
         val folder = File(DownloadFolders.absolute(settings, item.kind, volume.path, writes.testFolderOnly))
         // A name for now; publish takes the one free then.
-        val final = DownloadFolders.free(folder, DownloadFolders.safeName(file.name, ext))
+        val final = DownloadFolders.free(folder, safeName(file.name, ext))
         val part = File(folder, ".${final.name}.part")
         // Both in the folder itself, whatever the add-on named the file.
         val inFolder = listOf(final, part).all { it.canonicalFile.parentFile == folder.canonicalFile }

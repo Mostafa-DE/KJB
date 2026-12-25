@@ -2,6 +2,7 @@ package app.lyrify.books
 
 import app.lyrify.library.Song
 import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.regexText
 import app.lyrify.tags.PayloadFile
 import app.lyrify.tags.PayloadHash
 import app.lyrify.utf16
@@ -54,7 +55,7 @@ private val OGG_CHAPTER = Regex("""CHAPTER(\d{1,6})(NAME)?""", RegexOption.IGNOR
 
 /** A chapter time as Vorbis comments write it: `HH:MM:SS.mmm` (hours of any length, the fraction optional); null when it is not one. */
 fun chapterTime(text: String): Long? {
-    val match = CHAPTER_TIME.matchEntire(text.trim()) ?: return null
+    val match = CHAPTER_TIME.matchEntire(regexText(text.trim())) ?: return null
     val (hours, minutes, seconds, fraction) = match.destructured
     val minute = minutes.toIntOrNull() ?: return null
     val second = seconds.toIntOrNull() ?: return null

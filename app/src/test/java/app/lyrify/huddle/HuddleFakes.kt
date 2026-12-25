@@ -15,6 +15,11 @@ import java.io.File
 import java.nio.file.Files
 import java.sql.SQLException
 
+/** Android's runs, which have no turn to give back. */
+internal suspend fun SongFiles.upload(fileId: String, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep = upload(fileId, null, progress)
+
+internal suspend fun SongFiles.receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep = receive(fileId, null, progress)
+
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
  * deleted by the owner; mailboxes of numbered messages, plays gone once read, cards until acknowledged, a new now in
