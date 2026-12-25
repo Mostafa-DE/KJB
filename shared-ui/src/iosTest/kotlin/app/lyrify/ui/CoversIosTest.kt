@@ -147,7 +147,7 @@ class CoversIosTest {
             picture.read().also { atOnce.update { it - 1 } }
         }).also { appCovers = it }
 
-        private fun waitFor(gate: MutableStateFlow<Boolean>) = runBlocking { withTimeoutOrNull(20.seconds) { gate.first { it } } }
+        private fun waitFor(gate: MutableStateFlow<Boolean>) = runBlocking { withTimeoutOrNull(20.seconds) { gate.first { it } } ?: error("the test never opened its gate") }
 
         /** [work] with nothing scaled till it calls what it is given, or ends. */
         fun holdsScaling(work: (letGo: () -> Unit) -> Unit) {
@@ -232,22 +232,44 @@ class CoversIosTest {
     fun theGlowIsKeptAtTheRowsSizeHoweverLargeItIsDrawnAndTheirFileIsReadOnce() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green(1_200)))
         val counted = Counted()
-        counted.go.value = false
+        // Nothing is found till the glow has its size, so what is scaled first is scaled for that.
+        counted.see.value = false
+        var row by mutableStateOf(false)
         setContent {
             LyrifyTheme {
                 Box(Modifier.fillMaxSize()) {
                     counted.covers.Cover(art("Low Harbour/tide.flac"), CoverAt.BACKDROP, Modifier.fillMaxSize())
-                    SongCover(art("Low Harbour/tide.flac"))
+                    if (row) SongCover(art("Low Harbour/tide.flac"))
                 }
             }
         }
-        waitUntil("both look at the file", 10_000) { counted.looks.value.size >= 2 }
-        halfASecond()
-        counted.go.value = true
-        waitUntil("both are scaled", 10_000) { counted.covers.bytes > 0 && !counted.covers.scaling.isLocked }
-        waitFor(Color.Green, "they are drawn")
+        waitForIdle()
+        counted.see.value = true
+        waitUntil("the glow is scaled", 10_000) { counted.covers.bytes > 0 }
         assertEquals(192 * 192 * 4, counted.covers.bytes)
+        waitFor(Color.Green, "it is drawn")
+        row = true
+        waitUntil("the row looks at the file too", 10_000) { counted.looks.value.size >= 2 }
+        halfASecond()
+        assertEquals(192 * 192 * 4, counted.covers.bytes, "the row has the glow's")
         assertEquals(listOf("tide.flac"), counted.reads.value)
+    }
+
+    @Test
+    fun aSongWhoseFileCouldNotBeReadIsNotTakenForOneWithoutACoverTheNextTime() = runComposeUiTest {
+        write("Low Harbour/tide.flac", flac(green()))
+        val reads = MutableStateFlow(0)
+        appCovers = FileCovers(read = { picture -> if (reads.updateAndGet { it + 1 } == 1) null else picture.read() })
+        var shown by mutableStateOf(true)
+        setContent { LyrifyTheme { Box { if (shown) SongCover(art("Low Harbour/tide.flac")) } } }
+        waitUntil("it can't be read", 10_000) { reads.value == 1 }
+        // Till the row has been told.
+        halfASecond()
+        shown = false
+        waitForIdle()
+        shown = true
+        waitFor(Color.Green, "it is read again")
+        assertEquals(2, reads.value)
     }
 
     @Test
@@ -336,7 +358,6 @@ class CoversIosTest {
     fun aCoverInMemoryIsThereInTheFirstFrameAndASongKnownToHaveNoneIsNotReadAgain() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green()))
         write("Low Water/reed.wav", wav())
-        write("Low Water/bell.flac", flac(green()))
         val counted = Counted()
         var shown by mutableStateOf<List<String>>(emptyList())
         setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path)) } } } } }
@@ -360,10 +381,10 @@ class CoversIosTest {
             mainClock.autoAdvance = true
             counted.see.value = true
         }
-        waitUntil("both files are looked at again", 10_000) { counted.looks.value.size == 4 }
-        shown = shown + "Low Water/bell.flac"
-        waitUntil("a new one is read", 10_000) { "bell.flac" in counted.reads.value }
-        assertEquals(3, counted.reads.value.size, "and no other")
+        waitUntil("both files are looked at again", 10_000) { counted.looks.value.size >= 4 }
+        halfASecond()
+        assertEquals(4, counted.looks.value.size)
+        assertEquals(2, counted.reads.value.size, "and neither is read again")
     }
 
     @Test
