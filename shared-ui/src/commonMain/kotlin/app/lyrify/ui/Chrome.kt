@@ -728,9 +728,9 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * Where the app's message floats in this window. The slot takes no space: the message, a compact pill as wide as its
  * words, is drawn centred over the content, up from the slot ([ToastFloat.UP], its bottom edge the bottom of [padding]
  * above it) or down from it (the top of [padding] below it), and nothing under it moves. Each slot registers while it is
- * composed and only the newest no view covers ([LocalLayerCovered]) shows the message, so one raised under an open sheet appears in the sheet. Put the slot
- * after the content it floats over, so it draws on top. A newer message replaces the one shown at once: the old one
- * fades, the new one rises in (the prototype's toastIn).
+ * composed and only the newest no view covers ([LocalLayerCovered]) shows the message, so one raised under an open sheet
+ * appears in the sheet. Put the slot after the content it floats over, so it draws on top. A newer message replaces the
+ * one shown at once: the old one fades, the new one rises in (the prototype's toastIn).
  */
 @Composable
 fun ToastSlot(

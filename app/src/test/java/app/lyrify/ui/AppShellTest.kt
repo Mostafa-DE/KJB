@@ -1193,6 +1193,7 @@ class AppShellTest {
         val save = hasText("Save the setlist 🎸")
         compose.waitUntil("the shell shows", 10_000) { said(tab) }
         over?.let { page -> compose.runOnUiThread { checkNotNull(newestNavigator).open(page) } }
+        compose.waitForIdle()
         views.dropLast(1).forEach { view ->
             compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
             compose.waitUntil("$view shows", 10_000) { said(hasContentDescription("Close the player")) }
