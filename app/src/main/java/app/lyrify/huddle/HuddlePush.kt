@@ -43,32 +43,12 @@ import kotlin.coroutines.resume
 /** One of Huddle's notification channels: its [id], its name ([title], a string) and how it alerts ([importance]). */
 data class PushChannel(val id: String, val title: Int, val importance: Int)
 
-/**
- * A notification a friend's message brings while KJB is not in front ([HuddlePush]), built from the opened, sealed
- * message only: the wake-up that made KJB read it carries nothing.
- */
-sealed interface PushNotice {
-    val channel: PushChannel
-
-    /** "<name> started a Camp. Join?" with Join and Not now (item 108): the friend [friendId]'s Camp [campId], playing [song]. */
-    data class CampStarted(val friendId: String, val name: String, val campId: String, val song: CardSong) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.CAMP
+/** Where [PushNotice] shows on Android. */
+val PushNotice.channel: PushChannel
+    get() = when (this) {
+        is PushNotice.CampStarted -> HuddlePush.CAMP
+        is PushNotice.SongAsked, is PushNotice.CardSent -> HuddlePush.SONGS
     }
-
-    /**
-     * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
-     * ask for [song] again (a RESEND); or, [copy], "<name> wants your copy of <title>" (item 140, a WANT kept for you to
-     * choose), with Send and Not now (fx13). Its tap opens what you and they sent each other.
-     */
-    data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-
-    /** "<name> sent you a song" (an album, a playlist; item 92): the card [cardId] from the friend [friendId]. */
-    data class CardSent(val friendId: String, val name: String, val cardId: String, val card: Card) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-}
 
 /** Where Huddle's notifications go ([PhoneNotices]; a list in tests). */
 interface PushNotices {
@@ -85,8 +65,7 @@ interface PushNotices {
  * Huddle ([received]).
  *
  * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
- * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Song
- *   requests from friends" on Ask me, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
+ * - Which messages bring one is [noticeOf]'s; the song files ([SongFiles]) are plugged before this part, so [asks] has a WANT's.
  * - The address friends' KJB wakes this phone at is [address]'s.
  *
  * Logs name steps only, never a name, an address or an id.
@@ -125,21 +104,7 @@ class HuddlePush(
             return
         }
         if (fronts.get() > 0) return
-        when {
-            // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
-            message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
-            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway. None
-            // from a host on a KJB before 4.4, whose Camp this phone cannot join (ss1): its card says "Needs KJB 4.4".
-            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (friend.level >= Messages.CAMP_LEVEL && (message.join == CampJoin.INVITE || openCamps())) {
-                notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
-            }
-            message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
-            // A need it (u6) names its file: it answers a card on request, never an ask (council).
-            message is Message.CampSignal && message.type == CampSignalType.WANT && message.fileId == null -> {
-                val song = message.song ?: return
-                if (asks().any { it.friendId == friend.id && it.fileId == null && it.song == song }) notices.show(PushNotice.SongAsked(friend.id, friend.shownName, song, copy = true))
-            }
-        }
+        notices.show(noticeOf(friend, message, asks, openCamps) ?: return)
     }
 
     companion object {

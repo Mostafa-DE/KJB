@@ -287,6 +287,30 @@ class IosHuddleGraph(
         watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
     }
 
+    /** Null till :shared-ui's launch gives it ([show]). */
+    @Volatile
+    private var notices: OwnNotices? = null
+
+    init {
+        // Behind the front with a live Camp KJB holds its link, so the server sends this phone no notification: KJB's own then.
+        huddle.plug { friend, message ->
+            if (noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) { if (!front.value) notices?.sent() }
+        }
+        scope.launch(Dispatchers.Main) {
+            var asking = emptySet<String>()
+            camp.view.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+                if (now.isEmpty()) notices?.knockOver() else if (!front.value && !asking.containsAll(now)) notices?.knocked()
+                asking = now
+            }
+        }
+    }
+
+    /** KJB's own notifications go to [notices] from now. Main thread only. */
+    fun show(notices: OwnNotices) {
+        this.notices = notices
+        if (front.value) notices.opened()
+    }
+
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
     internal suspend fun hashOf(song: Song): String? {
         val key = Triple(song.path, song.sizeBytes, song.modifiedAt)
@@ -569,6 +593,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
+                notices?.opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -585,6 +610,7 @@ class IosHuddleGraph(
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
+            notices?.opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.
@@ -743,6 +769,25 @@ class IosHuddleGraph(
         /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
         internal const val TELLING_MS: Long = 25_000
     }
+}
+
+/**
+ * KJB's own notifications while it is not in front ([IosHuddleGraph.show]), with no name in them, as the server's have none:
+ * iOS's (:shared-ui's IosNotices), a list in tests. Main thread only.
+ */
+@HiddenFromObjC
+interface OwnNotices {
+    /** A friend's card, invite or ask came: the server's own notification for it, and in that one's place. */
+    fun sent()
+
+    /** A friend asks to join this phone's Camp ([CampView.knocks]). */
+    fun knocked()
+
+    /** Nobody asks any more. */
+    fun knockOver()
+
+    /** KJB is in front: none stays, the server's neither. */
+    fun opened()
 }
 
 /**

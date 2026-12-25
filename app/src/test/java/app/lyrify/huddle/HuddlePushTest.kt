@@ -659,6 +659,16 @@ class HuddlePushTest {
         assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
     }
 
+    @Test
+    fun `an iPhone's own notification says and is kept as the server's own is`() {
+        val server = java.io.File("../huddle-server/src/lib/push.ts").readText()
+        val words = java.io.File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText().substringAfter("<string name=\"huddle_notice_sent\">").substringBefore("</string>")
+        assertTrue(words, server.contains("alert: { title: \"KJB\", body: \"$words\" }"))
+        val notices = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText().substringAfter("class IosNotices(").substringBefore("\n}\n")
+        assertTrue(notices, notices.contains("setTitle(\"KJB\")"))
+        assertTrue(notices, notices.contains("const val SENT = \"${server.substringAfter("\"apns-collapse-id\": \"").substringBefore('"')}\""))
+    }
+
     companion object {
         /** A made-up wake-up address, as Firebase's look; [n] makes another. */
         fun address(n: Int): String = "cXk$n:APA91b" + "Qx_7-z".repeat(25)

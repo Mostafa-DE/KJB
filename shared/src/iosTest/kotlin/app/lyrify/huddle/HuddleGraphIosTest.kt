@@ -774,8 +774,13 @@ class HuddleGraphIosTest {
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
         val file = SongFile(hash, "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
-        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
-        return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
+        return SongServer(size, listOf(sealed), inbox(card))
+    }
+
+    /** What the server answers a read with while Kit's [message] waits, its [place]th. */
+    private fun inbox(message: Message, place: Int = 1): String {
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), "in-kit".encodeToByteArray(), SecureRandom()))
+        return """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}]}"""
     }
 
     @Test
@@ -1539,6 +1544,102 @@ class HuddleGraphIosTest {
         val back = scope.launch { made.camp.resumed() }
         assertTrue(mainUntil { back.isCompleted && links.opened.value > opened }, "no new link")
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+    }
+
+    /** KJB's own notifications, as they were asked for. */
+    private class Notices : OwnNotices {
+        val asked = mutableListOf<String>()
+
+        override fun sent() {
+            asked += "sent"
+        }
+
+        override fun knocked() {
+            asked += "knocked"
+        }
+
+        override fun knockOver() {
+            asked += "knock over"
+        }
+
+        override fun opened() {
+            asked += "opened"
+        }
+    }
+
+    @Test
+    fun `behind the front KJB itself shows that a friend's card or invite or ask came and in front it does not`() = runBlocking {
+        val paper = CardSong("Paper Lantern", "Rook", null, 200_000)
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val invite = Message.CampSignal("m2", 1_800_000_000_000, campId, CampSignalType.INVITE, song = paper, startedAt = 1_800_000_000_000, join = CampJoin.INVITE)
+        val ask = Message.CampSignal("m3", 1_800_000_000_000, null, CampSignalType.RESEND, song = paper, hash = "audio-mp3:" + "a1".repeat(32), fileId = FILE)
+        var message: Message = invite
+        var place = 0
+        val http = HttpPort { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(message, place).encodeToByteArray()) else online.exchange(it) }
+        val made = graph(http = http, sockets = null)
+        val notices = Notices()
+        made.show(notices)
+
+        suspend fun shown(next: Message): List<String> {
+            message = next
+            place++
+            notices.asked.clear()
+            assertTrue(made.huddle.sync())
+            mainUntil(500.milliseconds) { false }
+            return notices.asked.toList()
+        }
+        assertEquals(listOf("sent"), shown(Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))), "a card")
+        assertEquals(listOf("sent"), shown(invite), "an invite")
+        assertEquals(listOf("sent"), shown(ask), "an ask")
+        assertEquals(emptyList(), shown(invite.copy(id = "m4", campId = "Y2FtcC10d28tMTIzNDU2Nw", join = CampJoin.FREE)), "an open Camp's with that setting off")
+        assertEquals(emptyList(), shown(Message.CampSignal("m5", 1_800_000_000_000, null, CampSignalType.WANT, song = paper)), "a want not kept to choose")
+        made.front.value = true
+        assertEquals(emptyList(), shown(Message.Share("m6", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))), "in front")
+    }
+
+    @Test
+    fun `behind the front KJB itself shows that a friend asks to join the Camp till none does or KJB is opened`() = runBlocking {
+        val made = camped { launch(started = true, http = SongServer(1)) }
+        val auk = made.huddle.state.first().friends.single { it.name == "auk" }
+        val notices = Notices()
+        assertTrue(mainUntil { made.front.value }, "in front")
+        made.show(notices)
+        assertEquals(listOf("opened"), notices.asked)
+
+        fun does(what: suspend () -> Unit) {
+            val done = scope.launch { what() }
+            assertTrue(mainUntil { done.isCompleted }, "done")
+        }
+        // In place of the Camp they are in, one that friends ask to join.
+        does { made.camp.end() }
+        does { assertTrue(made.camp.start(emptyList(), CampSettings(join = CampJoin.ASK))) }
+        val campId = made.camp.view.value.campId
+        suspend fun knock() = made.camp.received(auk, Message.CampSignal("knock-${Random.nextInt()}", 0, campId, CampSignalType.JOIN))
+        fun told(vararg words: String, why: String) {
+            assertTrue(mainUntil(2.seconds) { notices.asked == words.toList() }, "$why: ${notices.asked}")
+            notices.asked.clear()
+        }
+        notices.asked.clear()
+        does { knock() }
+        assertFalse(mainUntil(500.milliseconds) { notices.asked.isNotEmpty() }, "in front KJB asks by itself")
+        does { made.camp.letIn(auk.id, false) }
+        told("knock over", why = "turned down in front")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        does { knock() }
+        told("knocked", why = "behind the front")
+        does { knock() }
+        assertFalse(mainUntil(500.milliseconds) { notices.asked.isNotEmpty() }, "the same ask once")
+        does { made.camp.letIn(auk.id, false) }
+        told("knock over", why = "answered")
+        does { knock() }
+        told("knocked", why = "asked again")
+        post(UIApplicationWillEnterForegroundNotification)
+        told("opened", why = "KJB opened")
+        post(UIApplicationDidEnterBackgroundNotification)
+        does { made.camp.end() }
+        told("knock over", why = "the Camp ended")
     }
 
     /** What Kit's KJB got, in order. */

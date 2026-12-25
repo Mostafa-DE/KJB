@@ -40,6 +40,7 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
+import app.lyrify.huddle.OwnNotices
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.FolderSource
@@ -108,6 +109,9 @@ import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
+import platform.UserNotifications.UNMutableNotificationContent
+import platform.UserNotifications.UNNotificationRequest
+import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_sync
@@ -437,6 +441,39 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
         popover.sourceView = top.view
         popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
         popover.permittedArrowDirections = 0u
+    }
+}
+
+/** KJB's own notifications in iOS's Notification Center, saying [sent] or [knock]; iOS shows none without its permission. */
+internal class IosNotices(private val sent: String, private val knock: String) : OwnNotices {
+    private val center get() = UNUserNotificationCenter.currentNotificationCenter()
+
+    override fun sent() = add(SENT, sent)
+
+    override fun knocked() = add(KNOCK, knock)
+
+    override fun knockOver() = remove(KNOCK)
+
+    override fun opened() = remove(SENT, KNOCK)
+
+    private fun add(id: String, words: String) {
+        val content = UNMutableNotificationContent().apply {
+            setTitle("KJB")
+            setBody(words)
+            setSound(UNNotificationSound.defaultSound)
+        }
+        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error -> if (error != null) NSLog("KJB: a notification not shown: ${error.code}") }
+    }
+
+    private fun remove(vararg ids: String) {
+        center.removePendingNotificationRequestsWithIdentifiers(ids.toList())
+        center.removeDeliveredNotificationsWithIdentifiers(ids.toList())
+    }
+
+    private companion object {
+        /** The server's `apns-collapse-id` (huddle-server/src/lib/push.ts): iOS keeps one notification of an id, the newest. */
+        const val SENT = "kjb"
+        const val KNOCK = "kjb-knock"
     }
 }
 
