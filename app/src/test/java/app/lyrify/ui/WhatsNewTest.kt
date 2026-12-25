@@ -297,8 +297,8 @@ class WhatsNewTest {
     @Test
     fun `nothing over its buttons takes a tap, so it keeps no room there for a message`() {
         compose.setContent { Shell { WhatsNewSheet(listOf(older)) {} } }
-        val dots = compose.onNodeWithContentDescription(text(R.string.whats_new_card_count, 1, 2)).getUnclippedBoundsInRoot()
-        val next = compose.onNodeWithText(text(R.string.tour_next)).getUnclippedBoundsInRoot()
+        val dots = compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, 2)).getUnclippedBoundsInRoot()
+        val next = compose.onNodeWithText(sharedWords("tour_next")).getUnclippedBoundsInRoot()
         assertTrue("the dots to ${dots.bottom}, Next from ${next.top}", next.top - dots.bottom < TOAST_HEIGHT)
     }
 
