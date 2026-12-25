@@ -213,13 +213,13 @@ class PlayerShellIosTest {
 
     /**
      * At each of [places], all that takes a tap or a hold with the feature [switched] on and not with it off, not a list of
-     * its rows: each done in a new shell, and it must play or show something new. What was found, by its place.
+     * its rows: each done in a new shell, and it must play or show something new. What was tapped, by its place.
      */
     private fun ComposeUiTest.walk(graph: UiGraph, places: Map<String, () -> Unit>, switched: UiFeatures.(Boolean) -> UiFeatures): Map<String, Collection<String>> {
         var lit by mutableStateOf(false)
         features = { it.switched(lit) }
         show(graph)
-        val found = mutableMapOf<String, Collection<String>>()
+        val found = places.mapValues { mutableListOf<String>() }
         // A new shell each time, with the switch as it stays: the shell keeps the tabs it started with, and a sheet left open is not there the next.
         fun shell(place: String, go: () -> Unit, on: Boolean): Map<Pair<Int, Boolean>, String> {
             runOnUiThread {
@@ -240,9 +240,9 @@ class PlayerShellIosTest {
                 // By what they say, as a new shell's nodes are others.
                 val left = dark.toMutableList()
                 val new = shell(place, go, on = true).entries.filterNot { (taker, says) -> left.remove(says to taker.second) }
-                if (at == 0) found[place] = new.map { it.value }
                 new.elementAtOrNull(at)?.let { (taker, says) ->
                     val (node, held) = taker
+                    found.getValue(place) += says
                     val before = words()
                     val plays = player.asked.size
                     onNode(SemanticsMatcher("$says at $place") { it.id == node }).performSemanticsAction(if (held) SemanticsActions.OnLongClick else SemanticsActions.OnClick)
@@ -250,7 +250,9 @@ class PlayerShellIosTest {
                     val shown = words()
                     val opened = (shown - before).filterNot { it == "Back" || it == "Pause" || it.startsWith("Open the player, ") || says.startsWith(it) }
                     val bar = player.asked.size > plays && shown.any { it.startsWith("Open the player, ") }
-                    assertTrue(opened.isNotEmpty() || bar, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
+                    // Yes turns the question into a Play, a word the page has already, and No leaves nothing to offer without song files.
+                    val answered = says in setOf("Yes", "No") && "Is this the song?" in before - shown
+                    assertTrue(opened.isNotEmpty() || bar || answered, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
                 }
             } while (++at < new.size)
         }
@@ -264,15 +266,21 @@ class PlayerShellIosTest {
     @Test
     fun everythingThePlayerLightsUpInTheShellPlaysOrOpensAPageThatIsNotEmpty() = runComposeUiTest(testTimeout = 6.minutes) {
         val now = Clock.System.now().toEpochMilliseconds()
+        // "1 hour ago" for as long as the walk takes: the faces' words tell what is new.
+        val played = now - 90.minutes.inWholeMilliseconds
         val wren = IosShellTest.wren
         // Longer than the copy here, so KJB asks whether it is the song.
         val kit = wren.copy(id = "f2", name = "Kit", outBox = "out-f2", inBox = "in-f2", joinId = "join-f2", self = "s-kit")
         val asked = IosShellTest.tide.copy(durationMs = IosShellTest.tide.durationMs + 14_000)
         val huddle = HuddleState(
             name = "Auk", friends = listOf(wren, kit), inbox = listOf(Received("c1", wren.id, now, Card(CardKind.SONG, listOf(IosShellTest.tide)))),
-            plays = listOf(FriendPlay(wren.id, now, IosShellTest.tide), FriendPlay(kit.id, now, asked)),
+            plays = listOf(FriendPlay(wren.id, played, IosShellTest.tide), FriendPlay(kit.id, played, asked)),
         )
-        fun sheet(of: String): () -> Unit = { tap(hasContentDescription(of, substring = true) and hasClickAction() and onScreen) }
+        fun sheet(of: String): () -> Unit = {
+            tap(hasContentDescription("$of, played", substring = true) and hasClickAction() and onScreen)
+            // Its last row.
+            waitFor(hasText("$of's recent plays") and onScreen)
+        }
         val places = listOf(LibraryTab.SONGS, LibraryTab.PLAYLISTS, LibraryTab.ALBUMS, LibraryTab.ARTISTS, LibraryTab.FOLDERS).associate { "Library's $it" to libraryAt(it) } +
             mapOf(
                 "the bar's Playlists" to { runOnUiThread { nav().select(DockTab.PLAYLISTS) } },
@@ -281,14 +289,15 @@ class PlayerShellIosTest {
                 "you and Wren" to open(Page.HuddleThread(wren.id)),
                 "Sent to you" to open(Page.HuddleCards),
                 "what Wren played" to open(Page.HuddlePlays(wren.id)),
-                "Wren's song" to sheet("Wren, played"),
-                "Kit's song" to sheet("Kit, played"),
+                "Wren's song" to sheet("Wren"),
+                "Kit's song" to sheet("Kit"),
             )
         val found = walk(graph(huddle, listOf(Playlist("p1", "Night drive", listOf(tide.ref), createdAt = 1))), places) { copy(player = it) }
         // The places read by this walk do have something the player lights up.
         for (place in listOf("Library's SONGS", "Library's PLAYLISTS", "the bar's Playlists", "Huddle", "Sent to you", "what Wren played", "Wren's song", "Kit's song")) {
             assertTrue(found.getValue(place).isNotEmpty(), "nothing at $place, of $found")
         }
+        assertTrue(found.getValue("Kit's song").containsAll(listOf("No", "Yes")), "the question is not answered, of $found")
     }
 
     @Test
@@ -331,8 +340,10 @@ class PlayerShellIosTest {
         // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
         start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) }))
         show(graph())
-        onNode(hasContentDescription("Books") and isSelectable()).performClick()
+        val books = hasContentDescription("Books") and isSelectable()
+        onNode(books).performClick()
         waitFor(hasContentDescription("Quiet Orchard, Auk Tern, Not started", substring = true) and hasClickAction() and onScreen)
+        onNode(books).assertIsSelected()
     }
 
     @Test
@@ -438,9 +449,9 @@ class PlayerShellIosTest {
         val next = hasText("Next") and hasClickAction()
         step("Your music", next)
         step("Play a song", hasContentDescription("Play Bell Buoy"))
-        step("Play a song", hasContentDescription("Open the player"))
+        // The Now bar's step. The player had no song as the tour began, so no lyrics follow and the bar opens nothing.
+        step("Play a song", next)
         assertEquals(listOf("play"), player.asked)
-        step("Synced lyrics", next)
         step("Find anything", next, "Search songs, albums, artists and playlists by name.")
         step("More tools", hasText("Done") and hasClickAction(), "Huddle lives here. Settings has everything else, including this tour.")
         val seen = runCatching {
