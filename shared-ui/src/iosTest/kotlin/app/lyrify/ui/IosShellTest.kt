@@ -1381,10 +1381,9 @@ class IosShellTest {
             onNodeWithText("What leaves your phone").performClick()
             waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
-            onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
             // Changed on purpose (slice 6): the iPhone has the Camp, so what it sends is told too.
-            onNodeWithText("In a Camp, the song playing and where it is", substring = true).assertExists()
-            onNodeWithText("Friend requests in a Camp go through its host.").assertExists()
+            val camps = listOf("which Camp you are in while friends can join it or ask to", "In a Camp, the song playing and where it is", "Friend requests in a Camp go through its host.")
+            assertEquals(camps, camps.filter { onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() })
         } finally {
             graph.close()
         }
@@ -1429,22 +1428,32 @@ class IosShellTest {
     }
 
     @Test
+    fun joinInAFriendsSheetJoinsTheirCampAndOpensThePlayer() = runComposeUiTest {
+        val graph = OfflineGraph(campServer(), HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Peek(wren.id))
+        var opened = 0
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        try {
+            runBlocking { graph.camp.received(wren, invite()) }
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides nav) {
+                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = { opened++ }, onPage = {}) { sheet = it } }
+                }
+            }
+            waitFor(hasText("Join") and hasClickAction()) { "sheet = $sheet" }
+            onNode(hasText("Join") and hasClickAction()).performClick()
+            runCatching { waitUntil(timeoutMillis = 5_000) { opened == 1 } }
+            assertEquals(listOf(CampPhase.JOINING, CAMP, 1, null), graph.camp.view.value.let { listOf(it.phase, it.campId, opened, sheet) })
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
-        // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
-        // each other when an answer takes far less than one), and a yes to each message.
         val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
-            { request ->
-                when {
-                    request.url.endsWith("/clock") -> {
-                        clockAsked.update { it + now() }
-                        val at = Clock.System.now()
-                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
-                    }
-                    request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
-                    else -> HttpAnswer.Unsent
-                }
-            },
+            campServer { clockAsked.update { it + now() } },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
         val camp = graph.camp
@@ -1634,6 +1643,22 @@ private fun keepHuddle(folder: Path, state: HuddleState) {
 /** No network: every request goes nowhere. */
 internal object Offline : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
+}
+
+/**
+ * The server a Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict each other
+ * when an answer takes far less than one), [clockAsked] told of each look at it, and a yes to each message.
+ */
+internal fun campServer(clockAsked: () -> Unit = {}) = HttpPort { request ->
+    when {
+        request.url.endsWith("/clock") -> {
+            clockAsked()
+            val at = Clock.System.now()
+            HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+        }
+        request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+        else -> HttpAnswer.Unsent
+    }
 }
 
 /** No live link: a socket that never opens, so Huddle in front reaches no host; any address but [host]'s is kept in [stray]. */

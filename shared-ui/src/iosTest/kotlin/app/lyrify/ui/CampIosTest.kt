@@ -20,17 +20,26 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampCopy
 import app.lyrify.huddle.CampFiles
-import app.lyrify.huddle.CampKnock
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.CampSignalType
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CampVisit
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.campLink
 import app.lyrify.library.SongRef
+import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
 import app.lyrify.stats.FriendName
 import kotlinx.coroutines.MainScope
@@ -42,6 +51,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 /**
  * The Camp on the iPhone (U2f): its reactions' Noto art, each on its first frame, as Skia decodes a WebP or a PNG, and a
@@ -132,10 +142,15 @@ class CampIosTest {
     fun aSecondFriendAskingToJoinIsSeenAndAnsweredOnceTheFirstIsPutAwayByTheScrim() = runComposeUiTest {
         val wren = IosShellTest.wren
         val kit = wren.copy(id = "f2", name = "Kit", outBox = "out-f2", inBox = "in-f2", joinId = "join-f2", self = "s-kit")
-        val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren, kit), self = "s-auk"))
+        val graph = OfflineGraph(campServer(), HuddleState(name = "Auk", friends = listOf(wren, kit), self = "s-auk"))
         fun asking() = graph.camp.view.value.knocks.map { it.name }
         try {
-            graph.camp.putView(CampView(CampPhase.HOSTING, campId = IosShellTest.CAMP, knocks = listOf(CampKnock(wren.id, "Wren"), CampKnock(kit.id, "Kit"))))
+            graph.camp.attach(Playing(IosShellTest.tide))
+            runBlocking {
+                assertTrue(graph.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+                listOf(wren, kit).forEach { graph.camp.received(it, Message.CampSignal("join-${it.id}", Clock.System.now().toEpochMilliseconds(), graph.camp.view.value.campId, CampSignalType.JOIN)) }
+            }
+            assertEquals(listOf("Wren", "Kit"), asking())
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
                     LyrifyTheme { CampHost() }
@@ -161,7 +176,7 @@ class CampIosTest {
     @Test
     fun yourOtherVersionOfACampsSongIsAskedAboutWithNoDeleteAndKeepBothSettlesIt() = runComposeUiTest {
         val scope = MainScope()
-        // The host's copy saved, as I2d's song files will have it.
+        // The host's copy, saved as the iPhone's song files save it.
         val files = object : CampFiles by offline.camp.files {
             override fun playable(hash: String) = SongRef("kjb-docs:/Camp/Tide Line.mp3")
         }
@@ -201,5 +216,20 @@ class CampIosTest {
         }
         waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("See the recap").fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Relive it in Insights").assertDoesNotExist()
+    }
+
+    /** A host's player with [song] on, which a Camp starts from. */
+    private class Playing(private val song: CardSong) : CampPlayer {
+        override suspend fun playing() = CampNow(song, "h-tide", 60_000, playing = true, next = emptyList(), queue = listOf(song to SongRef("kjb-docs:/Music/Tide Line.mp3")))
+        override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+        override suspend fun campSong(song: SongRef): CampSong? = null
+        override fun control(action: CampAction, positionMs: Long?) = Unit
+        override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+        override fun endWith(songs: List<SongRef>) = Unit
+        override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+        override fun waitingMove(): Pair<Long, Long?>? = null
+        override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+        override fun pick(hash: String, nth: Int) = Unit
+        override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
     }
 }

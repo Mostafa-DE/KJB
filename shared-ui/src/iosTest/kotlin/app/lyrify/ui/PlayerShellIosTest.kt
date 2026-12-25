@@ -40,7 +40,6 @@ import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FriendPlay
-import app.lyrify.huddle.HttpAnswer
 import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Message
@@ -631,14 +630,42 @@ class PlayerShellIosTest {
         assertEquals(asked, player.asked.toList())
     }
 
-    @Test
-    fun joiningAFriendsCampFromLibraryOpensThePlayerUnderTheCampsHeader() = runComposeUiTest {
-        // The server a join needs: a yes to its message.
-        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren), self = "s-auk"), http = { request -> if (request.url.endsWith("/messages/send")) HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray()) else HttpAnswer.Unsent }))
+    /** The shell with Wren's Camp there to join and Auk's own music playing. */
+    private fun ComposeUiTest.showWrensCamp() {
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren), self = "s-auk"), http = campServer()))
         runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
         val now = Clock.System.now().toEpochMilliseconds()
         runBlocking { checkNotNull(made).camp.received(IosShellTest.wren, Message.CampSignal("m1", now, IosShellTest.CAMP, CampSignalType.INVITE, song = IosShellTest.tide, startedAt = now, join = CampJoin.FREE)) }
         waitFor(hasText("Wren's Camp") and onScreen)
+    }
+
+    /** The player's queue, then its menu, each opened and shut again, say nothing of a Camp but what the player itself has [offered]. */
+    private fun ComposeUiTest.assertNoCampInQueueAndMenu(offered: Set<String> = emptySet()) {
+        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
+        val shut = hasContentDescription("Close sheet")
+        fun noCamp(where: String) {
+            settle()
+            assertEquals(emptyList(), words().filter { "Camp" in it } - offered, where)
+        }
+        val before = words()
+        onNode(hasContentDescription("Queue") and inPlayer).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isNotEmpty() }
+        noCamp("the queue")
+        onNode(hasText("All queues") and onScreen).assertExists()
+        // Shut as VoiceOver does it.
+        onNode(queue).performSemanticsAction(SemanticsActions.Dismiss)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isEmpty() }
+        tap(hasContentDescription("More options") and inPlayer)
+        settle()
+        assertFalse(before.containsAll(words()), "the menu showed nothing")
+        noCamp("the menu")
+        onNode(shut).performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(shut).fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test
+    fun joiningAFriendsCampFromLibraryOpensThePlayerUnderTheCampsHeader() = runComposeUiTest {
+        showWrensCamp()
         onNode(hasContentDescription("Close the player") and onScreen).assertDoesNotExist()
         tap(hasText("Join") and hasClickAction() and onScreen)
         waitFor(hasText("Camp with Wren") and inPlayer)
@@ -647,7 +674,29 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun thePlayerOffersACampAndNeitherItNorItsMenuNorItsQueueDoesWithoutTheFeature() = runComposeUiTest {
+    fun inAFriendsCampThePlayersQueueIsTheCampsWithWhoControlsIt() = runComposeUiTest {
+        showWrensCamp()
+        assertTrue(runBlocking { checkNotNull(made).camp.join(IosShellTest.CAMP) })
+        runOnUiThread { nav().show(FullScreen.Player) }
+        tap(hasContentDescription("Queue") and inPlayer)
+        waitFor(hasText("Camp queue") and onScreen)
+        waitFor(hasText("Shared by everyone in the Camp. Wren controls it.") and onScreen)
+    }
+
+    @Test
+    fun outOfACampThePlayerOffersOneAndItsQueueAndMenuSayNothingOfIt() = runComposeUiTest {
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        waitFor(hasContentDescription("Start a Camp") and inPlayer)
+        settle()
+        assertNoCampInQueueAndMenu(offered = words().filterTo(HashSet()) { "Camp" in it })
+    }
+
+    @Test
+    fun neitherThePlayerNorItsQueueNorItsMenuOffersACampWithoutTheFeature() = runComposeUiTest {
         // Changed on purpose (slice 6): the iPhone has the Camp.
         features = { it.copy(camp = false) }
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
@@ -655,28 +704,9 @@ class PlayerShellIosTest {
             player.play(music.map { it.ref }, 0, SongsTabSource)
             nav().show(FullScreen.Player)
         }
-        fun noCamp(where: String) {
-            settle()
-            assertEquals(emptyList(), words().filter { "Camp" in it }, where)
-        }
         waitFor(hasContentDescription("Close the player") and onScreen)
-        noCamp("the player")
-        // The same player with the iPhone's own features, so the words looked for are the player's.
-        runOnUiThread { features = { it } }
-        waitFor(hasContentDescription("Start a Camp") and inPlayer)
-        runOnUiThread { features = { it.copy(camp = false) } }
-        noCamp("the player again")
-        val before = words()
-        onNode(hasContentDescription("Queue") and inPlayer).performClick()
-        waitFor(hasText("All queues") and onScreen)
-        noCamp("the queue")
-        // Shut as VoiceOver does it.
-        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
-        onNode(queue).performSemanticsAction(SemanticsActions.Dismiss)
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isEmpty() }
-        tap(hasContentDescription("More options") and inPlayer)
         settle()
-        assertFalse(before.containsAll(words()), "the menu showed nothing")
-        noCamp("the menu")
+        assertEquals(emptyList(), words().filter { "Camp" in it }, "the player")
+        assertNoCampInQueueAndMenu()
     }
 }
