@@ -83,9 +83,6 @@ class LibraryIosTest {
     /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
     private val offline = OfflineGraph()
 
-    /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
-    private val offline = OfflineGraph()
-
     @BeforeTest
     fun open() = own.start()
 
