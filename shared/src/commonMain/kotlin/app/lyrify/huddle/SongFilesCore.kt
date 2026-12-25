@@ -99,6 +99,9 @@ interface FilePhone {
      */
     fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int = SongArrival.WINDOW_RECORDS, whole: Boolean = false): SongArrival
 
+    /** Whether the player reads a song file still arriving ([SongFiles.source]); the iPhone's opens whole files alone ([SongFiles.file]). */
+    val playsArriving: Boolean get() = true
+
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
     fun room(size: Long): Boolean
 
@@ -338,7 +341,8 @@ private data class FileBook(
  *   [download]; one asked for with Get <name>'s copy comes at once.
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]). A temporary copy (fx14) comes whole as a
- *   kept one does, into the app's own folder, and goes on leave, end ([ended]) or the next [start].
+ *   kept one does, into the app's own folder, and goes on leave, end ([ended]) or the next [start]. On a phone whose player
+ *   opens whole files alone ([FilePhone.playsArriving]) it plays once it is all here, and a full disk is no room for it.
  * - A song's synced lyrics (4.3) go beside its card to a friend whose KJB reads them ([Messages.LYRICS_LEVEL]); once the
  *   song is saved they are written as its `.lrc` through the lyrics pipeline, or without any it is looked up as a download
  *   is ([FilePhone.lyrics]). A temporary copy's lie beside it till it goes, and Save takes them along ([keep]).
@@ -1636,11 +1640,12 @@ class SongFiles(
 
     /**
      * Fetches a Camp song's [file] now: whole, saved into the kjb folder or kept as a temporary copy in the app's own folder
-     * ([finish], fx14) the same way, or on a full disk only through a small window in memory, never saved.
+     * ([finish], fx14) the same way, or on a full disk only through a small window in memory, never saved. Without
+     * [FilePhone.playsArriving] a window plays nothing: a temporary copy then, which finds no room ([receive]).
      */
     override fun fetch(file: SongFile, how: CampFetch) {
         if (file.host !in hosts || file.key == null || file.token == null) return
-        if (how == CampFetch.STREAM) {
+        if (how == CampFetch.STREAM && phone.playsArriving) {
             val arrival = phone.arrival((dir / file.fileId).toString(), file.size, keep = false, waitMs = waitMs, window = windowRecords)
             // With [streaming] at once: a Camp moving past the song in between leaves no stream named there (Grok review).
             synchronized(streamLock) {
@@ -1672,7 +1677,7 @@ class SongFiles(
                 change { book ->
                     val before = book.incoming.firstOrNull { it.fileId == file.fileId }
                     val next = when {
-                        before == null -> book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how == CampFetch.TEMPORARY, lyrics = campLyrics[file.fileId]), owed = book.owed.takenBack(file.fileId, file.token))
+                        before == null -> book.copy(incoming = book.incoming + IncomingFile(file.fileId, null, campSongs[file.fileId] ?: CardSong("", null, null, 0), file, at = clock(), temporary = how != CampFetch.KEEP, lyrics = campLyrics[file.fileId]), owed = book.owed.takenBack(file.fileId, file.token))
                         // One that cannot come by itself (a friend's card left on the server, asked first, failed or without room), or
                         // a saved one whose file was deleted since: the Camp's now, as the Camp keeps its songs, and a friend's card
                         // held aside as it was till the Camp is over ([IncomingFile.card], c5), its own answer to another version kept (Opus).
@@ -1680,7 +1685,7 @@ class SongFiles(
                             taken = before
                             // A Camp's own earlier token given back, never the one its card still needs.
                             dropped = before.file.token?.takeIf { it != file.token && it != (before.card ?: before.takeIf { row -> row.friendId != null })?.file?.token }?.let { OwedAck(file.fileId, it, before.file.expiresAt) }
-                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how == CampFetch.TEMPORARY && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = book.owed.owing(listOfNotNull(dropped)).takenBack(file.fileId, file.token))
+                            book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = FileStage.WAITING, got = 0, saved = null, at = clock(), temporary = how != CampFetch.KEEP && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = book.owed.owing(listOfNotNull(dropped)).takenBack(file.fileId, file.token))
                         }
                         else -> book
                     }
@@ -1705,7 +1710,8 @@ class SongFiles(
      * Where the received song of [hash] plays from: its saved copy, or `kjbfile://<fileId>` once its first record is
      * here (a stream's once its records began to come, though its window let the first go since, fx14, and not once its
      * fetch failed); a temporary copy's by that address once here too (fx14), never as a song of the library; null till
-     * then.
+     * then. Without [FilePhone.playsArriving] none before it is saved whole, and its tags in [arriving] for either path, as
+     * the library reads a song just saved later.
      */
     /** [playable], every saved row of [hash] looked at on the disk first, on [io]: what Camp decides once on is never an old look (c5). */
     override suspend fun playableNow(hash: String): SongRef? {
@@ -1718,16 +1724,24 @@ class SongFiles(
         val live = camps.load()
         // A saved one only while its file is there: one deleted since is not here (Opus). None an earlier Camp's end takes back (c5 r11).
         val rows = _incoming.value.values.filter { it.file.hash == hash && !endPending(it, live) }
-        rows.firstOrNull { it.stage == FileStage.SAVED && !it.temporary && it.saved != null && seen(it).first }?.saved?.let { return SongRef(it) }
+        val here = rows.firstOrNull { it.stage == FileStage.SAVED && !it.temporary && it.saved != null && seen(it).first }
+        if (here?.saved != null) {
+            if (!phone.playsArriving) tagged(here.saved, here.fileId, here.file.size)
+            return SongRef(here.saved)
+        }
         val (fileId, size) = streams.entries.firstOrNull { it.value.first.hash == hash && it.value.second.count > 0 && !it.value.second.failed }?.let { it.key to it.value.second.size }
-            ?: rows.firstOrNull { (it.stage == FileStage.SAVED && seen(it).let { (saved, kept) -> saved || kept }) || arrivals[it.fileId]?.has(0) == true }
+            ?: rows.firstOrNull { (it.stage == FileStage.SAVED && seen(it).let { (saved, kept) -> saved || kept }) || (phone.playsArriving && arrivals[it.fileId]?.has(0) == true) }
                 ?.let { it.fileId to it.file.size }?.also { campOf.mergeAtomic(it.first, live) { a, b -> maxOf(a, b) } }
             ?: return null
         val path = "$SCHEME://$fileId"
-        // Its tags, for the player, the Now bar and the notification.
+        tagged(path, fileId, size)
+        return SongRef(path)
+    }
+
+    /** [fileId]'s tags as the song at [path], for the player, the Now bar and the notification. */
+    private fun tagged(path: String, fileId: String, size: Long) {
         val song = campSongs[fileId] ?: _incoming.value[fileId]?.song ?: CardSong("", null, null, 0)
         _arriving.update { it + (path to Song(SongRef(path), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "", null, null, size, null)) }
-        return SongRef(path)
     }
 
     /** [row] is an earlier Camp's to take back, its end still to come ([ended]): its temporary copy, or a friend's card it holds not under way. */
@@ -1742,12 +1756,12 @@ class SongFiles(
     /**
      * A song saved, or one only streaming (a full disk: its window starts where the player reads), as soon as it plays at
      * all ([playable]); one arriving once its records from just before [fromMs] to [READY_AHEAD_MS] on are here
-     * ([campRecords]), fetched from there first meanwhile.
+     * ([campRecords]), fetched from there first meanwhile; without [FilePhone.playsArriving] once it is all here.
      */
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean {
         // None an earlier Camp's end takes back, as [playable] (c5 r11).
         val live = camps.load()
-        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { entry.file.hash == hash && entry.stage != FileStage.SAVED && !endPending(entry, live) } }
+        val arrival = _incoming.value.values.firstNotNullOfOrNull { entry -> arrivals[entry.fileId]?.takeIf { phone.playsArriving && entry.file.hash == hash && entry.stage != FileStage.SAVED && !endPending(entry, live) } }
             ?: return playable(hash) != null
         return arrival.readyAt(campRecords(fromMs, lengthMs, arrival.records))
     }
@@ -1964,13 +1978,24 @@ class SongFiles(
         }
         val entry = _incoming.value[fileId] ?: return null
         return when (entry.stage) {
-            // Theirs kept for the Camp beside this phone's copy of it (council P1): read at their offsets, never this phone's file,
-            // also once the Camp is over (Grok review).
-            FileStage.SAVED -> ((temporaryDir / "$fileId.${entry.file.ext}").toString().takeIf(phone::isFile) ?: entry.saved?.takeUnless { entry.had })?.let { phone.arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
+            FileStage.SAVED -> whole(entry)?.let { phone.arrival(it, entry.file.size, keep = true, waitMs = waitMs, whole = true) }
             FileStage.WAITING, FileStage.RECEIVING -> arrival(entry).also { scope.launch { receive(fileId, null) } }
             else -> null
         }
     }
+
+    /**
+     * The file of the song at [path], a `kjbfile://` one of [playable]'s, for a player that opens whole files alone: the Camp's
+     * copy, else where Save put it since, as the book names it; null for one not all here, or gone. It may go at the Camp's end
+     * ([ended]): a player goes on with the file it has open.
+     */
+    fun file(path: String): String? = _incoming.value[path.substringAfter("$SCHEME://", "")]?.takeIf { it.stage == FileStage.SAVED }?.let(::whole)
+
+    /**
+     * The file a saved [entry] is read from. Theirs kept for the Camp beside this phone's copy of it (council P1): read at their
+     * offsets, never this phone's file, also once the Camp is over (Grok review).
+     */
+    private fun whole(entry: IncomingFile): String? = (temporaryDir / "${entry.fileId}.${entry.file.ext}").toString().takeIf(phone::isFile) ?: entry.saved?.takeUnless { entry.had }
 
     /** A download under way set to [stage]: never a friend's card a Camp end put back meanwhile ([ended], c5). */
     private suspend fun stage(fileId: String, stage: FileStage) {

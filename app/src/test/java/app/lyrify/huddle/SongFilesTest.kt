@@ -1472,6 +1472,115 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a player that opens whole files alone gets a Camp's song once it is all here, with its file and its tags (c3)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            for ((plays, how, seed) in listOf(Triple(false, CampFetch.KEEP, 151), Triple(false, CampFetch.TEMPORARY, 152), Triple(true, CampFetch.KEEP, 153), Triple(true, CampFetch.TEMPORARY, 154))) {
+                val case = "$how, plays while it arrives: $plays"
+                val server = FakeFiles { 1_000L }
+                val (file) = campFiles(server, scope, seed)
+                // The first part comes, the rest waits.
+                val rest = CompletableDeferred<Unit>()
+                val gets = AtomicInteger()
+                server.holdGet = { if (gets.incrementAndGet() > 1) rest.await() }
+                val receiver = Side("receiver-$seed", server, listOf(juniper))
+                receiver.phone.playsArriving = plays
+                val files = receiver.files(scope)
+                files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
+                files.fetch(file, how)
+                withTimeout(5_000) {
+                    while (gets.get() < 2) delay(10)
+                }
+                val address = SongRef("kjbfile://${file.fileId}")
+                var early: String? = null
+                receiver.phone.beforeMove = { early = files.file(address.path) }
+                assertEquals(case, address.takeIf { plays }, files.playable(file.hash))
+                assertEquals(case, address.takeIf { plays }, files.playableNow(file.hash))
+                assertEquals(case, plays, files.ready(file.hash, 0, lantern.durationMs))
+                assertNull(case, files.file(address.path))
+
+                rest.complete(Unit)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
+                }
+                val ref = if (how == CampFetch.TEMPORARY) address else SongRef(files.incoming.value.getValue(file.fileId).saved!!)
+                withTimeout(5_000) {
+                    while (files.playable(file.hash) != ref) delay(10)
+                }
+                assertTrue(case, files.ready(file.hash, 0, lantern.durationMs))
+                assertArrayEquals(case, Random(seed).nextBytes(file.size.toInt()), files.file(address.path)?.let { File(it).readBytes() })
+                assertNull("$case: none while the song moves there", early)
+                // Android's library has a saved song's tags.
+                assertEquals(case, listOf(ref, lantern.title, lantern.durationMs).takeUnless { plays && how == CampFetch.KEEP }, files.arriving.value[ref.path]?.let { listOf(it.ref, it.title, it.durationMs) })
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a full disk is no room for a player that opens whole files alone, and the host's next card brings the song once there is some (c3)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (file) = campFiles(server, scope, 155)
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.playsArriving = false
+            receiver.phone.room = false
+            val files = receiver.files(scope)
+            files.fetch(file, CampFetch.STREAM)
+            assertEquals("nothing streams", emptyMap<String, String>(), files.streaming.value)
+            withTimeout(5_000) {
+                while (files.incoming.value[file.fileId]?.stage != FileStage.NO_ROOM) delay(10)
+            }
+            assertTrue("the app's own copy, gone with the Camp", files.incoming.value.getValue(file.fileId).temporary)
+            assertNull(files.playable(file.hash))
+            assertFalse(files.ready(file.hash, 0, lantern.durationMs))
+            assertTrue("nothing fetched", "download" !in server.calls && server.gets.isEmpty())
+
+            // Room again right after the Camp looked.
+            receiver.phone.room = true
+            files.fetch(file, CampFetch.STREAM)
+            withTimeout(5_000) {
+                while (files.playable(file.hash) == null) delay(10)
+            }
+            assertEquals(SongRef("kjbfile://${file.fileId}"), files.playable(file.hash))
+            assertTrue(files.incoming.value.getValue(file.fileId).temporary)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp song's file is where Save put it, and none once its copy went with the Camp (c3)`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            val server = FakeFiles { 1_000L }
+            val (saved, left) = campFiles(server, scope, 156, 157)
+            val receiver = Side("receiver", server, listOf(juniper))
+            receiver.phone.playsArriving = false
+            val files = receiver.files(scope)
+            listOf(saved, left).forEach { files.fetch(it, CampFetch.TEMPORARY) }
+            withTimeout(5_000) {
+                while (listOf(saved, left).any { files.incoming.value[it.fileId]?.stage != FileStage.SAVED }) delay(10)
+            }
+            val (one, other) = listOf(saved, left).map { "kjbfile://${it.fileId}" }
+            assertEquals(File(receiver.root, "camp"), files.file(one)?.let { File(it).parentFile })
+
+            assertEquals(KeepAnswer.SAVED, files.keep(saved.fileId))
+            assertEquals(receiver.phone.saves.single(), files.file(one))
+            assertNull("no Camp song's address", files.file(receiver.phone.saves.single()))
+            files.ended()
+            withTimeout(5_000) {
+                while (files.file(other) != null) delay(10)
+            }
+            assertEquals(receiver.phone.saves.single(), files.file(one))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a saved song whose file was deleted is not here for a Camp, and the Camp's fetch fetches it again (Opus)`() = runBlocking {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
@@ -8648,6 +8757,7 @@ class SongFilesTest {
         var hashes = 0
         @Volatile var saveFails = false
         var room = true
+        override var playsArriving = true
 
         /** All files access ([canSave]): without it no save goes. */
         var access = true

@@ -127,6 +127,8 @@ internal class IosPhoneFiles(
     override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival =
         IosArrival(files, { fileAt(part) }, "$part.got".takeIf { keep && !whole }?.toPath(), size, keep, waitMs, window, whole)
 
+    override val playsArriving: Boolean = false
+
     override fun canSave(): Boolean = true
 
     override fun room(size: Long): Boolean {

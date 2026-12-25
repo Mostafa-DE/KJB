@@ -39,6 +39,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
+import okio.Path.Companion.toPath
 import platform.Foundation.NSDate
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -522,6 +523,23 @@ class HuddleGraphIosTest {
         assertEquals("kjb-docs:/Rook - Caf\u00E9 Lantern.mp3", listed.path)
         // As a Camp's Save hands it on (CampSheets).
         assertEquals(listed, SongResolver(listOf(listed)).find(SongRef(checkNotNull(made.files.incoming.value.getValue(FILE).saved))))
+    }
+
+    @Test
+    fun `a Camp's song comes whole to this phone also when the Camp found no room and the player gets its file and its tags`() = runBlocking {
+        befriend()
+        val bytes = audio(300_000)
+        val made = launch(started = true, http = friendsSong(bytes))
+        assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
+        val card = made.files.incoming.value.getValue(FILE)
+        made.files.putIncoming(emptyList())
+
+        made.files.fetch(card.file, CampFetch.STREAM)
+        assertEquals(emptyMap(), made.files.streaming.value, "nothing streams")
+        assertTrue(mainUntil(20.seconds) { made.files.playable(card.file.hash) != null }, "${made.files.incoming.value}")
+        assertEquals(SongRef("kjbfile://$FILE"), made.files.playable(card.file.hash))
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(checkNotNull(made.files.file("kjbfile://$FILE")).toPath()) { readByteArray() })
+        assertTrue("kjbfile://$FILE" in made.files.arriving.value)
     }
 
     @Test
