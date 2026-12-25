@@ -5,6 +5,7 @@
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -33,8 +34,10 @@ kotlin {
         val timeline = "app.lyrify.huddle.TimelineCheckTest.*"
         val ruleD = "app.lyrify.huddle.CampRuleDTest.*"
         val ruleDCases = "app.lyrify.huddle.CampRuleDTest.T-A11-17 case*"
+        val served = "app.lyrify.library.MusicImportIosTest.*"
         val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") {
             filter.includeTestsMatching(real)
+            filter.excludeTestsMatching(served)
             // Else they run beside :shared-ui's link, which takes minutes of every CPU.
             mustRunAfter(":shared-ui:iosSimulatorArm64Test")
         }
@@ -44,6 +47,7 @@ kotlin {
             Triple("ruleD", ruleD, listOf(ruleDCases)),
             Triple("timelineCheck", timeline, emptyList()),
             Triple("rest", null, listOf(real, timeline, ruleD)),
+            Triple("booted", served, emptyList()),
         ).forEach { (name, include, exclude) ->
             testRuns.create(name)
             val part = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64${name.replaceFirstChar { it.uppercase() }}Test") {
@@ -52,6 +56,21 @@ kotlin {
                 exclude.forEach { filter.excludeTestsMatching(it) }
             }
             main.configure { finalizedBy(part) }
+        }
+        // The import's tests, last and in a booted simulator: a standalone test process has none of iOS's servers (file
+        // coordination).
+        tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64BootedTest") {
+            mustRunAfter("iosSimulatorArm64RuleDCasesTest", "iosSimulatorArm64RuleDTest", "iosSimulatorArm64TimelineCheckTest", "iosSimulatorArm64RestTest")
+            standalone.set(false)
+            val simulator = device
+            doFirst {
+                // Into a file: the daemon's own output never reaches CI's log.
+                val said = File.createTempFile("boot", ".txt")
+                val boot = ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").redirectErrorStream(true).redirectOutput(said).start()
+                val ended = boot.waitFor(10, TimeUnit.MINUTES)
+                if (!ended) boot.destroyForcibly()
+                check(ended && boot.exitValue() == 0) { "the simulator didn't boot: ${said.readText().takeLast(2_000)}" }
+            }
         }
     }
 

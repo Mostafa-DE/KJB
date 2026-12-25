@@ -277,7 +277,7 @@ class SharedSourceRulesTest {
     @Test
     fun `the parts of the iPhone's tests are there and name tests that exist`() {
         val build = File("build.gradle.kts").readText()
-        val tests = iosSources(File("src"), "commonTest").map { it.readText() }
+        val tests = iosSources(File("src"), "Test").map { it.readText() }
         assertEquals(emptyList<String>(), brokenParts(build, tests))
         PARTS.forEach { assertEquals(listOf("gone: $it"), brokenParts(build.replace(it, ""), tests)) }
         assertEquals(listOf("no test: app.lyrify.huddle.WrenTest.*"), brokenParts(build.replace("TimelineCheckTest", "WrenTest"), tests))

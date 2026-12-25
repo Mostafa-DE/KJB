@@ -25,6 +25,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -263,6 +264,10 @@ interface UiGraph {
     @Composable
     fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
 
+    /** Export, a row of a playlist's "⋯", closing the menu: placed and asked as [rememberPlaylistFileRows], a slot till U4k. */
+    @Composable
+    fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit
+
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
     fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
@@ -396,7 +401,7 @@ data class UiFeatures(
     val phoneAccess: Boolean,
     /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
     val crashReports: Boolean,
-    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, the Songs tab's Show, and Welcome's sentence on it. */
     val lyricsLookup: Boolean,
     /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
     val selectLyrics: Boolean,
@@ -408,12 +413,15 @@ data class UiFeatures(
     val sharePlays: Boolean,
     /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
     val wakesItself: Boolean,
+    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    val tools: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
         DockTab.BOOKS -> books
+        DockTab.TOOLS -> tools
         else -> true
     }
 
