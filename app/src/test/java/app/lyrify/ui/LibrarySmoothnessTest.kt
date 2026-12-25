@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
+import android.provider.Settings.Secure
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,7 @@ import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.CompositionTracer
 import androidx.compose.runtime.InternalComposeTracingApi
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.State
@@ -48,6 +51,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.isToggleable
@@ -58,6 +62,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -95,6 +100,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.albumKey
+import app.lyrify.media.NowPlayingListener
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
@@ -115,6 +121,7 @@ import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.recapMonthOf
+import app.lyrify.tags.BatchResult
 import app.lyrify.tags.CoversTags
 import app.lyrify.tags.CoversTagsStore
 import app.lyrify.tags.FakeAlbumSource
@@ -129,6 +136,7 @@ import app.lyrify.tags.lookup.MbRelease
 import app.lyrify.tags.lookup.MbTrack
 import app.lyrify.tags.lookup.MetaAnswer
 import app.lyrify.tags.lookup.Proposal
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -165,6 +173,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.datetime.toKotlinYearMonth
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.io.path.createTempDirectory
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * Library at 7,000 songs (area council u4, 2026-12-03): its lists sort off the main thread, once per change the user
@@ -838,6 +847,53 @@ class LibrarySmoothnessTest {
         assertEquals(Page.CoversTags, nav.state.pages.lastOrNull())
         // The album's review, no song ticked: from a song's sheet that song would be.
         shows(compose.activity.resources.getQuantityString(R.plurals.tags_change_songs, 0, 0))
+    }
+
+    @Test(timeout = 60_000)
+    fun anAlbumsReviewStaysInSightWhileItsTagsAreChanged() {
+        val phone = songs.mapIndexed { i, song -> song.copy(ref = song.ref.copy(mediaStoreId = i + 1L)) }
+        val writing = CompletableDeferred<Unit>()
+        val written = CompletableDeferred<BatchResult>()
+        useLibrary(phone)
+        useCovers(phone, "Made up again") {
+            writing.complete(Unit)
+            written.await()
+        }
+        val resolver = compose.activity.contentResolver
+        val listeners = Secure.getString(resolver, "enabled_notification_listeners")
+        Secure.putString(resolver, "enabled_notification_listeners", ComponentName(compose.activity, NowPlayingListener::class.java).flattenToString())
+        try {
+            compose.setContent {
+                Shell(remember { mutableStateOf(LedgerState()) }) {
+                    val nav = LocalNavigator.current
+                    LaunchedEffect(nav) { openCoversTags(phone.first(), nav) }
+                    CoversTagsPage()
+                }
+            }
+            fun wait(what: String, shown: () -> Boolean) {
+                runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); shown() } }
+                assertTrue(what, shown())
+            }
+            val change = hasText(compose.activity.resources.getQuantityString(R.plurals.tags_change_songs, 1, 1)) and hasClickAction()
+            wait("the review") { compose.onAllNodes(change and isEnabled()).fetchSemanticsNodes().size == 1 }
+            compose.onNode(change).performClick()
+            wait("the question") { compose.onAllNodes(change).fetchSemanticsNodes().size == 2 }
+            compose.onAllNodes(change).onLast().performClick()
+            val cancel = compose.activity.getString(R.string.tags_cancel)
+            wait("the change") { writing.isCompleted && compose.sheetShows(cancel) }
+
+            val stays = SHEET_WAYS.associateWith { way ->
+                compose.putSheetAway(way, cancel)
+                compose.sheetShows(cancel)
+            }
+
+            assertEquals(SHEET_WAYS.associateWith { true }, stays)
+            written.complete(BatchResult.NotEnoughSpace)
+            wait("the review closed") { !ShadowDialog.getLatestDialog().isShowing }
+        } finally {
+            written.complete(BatchResult.NotEnoughSpace)
+            Secure.putString(resolver, "enabled_notification_listeners", listeners)
+        }
     }
 
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
@@ -1961,11 +2017,11 @@ class LibrarySmoothnessTest {
         libraryBack = { LibraryGraph.putRepository(before) }
     }
 
-    /** The app's Covers & tags looks [songs]' album up as a made-up release of the same songs, and changes nothing. */
-    private fun useCovers(songs: List<Song>) {
+    /** The app's Covers & tags looks [songs]' album up as a made-up release of the same songs, named [album]; [write] is all it changes. */
+    private fun useCovers(songs: List<Song>, album: String = "Made up", write: suspend () -> BatchResult = { error("nothing is changed here") }) {
         val credit = Credit(listOf(Credit.Part("Made-up artist")))
         val tracks = songs.mapIndexed { i, song -> MbTrack("t$i", "r$i", i + 1, song.title, song.durationMs, credit) }
-        val release = MbRelease("made-up", "Made up", credit, releaseGroup = null, trackCount = tracks.size, media = listOf(MbMedium(1, "CD", tracks.size, tracks)))
+        val release = MbRelease("made-up", album, credit, releaseGroup = null, trackCount = tracks.size, media = listOf(MbMedium(1, "CD", tracks.size, tracks)))
         val folder = createTempDirectory("kjb-covers").toFile()
         val covers = CoversTags(
             songs = { songs },
@@ -1973,7 +2029,7 @@ class LibrarySmoothnessTest {
                 answer = { Lookup.Done(Proposal.Ready(AlbumMatch.match(it, release))) }
                 previewOf = { MetaAnswer.NotFound }
             },
-            write = { _, _, _, _, _ -> error("nothing is changed here") },
+            write = { _, _, _, _, _ -> write() },
             undoEntry = { error("nothing is undone here") },
             undo = UndoStore(TagDirs(folder) {}),
             store = CoversTagsStore(File(folder, "covers-tags.json")),

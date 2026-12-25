@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -1451,34 +1452,39 @@ fun CampAnswerSheets(view: CampView) {
     val host = view.hostName.orEmpty()
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->
-        AskAnswerSheet(
-            stringResource(Res.string.camp_asks_join, knock.name),
-            stringResource(Res.string.camp_asks_join_text),
-            stringResource(Res.string.camp_not_now),
-            stringResource(Res.string.camp_let_in),
-            glyph(Glyph.CHECK),
-            onNo = { scope.launch { camp.letIn(knock.friendId, false) } },
-            onYes = { scope.launch { camp.letIn(knock.friendId, true) } },
-        )
+        // Its own window: the next ask shows at once, and no late tap on this one answers it.
+        key(knock.friendId) {
+            AskAnswerSheet(
+                stringResource(Res.string.camp_asks_join, knock.name),
+                stringResource(Res.string.camp_asks_join_text),
+                stringResource(Res.string.camp_not_now),
+                stringResource(Res.string.camp_let_in),
+                glyph(Glyph.CHECK),
+                onNo = { scope.launch { camp.letIn(knock.friendId, false) } },
+                onYes = { scope.launch { camp.letIn(knock.friendId, true) } },
+            )
+        }
         return
     }
     // A member's ask to invite a friend (F1), after the knocks, the first one first.
     view.brings.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { bring ->
-        AskAnswerSheet(
-            stringResource(Res.string.camp_wants_invite, bring.byName, bring.name),
-            stringResource(Res.string.camp_asks_join_text),
-            stringResource(Res.string.camp_not_now),
-            stringResource(Res.string.camp_invite),
-            glyph(Glyph.SEND),
-            onNo = { scope.launch { camp.answerBring(bring.friendId, false) } },
-            onYes = {
-                scope.launch {
-                    if (!camp.answerBring(bring.friendId, true)) {
-                        toasts.show(Toast(getString(if (camp.view.value.state?.members.orEmpty().size >= Messages.CAMP_MEMBERS_MAX) Res.string.camp_invite_full else Res.string.camp_not_invited), glyph(Glyph.ERROR), Tone.ERROR))
+        key(bring.friendId) {
+            AskAnswerSheet(
+                stringResource(Res.string.camp_wants_invite, bring.byName, bring.name),
+                stringResource(Res.string.camp_asks_join_text),
+                stringResource(Res.string.camp_not_now),
+                stringResource(Res.string.camp_invite),
+                glyph(Glyph.SEND),
+                onNo = { scope.launch { camp.answerBring(bring.friendId, false) } },
+                onYes = {
+                    scope.launch {
+                        if (!camp.answerBring(bring.friendId, true)) {
+                            toasts.show(Toast(getString(if (camp.view.value.state?.members.orEmpty().size >= Messages.CAMP_MEMBERS_MAX) Res.string.camp_invite_full else Res.string.camp_not_invited), glyph(Glyph.ERROR), Tone.ERROR))
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+        }
         return
     }
     // A member's friend request to this phone (F2), after the brings, the first one first; kept open to say why once it went.
@@ -1486,7 +1492,9 @@ fun CampAnswerSheets(view: CampView) {
     val next = rememberHuddleState()?.let { huddle -> view.meets.firstOrNull { meet -> !meet.held && !meet.declined && view.state?.members.orEmpty().any { it.self == meet.self && campMeet(view, huddle, it) == MeetState.ACCEPT } } }
     LaunchedEffect(next) { if (request == null) request = next }
     (request ?: next)?.let { meet ->
-        CampRequestSheet(meet.self, meet.name) { request = null }
+        key(meet.self) {
+            CampRequestSheet(meet.self, meet.name) { request = null }
+        }
         return
     }
     pick?.let { waiting ->
@@ -1588,19 +1596,21 @@ fun CampAnswerSheets(view: CampView) {
     val other = view.duplicates.getValue(hash)
     val title = state?.let { listOfNotNull(it.song?.takeIf { _ -> it.hash == hash }) + it.next.filter { next -> next.hash == hash }.map { next -> next.song } }?.firstOrNull()?.title
         ?: other.path.substringAfterLast('/')
-    CampCopiesSheet(
-        title,
-        host,
-        onDelete = trash?.let { sheets ->
-            {
-                later = later + hash
-                trashing = hash
-                sheets.show(OpenSheet.Trash(listOf(other)))
-            }
-        },
-        onKeep = { camp.settled(hash) },
-        onDismiss = { later = later + hash },
-    )
+    key(hash) {
+        CampCopiesSheet(
+            title,
+            host,
+            onDelete = trash?.let { sheets ->
+                {
+                    later = later + hash
+                    trashing = hash
+                    sheets.show(OpenSheet.Trash(listOf(other)))
+                }
+            },
+            onKeep = { camp.settled(hash) },
+            onDismiss = { later = later + hash },
+        )
+    }
 }
 
 /**

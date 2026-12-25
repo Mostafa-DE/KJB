@@ -12,6 +12,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -103,6 +106,57 @@ class ComponentsIosTest {
             pull to !open
         }
         assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
+    }
+
+    @Test
+    fun `a sheet still asked for takes one dismissal and comes back and stays while it works`() = runComposeUiTest {
+        var away = 0
+        var busy by mutableStateOf(false)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
+            }
+        }
+        fun work(on: Boolean) {
+            busy = on
+            // While nothing moves, the clock alone doesn't tell the sheet.
+            waitForIdle()
+            mainClock.advanceTimeBy(100)
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        // Material's scrim still takes the tap.
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(200)
+        assertEquals(1, away)
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+
+        work(true)
+        onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
+
+        // Work that begins as it slides away.
+        work(false)
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(50)
+        busy = true
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
+        work(false)
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        assertEquals(2, away)
+        mainClock.autoAdvance = true
     }
 
     @Test
