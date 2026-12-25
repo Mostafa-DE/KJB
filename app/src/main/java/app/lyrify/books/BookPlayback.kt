@@ -116,6 +116,7 @@ class BookDriver(
     private val port: PlayerPort,
     private val playing: () -> PlayingBook?,
     private val store: BookStore,
+    private val goTo: (BookStart) -> Unit,
     private val clock: () -> Long,
 ) {
     private val sounding = MutableStateFlow(false)
@@ -168,6 +169,9 @@ class BookDriver(
         lastMs = toMs
         store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
     }
+
+    /** The song playing could not be played: the player skips to the next by itself. */
+    fun failed() = Unit
 
     /** The queue played to its end with Repeat off: a book's last part is done, the book finished. */
     fun ended() {
@@ -229,7 +233,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)

@@ -243,8 +243,8 @@ class BookStoreTest {
         disk.fails = false
         advanceTimeBy(2_000)
 
-        // As if it had been changed on the books kept: a book only heard keeps its speed and chapters, one only set its place.
-        assertEquals(meanwhile(kept), store.state.value)
+        // As if it had been changed on the books kept, but for the place of a book only started: that is the kept one.
+        assertEquals(meanwhile(kept).withPlace(keeper, BookPlace(0, 18_000_000), now = 9), store.state.value)
         assertTrue(store.readable)
         assertEquals(store.state.value, disk.stored)
 

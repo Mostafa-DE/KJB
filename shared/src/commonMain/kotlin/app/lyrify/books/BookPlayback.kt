@@ -92,12 +92,18 @@ fun QueueBook.toBookmark(path: String, positionMs: Long, library: Library?, now:
 
 /**
  * Chapter [index] of the book playing ([book]) from its start ([chapterPlace]), for the player's chapter Next and
- * Previous, a chapter's tap and the cover's swipe: the book's own queue goes there ([playBookAt]), its part put back
- * first when it was taken out of the queue, so no chapter is ever out of reach (BC1). That queue is the one the player
- * plays as the book, found by its key in [library] as [playingBook] does: also one saved under the book's id before PF10.
+ * Previous, a chapter's tap and the cover's swipe ([toPlace]), so no chapter is ever out of reach (BC1).
  */
 fun QueueBook.toChapter(book: BookNow, index: Int, library: Library?, now: Long): Switched =
-    playBookAt(BookStart(book.book, chapterPlace(book, index)), now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == book.book.id })
+    toPlace(BookStart(book.book, chapterPlace(book, index)), library, now)
+
+/**
+ * The book playing goes to [start] ([playBookAt]) in its own queue, a part taken out of the queue put back first. That
+ * queue is the one the player plays as the book, found by its key in [library] as [playingBook] does: also one saved
+ * under the book's id before PF10.
+ */
+fun QueueBook.toPlace(start: BookStart, library: Library?, now: Long): Switched =
+    playBookAt(start, now, own = current?.takeIf { inBook(it) && library?.book(it.source.key)?.id == start.book.id })
 
 /**
  * [switched], what a list's tap or a queue's song, Resume or Play from start made of this book of queues; or, when the song
