@@ -37,6 +37,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -44,11 +45,15 @@ import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVAssetExportSession
 import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVAssetTrack
+import platform.AVFoundation.AVAsynchronousKeyValueLoadingProtocol
 import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVKeyValueStatusLoaded
+import platform.AVFoundation.AVMediaTypeAudio
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
@@ -62,15 +67,21 @@ import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVMutableMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.formatDescriptions
 import platform.AVFoundation.lyrics
 import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
+import platform.AVFoundation.tracksWithMediaType
+import platform.CoreAudioTypes.kAudioFormatLinearPCM
+import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFRetain
 import platform.CoreFoundation.CFStringRef
+import platform.CoreMedia.CMFormatDescriptionGetMediaSubType
 import platform.CoreMedia.kCMMetadataBaseDataType_JPEG
 import platform.CoreMedia.kCMMetadataBaseDataType_PNG
 import platform.CoreMedia.kCMMetadataBaseDataType_RawData
 import platform.Foundation.CFBridgingRelease
+import platform.Foundation.CFBridgingRetain
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
@@ -312,22 +323,23 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
         /**
          * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
-         * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; what is encoded
-         * gets them from [tags], with [title] and [artist] where the file has none; [reader] is what reads them, another only in
-         * tests. [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that
-         * and a full phone are no reason to encode.
+         * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; plain
+         * samples ([linearPcm]) and what is encoded get them from [tags], with [title] and [artist] where the file has none; [reader]
+         * is what reads them, another only in tests. [run] runs an export and gives its error. One that iOS cut off, as it may once
+         * KJB is left, runs once more; that and a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
             val own by lazy { tags(asset, to, title, artist, reader) }
+            val pcm = linearPcm(asset)
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped just as the first way failed: no tags to wait for.
+                // Stopped before this way, maybe just as the first one failed: no tags to wait for.
                 currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
-                    if (preset == AVAssetExportPresetAppleM4A) metadata = own
+                    if (pcm || preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
                 val session = session() ?: continue
                 // Stopped while the tags were read: nobody would end this one.
@@ -345,8 +357,22 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
+        /** Whether [asset]'s audio is plain samples, as a WAV's and an AIFF's: iOS passes those on without the file's tags. False when it doesn't tell in time. */
+        internal suspend fun linearPcm(asset: AVURLAsset): Boolean {
+            suspend fun loaded(key: String, from: AVAsynchronousKeyValueLoadingProtocol): Boolean {
+                withTimeoutOrNull(FolderSource.SONG_MS) { suspendCancellableCoroutine { done -> from.loadValuesAsynchronouslyForKeys(listOf(key)) { done.resume(Unit) } } }
+                // Also after the time, as AvTagReader does.
+                return (from.statusOfValueForKey(key, null) == AVKeyValueStatusLoaded).also { if (!it) phoneLog("import: a song's $key didn't load, so a WAV or AIFF would lose its tags") }
+            }
+            val track = if (loaded("tracks", asset)) asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack else null
+            return track != null && loaded("formatDescriptions", track) && track.formatDescriptions.any { description ->
+                val format = CFBridgingRetain(description)
+                (CMFormatDescriptionGetMediaSubType(format?.reinterpret()) == kAudioFormatLinearPCM).also { CFRelease(format) }
+            }
+        }
+
         /**
-         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes.
+         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes or passes a WAV on.
          * What isn't there is left out, and so are synced lyrics (SYLT) and ReplayGain. Tags that don't load in time, or at all,
          * leave [title] and [artist].
          */

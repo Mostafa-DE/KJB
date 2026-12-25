@@ -16,6 +16,10 @@ import kotlinx.cinterop.get
 import kotlinx.cinterop.objcPtr
 import kotlinx.cinterop.pointed
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
@@ -43,8 +47,11 @@ import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVKeyValueStatusLoading
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.metadata
+import platform.AVFoundation.resourceLoader
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
@@ -66,8 +73,10 @@ import platform.Foundation.URLByResolvingSymlinksInPath
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
+import platform.darwin.dispatch_get_global_queue
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
+import platform.posix.QOS_CLASS_UTILITY
 import kotlin.io.encoding.Base64
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -361,6 +370,22 @@ class MusicImportIosTest {
         assertEquals(listOf(AVAssetExportPresetPassthrough), given.map { it.first })
         assertTrue(given.single().second.isNullOrEmpty(), "${given.single().second}")
         assertFalse(read)
+    }
+
+    @Test
+    fun `a song whose format iOS never tells is not waited for longer than its tags are`() = runBlocking {
+        val never = LibraryGraphIosTest.Never()
+        val asset = AVURLAsset(uRL = NSURL(string = "kjb-never://song/hangs.wav"), options = null)
+        asset.resourceLoader.setDelegate(never, dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u))
+        try {
+            // Not on the test's own thread, which a getter that blocks would hold for good.
+            val told = CoroutineScope(Dispatchers.IO).async { MusicImport.linearPcm(asset) }
+            assertEquals(false, withTimeout(10.seconds) { told.await() })
+            assertEquals(AVKeyValueStatusLoading, asset.statusOfValueForKey("tracks", null))
+        } finally {
+            asset.cancelLoading()
+        }
+        assertEquals<Any?>(never, asset.resourceLoader.delegate) // held weakly, so it is kept till here
     }
 
     /** The comet's audio, from between its ID3v2 and its ID3v1 tag, in a file with [frames] for its tag. */
