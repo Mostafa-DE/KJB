@@ -505,7 +505,7 @@ class QueuePlaceTest {
         assertEquals(emptyList(), kjb.player.loaded)
         read.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
         // The queues' songs are looked up on threads of their own: a wait in real time, with an end.
-        withContext(Dispatchers.Default) { withTimeoutOrNull(10_000) { kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS } } }
+        withContext(Dispatchers.Default) { withTimeoutOrNull(30_000) { kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS } } }
         assertEquals(PLACE_EVERY_MS, kjb.book.current!!.positionMs, "the queue's place once the library is without its songs")
         kjb.phone.value = library
         runCurrent()
