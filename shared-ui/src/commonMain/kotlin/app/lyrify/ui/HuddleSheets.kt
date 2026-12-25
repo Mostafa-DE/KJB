@@ -549,7 +549,8 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
-        footer = if (!graph.features.player && !(answerable && graph.features.sendSongs)) null else ({
+        // No room for buttons where neither shows, as a song's.
+        footer = if ((have.isEmpty() || !graph.features.player) && !(answerable && graph.features.sendSongs)) null else ({
             if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
