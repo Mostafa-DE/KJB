@@ -567,6 +567,25 @@ class ChromeTest {
     }
 
     @Test
+    fun `Undo turns a song's heart back, one taken off also when nothing could be read right before`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(false to true, true to true, true to false).forEach { (was, readable) ->
+            val case = "a favourite $was, read $readable"
+            val graph = FakeGraph(readable = readable).also { if (was) it.hearts.value = listOf(kit) }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.waitUntil(case, 5_000) { heart?.first == was }
+            compose.runOnIdle { heart?.second?.invoke() }
+            compose.waitUntil(case, 5_000) { toasts.current != null }
+            assertEquals(case, Toast(if (was) "Removed from Favourites" else "Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo"), toasts.current?.toast)
+            assertEquals(case, !was, kit in graph.hearts.value)
+            compose.runOnIdle { toasts.current?.dismiss(acted = true) }
+            compose.waitUntil(case, 5_000) { toasts.current == null && (kit in graph.hearts.value) == was }
+        }
+    }
+
+    @Test
     fun `a selection's bar says how many are selected and what a Camp takes, and All selects all`() {
         var all = 0
         compose.runOnUiThread {

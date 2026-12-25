@@ -10,7 +10,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -377,12 +376,8 @@ class LibraryIosTest {
         val made = Library.of(listOf(song), Settings())
         // Sorted by plays, as a backup of a phone that keeps them brings.
         own.start(SettingsJson.encode(Settings(library = LibrarySettings(albumSort = SortAlbums.PLAY_COUNT, albumReversed = true, artistSort = SortArtists.LAST_PLAYED, artistReversed = true))))
-        // Its line on names that may be the same draws, so the tabs must not ask for it.
         val graph = object : UiGraph by IosUiGraph {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
-
-            @Composable
-            override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Text("2 may be the same")
         }
         var artists by mutableStateOf(false)
         coverPort = IosCovers
@@ -408,10 +403,9 @@ class LibraryIosTest {
         listOf(Triple(false, "Low Harbour, Wren", "Sort by Title"), Triple(true, "Wren, 1 album · 1 song", "Sort by Name")).forEach { (tab, row, chip) ->
             artists = tab
             // The placed one: the header measures its chip with its word and without.
-            val placed = hasContentDescription(chip) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced }
+            val placed = hasContentDescription(chip) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
             waitUntil(timeoutMillis = 10_000) { onAllNodes(placed).fetchSemanticsNodes().isNotEmpty() }
             onNodeWithContentDescription(row).assertExists()
-            assertEquals(0, onAllNodesWithText("2 may be the same").fetchSemanticsNodes().size)
             onNode(placed).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Date added").fetchSemanticsNodes().isNotEmpty() }
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)

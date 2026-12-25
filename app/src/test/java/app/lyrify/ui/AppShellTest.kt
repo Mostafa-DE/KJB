@@ -47,6 +47,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -83,6 +84,8 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
@@ -732,6 +735,38 @@ class AppShellTest {
     }
 
     @Test
+    fun aDoubleTapWhilePlaylistsCannotBeReadSavesTheHeartWithNoUndo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.count { it.path == lantern.path }
+        // As PlaylistsRepository answers while it can't read the file; a write reads it again itself, and works.
+        val unread = object : PlaylistStore by playlists {
+            override val state = flowOf(PlaylistsState.UNREADABLE)
+            override suspend fun stored(): PlaylistsState? = null
+        }
+        assertEquals(0, kept())
+        try {
+            showShell(Tour(), track = null, playlistStore = unread)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            val said = hasText("Added to Favourites")
+            val notSaved = hasText("Couldn't save. Try again.")
+            // The second one is on a favourite, whose old heart an Undo would take off.
+            repeat(2) {
+                compose.onNode(row).performTouchInput { doubleClick() }
+                compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(said or notSaved).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(notSaved).assertDoesNotExist()
+                compose.onNode(hasText("Undo")).assertDoesNotExist()
+                assertEquals(1, kept())
+                compose.onNode(said).performSemanticsAction(SemanticsActions.Dismiss)
+                compose.waitUntil("the message goes", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isEmpty() }
+            }
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
+    }
+
+    @Test
     fun aSongThatStartsDrawsNoLibraryTabAgain() {
         // The shell reads the song KJB plays, and passes Library the tour's marks each time it draws.
         val core = PlayerGraph.core(compose.activity)
@@ -768,7 +803,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState()) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -779,6 +814,7 @@ class AppShellTest {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
                     override val huddle get() = huddle ?: app.huddle
+                    override val playlists = playlistStore ?: app.playlists
                 }
             }
             val scope = rememberCoroutineScope()
