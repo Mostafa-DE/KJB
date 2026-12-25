@@ -279,7 +279,7 @@ class IosHuddleGraph(
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
     fun told(token: String) {
-        address?.newToken(token, counts = tokens?.telling() ?: return)
+        address?.newToken(token, counts = { true })
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
@@ -422,7 +422,6 @@ class IosHuddleGraph(
                 front.value = true
                 finishParts()
                 scope.launch { files.resume() }
-                scope.launch { address?.check() }
             },
             center.addObserverForName(UIApplicationDidEnterBackgroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync?.cancel()
