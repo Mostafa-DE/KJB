@@ -8,6 +8,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
+import app.lyrify.huddle.CampAction
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -74,6 +75,10 @@ class PlayerGraphIosTest {
     private var output = OfflineOutput()
     private var following = false
     private val liveCamp = MutableStateFlow<String?>(null)
+
+    /** What the Camp was asked to take, and whether it does. */
+    private val taps = mutableListOf<Pair<CampAction, Long?>>()
+    private var takes = false
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
     private val settings = MutableStateFlow(Settings())
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
@@ -196,6 +201,7 @@ class PlayerGraphIosTest {
             },
             { following },
             liveCamp,
+            campTap = { action, toMs -> takes.also { taps += action to toMs } },
             newPhone = { told ->
                 expired = told
                 FakePhone()
@@ -336,6 +342,29 @@ class PlayerGraphIosTest {
         } finally {
             stillAt = null
         }
+    }
+
+    @Test
+    fun `a live Camp is asked first for Next and Previous and a seek and only what it leaves moves this player`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        takes = true
+        player.next()
+        player.previous()
+        player.seekTo(60_000)
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 60_000L), taps)
+        assertEquals(0, player.engine.index)
+        assertTrue(player.engine.positionMs < 30_000, "at ${player.engine.positionMs}")
+        takes = false
+        player.next()
+        assertEquals(1, player.engine.index)
+        player.seekTo(4_000)
+        assertEquals(4_000L, player.engine.positionMs)
+        player.previous()
+        assertEquals(0L, player.engine.positionMs)
     }
 
     @Test
@@ -1005,9 +1034,12 @@ class PlayerGraphIosTest {
     fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
         val camp = object : CampHold {
             override val holds = true
+            override val following = true
             override val spareMs = PhoneStates.TASK_SPARE_MS
 
             override fun front(on: Boolean) = Unit
+
+            override fun rerouted() = Unit
 
             override fun start() = true
 
@@ -1191,6 +1223,75 @@ class PlayerGraphIosTest {
         pump()
         assertEquals(false, player.engine.playWhenReady, "started by itself")
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a Camp's follower that puts an earlier song on after the last one is no pause and leaves a sleep timer on`() {
+        following = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        player.next()
+        until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.extras.sleep.value = sleepAfter(5)
+        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[0].ref, 0, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null)!!) } }
+        until("on the first song alone") { player.engine.loaded.size == 1 }
+        pump()
+        assertEquals(true, player.engine.playWhenReady, "paused by itself")
+        assertNotNull(player.extras.sleep.value, "the timer ended")
+    }
+
+    @Test
+    fun `the last song taken out by the person stops the player also while a Camp's follower drives it`() {
+        following = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        player.next()
+        until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        until("on the first song alone") { player.engine.loaded.size == 1 }
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "played on by itself")
+    }
+
+    @Test
+    fun `a queue put on in a call after the one it had paused was emptied stays silent at the call's end`() {
+        val player = playingPast(1_000)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        post(UIApplicationDidEnterBackgroundNotification)
+        expired()
+        assertEquals(PausedBy.PHONE to false, player.states.pausedFor to player.engine.playWhenReady)
+        others = true
+        post(UIApplicationWillEnterForegroundNotification)
+        player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        until("empty") { player.engine.loaded.isEmpty() }
+        player.core.change { book -> book.playNext(songs.map { it.ref }, pickedSource(""), 1)!!.book }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        others = false
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "started by itself")
+    }
+
+    @Test
+    fun `the queue put on after one gone in a call with Repeat all stays silent at the call's end`() {
+        val player = playingPast(1_000)
+        player.core.setRepeat(Repeat.ALL)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        until("empty") { player.engine.loaded.isEmpty() }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "started by itself")
     }
 
     @Test

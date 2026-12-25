@@ -24,6 +24,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.player.CampPicked
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.campSeek
 import app.lyrify.player.pickedSource
 import kotlin.test.Test
 import kotlin.test.assertEquals

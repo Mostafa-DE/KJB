@@ -4,7 +4,7 @@ package app.lyrify.player
 
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
-import app.lyrify.books.inBook
+import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.LibraryState
@@ -19,7 +19,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -66,6 +65,8 @@ class IosPlayerGraph internal constructor(
     val liveCamp: StateFlow<String?> = MutableStateFlow(null),
     /** A live Camp's speed, null outside one (CampPart.speed on Android). */
     campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
+    /** Next, Previous or a seek as the live Camp's tap ([SlotCamp.tap]): true when the Camp took it, the player left as it is. */
+    private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
     /** The phone, told what to call when iOS ends the background task early. */
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
@@ -91,9 +92,12 @@ class IosPlayerGraph internal constructor(
 
     internal val engine = SlotEngine(newNodes(), Follower(), log, following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) {
-        states.pause()
-        parts.queueStopped()
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { putOn ->
+        // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
+        if (!putOn || !following()) {
+            states.pause()
+            parts.queueStopped()
+        }
     }
 
     private val settings = settings.stateIn(scope, SharingStarted.Eagerly, Settings())
@@ -133,10 +137,12 @@ class IosPlayerGraph internal constructor(
             combine(core.ready.filter { it }, core.book, library) { _, book, state -> book to (state as? LibraryState.Ready)?.library }
                 .distinctUntilChanged { (was, wasSongs), (now, songs) -> songs === wasSongs && movedOnly(was, now) }
                 .collect { (book, songs) ->
+                    // Read first, as the engine pauses itself once emptied.
+                    val asked = engine.playWhenReady
                     if (songs != null) bridge.sync(book, songs.resolver::find)
                     say()
-                    // Still asked to play, the next queue would start by itself.
-                    if (engine.loaded.isEmpty() && engine.playWhenReady && !following()) states.pause()
+                    // As the person's own pause: a call's hold ends, and in the background the session goes back.
+                    if (engine.loaded.isEmpty() && asked && !following()) states.pause()
                 }
         }
         scope.launch {
@@ -162,22 +168,17 @@ class IosPlayerGraph internal constructor(
     }
 
     /** The person's Next. */
-    fun next() = skip { engine.toNext() }
-
-    /** The person's Previous. */
-    fun previous() = skip { engine.toPrevious(core.repeat.value) }
-
-    fun seekTo(positionMs: Long) {
-        engine.seek(engine.index, positionMs.coerceAtLeast(0))
-        savePlace()
+    fun next() {
+        personMove(CampAction.NEXT, null, core, engine, campTap)
     }
 
-    /**
-     * Not in a book, as Android's session (sessionCommands). In a live Camp's queue they move this player alone: Android
-     * hands them to the Camp first (campTap), which the iPhone's Camp has yet to take.
-     */
-    private fun skip(to: () -> Unit) {
-        if (!inBook(core.book.value.current)) to()
+    /** The person's Previous. */
+    fun previous() {
+        personMove(CampAction.PREVIOUS, null, core, engine, campTap)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, campTap)) savePlace()
     }
 
     private fun say() {
@@ -201,19 +202,12 @@ class IosPlayerGraph internal constructor(
         if (stopped) sayAhead()
         ticks?.cancel()
         ticks = scope.launch {
-            var ticked = 0L
-            while (engine.playWhenReady) {
-                engine.tick()
+            engine.keepTicking {
                 if (engine.isPlaying && ahead?.let { engine.positionMs > it } == true) {
                     ahead = null
                     say()
                 }
-                val wait = if (playing.value || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
-                delay(wait)
-                ticked += wait
             }
-            delay(engine.restInMs)
-            engine.rest()
         }
     }
 
@@ -266,9 +260,12 @@ class IosPlayerGraph internal constructor(
         override fun onEnded() {
             if (engine.loaded.isNotEmpty() && !following()) {
                 states.pause()
+                engine.pauseAtQueueEnd()
                 engine.seek(0, 0)
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
+            } else if (!following()) {
+                states.emptied()
             }
             parts.ended()
         }
@@ -280,13 +277,6 @@ class IosPlayerGraph internal constructor(
     }
 
     companion object {
-        /** SlotEngine asks for a tick at least every second. */
-        private const val TICK_MS: Long = 250
-
-        /** Until the song sounds, so Play turns to Pause as it starts; not for as long as a call or a Camp keeps it silent. */
-        private const val FIRST_TICK_MS: Long = 50
-        private const val FIRST_TICKS_FOR_MS: Long = 1_000
-
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()

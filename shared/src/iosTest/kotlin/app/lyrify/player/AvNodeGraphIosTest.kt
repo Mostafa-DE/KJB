@@ -759,6 +759,45 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a start held in silence is heard whole once let go and waits for no render`() {
+        // From a graph that never ran, then a song at another rate put on in the hold.
+        for ((before, name) in listOf(null to "first-44-stereo.wav", "first-44-stereo.wav" to "first-48-mono.wav")) {
+            load(before ?: name)
+            engine.campHold(true)
+            if (before != null) load(name)
+            assertTrue(graph.running, name)
+            output.render(40)
+            assertEquals(-1, output.span.first, "$name ${output.heard()}")
+            assertEquals(emptyList(), plays, name)
+            val rendered = output.left.size
+            engine.campHold(false)
+            assertEquals(rendered, output.left.size, "$name waited for a render")
+            assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, name)
+            output.render(80)
+            val heard = output.span
+            assertTrue(heard.first - rendered in 1 until 6_000, "$name ${output.heard()}, asked at $rendered")
+            assertEquals(14_400, heard.count(), 80)
+            engine.setPlayWhenReady(false)
+            output.render(20)
+            output.left.clear()
+            plays.clear()
+        }
+    }
+
+    @Test
+    fun `a graph that renders nothing as it is started is not running and a later play sounds`() {
+        var renders = false
+        graph = AvNodeGraph(fileOf, output.engine) { if (renders) output.render() }
+        engine = slotEngine()
+        assertEquals(false, graph.start())
+        assertEquals(false, graph.running)
+        renders = true
+        load("first-48-mono.wav")
+        playToEnd()
+        assertEquals(14_400, output.span.count(), 40)
+    }
+
+    @Test
     fun `a next song whose song before never started waits and a pause then Play starts that one at its place`() {
         var pauses = 0
         // The first wait runs out, a second one would not.

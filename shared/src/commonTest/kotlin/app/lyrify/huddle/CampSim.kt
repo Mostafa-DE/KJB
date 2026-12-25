@@ -152,7 +152,8 @@ internal class CampTick(
  * Net's phones (CampFakes.kt), each with a CampDriver over a [FakeFollow] while its Camp is live, as CampPart runs one on
  * Android (lyrify-bench handoff/ios/design.md 8.3 item 2): the Camp simulation for cases that give phones iPhone roles, on
  * the JVM and on the iOS simulator. [drivers], each phone's while its Camp is live; [stirred], its player moving by itself;
- * [lengths], each song's, unless a phone's own file is as long as [lengthsOn] says; only those in [heres] send HEREs.
+ * [lengths], each song's, unless a phone's own file is as long as [lengthsOn] says; only those in [heres] send HEREs. The
+ * test drives the players of the phones in [own] itself.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class CampSim(
@@ -162,6 +163,7 @@ internal class CampSim(
     lengths: Map<SongRef, Long> = emptyMap(),
     lengthsOn: Map<String, Map<SongRef, Long>> = emptyMap(),
     heres: Set<String> = emptySet(),
+    own: Set<String> = emptySet(),
 ) {
     val net = Net(scope, names, v43 = heres, iphones = iphones)
     val follows = names.associateWith { name ->
@@ -171,7 +173,7 @@ internal class CampSim(
     val stirred = names.associateWith { MutableStateFlow(0L) }
 
     init {
-        names.forEach { name ->
+        (names - own).forEach { name ->
             val camp = net[name].camp
             val follow = follows.getValue(name)
             scope.backgroundScope.launch {
@@ -232,8 +234,9 @@ internal class CampSim(
             heres: Set<String> = emptySet(),
             songMs: Map<String, Long> = emptyMap(),
             idle: List<String> = emptyList(),
+            own: Set<String> = emptySet(),
         ): CampSim {
-            val sim = CampSim(this, listOf("wren") + members + idle, iphones, now.queue.associate { (song, ref) -> ref to song.durationMs }, lengthsOn, heres)
+            val sim = CampSim(this, listOf("wren") + members + idle, iphones, now.queue.associate { (song, ref) -> ref to song.durationMs }, lengthsOn, heres, own)
             (listOf("wren") + members + idle).forEach { sim[it].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
             sim["wren"].player.now = now
             sim["wren"].player.songMs = songMs

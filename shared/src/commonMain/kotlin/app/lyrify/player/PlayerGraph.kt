@@ -379,7 +379,7 @@ class PlayerCore(
      */
     fun switch(move: Move = Move.PICK, change: (QueueBook) -> Switched?): Boolean = switched(move, guard = true, change)
 
-    /** The Camp follower's own writes of this phone's copy of its Camp queue, a host's or a member's (CampPart only, u3 fix 3): [switch] unguarded. */
+    /** The Camp follower's own writes of this phone's copy of its Camp queue, a host's or a member's (Android's CampPart, the iPhone's SlotFollow and SlotCamp only, u3 fix 3): [switch] unguarded. */
     fun campWrite(move: Move? = null, change: (QueueBook) -> Switched?) {
         switched(move, guard = false, change)
     }

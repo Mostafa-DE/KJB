@@ -53,6 +53,7 @@ class PhoneGlueIosTest {
         asked.clear()
         given = UIBackgroundTaskInvalid
         phone.beginTask()
+        assertEquals(0L, phone.taskLeftMs)
         phone.endTask()
         assertEquals(listOf("begin"), asked)
     }

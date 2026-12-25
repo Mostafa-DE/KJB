@@ -30,11 +30,14 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.campCard
 import app.lyrify.player.campIntents
+import app.lyrify.player.campMusic
+import app.lyrify.player.campPlaysOn
 import app.lyrify.player.campRejoinAt
 import app.lyrify.player.campRejoinMs
 import app.lyrify.player.campResume
 import app.lyrify.player.campWakes
 import app.lyrify.player.parkAtEnd
+import app.lyrify.player.picked
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
 import app.lyrify.ui.picture
@@ -498,7 +501,7 @@ class CampSimTest {
                             val jumped = uid == campJump
                             campJump = null
                             val left = uid in engine.loaded && core.book.value.current?.items?.none { it.uid == engine.loaded.getOrNull(engine.index) } == true
-                            val music = core.book.value.current?.let { queue -> CampPart.campMusic(queue, library, uid) } != null
+                            val music = core.book.value.current?.let { queue -> campMusic(queue, library, uid) } != null
                             (!jumped && !moving && music && turns.takes(camp.view.value, uid, positionMs, engine.playWhenReady, left) { ++moveCount }).also { takes ->
                                 if (takes) {
                                     hostMoved()
@@ -637,16 +640,16 @@ class CampSimTest {
                 val waiting = turns?.waitingIn(queue)
                 val at = waiting?.let { pending -> queue.items.indexOfFirst { it.uid == pending.uid }.takeIf { it >= 0 } } ?: queue.index
                 val item = queue.items.getOrNull(at) ?: return null
-                val tune = CampPart.campMusic(queue, library, item.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } ?: return null
+                val tune = campMusic(queue, library, item.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } ?: return null
                 val onIt = engine.loaded.getOrNull(engine.index) == item.uid
                 val positionMs = when {
                     waiting?.uid == item.uid -> waiting.positionMs
                     onIt -> (engine.positionMs - if (engine.isPlaying) lateMs else 0).coerceAtLeast(0)
                     else -> queue.positionMs
                 }
-                val next = queue.items.drop(at + 1).mapNotNull { next -> CampPart.campMusic(queue, library, next.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } }.take(Messages.CAMP_NEXT_MAX).map { CampSong(it.card, it.hash) }
+                val next = queue.items.drop(at + 1).mapNotNull { next -> campMusic(queue, library, next.uid)?.let { tuneAt(it.path) }?.takeIf { it.hash !in unreadable } }.take(Messages.CAMP_NEXT_MAX).map { CampSong(it.card, it.hash) }
                 // Its queue's music, as CampPart reads it for a Camp's start (5.1).
-                val music = queue.items.filter { CampPart.campMusic(queue, library, it.uid) != null }
+                val music = queue.items.filter { campMusic(queue, library, it.uid) != null }
                 val now = CampNow(
                     campCard(tune.song, if (onIt) engine.durationMs else 0), tune.hash, positionMs, engine.playWhenReady, next, readMs = boot(),
                     buffering = engine.playbackState == Player.STATE_BUFFERING, move = waiting?.takeIf { it.uid == item.uid }?.number,
@@ -701,7 +704,7 @@ class CampSimTest {
                 }
             }
 
-            override fun endWith(songs: List<SongRef>) = playNext(CampPart.campPlaysOn(songs, core.book.value.current?.current?.song?.path), play = false)
+            override fun endWith(songs: List<SongRef>) = playNext(campPlaysOn(songs, core.book.value.current?.current?.song?.path), play = false)
 
             override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
 
@@ -719,7 +722,7 @@ class CampSimTest {
             override fun pick(hash: String, nth: Int) {
                 scope.backgroundScope.launch {
                     val queue = core.book.value.current ?: return@launch
-                    val uid = CampPart.picked(queue, { path -> tuneAt(path)?.song }, { song -> tuneAt(song.path)?.hash }, hash, nth) ?: return@launch
+                    val uid = picked(queue, { path -> tuneAt(path)?.song }, { song -> tuneAt(song.path)?.hash }, hash, nth) ?: return@launch
                     core.switch { book -> book.jump(queue.id, queue.items.indexOfFirst { it.uid == uid }, now) }
                     userPlay()
                 }
