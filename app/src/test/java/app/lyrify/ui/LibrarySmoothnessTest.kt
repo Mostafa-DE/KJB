@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.os.Looper
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -28,13 +29,18 @@ import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -43,8 +49,10 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isSelected
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -147,6 +155,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.time.ZoneId
 import java.util.Collections
@@ -1630,6 +1639,19 @@ class LibrarySmoothnessTest {
 
     /** What Library's Folders tab shows over [of]: its count, folders and songs, top to bottom. What it plays goes to [played], a shuffle from -1. */
     private fun foldersTab(of: List<Song>, played: MutableList<Triple<List<Song>, Int, QueueSource>> = mutableListOf()): () -> List<String> {
+        playing(of, played) { LibraryPage() }
+        openTab("Folders")
+        val rows = {
+            compose.onAllNodes(onScreen and hasContentDescription("", substring = true)).fetchSemanticsNodes()
+                .sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.ContentDescription].first() }
+                .filter { Regex("\\d+ (songs?|folders?)|.+, \\d+ songs?|Kit made-up song .*").matches(it) }.map { if (it.startsWith("Kit")) it.substringBefore(",") else it }
+        }
+        compose.waitUntil(10_000) { rows().isNotEmpty() }
+        return rows
+    }
+
+    /** [page] over [of], with its selection's bar at the bottom, as the shell shows it. What it plays goes to [played], a shuffle from -1. */
+    private fun playing(of: List<Song>, played: MutableList<Triple<List<Song>, Int, QueueSource>>, page: @Composable () -> Unit) {
         val app = uiGraph
         compose.setContent {
             val graph = remember {
@@ -1642,16 +1664,32 @@ class LibrarySmoothnessTest {
                     }
                 }
             }
-            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { LibraryPage() } }
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    Box(Modifier.fillMaxSize()) {
+                        page()
+                        Box(Modifier.align(Alignment.BottomCenter)) { LocalNavigator.current.selectionBar?.invoke() }
+                    }
+                }
+            }
         }
-        openTab("Folders")
-        val rows = {
-            compose.onAllNodes(onScreen and hasContentDescription("", substring = true)).fetchSemanticsNodes()
-                .sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.ContentDescription].first() }
-                .filter { Regex("\\d+ (songs?|folders?)|.+, \\d+ songs?|Kit made-up song .*").matches(it) }.map { if (it.startsWith("Kit")) it.substringBefore(",") else it }
-        }
-        compose.waitUntil(10_000) { rows().isNotEmpty() }
-        return rows
+    }
+
+    /** Holds [title]'s row, which picks that song alone. */
+    private fun hold(title: String) {
+        val row = onScreen and hasContentDescription("$title,", substring = true)
+        compose.waitUntil(10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(row).performTouchInput { longClick() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    /** The selection's "All", in its top bar. */
+    private val all get() = compose.onNode(onScreen and hasText(sharedWords("lib_all")) and isToggleable())
+
+    /** The selection's Play, its icon over its word; the header's has no word of its own on the screen. */
+    private fun playSelected() {
+        compose.onNode(onScreen and hasText(sharedWords("lib_play")) and !hasContentDescription(sharedWords("lib_play")) and hasClickAction()).performClick()
+        compose.waitForIdle()
     }
 
     private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
@@ -1667,7 +1705,9 @@ class LibrarySmoothnessTest {
         assertEquals(listOf("5 songs") + loose.map { it.title }, rows())
         compose.onNode(onScreen and hasContentDescription("Kit made-up song 3,", substring = true)).performClick()
         compose.waitUntil(10_000) { played.isNotEmpty() }
-        assertEquals(listOf(Triple(loose, 2, QueueSource(SourceKind.FOLDER, "", "Folders"))), played)
+        compose.onNode(onScreen and hasContentDescription(sharedWords("lib_shuffle")) and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { played.size == 2 }
+        assertEquals(listOf(2, -1).map { Triple(loose, it, QueueSource(SourceKind.FOLDER, "", "Folders")) }, played)
     }
 
     @Test
@@ -1684,6 +1724,69 @@ class LibrarySmoothnessTest {
         compose.waitUntil(10_000) { played.size == 3 }
         val source = QueueSource(SourceKind.FOLDER, "", "Folders")
         assertEquals(listOf(1, 0, -1).map { Triple(loose + songs.take(3), it, source) }, played)
+    }
+
+    @Test
+    fun aSongHeldInFoldersIsSelectedAndPlaysAlone() {
+        val loose = songs.drop(3).map(::loose)
+        val played = mutableListOf<Triple<List<Song>, Int, QueueSource>>()
+        foldersTab(songs.take(3) + loose, played)
+        hold("Kit made-up song 5")
+        playSelected()
+        assertEquals(listOf(listOf(loose[1]) to 0), played.map { it.first to it.second })
+        assertEquals("played, the selection ends", 0, compose.onAllNodesWithText("1 selected").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun allInFoldersSelectsTheSongsInNoFolderAndNeverThoseInsideTheFolders() {
+        val loose = songs.drop(3).map(::loose)
+        val played = mutableListOf<Triple<List<Song>, Int, QueueSource>>()
+        foldersTab(songs.take(3) + loose, played)
+        hold("Kit made-up song 5")
+        all.assertIsOff().performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("2 selected").fetchSemanticsNodes().isNotEmpty() }
+        all.assertIsOn()
+        playSelected()
+        assertEquals(listOf(loose to 0), played.map { it.first to it.second })
+    }
+
+    @Test
+    fun allOnAFoldersOwnPageSelectsTheSongsInItsFoldersTooAsReleased() {
+        val own = made("Kit made-up song 9").let { it.copy(ref = SongRef("/storage/emulated/0/Music/${it.title}.mp3"), folder = "Music/") }
+        val played = mutableListOf<Triple<List<Song>, Int, QueueSource>>()
+        playing(songs + own, played) { CollectionPage(Page.Folder("Music")) }
+        hold(own.title)
+        all.performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("6 selected").fetchSemanticsNodes().isNotEmpty() }
+        playSelected()
+        assertEquals(listOf(listOf(own) + songs to 0), played.map { it.first to it.second })
+    }
+
+    /** Drawn for real (NATIVE), as the chevron says nothing: a folder's row is then the row beside it, to the pixel. */
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aFoldersRowEndsInItsMenuOrWithoutOneInTheChevronOfTheRowsBesideIt() {
+        val folders = Library.of(songs, Settings()).root.rows
+        val name = "Music › KJB test › Made up"
+        var has by mutableStateOf(uiGraph.features)
+        compose.setContent {
+            Phone(has, remember { mutableStateOf(LedgerState()) }) {
+                LazyColumn {
+                    folderRows(folders, reduced = true)
+                    item { NavRow(name, "5 songs", lead = { Tile(R.drawable.ic_folder_fill) }) {} }
+                }
+            }
+        }
+        fun menus() = compose.onAllNodesWithContentDescription(sharedWords("lib_more_folder")).fetchSemanticsNodes().size
+        fun drawnAlike(): Boolean {
+            val rows = compose.onAllNodesWithContentDescription("$name, 5 songs")
+            assertEquals(2, rows.fetchSemanticsNodes().size)
+            return rows[0].captureToImage().asAndroidBitmap().sameAs(rows[1].captureToImage().asAndroidBitmap())
+        }
+        assertEquals(1 to false, menus() to drawnAlike())
+        compose.runOnIdle { has = has.copy(tools = false) }
+        compose.waitForIdle()
+        assertEquals(0 to true, menus() to drawnAlike())
     }
 
     @Test

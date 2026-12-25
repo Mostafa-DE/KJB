@@ -164,19 +164,20 @@ fun artistLine(artist: Artist): String = stringResource(
 
 /**
  * A folder list's rows: "Music › Rips" for a collapsed chain, with how many songs it holds below it, and its "⋯" with
- * Hide folder ([FolderMenu]).
+ * Hide folder ([FolderMenu]); on a phone without it ([UiFeatures.tools]), the chevron of the rows beside it.
  */
 @HiddenFromObjC
 fun LazyListScope.folderRows(rows: List<FolderRow>, reduced: Boolean) {
     items(rows, key = { "folder ${it.folder.path}" }, contentType = { "row" }) { row ->
         val nav = LocalNavigator.current
+        val hides = LocalUiGraph.current.features.tools
         val count = row.folder.allSongs.size
         NavRow(
             row.names.joinToString(" › "),
             pluralStringResource(Res.plurals.lib_songs, count, plainNumber(count.toLong())),
             rowMotion(reduced),
             lead = { Tile(glyph(Glyph.FOLDER_FILL)) },
-            trailing = { FolderMenu(row.folder) },
+            trailing = { if (hides) FolderMenu(row.folder) else RowChevron() },
         ) { nav.open(Page.Folder(row.folder.path)) }
     }
 }

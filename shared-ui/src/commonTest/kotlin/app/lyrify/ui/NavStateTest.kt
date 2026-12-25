@@ -4,6 +4,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -81,7 +82,7 @@ class NavStateTest {
 
     @Test
     fun aPageTheShellLacksIsLeftOutOfARestoredState() {
-        fun restored(state: NavState, has: (Page) -> Boolean = { it !is Page.Settings }) = checkNotNull(NavState.saver(DockTab.LIBRARY, has).restore(state.encode())).state
+        fun restored(state: NavState, has: (Page) -> Boolean = { it !is Page.Settings }) = checkNotNull(NavState.saver(DockTab.LIBRARY, has, ::noTools).restore(state.encode())).state
         val here = NavState.start(DockTab.LIBRARY).open(album).select(DockTab.PLAYLISTS)
         val settings = here.open(Page.Settings())
         assertEquals(here, restored(settings), "shown: back to the tab before it, not to Tools' root")
@@ -89,6 +90,70 @@ class NavStateTest {
         assertEquals(here.select(DockTab.SEARCH), restored(settings.select(DockTab.SEARCH)), "on a tab behind: Back does not come to it")
         assertEquals(settings, restored(settings) { true }, "a shell with every page keeps them all")
     }
+
+    @Test
+    fun aRestoredToolsWithNoPageLeftAndNothingBeforeItIsLibrary() {
+        val saved = NavState(DockTab.TOOLS).open(Page.Settings())
+        assertEquals(emptyList(), saved.history)
+        assertEquals(NavState.start(DockTab.LIBRARY), restoredWithoutTools(saved).state)
+    }
+
+    @Test
+    fun backFromAPageKeptAboveOneTheShellLacksGoesPastTools() {
+        val here = NavState.start(DockTab.LIBRARY).open(album).select(DockTab.PLAYLISTS)
+        val nav = restoredWithoutTools(here.open(Page.Settings()).open(Page.Huddle()))
+        assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
+        assertTrue(nav.back())
+        assertEquals(here, nav.state)
+        // The same with nothing before Tools.
+        val alone = restoredWithoutTools(NavState(DockTab.TOOLS).open(Page.Settings()).open(Page.Huddle()))
+        assertTrue(alone.back())
+        assertEquals(NavState.start(DockTab.LIBRARY), alone.state)
+    }
+
+    /** Library, Huddle in the header, Library on the bar, Huddle again, Back: Huddle's page lives on Tools, now empty. */
+    private fun huddleTwice(offers: (DockTab) -> Boolean) = Navigator(NavState.start(DockTab.LIBRARY), offers = offers).apply {
+        open(Page.Huddle(), keepOrigin = true)
+        select(DockTab.LIBRARY)
+        open(Page.Huddle(), keepOrigin = true)
+        assertTrue(back())
+        assertEquals(DockTab.LIBRARY, state.tab)
+    }
+
+    @Test
+    fun aTabThePhoneDoesNotOfferNeverShowsItsRootNorIsGoneBackTo() {
+        val twice = huddleTwice(::noTools)
+        assertNull(twice.behind)
+        assertFalse(twice.back(), "nothing is left to go back to")
+        assertEquals(NavState.start(DockTab.LIBRARY), twice.state)
+        // Under a view nobody sees it; the view closed, it is left.
+        val closed = Navigator(NavState(DockTab.TOOLS, history = listOf(DockTab.PLAYLISTS), views = listOf(FullScreen.Player)), offers = ::noTools)
+        assertEquals(DockTab.TOOLS, closed.state.tab)
+        closed.close(FullScreen.Player)
+        assertEquals(NavState.start(DockTab.PLAYLISTS), closed.state)
+        // With a page of its own it is a place to go back to.
+        val left = Navigator(NavState.start(DockTab.LIBRARY), offers = ::noTools)
+        left.open(Page.Huddle())
+        left.select(DockTab.PLAYLISTS)
+        assertTrue(left.back())
+        assertEquals(listOf<Page>(Page.Huddle()), left.state.pages)
+    }
+
+    @Test
+    fun toolsIsStillGoneBackToWhereThePhoneOffersEveryTabAsOnAndroid() {
+        val twice = huddleTwice { true }
+        assertTrue(twice.back())
+        assertEquals(NavState.start(DockTab.TOOLS), twice.state)
+        assertFalse(twice.back())
+        // Told nothing of tabs, as Android's navigator.
+        val android = NavState(DockTab.LIBRARY, history = listOf(DockTab.TOOLS))
+        assertEquals(android, Navigator(android).state)
+    }
+
+    private fun noTools(tab: DockTab) = tab != DockTab.TOOLS
+
+    /** [state] saved, then restored by a shell with no screen for Settings on a phone that does not offer Tools: the iPhone's. */
+    private fun restoredWithoutTools(state: NavState) = checkNotNull(NavState.saver(DockTab.LIBRARY, { it !is Page.Settings }, ::noTools).restore(state.encode()))
 
     /** A value that is not KJB's saved text, as 2.x stored its tab. */
     private enum class Tab2x { NOW }
