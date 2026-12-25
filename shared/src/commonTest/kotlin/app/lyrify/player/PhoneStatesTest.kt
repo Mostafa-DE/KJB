@@ -119,6 +119,9 @@ class PhoneStatesTest {
     /** Whether a call was told as the reason of the last one. */
     private var refusedInCall = false
 
+    /** Whether each was of a Play tapped in KJB, in front still. */
+    private val refusedHere = mutableListOf<Boolean>()
+
     /** A live Camp's follower drives the player. */
     private var following = false
     private var rebuilt = 0
@@ -126,7 +129,7 @@ class PhoneStatesTest {
 
     /** What iOS tells while a start still runs. */
     private var inStart = {}
-    private val states = PhoneStates(
+    private val states: PhoneStates = PhoneStates(
         engine,
         phone,
         time.backgroundScope,
@@ -142,6 +145,7 @@ class PhoneStatesTest {
         refused = { inCall ->
             refusals++
             refusedInCall = inCall
+            refusedHere += states.tappedInFront
         },
         nowMs = { time.testScheduler.currentTime + keptMs },
         log = { logged += it },
@@ -279,6 +283,48 @@ class PhoneStatesTest {
             assertFalse(engine.playWhenReady, what)
         }
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a refused Play is the person's to hear of only if it was tapped in KJB and KJB is in front still`() {
+        engine.load(items, 0, 0)
+        phone.free = false
+        for (tapped in listOf(true, false, true)) states.play(tapped)
+        assertEquals(listOf(true, false, true), refusedHere)
+
+        engine.load(emptyList(), -1, 0)
+        states.play(tapped = true)
+        after(1_000)
+        states.inFront(false)
+        engine.load(items, 0, 0)
+        after(1_000)
+        assertEquals(listOf(false), refusedHere.drop(3), "KJB left while the songs were read")
+        states.inFront(true)
+        after(60_000)
+        assertEquals(4, refusedHere.size, "told later")
+
+        phone.free = true
+        engine.load(emptyList(), -1, 0)
+        states.play(tapped = true)
+        after(1_000)
+        call()
+        assertEquals(listOf(true), refusedHere.drop(4), "a call came while the songs were read")
+    }
+
+    @Test
+    fun `KJB's own tries after a tapped Play are refused without a word`() {
+        engine.load(items, 0, 0)
+        states.play(tapped = true)
+        heardTo(1)
+        phone.free = false
+        repeat(3) { _ ->
+            configurationChanges()
+            after(5_000)
+        }
+        assertFalse(engine.playWhenReady)
+        assertEquals(emptyList(), refusedHere)
+        states.play(tapped = true)
+        assertEquals(listOf(true), refusedHere)
     }
 
     @Test

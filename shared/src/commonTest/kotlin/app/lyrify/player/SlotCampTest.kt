@@ -109,6 +109,9 @@ class SlotCampTest {
         /** The songs' folder is away: the queue finds none of them. */
         var away = false
 
+        /** Whether each Play iOS refused was tapped in KJB, in front still. */
+        val refused = mutableListOf<Boolean>()
+
         /** How often the session went back. */
         var given = 0
         var tasked = false
@@ -146,7 +149,7 @@ class SlotCampTest {
                 }
             },
             rebuild = {},
-            refused = {},
+            refused = { refused += states.tappedInFront },
             nowMs = { scope.testScheduler.currentTime },
             log = {},
             camp = slot,
@@ -785,6 +788,26 @@ class SlotCampTest {
         assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
         wait(10_000)
         kit.assertInStep()
+    }
+
+    @Test
+    fun `a Camp started while paused in a call says once that it is refused and one joined says nothing and both are heard once the call is over`() = runTest {
+        val host = IPhone(this, sim())
+        host.playsOwn()
+        host.states.pause()
+        val member = invited()
+        for ((kit, says) in listOf(host to listOf(true), member to emptyList())) {
+            kit.callBegins()
+            if (kit === host) assertTrue(kit.camp.start(listOf("f-wren"), CampSettings())) else kit.joins()
+            wait(15_000)
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "in the call")
+            assertNull(kit.camp.view.value.away)
+            assertEquals(says, kit.refused)
+            kit.callEnds(mayResume = true)
+            wait(15_000)
+            kit.assertInStep()
+            assertEquals(says, kit.refused)
+        }
     }
 
     @Test

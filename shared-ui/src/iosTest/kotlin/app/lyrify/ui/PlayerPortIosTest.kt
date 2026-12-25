@@ -1,5 +1,13 @@
 package app.lyrify.ui
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.and
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.CampJoin
@@ -22,7 +30,9 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.ExtrasSaid
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.NodeGraph
 import app.lyrify.player.Phone
@@ -31,6 +41,7 @@ import app.lyrify.player.Render
 import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
 import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
@@ -96,6 +107,53 @@ class PlayerPortIosTest {
         override fun endTask() = Unit
 
         override val taskLeftMs = 30_000L
+    }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test
+    fun aPlayTappedInKjbThatIosRefusesSaysSoOnce() {
+        val own = OwnSettings(library = true)
+        // Past onboarding and the tour, with the hint that would take the message's place said.
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(recentQueueHintShown = true)) }))
+        coverPort = IosCovers
+        val offline = OfflineGraph()
+        val tide = Song(SongRef("Music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        val refuses = object : Phone by Quiet {
+            override fun activate() = false
+        }
+        val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { refuses }, shareablePlays = {}, tellPlaying = {})
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val port = IosPlayerPort(made, songs, scope, IosBooks.store())
+        val said = mutableListOf<ExtrasSaid>()
+        scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
+        val graph = object : UiGraph by offline {
+            override val library = songs
+            override val player = port
+            override val extras = made.extras
+        }
+        try {
+            assertTrue(mainUntil { made.core.ready.value && port.wordsRead.isCompleted }, "the queues and the words read")
+            runComposeUiTest {
+                setContent {
+                    CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
+                }
+                val row = hasContentDescription("Tide Line, Kit Calloway", substring = true) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
+                waitFor(row)
+                onNode(row).performClick()
+                waitFor(hasText("Can't play right now. If you're on a call, try again after it."))
+                assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = false)), said)
+                assertEquals(false, made.playing.value)
+                runOnUiThread { made.extras.say(ExtrasSaid.Refused(inCall = true)) }
+                waitFor(hasText("Can't play right now. Try again after the call."))
+            }
+        } finally {
+            scope.cancel()
+            val closed = made.close()
+            assertTrue(mainUntil { closed.isCompleted }, "the player not closed")
+            offline.close()
+            own.close()
+        }
     }
 
     @Test

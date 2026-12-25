@@ -622,6 +622,7 @@ fun ExtrasToasts() {
                         if (again) startOver(graph, said.path)
                     }
                     ExtrasSaid.SleepEnded -> toasts.show(Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE)))
+                    is ExtrasSaid.Refused -> Unit
                 }
             }
         }
