@@ -20,9 +20,11 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -34,6 +36,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -45,13 +48,22 @@ import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.Repeat
 import app.lyrify.player.SongsTabSource
+import app.lyrify.settings.LyricsAlign
+import app.lyrify.settings.LyricsSettings
+import app.lyrify.settings.LyricsSize
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsJson
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** The lyrics' lines on the iPhone (U3f-3): the line playing at its place, a tap on a line, no hold, and plain lyrics. */
 @OptIn(ExperimentalTestApi::class)
 class LyricsLinesIosTest {
+    private val own = OwnSettings()
     private val lines = (0 until 60).map { LrcLine(it * 4_000L, "Lantern line $it") }
     private val tapped = mutableListOf<LrcLine>()
     private var position by mutableLongStateOf(160_500L)
@@ -61,6 +73,12 @@ class LyricsLinesIosTest {
         val queue = Queue("q1", SongsTabSource, listOf(item))
         PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, null, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 240_000, repeat = Repeat.OFF, library = null)
     }
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() = own.close()
 
     private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
         CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
@@ -76,24 +94,33 @@ class LyricsLinesIosTest {
     private fun Still(lines: List<String>, enabled: Boolean = true) =
         StillLyrics(lines, PanelStill, PaddingValues(16.dp), ui, entry = null, quote = remember { mutableStateOf(null) }, enabled)
 
+    private fun ComposeUiTest.layoutOf(words: String): TextLayoutResult {
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText(words).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        return layouts.single()
+    }
+
     private fun ComposeUiTest.fromTheAnchor(words: String): Float {
         val box = onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot
         return onNodeWithText(words).fetchSemanticsNode().boundsInRoot.center.y - box.top - box.height * PanelFrame.anchor
     }
 
     @Test
-    fun aTapOnALineGoesThereAndAHoldIsATapWithNoSelectWords() = runComposeUiTest {
+    fun aTapOnALineGoesThereAndAHoldIsATapWithNoSelectWords() = runComposeUiTest(testTimeout = 60.seconds) {
         show { Synced(lines) }
         waitForIdle()
         onNodeWithContentDescription("2:44, Lantern line 41").performClick()
         assertEquals(listOf(lines[41]), tapped)
-        onNodeWithContentDescription("2:44, Lantern line 41").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
-        onNodeWithContentDescription("2:44, Lantern line 41").performTouchInput { longClick() }
-        assertEquals(listOf(lines[41], lines[41]), tapped)
+        onNodeWithContentDescription("2:48, Lantern line 42").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
+        onNodeWithContentDescription("2:48, Lantern line 42").performTouchInput { longClick() }
+        waitForIdle()
+        assertEquals(listOf(lines[41], lines[42]), tapped)
+        onNodeWithContentDescription("2:48, Lantern line 42").assertIsDisplayed()
+        onAllNodes(isRoot()).assertCountEquals(1)
     }
 
     @Test
-    fun rightToLeftLinesAtTextTwiceTheSizeKeepTheLinePlayingAtItsPlace() = runComposeUiTest {
+    fun rightToLeftLinesAtTextTwiceTheSizeKeepTheLinePlayingAtItsPlace() = runComposeUiTest(testTimeout = 60.seconds) {
         val words = { line: Int -> "\u0641\u0648\u0642 \u0632\u062C\u0627\u062C \u0627\u0644\u0645\u064A\u0646\u0627\u0621 \u0627\u0644\u0647\u0627\u062F\u0626 \u0633\u0637\u0631 $line" }
         val arabic = lines.mapIndexed { at, line -> line.copy(text = words(at)) }
         show {
@@ -104,20 +131,23 @@ class LyricsLinesIosTest {
         position = 164_500L
         waitForIdle()
         assertEquals(0f, fromTheAnchor(words(41)), 2f)
-        val layouts = mutableListOf<TextLayoutResult>()
-        onNodeWithText(words(41)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
-        assertTrue(layouts.single().lineCount > 1, "the line did not wrap")
+        assertTrue(layoutOf(words(41)).lineCount > 1, "the line did not wrap")
     }
 
     @Test
-    fun plainLyricsShowEveryLine() = runComposeUiTest {
-        show { Still(listOf("Paper lanterns rise", "Over the harbour glass")) }
-        onNodeWithText("Paper lanterns rise").assertExists()
-        onNodeWithText("Over the harbour glass").assertExists()
+    fun plainLyricsShowEveryLineInTheSizeAndAlignmentChosen() = runComposeUiTest(testTimeout = 60.seconds) {
+        own.start(SettingsJson.encode(Settings(lyrics = LyricsSettings(textSize = LyricsSize.XL, textAlign = LyricsAlign.CENTRE))))
+        val sung = listOf("Paper lanterns rise", "Over the harbour glass")
+        show { Still(sung) }
+        val drawn = { sung.map { words -> layoutOf(words).layoutInput.style.let { it.fontSize to it.textAlign } } }
+        val chosen = List(2) { PanelStill.fontSize * 1.36f to TextAlign.Center }
+        // The settings are read off the main thread.
+        runCatching { waitUntil(timeoutMillis = 5_000) { drawn() == chosen } }
+        assertEquals(chosen, drawn())
     }
 
     @Test
-    fun longPlainLyricsLayOutWhatIsShownAndTheNextSongsStartAtTheirTop() = runComposeUiTest {
+    fun longPlainLyricsLayOutWhatIsShownAndTheNextSongsStartAtTheirTop() = runComposeUiTest(testTimeout = 60.seconds) {
         var words by mutableStateOf(lines.map { it.text })
         show { Still(words) }
         onNodeWithText("Lantern line 0").assertExists()
@@ -130,7 +160,7 @@ class LyricsLinesIosTest {
     }
 
     @Test
-    fun plainLyricsOnAPanelTurningAwayDoNotScroll() = runComposeUiTest {
+    fun plainLyricsOnAPanelTurningAwayDoNotScroll() = runComposeUiTest(testTimeout = 60.seconds) {
         var enabled by mutableStateOf(false)
         show { Still(lines.map { it.text }, enabled) }
         onNodeWithTag("lines").performTouchInput { swipeUp() }

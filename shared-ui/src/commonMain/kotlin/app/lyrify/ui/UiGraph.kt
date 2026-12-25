@@ -48,7 +48,7 @@ import kotlinx.datetime.YearMonth
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
- * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph is idle until its screens come.
+ * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph answers for the screens it has and is idle for the rest.
  */
 @HiddenFromObjC
 interface UiGraph {

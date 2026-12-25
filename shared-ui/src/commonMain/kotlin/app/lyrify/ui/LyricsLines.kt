@@ -272,8 +272,9 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
  * scroll that keeps the line playing at the frame's anchor ([followLine]): after a seek or a tap on a line at once, but
  * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]); TalkBack's exploring
  * finger and its scrolls count as a touch. With reduced motion the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
- * screen, where nothing is selected), a hold on a line selects its words where [UiFeatures.selectLyrics]: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
- * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line.
+ * screen, where nothing is selected), a hold on a line selects its words where [UiFeatures.selectLyrics] is on: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
+ * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line. Where it
+ * is off (the iPhone), a hold is a tap.
  */
 @HiddenFromObjC
 @Composable
@@ -553,8 +554,8 @@ val PanelFrame = LyricsFrame(sides = 12.dp, top = 0.26f, anchor = 0.38f, bottom 
 val FullFrame = LyricsFrame(sides = 16.dp, top = 0.38f, anchor = 0.4f, bottom = 0.45f)
 
 /**
- * Plain lyrics of the song [ui] plays as still text, with the "Aa" choices: words to select with your phone's text menu,
- * Quote and Copy all lyrics ([SelectableLyrics]; [entry], its ledger entry), when [enabled].
+ * Plain lyrics of the song [ui] plays as still text, with the "Aa" choices: where [UiFeatures.selectLyrics] is on, words to
+ * select with your phone's text menu, Quote and Copy all lyrics ([SelectableLyrics]; [entry], its ledger entry), when [enabled].
  */
 @HiddenFromObjC
 @Composable
@@ -595,7 +596,7 @@ const val LEAVE_ALONE_MS = 3_500L
 
 /**
  * Whether the synced lines follow the song: not while the user scrolls them, nor for [LEAVE_ALONE_MS] after their
- * last touch ([touchedAt], elapsed realtime); a tap on a line follows again at once (the prototype's rule). A seek
+ * last touch ([touchedAt], [sinceBootNanos] in ms); a tap on a line follows again at once (the prototype's rule). A seek
  * while a finger rests on them ([jumped]) leaves them under it, and they follow as it lifts.
  */
 @HiddenFromObjC
