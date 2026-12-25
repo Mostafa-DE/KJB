@@ -207,6 +207,7 @@ class HuddleGraphIosTest {
                     answer(201, """{"file":"$file","parts":$parts,"expiresAt":4000000000000,"urls":[${(0 until parts).joinToString(",") { "\"https://bucket.test/$file/$it\"" }}]}""")
                 }
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
+                name == "clock" -> answer(200, """{"now":1800000000000}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
                 name == "messages/send" -> when {
                     unanswered.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer.Unsent
@@ -797,7 +798,7 @@ class HuddleGraphIosTest {
 
     @Test
     fun `a Camp's songs go up three at a time beside three others again once KJB was killed`() = runBlocking {
-        befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
+        befriend()
         val library = library()
         val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell")
         val server = SongServer(300_000, let = 0, files = (1..7).map { FILE.dropLast(1) + it })
@@ -816,7 +817,8 @@ class HuddleGraphIosTest {
 
     @Test
     fun `the songs a Camp needs go up in the order it plays them`() = runBlocking {
-        befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
+        // Kit's songs go up without an answer first; the Camp is Auk's, as Kit's KJB is too old for one.
+        befriend(friends = listOf(kit, kit.copy(id = "f-auk", name = "Auk", outBox = "out-auk", inBox = "in-auk", joinId = "join-auk", self = "s-auk", level = Messages.LEVEL)))
         val library = library()
         val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell", "Winter Field")
         val ids = (1..8).map { FILE.dropLast(1) + it }
@@ -827,15 +829,16 @@ class HuddleGraphIosTest {
         // The three places taken by others, then the Camp's own three: its last two wait.
         for (song in songs.take(3)) assertEquals(SendAnswer.SENT, made.files.send(song, listOf("f-kit"), note = null))
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 3 }, "${server.sent.value}")
-        for (song in songs.drop(3)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
+        for (song in songs.subList(3, 6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
         assertTrue(mainUntil(20.seconds) { server.sent.value.size == 6 }, "${server.sent.value}")
         assertEquals(ids.take(6).toSet(), server.sent.value.toSet())
+        for (song in songs.drop(6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
 
         val hashes = Regex("\"hash\":\"([^\"]+)\"").findAll(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).map { it.groupValues[1] }.distinct().toList()
         assertEquals(8, hashes.size, "$hashes")
         val boot = { sinceBootNanos() / 1_000_000 }
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
-        assertTrue(made.camp.start(listOf("f-kit"), CampSettings()))
+        assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
         // Time for the two to stand in line for the Camp's places, which nothing tells of.
         delay(1_000)
         // The three others' go, and one of the Camp's.
@@ -946,11 +949,7 @@ class HuddleGraphIosTest {
                 override fun cancel() = dropped.update { it + 1 }
             }
         }
-        val http = SongServer(1)
-        val clocked = HttpPort { request ->
-            if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else http.exchange(request)
-        }
-        val made = camped(clocked, sockets)
+        val made = camped(SongServer(1), sockets)
         // More than one, should this Mac itself stand still for long enough to be a freeze.
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > dropped.value } }, "the Camp holds the live link")
         val (links, drops) = opened.value to dropped.value
