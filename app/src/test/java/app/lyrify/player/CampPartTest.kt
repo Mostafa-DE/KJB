@@ -1071,7 +1071,7 @@ class CampPartTest {
         return loop to view
     }
 
-    /** The music filling in plays on for 20 s of [view] and is heard, all but its first moment. */
+    /** The music filling in plays on for 20 s of [view] and is heard, all but its first moment, at full volume by the end. */
     private fun Loop.assertFillerHeard(view: CampView) {
         follow(view, 20_000)
         assertTrue("it plays", engine.isPlaying)
@@ -1089,6 +1089,7 @@ class CampPartTest {
         loop.engine.setPlayWhenReady(false)
         loop.turn(view)
         loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.heard.clear()
         loop.engine.setPlayWhenReady(true)
         loop.assertFillerHeard(view)
         val here = loop.view(view.state!!)

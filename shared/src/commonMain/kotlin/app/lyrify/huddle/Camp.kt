@@ -349,7 +349,7 @@ class CampFollower(private val ticks: () -> Long) {
     private var placeNow = false
     private var wasHeld = false
 
-    /** The last step found the Camp's song not playable here, so what plays plays on, heard: it has no place to wait for. */
+    /** The last step found the Camp's song not playable here: what plays plays on and is heard, waiting for no place in the timeline. */
     private var otherMusic = false
 
     /** When (server ms) the Camp's song started by the last step's playing timeline, or null after a pause ([moved]). */
