@@ -1,5 +1,6 @@
 package app.lyrify.books
 
+import androidx.media3.common.PlaybackException
 import androidx.media3.session.MediaLibraryService
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -91,7 +92,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, System::currentTimeMillis)
+        val made = BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)
@@ -108,6 +109,8 @@ class BookPart : ServicePart {
             }
 
             override fun onSeeked(fromMs: Long, toMs: Long) = made.seeked(toMs)
+
+            override fun onError(error: PlaybackException, next: Int) = made.failed()
 
             // The service parks the queue at its first song first (PlaybackService's Follower).
             override fun onEnded() = made.ended()

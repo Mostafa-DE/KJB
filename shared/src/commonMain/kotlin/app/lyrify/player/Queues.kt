@@ -666,6 +666,29 @@ data class QueueBook(
     }
 
     /**
+     * These queues, made while the [kept] ones could not be read, with all of those: these keep their ids and uids, so the
+     * player goes on, the kept ones get new ones. The one playing here plays on, and the kept one that was playing is left
+     * for it as from a tap ([switchTo]); with none playing here, it plays.
+     */
+    fun over(kept: QueueBook, now: Long): QueueBook {
+        if (queues.isEmpty()) return kept
+        val ids = kept.queues.withIndex().associate { (i, queue) -> queue.id to "q${nextId + i}" }
+        val theirs = kept.queues.map { queue ->
+            queue.copy(id = ids.getValue(queue.id), items = queue.items.map { it.copy(uid = nextUid + it.uid) }, unshuffled = queue.unshuffled?.map { nextUid + it })
+        }
+        val all = copy(
+            queues = queues + theirs,
+            currentId = kept.currentId?.let(ids::get),
+            recent = recent + kept.recent.mapNotNull(ids::get),
+            saved = saved + kept.saved.mapNotNull(ids::get),
+            pinned = pinned + kept.pinned.mapNotNull(ids::get),
+            nextId = nextId + kept.queues.size,
+            nextUid = nextUid + kept.nextUid,
+        )
+        return currentId?.let { all.switchTo(it, now).book } ?: all
+    }
+
+    /**
      * [queueId] plays: the queue left goes to Recent at the front with its place (a saved one stays in Saved), whatever
      * list it came from (user 2026-11-24: two queues from one list both stay); Recent keeps what [recentKept] keeps, the
      * oldest going first. A book's queue left goes: `books.json` keeps its place, and the Books tab's Continue row goes

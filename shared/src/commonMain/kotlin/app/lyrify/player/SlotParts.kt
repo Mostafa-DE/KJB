@@ -4,6 +4,8 @@ import app.lyrify.books.BookDriver
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSpeeds
 import app.lyrify.books.playingBook
+import app.lyrify.books.toPlace
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.settings.RememberPlace
 import kotlinx.coroutines.coroutineScope
@@ -50,7 +52,15 @@ internal class SlotParts(
 
     private val sleep = SleepDriver(port, extras.sleep, ticks, stopped = { extras.say(ExtrasSaid.SleepEnded) }, parked = { extras.parked = playingUid() })
     private val driver = ExtrasDriver(port, extras, { uid -> playingOf(uid, core, library, port) }, bookSpeeds(core, library, books), campSpeed, mode)
-    private val book = BookDriver(port, { playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, playingUid()) }, books, core::now)
+    private val book = BookDriver(
+        port,
+        { playingBook(core.book.value.current, songs(), playingUid()) },
+        books,
+        goTo = { start -> core.upkeep { it.toPlace(start, songs(), core.now()).book } },
+        core::now,
+    )
+
+    private fun songs(): Library? = (library.value as? LibraryState.Ready)?.library
 
     private fun playingUid(): Long? = engine.loaded.getOrNull(engine.index)
 
@@ -79,6 +89,9 @@ internal class SlotParts(
         driver.seeked(toMs)
         book.seeked(toMs)
     }
+
+    /** The song playing could not be played: the start told next is the player's own skip, no choice of the person's. */
+    fun failed() = book.failed()
 
     /** The queue played to its end, and waits at its first song. */
     fun ended() {

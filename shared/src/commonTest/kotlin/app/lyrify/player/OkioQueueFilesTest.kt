@@ -3,8 +3,10 @@ package app.lyrify.player
 import app.lyrify.library.SongRef
 import app.lyrify.syncFile
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -15,6 +17,9 @@ import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import okio.FileSystem
@@ -51,7 +56,7 @@ class OkioQueueFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
+    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files, scope: CoroutineScope = this.scope, io: CoroutineDispatcher = Dispatchers.Default, sync: (Path) -> Unit = ::syncFile) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, io, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -222,6 +227,27 @@ class OkioQueueFilesTest {
         write(queuesFile, QueuesJson.encode(book))
         files.createDirectories(placeFile)
         assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
+        assertEquals(emptyList(), logged)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues a phone refuses before its first unlock are back by themselves after it and their file is as it was`() = runTest {
+        val book = book()
+        write(queuesFile, ANDROID_QUEUES)
+        var locked = true
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+        }
+        val core = PlayerCore(queues(fileSystem = refusing, scope = backgroundScope, io = StandardTestDispatcher(testScheduler)), backgroundScope, wall = { 70 })
+        advanceTimeBy(3_600_000)
+        assertEquals(QueueBook(), core.book.value)
+
+        locked = false
+        advanceTimeBy(31_000)
+        assertEquals(book.copy(jumps = 0), core.book.value)
+        assertTrue(core.stored)
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertEquals(emptyList(), logged)
     }
 
