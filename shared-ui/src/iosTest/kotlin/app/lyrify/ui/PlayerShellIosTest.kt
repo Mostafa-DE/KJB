@@ -751,7 +751,7 @@ class PlayerShellIosTest {
         settle()
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
         // Nobody let this phone in yet: nothing to skip, and no song is promised.
-        for (button in listOf("Previous", "Next", "More options")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        for (button in listOf("Previous", "Next", "Favourite this song", "More options")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
         onAllNodes(hasContentDescription("Available once downloaded")).assertCountEquals(0)
         val now = Clock.System.now().toEpochMilliseconds()
         runBlocking {

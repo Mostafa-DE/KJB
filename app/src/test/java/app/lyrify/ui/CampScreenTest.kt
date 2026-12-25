@@ -202,7 +202,8 @@ class CampScreenTest {
         assertTrue(screen.contains("sync = campSync(view, huddle, missing,"))
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         assertTrue(sheets.contains("val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }"))
-        assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files),"))
+        // Your own row says nothing of the song while joining, nor of one that never comes.
+        assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files).takeIf { view.phase != CampPhase.JOINING && (!it || campComes(view, playing, incoming, streaming)) },"))
     }
 
     @Test
@@ -274,7 +275,7 @@ class CampScreenTest {
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
         for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt" to "fun CoverFace(")) {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, Regex("val reason = campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
+            assertTrue(file, Regex("campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
         }
         // With nothing loaded, the heart and More ask what the Camp's bar asks.
         for (start in listOf("fun CampRow(", "fun CampBars(")) {

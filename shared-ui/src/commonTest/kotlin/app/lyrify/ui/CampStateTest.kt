@@ -288,6 +288,12 @@ class CampStateTest {
             for (incoming in listOf(emptyMap(), entry(FileStage.RECEIVING), entry(FileStage.EXPIRED))) assertNull(why(view.copy(phase = CampPhase.JOINING), incoming), who)
         }
         assertEquals(CampWait.NOT_SENDING, why(none, entry(FileStage.EXPIRED, from = "f-rook")), "a friend's old card")
+        // A friend's card on the server till a tap on it brings nothing by itself, nor did it fail.
+        for (stage in listOf(FileStage.HELD, FileStage.OTHER_COPY)) {
+            assertEquals(CampWait.NOT_SENDING, why(none, entry(stage, from = "f-rook")), "$stage")
+            assertEquals(CampWait.DOWNLOAD, why(sends, entry(stage, from = "f-rook")), "$stage, the host's own to come")
+            assertNull(campGetting(none.copy(filling = true), lantern, "h-lantern", entry(stage, from = "f-rook"), emptyMap()), "$stage")
+        }
         assertEquals(CampWait.NOT_HERE, why(host()))
         assertEquals(CampWait.EXPIRED, why(host(), entry(FileStage.EXPIRED)))
         assertNull(why(sends, hash = null), "no song left")
