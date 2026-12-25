@@ -262,7 +262,7 @@ class PlayerShellIosTest {
                     val shown = words()
                     val opened = (shown - before).filterNot { it == "Back" || it == "Pause" || it.startsWith("Open the player, ") || says.startsWith(it) }
                     val bar = player.asked.size > plays && shown.any { it.startsWith("Open the player, ") }
-                    assertTrue(opened.isNotEmpty() || bar, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString()}")
+                    assertTrue(opened.isNotEmpty() || bar, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
                 }
             } while (++at < new.size)
         }
@@ -392,11 +392,12 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun aBooksFileInAPlaylistPlaysItsBookFromItsPlaceWithNoShuffleOrRepeat() = runComposeUiTest {
+    fun aBooksFileInItsFolderPlaysItsBookFromItsPlaceWithNoShuffleOrRepeat() = runComposeUiTest {
         val book = assertNotNull(songs.bookOf(orchard.path))
         kept = BookState().withPlace(book, BookPlace(0, 420_000), now = 6)
-        show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, orchard.ref), createdAt = 1))))
-        runOnUiThread { nav().open(Page.Playlist("p1")) }
+        show(graph())
+        // A folder is the only list with a book's file in it.
+        runOnUiThread { nav().open(Page.Folder("Stories")) }
         tap(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
         tap(hasContentDescription("Open the player, Quiet Orchard", substring = true) and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
@@ -475,7 +476,10 @@ class PlayerShellIosTest {
         onNode(hasContentDescription("Queue") and inPlayer).performClick()
         waitFor(hasText("All queues") and onScreen)
         noCamp("the queue")
-        tap(hasContentDescription("Close the queue") and onScreen)
+        // Shut as VoiceOver does it.
+        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
+        onNode(queue).performSemanticsAction(SemanticsActions.Dismiss)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isEmpty() }
         tap(hasContentDescription("More options") and inPlayer)
         settle()
         assertFalse(before.containsAll(words()), "the menu showed nothing")

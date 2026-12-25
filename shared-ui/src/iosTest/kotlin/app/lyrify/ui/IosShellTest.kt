@@ -1139,7 +1139,7 @@ internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 1
     try {
         waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
     } catch (_: ComposeTimeoutException) {
-        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
+        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
     }
 }
 
