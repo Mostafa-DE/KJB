@@ -241,9 +241,9 @@ class FakeSongFiles(private val events: MutableList<String> = Collections.synchr
     /** Asked on each open, to see what is held then (the recovery must hold the song). */
     var onOpen: () -> Unit = {}
 
-    /** Asked after each read through a descriptor, and before each write through one. */
-    var onRead: () -> Unit = {}
-    var onWrite: () -> Unit = {}
+    /** Asked after each read through a descriptor, and before each write through one, with where in the file it starts. */
+    var onRead: (Long) -> Unit = {}
+    var onWrite: (Long) -> Unit = {}
 
     /** The next [failReads] reads through a descriptor fail, as an I/O error from the card or from FUSE would. */
     var failReads = 0
@@ -285,7 +285,7 @@ class FakeSongFiles(private val events: MutableList<String> = Collections.synchr
         val opened = (fileIds[song.path] ?: lstat(song.path)).let { it.copy(dev = it.dev + LOWER_FS) }
         val channel = FileChannel.open(target.toPath(), StandardOpenOption.READ, StandardOpenOption.WRITE)
         return OpenSong(
-            PlannedChannel(channel, plans, { onWrite() }) {
+            PlannedChannel(channel, plans, { at -> onWrite(at) }) {
                 synchronized(this) { running-- }
                 events += "closed"
             },
@@ -313,7 +313,7 @@ class FakeSongFiles(private val events: MutableList<String> = Collections.synchr
             endReads--
             return -1
         }
-        return channel.read(buffer, position).also { onRead() }
+        return channel.read(buffer, position).also { onRead(position) }
     }
 
     override fun fileId(path: String): FileId {
@@ -350,7 +350,7 @@ class FakeSongFiles(private val events: MutableList<String> = Collections.synchr
 private class PlannedChannel(
     private val inner: FileChannel,
     private val plans: ArrayDeque<WritePlan>,
-    private val onWrite: () -> Unit,
+    private val onWrite: (Long) -> Unit,
     private val onClose: () -> Unit,
 ) : FileChannel() {
     private var plan: WritePlan? = null
@@ -358,7 +358,7 @@ private class PlannedChannel(
     private var damage = false
 
     override fun write(src: ByteBuffer): Int {
-        onWrite()
+        onWrite(inner.position())
         val plan = plan
         val limit = when (plan) {
             is WritePlan.FailAfter -> plan.bytes

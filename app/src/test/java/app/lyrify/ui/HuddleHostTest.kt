@@ -172,7 +172,7 @@ class HuddleHostTest {
     /** A row or button saying [words], in its text or, merged, in its description. */
     private fun says(words: String) = hasText(words, substring = true) or hasContentDescription(words, substring = true)
 
-    private fun waitFor(words: String) = runCatching { compose.waitUntil(5_000) { compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty() } }
+    private fun waitFor(words: String) = compose.waitUntil("$words on screen", 10_000) { compose.onAllNodes(says(words)).fetchSemanticsNodes().isNotEmpty() }
 
     @Test
     fun aFriendsCardPlaysTheirSongThroughTheGraphsPlayer() {
@@ -255,6 +255,8 @@ class HuddleHostTest {
                 }
             }
         }
+        // A tap asks only once Huddle's friends reached the row: it then says so.
+        waitFor(sharedWords("huddle_get_copy", "Wren"))
         compose.onAllNodes(says(tideCard.title) and hasClickAction()).onFirst().performClick()
         runCatching { compose.waitUntil(5_000) { asked.isNotEmpty() } }
         assertEquals(listOf(wren.id to tideCard), asked)
@@ -364,6 +366,7 @@ class HuddleHostTest {
         runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit") } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
         // The start card's Paste invite, with no friend yet.
+        waitFor(activity.getString(R.string.huddle_paste))
         compose.onNodeWithText(activity.getString(R.string.huddle_paste)).performClick()
         val title = sharedWords("huddle_accept_title", "Wren")
         runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() } }
