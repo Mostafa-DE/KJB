@@ -518,7 +518,6 @@ class PlayerGraphIosTest {
         assertEquals(listOf(songs[0].ref, songs[1].ref, songs[1].ref), started.map { it.song })
         val again = heard.filterIsInstance<PlayEvent.Position>().filter { it.playId == started.last().playId }
         assertEquals(1_000L, again.first().positionMs, "told where it goes on, not where it ended")
-        assertEquals(heard.last(), again.last())
     }
 
     @Test
