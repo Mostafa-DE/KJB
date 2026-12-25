@@ -46,7 +46,8 @@ class OnboardingIosTest {
         onNodeWithTag(SETUP_WELCOME_TAG).assertTextEquals("KJB")
         onNodeWithContentDescription("Back").assertDoesNotExist()
         // What leaves the phone: Huddle's alone, by the features the iPhone's graph has on.
-        onNodeWithText("Only names and lengths leave your phone. Huddle sends what you share with friends through its server, sealed so only their phones can read it.").assertExists()
+        onNodeWithText("KJB plays your songs and shows their lyrics as they are sung. Add your music, make playlists, and listen with friends in Huddle.").assertExists()
+        onNodeWithText("Huddle sends what you share with friends through its server, sealed so only their phones can read it.").assertExists()
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithTag(SETUP_READY_TAG).assertExists()
