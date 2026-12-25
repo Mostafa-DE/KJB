@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -208,7 +209,7 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
     val title = stringResource(Res.string.add_app)
     val all = songs
     when {
-        !asked -> LyrifySheet(onDismiss) {
+        !asked -> LyrifySheet(onDismiss, room = false) {
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             SungBar(null, Modifier.fillMaxWidth())
         }
@@ -253,7 +254,7 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
                     }
                 }
                 LyrifySearchField(query, { query = it }, stringResource(Res.string.add_search), Modifier.fillMaxWidth())
-                LazyColumn(Modifier.weight(1f, fill = false), state = list) {
+                LazyColumn(Modifier.weight(1f, fill = false), state = list, contentPadding = PaddingValues(bottom = toastRoom() - SHEET_END)) {
                     items(found, key = { it.id.toString() }) { song ->
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -287,6 +288,7 @@ private fun RunningSheet(running: Adding.Running, onStop: () -> Unit, onDismiss:
         onDismiss,
         footer = { LyrifyButton(stringResource(Res.string.add_stop), onStop, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         spacing = 12.dp,
+        room = false,
     ) {
         Text(stringResource(Res.string.add_running), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         SungBar(if (running.of == 0) null else running.done.toFloat() / running.of, Modifier.fillMaxWidth())
@@ -306,6 +308,7 @@ private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
         onDismiss,
         footer = { LyrifyButton(stringResource(Res.string.insights_close), onDismiss, Modifier.fillMaxWidth()) },
         spacing = 12.dp,
+        room = false,
     ) {
         Text(
             if (songs.isEmpty()) stringResource(Res.string.add_none) else pluralStringResource(Res.plurals.add_added, songs.size, plainNumber(songs.size.toLong())),
