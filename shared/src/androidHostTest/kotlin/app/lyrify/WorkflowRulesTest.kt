@@ -9,10 +9,10 @@ import java.io.File
  * The rules for the repo's workflows (lyrify-bench handoff/ios/design.md 10.1, T-I1-4), because the repo is public and
  * the sign job holds the friend's App Store Connect key: only `push` and `workflow_dispatch` triggers, every action pinned
  * to a commit, secrets only in a sign job that waits in the `testflight` environment, needs build, runs no repository
- * code, checks build's archive hash, logs every signing tool to a runner file and checks the entitlements before the
- * upload; no cache in build; build's archive kept a day, and the launch test's result kept 14 days. Read as text, `#`
- * comment lines left out, as ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it
- * cannot read fails. A Codemagic
+ * code, checks build's archive hash, logs every signing tool to a runner file, hands on nothing of that file or of a
+ * tool's own log but Apple's code words, and checks the entitlements before the upload; no cache in build; build's
+ * archive kept a day, and the launch test's result kept 14 days. Read as text, `#` comment lines left out, as
+ * ProfileKeysTest reads the profile journeys, at whatever indent the file uses; a file it cannot read fails. A Codemagic
  * fallback's `codemagic.yaml` keeps build and sign apart (design.md 10.1).
  */
 class WorkflowRulesTest {
@@ -79,6 +79,8 @@ class WorkflowRulesTest {
                 "sign: signing tool not logged to a file: keychain initialize",
                 "sign: signing tool not logged to a file: app-store-connect publish --path \"\$ipa\"",
                 "sign: signing tool not logged to a file: /usr/bin/codesign --force --sign - KJB.app",
+                "sign: an action besides download-artifact: actions/checkout",
+                "sign: an action besides download-artifact: actions/upload-artifact",
                 "jobs besides build and sign: test",
                 "secret in run text",
                 "brew install",
@@ -88,6 +90,28 @@ class WorkflowRulesTest {
             ),
             broken(BAD),
         )
+    }
+
+    @Test
+    fun `the sign job hands on nothing of its log`() {
+        val steps = mapOf(
+            "- run: cat \"\$RUNNER_TEMP/sign.log\"" to listOf("sign: reads the log: cat \"\$RUNNER_TEMP/sign.log\""),
+            "- run: keychain add-certificates 2>&1 | tee -a \"\$log\"" to listOf(
+                "sign: signing tool not logged to a file: keychain add-certificates 2>&1 | tee -a \"\$log\"",
+                "sign: tee, or a shell or a tool that prints more",
+                "sign: reads the log: keychain add-certificates 2>&1 | tee -a \"\$log\"",
+            ),
+            "- uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          path: sign.log" to listOf(
+                "artifact upload not build's one-day archive: sign",
+                "sign: an action besides download-artifact: actions/upload-artifact",
+            ),
+            "- run: echo \"\$team\" >> \"\$GITHUB_STEP_SUMMARY\"" to listOf("sign: writes to the summary, an output or a note"),
+            "- if: failure()\n        run: echo failed" to listOf("sign: a step on a condition, so maybe after a failure"),
+            "- run: cat /var/tmp/codemagic.log" to listOf("sign: reads the log: cat /var/tmp/codemagic.log"),
+            "- run: curl -T export.plist https://files.example" to listOf("sign: sends something: curl -T export.plist https://files.example"),
+        )
+        assertEquals(steps, steps.mapValues { broken("$GOOD\n      ${it.key}") })
+        assertEquals(listOf("sign: has outputs"), broken(GOOD.replace("    environment: testflight", "    environment: testflight\n    outputs:\n      team: KJB")))
     }
 
     /** Every rule [text] breaks; a sign job is one named `sign` or one that names an environment. */
@@ -142,6 +166,13 @@ class WorkflowRulesTest {
         run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
             .filterNot { (logged && it.startsWith("step ")) || (Regex(""">>?\s*"?\$\w+"?\s+2>&1""").containsMatchIn(it)) }
             .forEach { add("signing tool not logged to a file: $it") }
+        USES.findAll(job).map { it.groupValues[1].substringBefore("@") }.filter { it != "actions/download-artifact" }.forEach { add("an action besides download-artifact: $it") }
+        if (Regex("""(?m)^\s+outputs:""").containsMatchIn(job)) add("has outputs")
+        if (stepsOf(job).any { Regex("""(?m)^\s+(- )?(if|continue-on-error):""").containsMatchIn(it) }) add("a step on a condition, so maybe after a failure")
+        if (Regex("""GITHUB_(STEP_SUMMARY|OUTPUT|ENV)|::(notice|warning|error|debug)""").containsMatchIn(run)) add("writes to the summary, an output or a note")
+        if (Regex("""\btee\b|\b(bash|set)\s+-\w*v|--verbose|(?m:(^|\s)-v+(\s|$))|--log-stream""").containsMatchIn(run)) add("tee, or a shell or a tool that prints more")
+        run.lines().map { it.trim() }.filter { LOG.containsMatchIn(it.replace(LOG_WRITTEN, "")) && !LOG_CODES.matches(it) }.forEach { add("reads the log: $it") }
+        run.lines().map { it.trim() }.filter { Regex("""\b(curl|wget|nc|scp)\b""").containsMatchIn(it) }.forEach { add("sends something: $it") }
     }
 
     /** A Codemagic fallback's `codemagic.yaml`: no pull request trigger, and no workflow both holds a secret and builds. */
@@ -243,6 +274,11 @@ class WorkflowRulesTest {
         /** The sign job's wrapper: runs a command with both streams to a runner file and prints only pass or fail. */
         val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>?\s*"\$\w+"\s*2>&1""")
 
+        /** The sign job's log or a tool's own; the two ways it is named to be written; Apple's code words searched out of it. */
+        val LOG = Regex("""\$\{?log\b|sign\.log|codemagic\S*\.log|Library/Logs""")
+        val LOG_WRITTEN = Regex("""^log="\${'$'}RUNNER_TEMP/sign\.log"$|>> "\${'$'}log" 2>&1""")
+        val LOG_CODES = Regex("""grep -oE (['"]).*\1 "\${'$'}log" \|( tr -d "'\\"" \|)? sort -u""")
+
         val GOOD = """
             |on:
             |  push:
@@ -276,10 +312,15 @@ class WorkflowRulesTest {
             |      - env:
             |          KEY: ${'$'}{{ secrets.ASC_PRIVATE_KEY }}
             |        run: |
+            |          log="${'$'}RUNNER_TEMP/sign.log"
             |          step() {
             |            name=${'$'}1
             |            shift
-            |            if "${'$'}@" >> "${'$'}log" 2>&1; then echo "${'$'}name: pass"; else echo "${'$'}name: fail"; exit 1; fi
+            |            if "${'$'}@" >> "${'$'}log" 2>&1; then echo "${'$'}name: pass"; else
+            |              grep -oE 'ITMS-[0-9]+' "${'$'}log" | sort -u
+            |              grep -oE "['\"](${'$'}codes)['\"]" "${'$'}log" | tr -d "'\"" | sort -u
+            |              exit 1
+            |            fi
             |          }
             |          step keychain keychain initialize
             |          echo '<key>method</key><string>app-store-connect</string>' > export.plist
