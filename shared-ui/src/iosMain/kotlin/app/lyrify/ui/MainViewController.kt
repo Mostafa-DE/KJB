@@ -73,7 +73,7 @@ fun MainViewController(): UIViewController {
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Huddle has
  * its screens (U2h-a); every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end. The
- * Camp's bars, messages, sheets and recap are Android's (U2h-b); without [UiFeatures.camp] no bar and no message shows.
+ * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {

@@ -329,7 +329,7 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
     val huddle = rememberHuddle()
     val read = rememberHuddleState()
     // Waits, not drawn, while huddle.json can't be read, and says so: nobody is asked their name again.
-    if (read?.standIn == true) LaunchedEffect(Unit) { toasts.say(Res.string.huddle_not_read) }
+    if (read?.standIn == true) LaunchedEffect(Unit) { lifecycle.launch { toasts.say(Res.string.huddle_not_read) } }
     val state = read?.takeUnless { it.standIn } ?: return
     val invite = remember(link) { huddle.parse(link) }
     if (invite == null) {
