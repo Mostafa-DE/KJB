@@ -148,6 +148,7 @@ import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -615,6 +616,7 @@ fun ExtrasToasts() {
     val toasts = LocalToasts.current
     val extras = remember(graph) { graph.extras }
     LaunchedEffect(extras, toasts) {
+        var resumed: Job? = null
         extras.said.collect { said ->
             // Its words are read here, in turn: what was said last is shown last.
             val toast = when (said) {
@@ -622,7 +624,10 @@ fun ExtrasToasts() {
                 ExtrasSaid.SleepEnded -> Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE))
                 ExtrasSaid.Refused -> Toast(getString(Res.string.play_refused), glyph(Glyph.INFO), holds = true)
             }
-            launch { if (toasts.show(toast) && said is ExtrasSaid.Resumed) startOver(graph, said.path) }
+            // The song doesn't play: where it would have gone on from is not told after the refusal.
+            if (said == ExtrasSaid.Refused) resumed?.cancel()
+            val shown = launch { if (toasts.show(toast) && said is ExtrasSaid.Resumed) startOver(graph, said.path) }
+            if (said is ExtrasSaid.Resumed) resumed = shown
         }
     }
 }
