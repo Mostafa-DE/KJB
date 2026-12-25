@@ -446,7 +446,7 @@ class SlotCampTest {
     }
 
     @Test
-    fun `the last song taken out just as the Camp ends here stops the player whether or not the follower still drives`() = runTest {
+    fun `the last song taken out just as the Camp ends here stops the player`() = runTest {
         assertEquals(emptyList<String>(), goesOnAsTheCampEnds { it.removesPlaying() })
     }
 
@@ -467,7 +467,7 @@ class SlotCampTest {
                     wait(5_000)
                 }
                 kit.assertInStep()
-                // The Camp ends on a thread of its own: the edit is through on the main one before the loop hears of the end.
+                // The Camp ends on a thread of its own. Only with the player's work queued is the edit through before the loop hears of the end.
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                     kit.camp.view.first { it.phase !in Camp.LIVE }
                     does(kit)

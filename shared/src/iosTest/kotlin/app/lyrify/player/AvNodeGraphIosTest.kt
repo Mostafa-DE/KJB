@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -912,9 +913,24 @@ class AvNodeGraphIosTest {
 
     @Test
     fun `a song moved between the answer and the open is asked for once more`() {
-        val answers = mutableListOf(folder / "broken-moved.wav", fixture("first-48-mono.wav"))
-        val moving = AvNodeGraph({ answers.removeFirst() }, OfflineOutput().engine)
+        FileSystem.SYSTEM.createDirectories(folder)
+        val (was, saved) = listOf(folder / "short-arrived.wav", folder / "short-saved.wav")
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), was)
+        // Save moves it as soon as its place is told.
+        val moving = AvNodeGraph({ if (FileSystem.SYSTEM.exists(was)) was.also { FileSystem.SYSTEM.atomicMove(was, saved) } else saved }, OfflineOutput().engine)
         assertEquals(SongFormat(48_000, 14_400), moving.open("kjbfile://f1"))
-        assertEquals(emptyList(), answers)
+        assertFalse(FileSystem.SYSTEM.exists(was))
+    }
+
+    @Test
+    fun `a song opened in a call and on no slot yet opens again once its file is gone`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        val at = folder / "short-taken.wav"
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), at)
+        val held = AvNodeGraph({ at.takeIf(FileSystem.SYSTEM::exists) }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        FileSystem.SYSTEM.delete(at)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        assertNull(held.open("kjbfile://f2"))
     }
 }

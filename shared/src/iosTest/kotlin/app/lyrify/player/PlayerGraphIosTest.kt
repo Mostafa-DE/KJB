@@ -373,8 +373,50 @@ class PlayerGraphIosTest {
         assertTrue(player.states.campPlay { player.engine.campHold(true) })
         until("told as playing") { player.transport.value.playing }
         assertTrue(player.engine.campHolding)
+        val stirs = camp.stirs
         player.setPlayWhenReady(false)
         assertFalse(player.transport.value.playing)
+        assertTrue(camp.stirs > stirs, "the Camp's follower steps at once")
+    }
+
+    @Test
+    fun `a call in a live Camp's held start reads as not playing also once the start is let go in it`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == 1 }
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        until("told as playing") { player.transport.value.playing }
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        until("told as stopped") { !player.transport.value.playing }
+        player.engine.campHold(false)
+        pump()
+        assertFalse(player.transport.value.playing)
+    }
+
+    @Test
+    fun `a live Camp's follower steps at once as the sound stops and as the queue goes and as a song cannot be read`() {
+        val player = playingPast(1_000)
+        val missed = mutableListOf<String>()
+        fun steps(what: String, does: () -> Unit) {
+            val stirs = camp.stirs
+            does()
+            if (camp.stirs == stirs) missed += what
+        }
+        steps("a Pause") { player.setPlayWhenReady(false) }
+        steps("the queue gone") {
+            player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+            until("empty") { player.engine.loaded.isEmpty() }
+        }
+        songs = listOf(song("Music/gone.wav"))
+        library.value = LibraryState.Ready(Library.of(songs, Settings()))
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == 1 }
+        steps("a song not to be read") { player.setPlayWhenReady(true) }
+        assertEquals(emptyList(), missed)
     }
 
     @Test

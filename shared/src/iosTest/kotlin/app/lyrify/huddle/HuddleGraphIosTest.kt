@@ -22,6 +22,7 @@ import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.Speed
 import app.lyrify.player.fixture
 import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
@@ -897,7 +898,7 @@ class HuddleGraphIosTest {
     }
 
     /** The iPhone's player over [songs], heard on [output], with [made]'s Camp and song files. */
-    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput): IosPlayerGraph {
+    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput, attached: Boolean = true): IosPlayerGraph {
         val books = object : BookStorage {
             override suspend fun load() = BookState()
 
@@ -918,13 +919,13 @@ class HuddleGraphIosTest {
         }
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
         return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }).also {
-            it.attach(made, flowOf(emptyList()))
+            if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
     }
 
-    @Test
-    fun `a song only the Camp brought plays on after the Camp took it back through a pause a seek and a change of the queue`() = runBlocking {
+    /** A graph that a Camp brought a song this phone's library lacks, and that song. */
+    private suspend fun brought(): Pair<IosHuddleGraph, SongRef> {
         befriend()
         val file = fixture("first-44-mono.mp3")
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
@@ -934,7 +935,27 @@ class HuddleGraphIosTest {
         made.files.putIncoming(emptyList())
         made.files.fetch(card.file, CampFetch.STREAM)
         assertTrue(mainUntil(20.seconds) { made.files.playable(hash) != null }, "${made.files.incoming.value}")
-        val song = checkNotNull(made.files.playable(hash))
+        return made to checkNotNull(made.files.playable(hash))
+    }
+
+    @Test
+    fun `a queue read before Huddle's graph came has the song a Camp brought at its kept place once it did`() = runBlocking {
+        val (made, song) = brought()
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output, attached = false)
+        player.core.campWrite { it.playAlong(song, 100, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        assertFalse(mainUntil(300.milliseconds) { player.engine.loaded.isNotEmpty() }, "found with no Huddle")
+        player.attach(made, flowOf(emptyList()))
+        assertTrue(mainUntil(5.seconds) { player.engine.loaded.size == 1 }, "not loaded")
+        assertEquals(Triple(0, 100L, false), Triple(player.engine.index, player.engine.positionMs, player.engine.playWhenReady))
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a song only the Camp brought plays on after the Camp took it back through a pause a seek and a change of the queue`() = runBlocking {
+        val (made, song) = brought()
         val output = OfflineOutput()
         val player = player(made, emptyList(), output)
         fun heard(what: String) = assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard $what: ${player.engine.loaded}")
@@ -979,8 +1000,12 @@ class HuddleGraphIosTest {
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
         assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted && made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
         assertEquals(CampPhase.HOSTING, player.campView.phase)
+        assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
+        player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
         player.next()
         assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
+        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render() }) { player.core.book.value.current?.current?.song?.path == songs[1].path }, "not on the next song")
+        assertFalse(mainUntil(300.milliseconds, turns = 0, each = { output.render() }) { player.engine.speed > 1.2f }, "the song's own speed in the Camp")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
@@ -1124,10 +1149,10 @@ class HuddleGraphIosTest {
         assertEquals(listOf(true, false), listOf(here, lost).map { nw_path_get_status(it) == nw_path_status_satisfied })
 
         // The samples so far, once none has come for a second: the later ones of a Camp come every 30 s.
-        suspend fun quiet(): Int {
+        suspend fun quiet(): Int = withTimeout(20_000) {
             var so = clocks.value
             while (withTimeoutOrNull(1_000) { clocks.first { it != so } } != null) so = clocks.value
-            return so
+            so
         }
         val joined = quiet()
         val network = checkNotNull(tell)
