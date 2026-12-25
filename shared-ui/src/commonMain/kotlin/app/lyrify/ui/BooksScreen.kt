@@ -126,7 +126,7 @@ fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) {
 /** [book] plays from where it stands ("Continue", a tap on its card), and the player opens. */
 private fun play(player: PlayerUiPort, book: Book, state: BookState, nav: Navigator) {
     val place = state.placeOf(book)
-    player.playFrom(book.parts.map { it.ref }, place.partIndex, place.positionMs, bookSource(book))
+    player.playFrom(book.parts.map { it.ref }, place.partIndex, 0, bookSource(book))
     nav.show(FullScreen.Player)
 }
 
@@ -152,7 +152,7 @@ internal fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, i
     val state = remember(graph) { graph.books }.state.collectAsStateWithLifecycle().value
     val player = remember(graph) { graph.player }
     // The single files' chapters, read once each for their cards.
-    LaunchedEffect(library) { library.books.forEach(graph::readChapters) }
+    LaunchedEffect(library) { }
     val books = remember(library, state) { booksInOrder(library.books, state) }
     val going = remember(library, state) { continueBook(library.books, state) }
     var acting by remember { mutableStateOf<Book?>(null) }

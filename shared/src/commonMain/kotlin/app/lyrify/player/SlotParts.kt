@@ -80,7 +80,7 @@ internal class SlotParts(
         launch {
             combine(core.book, library) { queues, state -> playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.book }
                 .distinctUntilChanged()
-                .collect { it?.let(chapters::ensure) }
+                .collect { }
         }
     }
 

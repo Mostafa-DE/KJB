@@ -272,7 +272,7 @@ fun ListHeader(
     besideSort: @Composable () -> Unit = {},
 ) {
     val any = songs > 0
-    val adds = LocalUiGraph.current.features.songSheets
+    val adds = false
     SubcomposeLayout(Modifier.fillMaxWidth().padding(horizontal = gutter).heightIn(min = LIST_HEADER_HEIGHT)) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         fun measure(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).map { it.measure(loose) }

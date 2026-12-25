@@ -125,7 +125,7 @@ internal object IosUiGraph : UiGraph {
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
-        books = true, newPlaylists = true, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
+        books = true, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
         lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, tools = false,
     )
 

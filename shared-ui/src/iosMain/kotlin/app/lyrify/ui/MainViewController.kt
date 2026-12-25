@@ -121,7 +121,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val library by graph.library.collectAsState()
             val offers = DockOffers(downloads = false, books = booksOffered(library))
             val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-            val items = remember(dock, features, offers) { dockItems(dock) { features.offers(it) && offers.offers(it) } }
+            val items = remember(dock, features, offers) { dockItems(dock) { features.offers(it) } }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
             val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
             val swipe = remember { BackSwipe() }
@@ -139,7 +139,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val ime = WindowInsets.ime.getBottom(density) > 0
             // Tools' pages are full screens, as on Android, but Huddle and its pages: a friend's song plays there, and needs the Now bar.
             val top = nav.state.pages.lastOrNull()
-            val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || top is Page.Huddle || top is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())
+            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = ime, fullScreen = nav.state.views.isNotEmpty())
             val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
             val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
@@ -184,7 +184,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                         }
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
-                                        DockTab.BOOKS -> BooksPage()
+                                        DockTab.BOOKS -> MainTopBar(shown.tab, under = false, backdrop = null)
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         else -> MainTopBar(shown.tab, under = false, backdrop = null)
