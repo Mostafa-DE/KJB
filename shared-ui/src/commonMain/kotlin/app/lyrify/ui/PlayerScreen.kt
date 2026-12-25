@@ -453,9 +453,9 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
 
 /**
  * The player's "⋯": the song sheet ([SongMenuSheet], user feedback 2026-11-25 item 86; every list's since 4.3) with
- * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu. "Song info and tags" opens Song
- * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library. No row whose
- * feature is off ([UiFeatures.offers]).
+ * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu; Play on leaves it open where the
+ * system's own button is its tile ([UiGraph.outputButton]). "Song info and tags" opens Song info, which has Edit tags at its
+ * foot. A file another app opened has no head, as it is not in the library. No row whose feature is off ([UiFeatures.offers]).
  */
 @Composable
 private fun PlayerMenuSheet(

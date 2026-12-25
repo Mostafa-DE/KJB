@@ -344,7 +344,7 @@ internal object IosUiGraph : UiGraph {
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** Never asked: [outputButton] opens the picker. */
+    /** No screen asks it: [outputButton] opens the picker. */
     override fun playOn(): Boolean = false
 
     /** [routeButton] on the tile's colour, as Compose cuts a hole for a UIView and draws the tile's words over it. */
@@ -412,8 +412,8 @@ internal object IosUiGraph : UiGraph {
 }
 
 /**
- * Apple's AirPlay button, which alone opens iOS's picker: as large as it is laid out, its own icon clear, as KJB draws its
- * own, and one button to VoiceOver.
+ * Apple's AirPlay button, which alone opens iOS's picker: its own icon clear, as KJB draws its own, and one button to
+ * VoiceOver. Its size, colour and name are [IosUiGraph.outputButton]'s.
  */
 private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
     tintColor = UIColor.clearColor

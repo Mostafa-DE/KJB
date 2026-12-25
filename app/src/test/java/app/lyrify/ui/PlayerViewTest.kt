@@ -867,6 +867,10 @@ class PlayerViewTest {
         val whole = airPlay.getBoundsInRoot()
         val drawn = airPlay.captureToImage().toPixelMap()
         compose.onNodeWithText(sharedWords("player_menu_play_on")).assertDoesNotExist()
+        // A tap on it is the system's alone: KJB asks for no picker of its own.
+        airPlay.performClick()
+        compose.waitForIdle()
+        assertEquals(0, asked)
         own = false
         compose.waitForIdle()
         airPlay.assertDoesNotExist()

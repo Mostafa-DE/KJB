@@ -108,10 +108,12 @@ class SongSheetsIosTest {
         val graph = object : UiGraph by IosUiGraph {
             override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, _ -> Text("AirPlay", modifier) }
         }
+        val rows = mutableListOf<SheetRow>()
         show(graph) {
-            SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) {}
+            SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) { rows += it }
         }
-        onNodeWithText("AirPlay").assertExists()
+        onNodeWithText("AirPlay").performClick()
+        assertEquals(emptyList(), rows)
         onNodeWithText("Play on").assertDoesNotExist()
     }
 
