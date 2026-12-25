@@ -2,8 +2,8 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -15,15 +15,25 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -37,8 +47,9 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SongsTabSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
-/** The lyrics' lines on the iPhone (U3f-3): the line playing at its place, a tap and a hold on a line, and plain lyrics. */
+/** The lyrics' lines on the iPhone (U3f-3): the line playing at its place, a tap on a line, no hold, and plain lyrics. */
 @OptIn(ExperimentalTestApi::class)
 class LyricsLinesIosTest {
     private val lines = (0 until 60).map { LrcLine(it * 4_000L, "Lantern line $it") }
@@ -53,7 +64,7 @@ class LyricsLinesIosTest {
 
     private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
         CompositionLocalProvider(LocalUiGraph provides IosUiGraph) {
-            LyrifyTheme { Box(Modifier.fillMaxWidth().height(600.dp).testTag("lines")) { content() } }
+            LyrifyTheme { Box(Modifier.width(360.dp).height(600.dp).testTag("lines")) { content() } }
         }
     }
 
@@ -61,21 +72,24 @@ class LyricsLinesIosTest {
     private fun Synced(lines: List<LrcLine>) =
         SyncedLyrics(lines, { position }, playing = false, enabled = true, PanelLine, PanelFrame, ui = ui, entry = null, quote = remember { mutableStateOf(null) }) { tapped += it }
 
+    @Composable
+    private fun Still(lines: List<String>, enabled: Boolean = true) =
+        StillLyrics(lines, PanelStill, PaddingValues(16.dp), ui, entry = null, quote = remember { mutableStateOf(null) }, enabled)
+
     private fun ComposeUiTest.fromTheAnchor(words: String): Float {
         val box = onNodeWithTag("lines").fetchSemanticsNode().boundsInRoot
         return onNodeWithText(words).fetchSemanticsNode().boundsInRoot.center.y - box.top - box.height * PanelFrame.anchor
     }
 
     @Test
-    fun aTapOnALineGoesThereAndAHoldGoesStraightBackToTheLines() = runComposeUiTest {
+    fun aTapOnALineGoesThereAndAHoldIsATapWithNoSelectWords() = runComposeUiTest {
         show { Synced(lines) }
         waitForIdle()
         onNodeWithContentDescription("2:44, Lantern line 41").performClick()
         assertEquals(listOf(lines[41]), tapped)
+        onNodeWithContentDescription("2:44, Lantern line 41").assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnLongClick))
         onNodeWithContentDescription("2:44, Lantern line 41").performTouchInput { longClick() }
-        waitForIdle()
-        onNodeWithContentDescription("2:44, Lantern line 41").assertExists()
-        assertEquals(1, tapped.size)
+        assertEquals(listOf(lines[41], lines[41]), tapped)
     }
 
     @Test
@@ -90,12 +104,42 @@ class LyricsLinesIosTest {
         position = 164_500L
         waitForIdle()
         assertEquals(0f, fromTheAnchor(words(41)), 2f)
+        val layouts = mutableListOf<TextLayoutResult>()
+        onNodeWithText(words(41)).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(layouts)
+        assertTrue(layouts.single().lineCount > 1, "the line did not wrap")
     }
 
     @Test
     fun plainLyricsShowEveryLine() = runComposeUiTest {
-        show { StillLyrics(listOf("Paper lanterns rise", "Over the harbour glass"), PanelStill, PaddingValues(16.dp), ui, entry = null, quote = remember { mutableStateOf(null) }) }
+        show { Still(listOf("Paper lanterns rise", "Over the harbour glass")) }
         onNodeWithText("Paper lanterns rise").assertExists()
         onNodeWithText("Over the harbour glass").assertExists()
+    }
+
+    @Test
+    fun longPlainLyricsLayOutWhatIsShownAndTheNextSongsStartAtTheirTop() = runComposeUiTest {
+        var words by mutableStateOf(lines.map { it.text })
+        show { Still(words) }
+        onNodeWithText("Lantern line 0").assertExists()
+        onNodeWithText("Lantern line 59").assertDoesNotExist()
+        onNode(hasScrollAction()).performScrollToNode(hasText("Lantern line 59"))
+        onNodeWithText("Lantern line 59").assertExists()
+        words = lines.map { "Harbour " + it.text }
+        waitForIdle()
+        onNodeWithText("Harbour Lantern line 0").assertExists()
+    }
+
+    @Test
+    fun plainLyricsOnAPanelTurningAwayDoNotScroll() = runComposeUiTest {
+        var enabled by mutableStateOf(false)
+        show { Still(lines.map { it.text }, enabled) }
+        onNodeWithTag("lines").performTouchInput { swipeUp() }
+        waitForIdle()
+        onNodeWithText("Lantern line 0").assertIsDisplayed()
+        enabled = true
+        waitForIdle()
+        onNodeWithTag("lines").performTouchInput { swipeUp() }
+        waitForIdle()
+        assertTrue(onAllNodesWithText("Lantern line 0").fetchSemanticsNodes().isEmpty(), "enabled, the same swipe scrolls them")
     }
 }
