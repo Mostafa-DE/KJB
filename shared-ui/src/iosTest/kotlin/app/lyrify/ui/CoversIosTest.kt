@@ -2,12 +2,14 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
@@ -52,6 +54,8 @@ import platform.darwin.mach_task_self_
 import platform.darwin.task_info
 import platform.darwin.task_vm_info_data_t
 import platform.posix.usleep
+import kotlin.native.runtime.GC
+import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -70,7 +74,8 @@ class CoversIosTest {
 
     @BeforeTest
     fun open() {
-        coverPort = IosCovers
+        // A loader of its own: no cover left from another test.
+        appCovers = FileCovers()
         own.start()
     }
 
@@ -91,13 +96,15 @@ class CoversIosTest {
     }
 
     /** A FLAC file of no sound, with [picture] as its front cover. */
-    private fun flac(picture: ByteArray?): ByteArray {
-        val block = Buffer().writeInt(3).writeInt(10).writeUtf8("image/jpeg").writeInt(0).write(ByteArray(16))
-        if (picture != null) block.writeInt(picture.size).write(picture)
-        val made = Buffer().writeUtf8("fLaC").writeInt(if (picture == null) 0x80000022.toInt() else 0x22).write(ByteArray(34))
-        if (picture != null) made.writeInt(0x86000000.toInt() or block.size.toInt()).writeAll(block)
-        return made.readByteArray()
+    private fun flac(picture: ByteArray): ByteArray {
+        val block = Buffer().writeInt(3).writeInt(10).writeUtf8("image/jpeg").writeInt(0).write(ByteArray(16)).writeInt(picture.size).write(picture)
+        return Buffer().writeUtf8("fLaC").writeInt(0x22).write(ByteArray(34)).writeInt(0x86000000.toInt() or block.size.toInt()).apply { writeAll(block) }.readByteArray()
     }
+
+    /** A second of silence, which AVFoundation reads: a song known to have no picture. */
+    private fun wav(): ByteArray =
+        Buffer().writeUtf8("RIFF").writeIntLe(36 + 16_000).writeUtf8("WAVEfmt ").writeIntLe(16).writeShortLe(1).writeShortLe(1).writeIntLe(8_000).writeIntLe(16_000).writeShortLe(2).writeShortLe(16)
+            .writeUtf8("data").writeIntLe(16_000).write(ByteArray(16_000)).readByteArray()
 
     private fun song(path: String) =
         Song(SongRef("kjb-docs:/$path"), "Tide Bell", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/flac")
@@ -120,21 +127,39 @@ class CoversIosTest {
         waitUntil("half a second", 10_000) { begun.elapsedNow() > 500.milliseconds }
     }
 
-    /** The songs' covers through [SongCover], each look at a file in [looks], and each read in [reads] as it begins and held until [go]. */
+    /** The songs' covers through [SongCover], each look at a file in [looks] as it begins and held until [see], and each read in [reads], held until [go]. */
     private inner class Counted(bytesMax: Int = FileCovers.COVER_BYTES) {
         val looks = MutableStateFlow<List<String>>(emptyList())
         val reads = MutableStateFlow<List<String>>(emptyList())
+        val see = MutableStateFlow(true)
         val go = MutableStateFlow(true)
         val atOnce = MutableStateFlow(0)
         val most = MutableStateFlow(0)
-        val covers = FileCovers(bytesMax, find = { path -> looks.update { it + path }.let { SongPicture.of(path) } }, read = { picture ->
+        val covers = FileCovers(bytesMax, find = { path ->
+            looks.update { it + path }
+            waitFor(see)
+            SongPicture.of(path)
+        }, read = { picture ->
             reads.update { it + picture.file.name }
             val now = atOnce.updateAndGet { it + 1 }
             most.update { maxOf(it, now) }
-            runBlocking { withTimeoutOrNull(20.seconds) { go.first { it } } }
-            atOnce.update { it - 1 }
-            picture.read()
+            waitFor(go)
+            picture.read().also { atOnce.update { it - 1 } }
         }).also { appCovers = it }
+
+        private fun waitFor(gate: MutableStateFlow<Boolean>) = runBlocking { withTimeoutOrNull(20.seconds) { gate.first { it } } }
+
+        /** [work] with nothing scaled till it calls what it is given, or ends. */
+        fun holdsScaling(work: (letGo: () -> Unit) -> Unit) {
+            assertTrue(covers.scaling.tryLock())
+            var held = true
+            val letGo = { if (held) covers.scaling.unlock().also { held = false } }
+            try {
+                work(letGo)
+            } finally {
+                letGo()
+            }
+        }
     }
 
     private fun art(path: String) = SongArt("kjb-docs:/$path")
@@ -156,20 +181,22 @@ class CoversIosTest {
 
     @Test
     fun aSongWithoutAPictureTakesItsFoldersAsOnAndroidAndOneInNoFolderNone() = runComposeUiTest {
-        write("Low Harbour/tide.flac", flac(null))
+        write("Low Harbour/tide.wav", wav())
         write("Low Harbour/scan.jpg", red())
         write("Low Harbour/AlbumArt.jpg", green())
-        write("loose.flac", flac(null))
+        write("loose.wav", wav())
         write("poster.jpg", green())
-        write("Download/reed.flac", flac(null))
+        write("Download/reed.wav", wav())
         write("Download/poster.jpg", green())
-        var path by mutableStateOf("Low Harbour/tide.flac")
+        val counted = Counted()
+        var path by mutableStateOf("Low Harbour/tide.wav")
         setContent { LyrifyTheme { SongCover(SongArt("kjb-docs:/$path")) } }
         waitFor(Color.Green, "the album's picture")
-        // Half a second for a picture that must not come.
-        for (none in listOf("loose.flac", "Download/reed.flac")) {
+        for (none in listOf("loose.wav", "Download/reed.wav")) {
+            val before = counted.covers.bytes
             path = none
-            halfASecond()
+            waitUntil("$none is read", 10_000) { counted.covers.bytes > before }
+            assertTrue(counted.covers.bytes < before + 1_000, "$none has a cover")
             assertFalse(shows(Color.Green), none)
         }
     }
@@ -202,6 +229,28 @@ class CoversIosTest {
     }
 
     @Test
+    fun theGlowIsKeptAtTheRowsSizeHoweverLargeItIsDrawnAndTheirFileIsReadOnce() = runComposeUiTest {
+        write("Low Harbour/tide.flac", flac(green(1_200)))
+        val counted = Counted()
+        counted.go.value = false
+        setContent {
+            LyrifyTheme {
+                Box(Modifier.fillMaxSize()) {
+                    counted.covers.Cover(art("Low Harbour/tide.flac"), CoverAt.BACKDROP, Modifier.fillMaxSize())
+                    SongCover(art("Low Harbour/tide.flac"))
+                }
+            }
+        }
+        waitUntil("both look at the file", 10_000) { counted.looks.value.size >= 2 }
+        halfASecond()
+        counted.go.value = true
+        waitUntil("both are scaled", 10_000) { counted.covers.bytes > 0 && !counted.covers.scaling.isLocked }
+        waitFor(Color.Green, "they are drawn")
+        assertEquals(192 * 192 * 4, counted.covers.bytes)
+        assertEquals(listOf("tide.flac"), counted.reads.value)
+    }
+
+    @Test
     fun rowsThatLeftBeforeTheirTurnAreNeverReadAndThreeAreReadAtOnce() = runComposeUiTest {
         val all = List(12) { "Low Harbour/$it.flac" }.onEach { write(it, flac(green())) }
         val counted = Counted()
@@ -229,13 +278,14 @@ class CoversIosTest {
     fun ofTwelveSongsOnAScreenNoMoreThanThreeAreReadAndNotYetScaled() = runComposeUiTest {
         val all = List(12) { "Low Harbour/$it.flac" }.onEach { write(it, flac(green())) }
         val counted = Counted()
-        assertTrue(counted.covers.scaling.tryLock(), "nothing is scaled till the test lets it")
-        setContent { LyrifyTheme { Column { all.forEach { path -> SongCover(art(path), size = 20.dp) } } } }
-        waitUntil("three are read", 10_000) { counted.reads.value.size >= 3 && counted.atOnce.value == 0 }
-        halfASecond()
-        assertEquals(3, counted.reads.value.size, "the others wait for a scaled cover")
-        counted.covers.scaling.unlock()
-        waitUntil("all twelve arrive", 10_000) { counted.covers.bytes == 12 * 192 * 192 * 4 }
+        counted.holdsScaling { letGo ->
+            setContent { LyrifyTheme { Column { all.forEach { path -> SongCover(art(path), size = 20.dp) } } } }
+            waitUntil("three are read", 10_000) { counted.reads.value.size >= 3 && counted.atOnce.value == 0 }
+            halfASecond()
+            assertEquals(3, counted.reads.value.size, "the others wait for a scaled cover")
+            letGo()
+            waitUntil("all twelve arrive", 10_000) { counted.covers.bytes == 12 * 192 * 192 * 4 }
+        }
         assertEquals(List(12) { "$it.flac" }.toSet(), counted.reads.value.toSet())
         assertEquals(12, counted.reads.value.size)
     }
@@ -244,16 +294,18 @@ class CoversIosTest {
     fun aRowThatLeavesWhileItsCoverWaitsToBeScaledGivesItsTurnBackAtOnce() = runComposeUiTest {
         val all = List(6) { "Low Harbour/$it.flac" }.onEach { write(it, flac(green())) }
         val counted = Counted()
-        assertTrue(counted.covers.scaling.tryLock(), "nothing is scaled till the test lets it")
-        var shown by mutableStateOf(all.take(3))
-        setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
-        waitUntil("three are read", 10_000) { counted.reads.value.size == 3 && counted.atOnce.value == 0 }
-        shown = all.takeLast(3)
-        waitUntil("the next three are read with nothing scaled yet", 10_000) { counted.reads.value.size == 6 }
-        counted.covers.scaling.unlock()
-        waitUntil("they arrive", 10_000) { counted.covers.bytes == 3 * 192 * 192 * 4 }
-        halfASecond()
-        assertEquals(3 * 192 * 192 * 4, counted.covers.bytes, "the ones that left were not scaled")
+        counted.holdsScaling { letGo ->
+            var shown by mutableStateOf(all.take(3))
+            setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
+            waitUntil("three are read", 10_000) { counted.reads.value.size == 3 && counted.atOnce.value == 0 }
+            halfASecond()
+            shown = all.takeLast(3)
+            waitUntil("the next three are read with nothing scaled yet", 10_000) { counted.reads.value.size == 6 && counted.atOnce.value == 0 }
+            halfASecond()
+            letGo()
+            waitUntil("all that wait are scaled", 10_000) { counted.covers.bytes > 0 && !counted.covers.scaling.isLocked }
+            assertEquals(3 * 192 * 192 * 4, counted.covers.bytes, "not the ones that left")
+        }
     }
 
     @Test
@@ -268,41 +320,50 @@ class CoversIosTest {
             waitUntil("$path is read and drawn", 10_000) { counted.reads.value.size == at + 1 && shows(Color.Green) }
             assertEquals(each * minOf(at + 1, 3), counted.covers.bytes)
         }
+        // One that is not in memory is drawn only once it is read again.
         shown = all[2]
-        halfASecond()
+        waitFor(Color.Green, "the third is there")
         assertEquals(5, counted.reads.value.size, "the third is still in memory")
         shown = all[0]
-        waitUntil("the first is read again", 10_000) { counted.reads.value.size == 6 }
-        halfASecond()
+        waitUntil("the first is read again", 10_000) { counted.reads.value.size == 6 && shows(Color.Green) }
         assertEquals(each * 3, counted.covers.bytes)
         shown = all[2]
-        halfASecond()
+        waitFor(Color.Green, "the third is there")
         assertEquals(6, counted.reads.value.size, "shown since, it outlived the fourth")
     }
 
     @Test
     fun aCoverInMemoryIsThereInTheFirstFrameAndASongKnownToHaveNoneIsNotReadAgain() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green()))
-        write("Low Water/reed.flac", flac(null))
+        write("Low Water/reed.wav", wav())
+        write("Low Water/bell.flac", flac(green()))
         val counted = Counted()
         var shown by mutableStateOf<List<String>>(emptyList())
         setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path)) } } } } }
-        shown = listOf("Low Harbour/tide.flac", "Low Water/reed.flac")
+        shown = listOf("Low Harbour/tide.flac", "Low Water/reed.wav")
         waitFor(Color.Green, "the first time")
         waitUntil("both are read", 10_000) { counted.reads.value.size == 2 && counted.covers.bytes > 192 * 192 * 4 }
         shown = emptyList()
         waitForIdle()
         assertFalse(shows(Color.Green))
-        mainClock.autoAdvance = false
-        shown = listOf("Low Harbour/tide.flac", "Low Water/reed.flac")
-        repeat(3) {
-            mainClock.advanceTimeByFrame()
-            waitForIdle()
+        // No file can be looked at, so what is drawn was in memory as the row came.
+        counted.see.value = false
+        try {
+            mainClock.autoAdvance = false
+            shown = listOf("Low Harbour/tide.flac", "Low Water/reed.wav")
+            repeat(3) {
+                mainClock.advanceTimeByFrame()
+                waitForIdle()
+            }
+            assertTrue(shows(Color.Green), "no default cover first")
+        } finally {
+            mainClock.autoAdvance = true
+            counted.see.value = true
         }
-        assertTrue(shows(Color.Green), "no default cover first")
-        mainClock.autoAdvance = true
-        halfASecond()
-        assertEquals(2, counted.reads.value.size)
+        waitUntil("both files are looked at again", 10_000) { counted.looks.value.size == 4 }
+        shown = shown + "Low Water/bell.flac"
+        waitUntil("a new one is read", 10_000) { "bell.flac" in counted.reads.value }
+        assertEquals(3, counted.reads.value.size, "and no other")
     }
 
     @Test
@@ -349,7 +410,10 @@ class CoversIosTest {
     }
 
     /** How many bytes this process's memory grew by at the most while [work] ran, asked all the while on another thread. */
+    @OptIn(NativeRuntimeApi::class)
     private fun growth(what: String, work: () -> Unit): Long {
+        // What the test made is garbage by now, and no part of it.
+        GC.collect()
         val before = footprint()
         val done = MutableStateFlow(false)
         val most = CoroutineScope(Dispatchers.Default).async {

@@ -6,6 +6,7 @@ import app.lyrify.NormalForm
 import app.lyrify.books.BookMarks
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.CoverFound
@@ -347,6 +348,35 @@ class LibraryGraphIosTest {
 
         assertEquals(CoverFound.NoArt, AvTagReader().picture(song))
         assertNull(AvTagReader(load = { _, _ -> }).picture(song), "it hung")
+    }
+
+    @Test
+    fun `a folder's best picture is the best one of a size that can be used and of equals the first by name`() {
+        val song = write("song.mp3", bytes(fixture("first-44-mono.mp3")))
+        write("AlbumArt.jpg", ByteArray(0))
+        write("AlbumArt_Large.jpg", ByteArray(EmbeddedLyrics.MAX_PICTURE_BYTES + 1))
+        write("scan.jpg")
+        write("cover.jpg")
+        write("a.png")
+        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.decodeToString())
+    }
+
+    @Test
+    fun `a song's own picture over 8 MB is passed over for its cover as in a FLAC and kept for an import`() {
+        val large = ByteArray(EmbeddedLyrics.MAX_PICTURE_BYTES + 1) { 7 }
+        val picture = LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/jpeg".encodeToByteArray() + byteArrayOf(0, 3, 0) + large)
+        val song = write("song.mp3", TagFixtures.id3v2(picture, version = 4) + bytes(fixture("first-44-mono.mp3")))
+        write("cover.jpg")
+        assertEquals(large.size, AvTagReader().artwork(song)?.size)
+        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.decodeToString()?.take(9))
+    }
+
+    @Test
+    fun `a file that can't be read is not taken for one without a picture and has none of its folder's as on Android`() {
+        val song = write("noise.flac", Random(2).nextBytes(20_000))
+        write("cover.jpg")
+        assertNull(AvTagReader().picture(song))
+        assertNull(SongPicture(song, null, null, folder).read())
     }
 
     /** Asked for a file's bytes, it never gives them. */
