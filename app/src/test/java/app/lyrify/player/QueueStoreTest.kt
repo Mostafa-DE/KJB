@@ -782,6 +782,35 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a place said before the late queues came stays with its own queue, never with the kept one of the same id`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        val made = core.book.value.current!!
+        assertTrue("both books count from 1", book().queue(made.id)!!.items.any { it.uid == made.current!!.uid })
+        // The service's last word: it ends, paused, before the queues can be read.
+        core.savePlaceNow(made.current!!.uid, 55_000)
+        files.reads = true
+        advanceTimeBy(31_000)
+        core.change { it.rename(it.saved.single(), "Harbour") }
+
+        assertEquals(55_000L, core.book.value.queue(made.id)!!.positionMs)
+        fun QueueBook.places() = queues.map { queue -> Triple(queue.items.map { it.song }, queue.index, queue.positionMs) }.toSet()
+        assertEquals(book().places(), core.book.value.copy(queues = core.book.value.queues.filter { it.id != made.id }).places())
+        files.writes = true
+        core.change { it.rename(it.saved.single(), "Harbour walk") }
+        runCurrent()
+        assertEquals(core.book.value, files.book)
+        assertEquals(made.id to 55_000L, files.place?.queueId to files.place?.positionMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `late queues that cannot be written are shown with their Repeat, and one turned off then stays off`() = runTest {
         val kept = PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, Repeat.ALL, at = 60)
         val files = Files().apply {
