@@ -7039,10 +7039,13 @@ class CampTest {
         net.freeze("kit")
         wait(Camp.WAITING_MS + 5_000)
         wren.link.online = true
-        wren.camp.changed(player = false)
-        wait(1_000)
+        // Newer than Kit's own by the time its gate opens.
+        repeat(4) {
+            wren.camp.changed(player = false)
+            wait(1_000)
+        }
         wren.link.online = false
-        // The first gate's sync hands that state on 56.5 s after it; the second gate has waited for a late invite and is open.
+        // The first gate's sync hands the last of them on 56.5 s after it; the second gate has waited for a late invite and is open.
         kit.link.handMs += 55_500
         net.thaw("kit")
         wait(500)
