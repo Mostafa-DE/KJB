@@ -36,6 +36,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -57,6 +58,7 @@ import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
+import platform.CoreAudioTypes.kAudioFormatMPEG4AAC
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -98,7 +100,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
-/** How long iOS may take to encode a two second song: mostly under a second, but 19 s and nearly a minute were seen on a busy Mac. */
+/** How long iOS may take to export a song of these tests, or to begin with a longer one: a two second song is mostly encoded in under a second, but 19 s and nearly a minute were seen on a busy Mac. */
 private val ENCODED = 2.minutes
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
@@ -274,7 +276,7 @@ class MusicImportIosTest {
     /** The tags and length of what [MusicImport.export] makes of [name], and the file. */
     private suspend fun exported(name: String): Pair<Song, Path> {
         val to = temporary / "library/$name.m4a"
-        MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), to)
+        withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), to) }
         graph.repository.refresh()
         val song = listed(1).single()
         return (AvTagReader().read(to, song, 10_000) as TagsRead.Read).song to to
@@ -339,7 +341,7 @@ class MusicImportIosTest {
             assertEquals(2 * frames, samples.size, name)
             assertContentEquals(heard(temporary / name).second, samples, name)
 
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren")
+            withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren") }
             assertEquals(assertNotNull(PayloadHash.of(file)), PayloadHash.of(temporary / "$name.m4a"), name)
         }
         val lyrics = assertNotNull(EmbeddedLyrics.read(comet))
@@ -360,7 +362,9 @@ class MusicImportIosTest {
             listOf("$version.wav", "$version.aiff", "$version.mp3")
         }.associateWith { name ->
             val to = temporary / "$name.m4a"
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren")
+            withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren") }
+            // Encoded, so an MP3's tags come from KJB as well.
+            if (name.endsWith(".mp3")) assertEquals(kAudioFormatMPEG4AAC, heard(to).first, name)
             tagsOf(to).run { "$title, $artist" } to EmbeddedLyrics.read(to)
         }
 
@@ -370,6 +374,24 @@ class MusicImportIosTest {
     /** What KJB lists of the file at [path], and its name where it has no title. */
     private fun tagsOf(path: Path): Song =
         (AvTagReader().read(path, Song(SongRef("kjb-docs:/${path.name}"), path.name, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
+
+    @Test
+    fun `a cover in an ID3 tag of the oldest kind comes with an MP3 and a WAV and an AIFF`() = runBlocking<Unit> {
+        val image = assertNotNull(AvTagReader().artwork(tagged / "paper-comet-v23.mp3"))
+        val frame = LyricsTagFixtures.pic22("JPG", image)
+        val tag = TagFixtures.id3v2(frame, version = 2)
+        cometWith("old.mp3", frame, version = 2)
+        FileSystem.SYSTEM.write(temporary / "old.wav") { write(TagFixtures.wav(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+        FileSystem.SYSTEM.write(temporary / "old.aiff") { write(TagFixtures.aiff(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+
+        val made = listOf("old.mp3", "old.wav", "old.aiff").associateWith { name ->
+            val to = temporary / "$name.m4a"
+            withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren") }
+            AvTagReader().artwork(to)?.toByteString()
+        }
+
+        assertEquals(made.mapValues { image.toByteString() }, made)
+    }
 
     /** The format of the file at [path] and its samples to the end, one of each channel by turns, opened as the player opens it. */
     private fun heard(path: Path): Pair<UInt?, FloatArray> {
@@ -409,7 +431,7 @@ class MusicImportIosTest {
                 assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
                 tried += session.presetName to !session.metadata.isNullOrEmpty()
                 if (works(session)) {
-                    MusicImport.exported(session)
+                    withTimeout(ENCODED) { MusicImport.exported(session) }
                 } else {
                     FileSystem.SYSTEM.write(to) { writeUtf8("half") }
                     NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
@@ -497,7 +519,7 @@ class MusicImportIosTest {
         for ((how, load) in loads) {
             val asked = mutableListOf<AVURLAsset>()
             val to = temporary / "$how.m4a"
-            MusicImport.export(comet, to, "Tide Bell", "Wren", reader = { opened -> AvTagReader({ asset, told -> asked += asset; load(asset, told) }) { opened } })
+            withTimeout(ENCODED) { MusicImport.export(comet, to, "Tide Bell", "Wren", reader = { opened -> AvTagReader({ asset, told -> asked += asset; load(asset, told) }) { opened } }) }
 
             // Waited for once, and not on the asset that is exported: the reader cancels one that hangs.
             assertEquals(listOf(false), asked.map { it.objcPtr() == comet.objcPtr() }, how)
@@ -509,12 +531,11 @@ class MusicImportIosTest {
 
     @Test
     fun `an encoded song keeps a PNG cover and is exported without one an M4A has no type for`() = runBlocking<Unit> {
-        val png = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
         val gif = Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
-        for ((kind, picture) in mapOf("png" to png, "gif" to gif)) {
+        for ((kind, picture) in mapOf("png" to TagFixtures.PNG, "gif" to gif)) {
             val from = cometWith("$kind.mp3", LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/$kind".encodeToByteArray() + byteArrayOf(0, 3, 0) + picture, version = 3))
             assertContentEquals(picture, AvTagReader().artwork(from), kind)
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "$kind.m4a", "Tide Bell", "Wren")
+            withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "$kind.m4a", "Tide Bell", "Wren") }
 
             assertContentEquals(picture.takeIf { kind == "png" }, AvTagReader().artwork(temporary / "$kind.m4a"), kind)
         }
@@ -613,7 +634,7 @@ class MusicImportIosTest {
         }
         wav(temporary / "tone.wav", 44_100, tone)
         val sessions = mutableListOf<AVAssetExportSession>()
-        suspend fun waitFor(what: String, within: Duration = 10.seconds, done: () -> Boolean) = assertNotNull(
+        suspend fun waitFor(what: String, within: Duration = 30.seconds, done: () -> Boolean) = assertNotNull(
             withTimeoutOrNull(within) { while (!done()) delay(5.milliseconds) },
             "not $what: ${sessions.map { "status ${it.status}, ${it.progress} done" }}",
         )
@@ -657,7 +678,7 @@ class MusicImportIosTest {
     @Test
     fun `a song exported again is already there`() = runBlocking {
         for (name in listOf("northbound-tide.m4a", "paper-comet-v23.mp3")) {
-            val picked = listOf(Picked("1", "$name.m4a") { path -> MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), path) })
+            val picked = listOf(Picked("1", "$name.m4a") { path -> withTimeout(ENCODED) { MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), path) } })
             assertEquals(1, graph.source.importFiles(picked).songs.size, name)
             // The second an M4A's dates are written in passes.
             delay(1_100.milliseconds)
