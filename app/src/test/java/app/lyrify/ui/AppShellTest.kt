@@ -114,6 +114,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -823,6 +824,54 @@ class AppShellTest {
             }
             compose.runOnUiThread { tour.next() }
         }
+    }
+
+    @Test
+    fun backOverTheRealShellEndsTheTourAndKjbStaysOpen() {
+        val tour = Tour(TourState())
+        compose.mainClock.autoAdvance = false
+        showShell(tour, track = null)
+        compose.waitUntil("the tour shows", 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodes(hasText(sharedWords("tour_skip"))).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertNull(tour.state)
+        assertTrue("told as seen", tour.ended)
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    fun backOverTheTourIsFirstForWhatOpenedBesideTheShellAndNeverForTheShell() {
+        val tour = Tour()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var beside by mutableStateOf(true)
+        var shell = 0
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides tour) {
+                    TourHost {
+                        BackHandler { shell++ }
+                        TourShell(nav, songs = true, bar = false, ownSong = false)
+                    }
+                    BackHandler(enabled = beside) { beside = false }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun back() {
+            repeat(3) { compose.mainClock.advanceTimeByFrame() }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        }
+        // It was there before the tour began.
+        compose.runOnUiThread { tour.start() }
+        back()
+        assertFalse("Back is not its own", beside)
+        assertNotNull("Back skipped the tour under it", tour.state)
+        back()
+        assertNull(tour.state)
+        assertEquals("the shell took Back under the tour", 0, shell)
     }
 
     @Test

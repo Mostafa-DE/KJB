@@ -451,7 +451,8 @@ class IosShellTest {
     )
 
     @Test
-    fun aBackSwipeOverTheTourClosesAnInvitesSheetFirstWhicheverCameFirst() = runComposeUiTest {
+    fun backOverTheTourIsAnInvitesSheetsBeforeTheToursWhicheverCameFirst() = runComposeUiTest {
+        // Back whole at once, as the Escape key sends it: a finger's swipe closes no sheet on the iPhone (Compose 1.13.0), but is its sheet's too.
         own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
         val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
         val graph = object : UiGraph by offline {
@@ -870,7 +871,7 @@ class IosShellTest {
 
     @Test
     fun theFirstFrameIsTheShellInItsStoredThemeNotAnEmptyPage() = runComposeUiTest {
-        // Dead button 7: settings.json is read off the main thread, so KJB opened on an empty page in the phone's own theme.
+        // Dead button 7: KJB waited for the settings' store, so its first frame was an empty page in the phone's own theme.
         own.start(SettingsJson.encode(Settings(display = DisplaySettings(ThemeChoice.DARK, pureBlack = true)).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
         var page: Color? = null
         var drawn = false
