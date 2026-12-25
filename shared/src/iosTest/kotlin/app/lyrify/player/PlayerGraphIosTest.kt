@@ -166,6 +166,8 @@ class PlayerGraphIosTest {
         FileSystem.SYSTEM.deleteRecursively(folder)
 
         following = true
+        // Long enough for a tick to tell it playing: two songs of 0.3 s may both be rendered before one.
+        songs = listOf(songs[0], song("Music/long-44100-1.wav"))
         val member = player()
         member.playAll()
         until("at the last song") { member.engine.index == 1 && member.playing.value }
