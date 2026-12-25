@@ -254,13 +254,12 @@ private fun WindowTheme() {
             withFrameNanos {}
             window = keyRoot()?.view?.window
         }
-        window.overrideUserInterfaceStyle = when (theme) {
-            ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-            ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
-            ThemeChoice.SYSTEM -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-        }
+        window.overrideUserInterfaceStyle = interfaceStyleOf(theme)
     }
 }
+
+/** Not built yet. */
+internal fun interfaceStyleOf(@Suppress("unused") theme: ThemeChoice): UIUserInterfaceStyle = UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
 
 /** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
 private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {

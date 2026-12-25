@@ -50,6 +50,9 @@ internal class OkioSettingsFiles(
     /** [settings] with no defaults standing in: nothing until the file is read, so setup is not taken as never done (U1g). */
     val read: Flow<Settings> = reads.reading<Settings?>(store.data) { null }.filterNotNull()
 
+    /** Not built yet. */
+    fun now(): Settings? = null
+
     override suspend fun update(change: (Settings) -> Settings): Boolean =
         writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.updateData(change) }
             .also { if (it) reads.worked() }

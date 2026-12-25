@@ -11,28 +11,36 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -40,7 +48,11 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -96,7 +108,9 @@ import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
+import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.LibraryTabSetting
@@ -104,6 +118,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.ThemeChoice
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +137,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import okio.FileSystem
 import okio.Path
 import platform.Foundation.NSLock
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 import platform.UserNotifications.UNAuthorizationStatusAuthorized
 import platform.UserNotifications.UNAuthorizationStatusDenied
@@ -637,6 +653,100 @@ class IosShellTest {
         waitForIdle()
         onNode(hasContentDescription("Downloads") and isSelectable()).assertExists()
         onNodeWithContentDescription("Insights").assertDoesNotExist()
+    }
+
+    /** KJB opened past onboarding with [display] stored. */
+    private fun ComposeUiTest.openWith(display: DisplaySettings, graph: UiGraph = offline) {
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+        }
+        waitFor(hasTestTag("bar LIBRARY"))
+    }
+
+    /** [tabs] on the bar in their order, the rest off. */
+    private fun dockOf(tabs: List<DockTab>) = (tabs + (DockTab.entries - tabs.toSet())).map { DockItemSetting(it, shown = it in tabs) }
+
+    @Test
+    fun theFirstFrameIsTheShellInTheStoredThemeAndANewThemeShowsAtOnce() = runComposeUiTest {
+        // Dead button 7: settings.json is read off the main thread, so KJB opened on an empty page in the phone's own theme.
+        own.start(SettingsJson.encode(Settings(display = DisplaySettings(ThemeChoice.DARK, pureBlack = true)).let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        var shell = false
+        var first: Boolean? = null
+        val graph = object : UiGraph by offline {
+            // The shell's first question.
+            override val features get() = offline.features.also { shell = true }
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                IosApp()
+            }
+            SideEffect { if (first == null) first = shell }
+        }
+        assertEquals(true, first, "the shell is in the first frame")
+        fun page() = onRoot().captureToImage().toPixelMap().let { it[0, it.height / 2].toArgb() }
+        assertEquals(ThemeVariant.PURE_BLACK.colors.background.toArgb(), page())
+        runBlocking { IosSettings.store().update { it.copy(display = it.display.copy(theme = ThemeChoice.LIGHT)) } }
+        waitUntil("the page is light", 10_000) { page() == ThemeVariant.LIGHT.colors.background.toArgb() }
+    }
+
+    @Test
+    fun thePhonesOwnPartsAreLightOrDarkAsTheThemeIs() = assertEquals(
+        listOf(UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified, UIUserInterfaceStyle.UIUserInterfaceStyleLight, UIUserInterfaceStyle.UIUserInterfaceStyleDark),
+        listOf(ThemeChoice.SYSTEM, ThemeChoice.LIGHT, ThemeChoice.DARK).map(::interfaceStyleOf),
+    )
+
+    @Test
+    fun theBarHasTheStoredOrderAndLookAndFavouritesOpensItsPage() = runComposeUiTest {
+        val order = listOf(DockTab.SEARCH, DockTab.FAVOURITES, DockTab.LIBRARY)
+        openWith(DisplaySettings(dock = dockOf(order), dockStyle = DockStyle.SLIM))
+        val places = order.map { onNodeWithTag("bar $it").getBoundsInRoot() }
+        assertEquals(places.sortedBy { it.left }, places)
+        // Standard's items are 56 dp or more, for the names under them.
+        assertTrue(places.all { it.height < 56.dp }, "$places")
+        onNodeWithTag("bar FAVOURITES").performClick()
+        waitFor(hasText("No favourites yet") and onScreen)
+    }
+
+    @Test
+    fun booksIsOnTheBarWhileTheLibraryHasABook() = runComposeUiTest {
+        // Dead button 6.
+        fun song(path: String) = Song(SongRef(path), "Made-up Tide", "Wren", null, null, 18_000_000, null, null, null, null, path.substringBeforeLast('/') + "/", null, null, 4_000_000, "audio/mpeg")
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(song("Music/Tide.mp3")), Settings())))
+        val graph = object : UiGraph by offline {
+            override val features = offline.features.copy(books = true)
+            override val library = songs
+        }
+        openWith(DisplaySettings(dock = dockOf(listOf(DockTab.LIBRARY, DockTab.BOOKS))), graph)
+        waitForIdle()
+        onNodeWithTag("bar BOOKS").assertDoesNotExist()
+        songs.value = LibraryState.Ready(Library.of(listOf(song("Stories/Tide.m4b")), Settings()))
+        waitFor(hasTestTag("bar BOOKS"))
+    }
+
+    @Test
+    fun theBarHidesWhileAPageScrollsDownOnlyWhereTheSettingIsOn() = runComposeUiTest {
+        val songs = List(60) { Song(SongRef("Music/Tide $it.mp3"), "Made-up $it", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+        }
+        openWith(DisplaySettings(hideDockOnScroll = true), graph)
+        val bar = hasTestTag("bar LIBRARY")
+        waitFor(hasContentDescription("Made-up", substring = true) and onScreen)
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitUntil("the bar is away", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        onRoot().performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.6f) }
+        waitFor(bar)
+        // Off: the bar comes back, and stays.
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitUntil("the bar is away again", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        runBlocking { IosSettings.store().update { it.copy(display = it.display.copy(hideDockOnScroll = false)) } }
+        waitFor(bar)
+        onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.4f) }
+        waitForIdle()
+        onNode(bar).assertExists()
     }
 
     @Test
