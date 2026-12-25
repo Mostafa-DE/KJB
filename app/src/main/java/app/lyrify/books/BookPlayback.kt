@@ -1,6 +1,5 @@
 package app.lyrify.books
 
-import androidx.media3.common.PlaybackException
 import androidx.media3.session.MediaLibraryService
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
@@ -166,7 +165,7 @@ class BookDriver(
         store.change { it.withPlace(now.book, BookPlace(now.partIndex, toMs), clock()) }
     }
 
-    /** The song playing could not be played: the player skips to the next by itself. */
+    /** The part playing could not be played, told before the player skips it ([ServicePart.songFailed]). */
     fun failed() {
         failed = true
     }
@@ -266,8 +265,6 @@ class BookPart : ServicePart {
 
             override fun onSeeked(fromMs: Long, toMs: Long) = made.seeked(toMs)
 
-            override fun onError(error: PlaybackException, next: Int) = made.failed()
-
             // The service parks the queue at its first song first (PlaybackService's Follower).
             override fun onEnded() = made.ended()
         })
@@ -282,6 +279,10 @@ class BookPart : ServicePart {
                 .distinctUntilChanged()
                 .collect { book -> book?.let(chapters::ensure) }
         }
+    }
+
+    override fun songFailed() {
+        driver?.failed()
     }
 
     override fun stop() {

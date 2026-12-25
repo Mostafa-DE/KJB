@@ -323,9 +323,10 @@ class LyrifyPlayer(
         val seek = sessionSeek(mediaItemIndex, seekCommand, current)
         // Next from the last song (to the first, or the same song again in a queue of one): a jump Media3 did not plan.
         if (seek.tell) discontinuity = Player.DISCONTINUITY_REASON_SEEK
-        beforeSeek(null)
+        val other = if (seek.index != current) engine.loaded.getOrNull(seek.index) else null
+        beforeSeek(other)
         // A move to another song: the play counter hears how the song before ended (Next, Previous, a pick).
-        if (seek.index != current) moveOf(seekCommand)?.let { move -> engine.loaded.getOrNull(seek.index)?.let { core.moved(it, move) } }
+        if (other != null) moveOf(seekCommand)?.let { core.moved(other, it) }
         seeking = true
         try {
             engine.seek(seek.index, if (positionMs == C.TIME_UNSET) 0 else positionMs)

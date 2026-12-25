@@ -130,6 +130,9 @@ interface ServicePart {
      * onEnded).
      */
     fun queueStopped() {}
+
+    /** The song playing could not be played: told before the player skips it, so the next start is known for its own move. */
+    fun songFailed() {}
 }
 
 /**
@@ -211,7 +214,11 @@ class PlaybackService : MediaLibraryService() {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
-        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = { heardSoFar() }, campTap = { action, toMs ->
+        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = { to ->
+            heardSoFar()
+            // A book's part picked in the car's list of the queue: its start, also when the kept place in it is read later.
+            to?.let { playingBook(core.book.value.current, library.value, it) }?.let { BooksGraph.store(this).chose(it.book) }
+        }, campTap = { action, toMs ->
             val camp = HuddleGraph.camp(this)
             val fromMs = engine.positionMs
             campIntents(camp.view.value).also { taken ->
@@ -487,6 +494,7 @@ class PlaybackService : MediaLibraryService() {
          */
         override fun onError(error: PlaybackException, next: Int) {
             failedInARow++
+            parts.forEach(ServicePart::songFailed)
             val step = skipAfterError(engine, next, failedInARow, CampPart.following.value)
             val then = when (step) {
                 is AfterError.Skip -> "skipped"
