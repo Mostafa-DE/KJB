@@ -38,15 +38,15 @@ final class LaunchTest: XCTestCase {
         atShell.name = "U2b shell"
         atShell.lifetime = .keepAlways
         add(atShell)
-        for name in ["Playlists", "Search", "Tools", "Library"] {
+        for name in ["Playlists", "Search", "Library"] {
             let tab = app.buttons[name]
             XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             tab.tap()
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
-        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it. Huddle is at
-        // the end of every header instead.
-        for name in ["Queues", "Favourites", "Downloads", "Books", "Insights"] {
+        // The bar holds those three only: Tools waits for its rows (U4e's e-7), and the tabs the default leaves off, Downloads
+        // among them, are not on it. Huddle is at the end of every header instead.
+        for name in ["Tools", "Queues", "Favourites", "Downloads", "Books", "Insights"] {
             XCTAssertFalse(app.descendants(matching: .any)[name].exists, name)
         }
         // U2h-a: the header's Huddle opens on its name step; a name shows the empty Huddle, with no Camp to start.

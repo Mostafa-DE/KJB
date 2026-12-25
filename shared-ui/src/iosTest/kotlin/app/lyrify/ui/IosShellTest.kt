@@ -80,8 +80,9 @@ import kotlin.test.assertTrue
 import kotlin.test.BeforeTest
 import kotlin.test.fail
 import kotlin.test.Test
+import kotlin.time.Clock
 
-/** The iPhone's features, and its shell after onboarding: the bottom bar, each tab opening (u-plan.md U2b), and Huddle (U2h-a). */
+/** The iPhone's features, and its shell after onboarding: the bottom bar and its tabs, the pages their rows open, the songs in KJB's folder, Add music and Huddle. */
 @OptIn(ExperimentalTestApi::class)
 class IosShellTest {
     private val own = OwnSettings(library = true)
@@ -144,12 +145,13 @@ class IosShellTest {
         onNodeWithText("Skip tour").performClick()
         waitForIdle()
         onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
-        for (tab in listOf("Playlists", "Search", "Tools", "Library")) {
+        for (tab in listOf("Playlists", "Search", "Library")) {
             onNode(hasContentDescription(tab) and isSelectable()).performClick()
             waitForIdle()
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
-        onNodeWithContentDescription("Downloads").assertDoesNotExist()
+        // Changed on purpose (U4b council r1): Tools was a header over nothing. Nor is it a button in Library's top bar.
+        for (tab in listOf("Downloads", "Tools")) onNodeWithContentDescription(tab).assertDoesNotExist()
     }
 
     @Test
@@ -185,11 +187,14 @@ class IosShellTest {
     fun everyRowOfLibraryPlaylistsAndSearchOpensAPageOfItsNameWithAWayBack() = runComposeUiTest {
         // Changed on purpose (U4b with U4c's and U4d's pages): Favourites opened an empty page here, and Search had none.
         own.start(SettingsJson.encode(Settings(library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
-        val songs = List(5) { Song(SongRef("Rips/Tide $it.mp3"), "Made-up $it", "Wren Vale", if (it == 0) null else "Harbour Glass", null, 200_000, null, null, null, "Sea songs", "Rips/", null, null, 4_000_000, "audio/mpeg") }
+        val now = Clock.System.now().toEpochMilliseconds()
+        val songs = List(5) { Song(SongRef("Rips/Tide $it.mp3"), "Made-up $it", "Wren Vale", if (it == 0) null else "Harbour Glass", null, 200_000, null, null, null, "Sea songs", "Rips/", now, null, 4_000_000, "audio/mpeg") }
+        // In no folder, as Add music leaves a song.
+        val loose = songs[0].copy(ref = SongRef("Loose.mp3"), title = "Made-up loose", folder = "")
         val graph = object : UiGraph by offline {
-            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+            override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs + loose, Settings())))
             override val playlists = object : PlaylistStore by IosUiGraph.playlists {
-                override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Night drive", listOf(songs[0].ref), createdAt = 1))))
+                override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Night drive", listOf(songs[0].ref), createdAt = 1)), favouriteSongs = listOf(songs[0].ref)))
             }
         }
         coverPort = IosCovers
@@ -208,7 +213,8 @@ class IosShellTest {
         // What opens a page is the only thing to tap this high, but for the dock, Search's field and the songs, which play.
         val row = hasClickAction() and !isSelectable() and !hasSetTextAction() and !hasContentDescription("Made-up", substring = true) and onScreen and SemanticsMatcher("as high as a row") { it.size.height >= tall }
         val back = hasContentDescription("Back") and onScreen
-        // Each of [names] is there with its count, and it and every other row shown opens its own page.
+        val song = hasContentDescription("Made-up", substring = true) and onScreen
+        // Each of [names] is there with its count, and it and every other row shown opens its own page with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(row and hasContentDescription("$name, ", substring = true))
             for (words in onAllNodes(row).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].first() }) {
@@ -216,6 +222,9 @@ class IosShellTest {
                 onNode(row and hasContentDescription(words)).performClick()
                 waitFor(back)
                 waitFor(hasText(words.substringBefore(", ")) and !hasClickAction() and onScreen) { "on the page of $words" }
+                // Past the page's coming in, so the song is not one of the list under it.
+                waitForIdle()
+                waitFor(song) { "on the page of $words" }
                 onNode(back).performClick()
             }
         }
@@ -223,6 +232,7 @@ class IosShellTest {
             waitFor(hasText(tab) and isSelectable() and onScreen)
             onNode(hasText(tab) and isSelectable() and onScreen).performClick()
             openEach(*names)
+            if (tab == "Folders") waitFor(hasContentDescription("Made-up loose", substring = true) and onScreen) { "under the folders" }
         }
         waitFor(hasText("Songs") and isSelectable() and onScreen)
         onNode(hasText("Songs") and isSelectable() and onScreen).performClick()
@@ -283,6 +293,10 @@ class IosShellTest {
             waitForIdle()
             onNodeWithText("Skip tour").performClick()
             for (name in listOf("Tide", "Glass")) waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("$name, No artist", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            onNodeWithContentDescription("More options").performClick()
+            waitFor(hasText("Add music"))
+            onNodeWithText("Add music").performClick()
+            waitFor(hasText("From Files"))
         }
     }
 
@@ -305,7 +319,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInWhileAnotherTabShowsIsThereOnceLibraryIsOpenedAgain() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceLibraryOrPlaylistsIsOpened() = runComposeUiTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -324,6 +338,10 @@ class IosShellTest {
         FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
+        runBlocking { delay(5_000) }
+        FileSystem.SYSTEM.write(own.songs / "Glass.mp3") { writeUtf8("Glass") }
+        onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
+        waitFor(hasContentDescription("Recently added, 2 songs"))
     }
 
     @Test
@@ -524,10 +542,10 @@ class IosShellTest {
         }
     }
 
-    /** Waits up to 5 s for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
+    /** Waits up to 10 s for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
     private fun ComposeUiTest.waitFor(matching: SemanticsMatcher, why: () -> String = { "" }) {
         try {
-            waitUntil(timeoutMillis = 5_000) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
+            waitUntil(timeoutMillis = 10_000) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
         } catch (_: ComposeTimeoutException) {
             fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
         }

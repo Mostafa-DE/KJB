@@ -32,6 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.getBoundsInRoot
@@ -40,6 +41,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isSelected
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -51,7 +53,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeUp
@@ -634,6 +638,15 @@ class LibrarySmoothnessTest {
         compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
         open("lib_more_folder", "lib_hide_folder")
         assertEquals(0, compose.onAllNodesWithText("book Made up").fetchSemanticsNodes().size)
+        // Hide folder's way back is Settings, in Tools: without it only the book's row is left, and without books no menu.
+        compose.runOnIdle { has = app.features.copy(tools = false) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords("lib_more_folder")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription(sharedWords("lib_more_folder")).performClick()
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("book Made up").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(emptyList<String>(), shown("lib_hide_folder"))
+        compose.runOnIdle { has = less.copy(tools = false) }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription("Kit made-up song 1", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, compose.onAllNodesWithContentDescription(sharedWords("lib_more_folder")).fetchSemanticsNodes().size)
     }
 
     @Test(timeout = 60_000)
@@ -1562,6 +1575,95 @@ class LibrarySmoothnessTest {
         compose.waitForIdle()
         assertEquals(1, asked)
         assertEquals("the menu closes", 0, compose.onAllNodesWithText("Add music").fetchSemanticsNodes().size)
+        val others = listOf("Playlists", "Albums", "Artists", "Folders")
+        for (tab in others) {
+            openTab(tab)
+            compose.onNodeWithContentDescription(more).performClick()
+            compose.onNodeWithText("Add music").performClick()
+            compose.waitForIdle()
+        }
+        assertEquals("from every tab", 1 + others.size, asked)
+    }
+
+    /** Taps Library's [tab], as the user does. */
+    private fun openTab(tab: String) {
+        compose.waitUntil(10_000) { compose.onAllNodes(hasText(tab) and isSelectable()).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(hasText(tab) and isSelectable()).performScrollTo().performClick()
+        compose.waitForIdle()
+    }
+
+    /** What Library's Folders tab shows over [of]: its count, folders and songs, top to bottom. What it plays goes to [played]. */
+    private fun foldersTab(of: List<Song>, played: MutableList<Triple<List<Song>, Int, QueueSource>> = mutableListOf()): () -> List<String> {
+        val app = uiGraph
+        compose.setContent {
+            val graph = remember {
+                object : UiGraph by app {
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(of, Settings())))
+                    override val player = object : PlayerUiPort by app.player {
+                        override fun play(songs: List<SongRef>, start: Int, source: QueueSource) { played += Triple(songs.map { ref -> of.first { it.ref == ref } }, start, source) }
+                    }
+                }
+            }
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { LibraryPage() } }
+        }
+        openTab("Folders")
+        val rows = {
+            compose.onAllNodes(onScreen and hasContentDescription("", substring = true)).fetchSemanticsNodes()
+                .sortedBy { it.boundsInRoot.top }.map { it.config[SemanticsProperties.ContentDescription].first() }
+                .filter { Regex("\\d+ (songs?|folders?)|.+, \\d+ songs?|Kit made-up song .*").matches(it) }.map { if (it.startsWith("Kit")) it.substringBefore(",") else it }
+        }
+        compose.waitUntil(10_000) { rows().isNotEmpty() }
+        return rows
+    }
+
+    private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
+
+    /** [song] in no folder: at the top of the phone's storage, or in KJB's own folder on the iPhone. */
+    private fun loose(song: Song) = song.copy(ref = SongRef("/storage/emulated/0/${song.title}.mp3"), folder = "")
+
+    @Test
+    fun foldersShowsSongsInNoFolderAndCountsThemWhenThereIsNoFolder() {
+        val loose = songs.map(::loose)
+        val played = mutableListOf<Triple<List<Song>, Int, QueueSource>>()
+        val rows = foldersTab(loose, played)
+        assertEquals(listOf("5 songs") + loose.map { it.title }, rows())
+        compose.onNode(onScreen and hasContentDescription("Kit made-up song 3,", substring = true)).performClick()
+        compose.waitUntil(10_000) { played.isNotEmpty() }
+        assertEquals(listOf(Triple(loose, 2, QueueSource(SourceKind.FOLDER, "", "Folders"))), played)
+    }
+
+    @Test
+    fun foldersShowsSongsInNoFolderUnderItsFoldersAndPlaysThemAll() {
+        val loose = songs.drop(3).map(::loose)
+        val played = mutableListOf<Triple<List<Song>, Int, QueueSource>>()
+        val rows = foldersTab(songs.take(3) + loose, played)
+        assertEquals(listOf("1 folder", "Music › KJB test › Made up, 3 songs") + loose.map { it.title }, rows())
+        compose.onNode(onScreen and hasContentDescription("Kit made-up song 5,", substring = true)).performClick()
+        compose.waitUntil(10_000) { played.isNotEmpty() }
+        compose.onNode(onScreen and hasContentDescription(sharedWords("lib_play")) and hasClickAction()).performClick()
+        compose.waitUntil(10_000) { played.size == 2 }
+        val source = QueueSource(SourceKind.FOLDER, "", "Folders")
+        assertEquals(listOf(Triple(loose + songs.take(3), 1, source), Triple(loose + songs.take(3), 0, source)), played)
+    }
+
+    @Test
+    fun foldersIndexGoesByItsFoldersUnlessItHasMoreSongsInNone() {
+        val foldered = ('A'..'Z').flatMap { letter -> (1..4).map { n -> songs.first().copy(ref = SongRef("/storage/emulated/0/$letter $n/Tide.mp3"), folder = "$letter $n/") } }
+        foldersTab(foldered + loose(songs.last()))
+        // The strip's stops are # and A to Z: the 13th is M's.
+        val strip = onScreen and hasContentDescription(sharedWords("index_strip"))
+        compose.waitUntil(10_000) { compose.onAllNodes(strip).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
+        compose.waitUntil("M's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("M 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(26f) }
+        compose.waitUntil("the song in no folder is under Z's", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Kit made-up song 5,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun foldersWithMoreSongsInNoFolderThanFoldersHasTheirThumb() {
+        foldersTab(songs.take(1) + (1..150).map { loose(made("Kit made-up song $it")) })
+        compose.waitUntil(10_000) { compose.onAllNodes(onScreen and hasContentDescription(sharedWords("index_handle"))).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(0, compose.onAllNodes(onScreen and hasContentDescription(sharedWords("index_strip"))).fetchSemanticsNodes().size)
     }
 
     @Test

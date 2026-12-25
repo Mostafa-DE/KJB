@@ -323,6 +323,8 @@ data class UiFeatures(
     val phoneAccess: Boolean,
     /** Crash reports kept on the phone: off on the iPhone in release 1, where nothing writes them (u-plan.md). */
     val crashReports: Boolean,
+    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    val tools: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
