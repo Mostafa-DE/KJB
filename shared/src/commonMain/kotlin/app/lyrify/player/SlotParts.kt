@@ -78,8 +78,8 @@ internal class SlotParts(
     // In the order of the service's parts: the timer may stop a song that has just started.
 
     /**
-     * A song whose file is gone is told once the engine is on the one after it: it ends the song before it and is the
-     * book's part tapped, as on Android, but takes no place and unparks nothing, which would be the next song's. After a
+     * A song whose file is gone is told once the engine is on the one after it: it ends the song before it and starts
+     * the book's part, as on Android, but takes no place and unparks nothing, which would be the next song's. After a
      * part repeating the engine is back in the song before, and so is the book.
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {

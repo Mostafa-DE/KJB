@@ -4,19 +4,14 @@ import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
-import app.lyrify.books.PlayingBook
 import app.lyrify.books.bookSource
+import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.song
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -26,6 +21,11 @@ import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import okio.IOException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The sleep timer, a song's own speed and place, the part repeating and a book, on the iPhone's [SlotEngine] over a fake
@@ -353,8 +353,8 @@ class SlotPartsTest {
             rig.graph.formats -= parts[1].path
             rig.play(bookSource(rig.library.books.single()))
             if (tapped) {
-                rig.books.tapped(PlayingBook(rig.library.books.single(), 1), moved = false)
-                rig.engine.seek(1, 0)
+                rig.core.switchAsBook({ rig.library }, rig.books) { it.jump(it.currentId!!, 1, now = 2) }
+                rig.sync()
             }
             assertEquals(if (tapped) 2 else 0, rig.engine.index)
             rig.locked = false
