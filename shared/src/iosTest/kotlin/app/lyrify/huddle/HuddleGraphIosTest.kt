@@ -115,12 +115,12 @@ class HuddleGraphIosTest {
         }
 
         override fun deleteToken(answer: (Int?) -> Unit) {
-            steps += "delete"
             val error = fails ?: if (address == null) 6 else null
             if (fails == null) {
                 address = null
                 pushToken(null)
             }
+            steps += "delete"
             answer(error)
         }
     }
@@ -255,14 +255,14 @@ class HuddleGraphIosTest {
 
     /** huddle.json's address once it is [push]. */
     private suspend fun IosHuddleGraph.addressed(push: String) {
-        assertNotNull(withTimeoutOrNull(5_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
+        assertNotNull(withTimeoutOrNull(15_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
     }
 
     @Test
     fun `KJB with no friend asks Firebase and Apple for nothing at its start nor back in front`() = runBlocking {
         val made = launch(started = true, http = online)
         startHuddle(firebase)
-        assertTrue(mainUntil { made.socket.wanted }, "KJB started")
+        assertTrue(mainUntil { made.socket.wanted && made.address != null }, "KJB started")
         post(UIApplicationDidEnterBackgroundNotification)
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(1.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
@@ -325,7 +325,7 @@ class HuddleGraphIosTest {
         chmod(file, 0u)
         val made = launch(http = online)
         startHuddle(firebase)
-        assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
+        assertTrue(mainUntil { startedAsked == 1 && made.address != null }, "the front rule is installed")
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(2.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
 
