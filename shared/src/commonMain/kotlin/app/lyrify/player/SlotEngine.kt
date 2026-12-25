@@ -139,7 +139,7 @@ class SlotEngine(
     private var current: Segment? = null
     private var next: Segment? = null
 
-    /** The song last opened: its length stays known while it is paused, also once its file moved. */
+    /** The song of these [items] last opened: its length stays known while it is paused, also once its file moved. */
     private var opened: Segment? = null
     private var currentIndex = -1
 
@@ -221,6 +221,7 @@ class SlotEngine(
         promoteIfStarted()
         val before = currentUid()
         this.items = items
+        opened = null
         failedInARow = 0
         if (items.isEmpty() || index < 0) {
             drop()

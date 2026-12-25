@@ -926,6 +926,9 @@ class SlotEngineTest {
         assertEquals(2 to 180_000L, engine.index to engine.durationMs, "paused in the song that followed")
         engine.load(emptyList(), -1, 0)
         assertEquals(0L, engine.durationMs)
+        // As a restore into an empty app brings queues with uids of their own.
+        engine.load(listOf(Projected(3, songs[3])), 0, 0)
+        assertEquals(0L, engine.durationMs, "another song by the same uid")
     }
 
     @Test
