@@ -827,7 +827,7 @@ class HuddleScreenTest {
             "_wake" to listOf("which version of KJB you have", "which app installed it"),
             "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone"),
             "_address" to listOf("fingerprint"),
-            "_camp" to listOf("also to people who aren't your friends", "whether you are there, away, getting the song or grabbing a drink", "dedicated with a note", "reactions", "who may control the Camp and how friends join it. The host also gets", "friends you ask to invite"),
+            "_camp" to listOf("everyone in it, also people who aren't your friends", "whether you are there, away, getting the song or grabbing a drink", "dedicated with a note", "reactions", "who may control the Camp and how friends join it. The host also gets", "friends you ask to invite"),
             "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
             "_camp_files" to listOf("A Camp sends song files by itself"),
             "_camp_requests" to listOf("through its host"),
