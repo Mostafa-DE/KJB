@@ -115,12 +115,12 @@ class HuddleGraphIosTest {
         }
 
         override fun deleteToken(answer: (Int?) -> Unit) {
-            steps += "delete"
             val error = fails ?: if (address == null) 6 else null
             if (fails == null) {
                 address = null
                 pushToken(null)
             }
+            steps += "delete"
             answer(error)
         }
     }
