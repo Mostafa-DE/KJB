@@ -38,7 +38,7 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
         if (start() && answered(REGISTER_MS, firebase::register) == true) answered(ANSWER_MS, firebase::token) else null
 
     override suspend fun deleteToken(): Boolean =
-        start() && answered(ANSWER_MS) { answer -> firebase.deleteToken { error -> answer(error == null) } } == true
+        start() && answered(ANSWER_MS) { answer -> firebase.deleteToken { error -> answer(error == null || error == NO_CHECK_IN) } } == true
 
     private suspend fun start(): Boolean = answered(ANSWER_MS, firebase::start) == true
 
@@ -47,6 +47,8 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     }
 
     private companion object {
+        /** Firebase was never asked for an address here: there is none to delete (FIRMessagingTokenOperation.m; not in its public errors). */
+        const val NO_CHECK_IN: Int = 6
         const val REGISTER_MS: Long = 10_000
 
         /**
