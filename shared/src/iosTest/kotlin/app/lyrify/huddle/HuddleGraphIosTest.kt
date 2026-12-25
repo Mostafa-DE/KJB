@@ -267,7 +267,7 @@ class HuddleGraphIosTest {
         library: IosLibraryGraph = library(home),
         sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
-    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked).also { graphs += it }
+    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
     private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
