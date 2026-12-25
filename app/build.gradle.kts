@@ -515,7 +515,7 @@ tasks.withType<Test>().configureEach {
     inputs.dir("src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
     // LicencesTest reads the libraries the iPhone app is linked with, and its packages; AccessTest reads project.yml too.
     dependsOn(":shared-ui:iosLibraries")
-    inputs.file(rootProject.file("shared-ui/build/ios-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
+    inputs.files(rootProject.file("shared-ui/build/ios-libraries.txt"), rootProject.file("shared-ui/build/ios-static-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
     inputs.file(rootProject.file("iosApp/project.yml")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
     // ComposeStabilityTest reads it.
     inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")
