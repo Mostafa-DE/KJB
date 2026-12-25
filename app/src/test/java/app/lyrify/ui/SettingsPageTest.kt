@@ -151,6 +151,14 @@ class SettingsPageTest {
     }
 
     @Test
+    fun `Friends' open Camps is a row only where KJB itself tells of them`() {
+        show(uiGraph.features.copy(wakesItself = false)) { AndroidPage(all) }
+        assertEquals(listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK), drawn().filter { it.section == SettingsSection.HUDDLE })
+        search(sharedWords(SettingItem.HUDDLE_OPEN_CAMPS.title))
+        assertFalse(SettingItem.HUDDLE_OPEN_CAMPS in drawn())
+    }
+
+    @Test
     fun `Song requests says the Huddle page alone asks on the iPhone`() {
         show(iphone) { IphonePage(all) }
         compose.onNodeWithText(sharedWords(SettingItem.HUDDLE_ASK.title)).performClick()

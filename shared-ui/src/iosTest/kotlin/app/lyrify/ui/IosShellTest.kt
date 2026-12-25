@@ -215,12 +215,12 @@ class IosShellTest {
     fun theIphoneHasHuddleAndNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
-        // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
+        // Changed on purpose (U2h-a): Huddle is on; its song picker (U4b) is not yet. Changed on purpose
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
         // Changed on purpose (U4c): a song's sheets and New playlist are on. Changed on purpose (U4e): Tools has its rows.
-        // Changed on purpose (U2h-b): friends' song files are on.
-        assertEquals(listOf("huddle", "photos", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U2h-b): friends' song files are on. Changed on purpose (slice 6): its Camp is on.
+        assertEquals(listOf("huddle", "photos", "camp", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -1382,16 +1382,18 @@ class IosShellTest {
             waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
             onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
-            onNodeWithText("Camp", substring = true).assertDoesNotExist()
+            // Changed on purpose (slice 6): the iPhone has the Camp, so what it sends is told too.
+            onNodeWithText("In a Camp, the song playing and where it is", substring = true).assertExists()
+            onNodeWithText("Friend requests in a Camp go through its host.").assertExists()
         } finally {
             graph.close()
         }
     }
 
     @Test
-    fun aFriendsMenuAndSheetOfferNoCampNoSongToSendAndNoJoinAndTheirSongPlays() = runComposeUiTest {
-        // U2h-a council r1 J: the iPhone has no Camp or song picker yet, so neither of a friend's sheets offers them.
-        // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
+    fun aFriendsMenuAndSheetOfferACampToStartAndToJoinAndNoSongToSendAndTheirSongPlays() = runComposeUiTest {
+        // U2h-a council r1 J: the iPhone has no song picker yet, so neither of a friend's sheets offers it.
+        // Changed on purpose (slice 6): the iPhone has the Camp, so Wren's, open to join, has its row and Join.
         // Changed on purpose (U3h): Tide Line is here and the iPhone has its player, so it plays.
         val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
         val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))), cardMatcher = MutableStateFlow(CardMatcher(listOf(here))))
@@ -1400,7 +1402,6 @@ class IosShellTest {
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         coverPort = IosCovers
-        val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Wren's Camp", "Join")
         try {
             runBlocking { graph.camp.received(wren, invite()) }
             assertEquals(CampPhase.INVITED, graph.camp.view.value.phase)
@@ -1410,11 +1411,14 @@ class IosShellTest {
                 }
             }
             waitFor(hasText("Remove from Huddle")) { "sheet = $sheet" }
-            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+            onNodeWithText("Start a Camp with Wren").assertExists()
+            onNodeWithText("Send Wren a song").assertDoesNotExist()
 
             sheet = HuddleSheet.Peek(wren.id)
             waitFor(hasText("Tide Line")) { "sheet = $sheet" }
-            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+            onNode(hasText("Wren's Camp") and hasClickAction()).assertExists()
+            onNode(hasText("Join") and hasClickAction()).assertExists()
+            onNodeWithText("Send Wren a song").assertDoesNotExist()
             onNodeWithText("Play").performClick()
             waitForIdle()
             assertEquals(listOf("playAlong ${here.path} 0 ${QueueSource(SourceKind.HUDDLE, "friend:f1", "Wren")}"), graph.player.taps)
@@ -1443,10 +1447,6 @@ class IosShellTest {
             },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
-        // The iPhone has the Camp off; the test turns it on for itself.
-        val on = object : UiGraph by graph {
-            override val features = graph.features.copy(camp = true)
-        }
         val camp = graph.camp
         val state = Message.CampState(
             "m2", now(), CAMP, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", autoSend = false,
@@ -1468,7 +1468,7 @@ class IosShellTest {
         }
         try {
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
                     IosApp()
                 }
             }

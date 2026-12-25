@@ -32,12 +32,18 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.huddle.CampJoin
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.HttpAnswer
+import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Received
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -62,6 +68,7 @@ import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -135,8 +142,8 @@ class PlayerShellIosTest {
     private var features by mutableStateOf<(UiFeatures) -> UiFeatures>({ it })
     private var made: OfflineGraph? = null
 
-    private fun graph(huddle: HuddleState? = null, lists: List<Playlist> = emptyList()): UiGraph {
-        val offline = OfflineGraph(state = huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
+    private fun graph(huddle: HuddleState? = null, lists: List<Playlist> = emptyList(), http: HttpPort = Offline): UiGraph {
+        val offline = OfflineGraph(http, huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
         return object : UiGraph by offline {
             override val features get() = this@PlayerShellIosTest.features(offline.features)
             override val library = this@PlayerShellIosTest.library
@@ -625,7 +632,24 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun thePlayerItsMenuAndItsQueueOfferNoCampWhileTheIphoneHasNone() = runComposeUiTest {
+    fun joiningAFriendsCampFromLibraryOpensThePlayerUnderTheCampsHeader() = runComposeUiTest {
+        // The server a join needs: a yes to its message.
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren), self = "s-auk"), http = { request -> if (request.url.endsWith("/messages/send")) HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray()) else HttpAnswer.Unsent }))
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        val now = Clock.System.now().toEpochMilliseconds()
+        runBlocking { checkNotNull(made).camp.received(IosShellTest.wren, Message.CampSignal("m1", now, IosShellTest.CAMP, CampSignalType.INVITE, song = IosShellTest.tide, startedAt = now, join = CampJoin.FREE)) }
+        waitFor(hasText("Wren's Camp") and onScreen)
+        onNode(hasContentDescription("Close the player") and onScreen).assertDoesNotExist()
+        tap(hasText("Join") and hasClickAction() and onScreen)
+        waitFor(hasText("Camp with Wren") and inPlayer)
+        assertEquals(CampPhase.JOINING, checkNotNull(made).camp.view.value.phase)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
+    }
+
+    @Test
+    fun thePlayerOffersACampAndNeitherItNorItsMenuNorItsQueueDoesWithoutTheFeature() = runComposeUiTest {
+        // Changed on purpose (slice 6): the iPhone has the Camp.
+        features = { it.copy(camp = false) }
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
         runOnUiThread {
             player.play(music.map { it.ref }, 0, SongsTabSource)
@@ -637,10 +661,10 @@ class PlayerShellIosTest {
         }
         waitFor(hasContentDescription("Close the player") and onScreen)
         noCamp("the player")
-        // The same player with the Camp on, so the words looked for are the player's.
-        runOnUiThread { features = { it.copy(camp = true) } }
-        waitFor(hasContentDescription("Start a Camp") and inPlayer)
+        // The same player with the iPhone's own features, so the words looked for are the player's.
         runOnUiThread { features = { it } }
+        waitFor(hasContentDescription("Start a Camp") and inPlayer)
+        runOnUiThread { features = { it.copy(camp = false) } }
         noCamp("the player again")
         val before = words()
         onNode(hasContentDescription("Queue") and inPlayer).performClick()
