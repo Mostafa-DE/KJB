@@ -4932,10 +4932,10 @@ class CampPlayerLayoutTest {
 
     @Test
     fun deleteMineOnAndroidAsksTheAppsMoveToTrash() {
-        // AndroidUiGraph's slot: SongSheetsHost.kt's own sheets, till U4c moves them.
+        // AndroidUiGraph's slot: SongSheetsHost.kt, which shows shared-ui's sheets (U4c).
         anotherVersion({ it }) {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
-            val title = compose.activity.resources.getQuantityString(R.plurals.dupes_trash_title, 1, 1)
+            val title = sharedPlural("dupes_trash_title", 1, "1")
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("camp_copies_title")).assertDoesNotExist()
         }

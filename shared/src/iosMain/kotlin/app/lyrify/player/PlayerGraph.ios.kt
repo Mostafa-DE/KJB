@@ -116,6 +116,9 @@ class IosPlayerGraph internal constructor(
         front = front,
     )
 
+    /** The place last told, till the sound of it is out: the screens count on from what they are told. */
+    private var ahead: Long? = null
+
     private val notices = phoneNotices(states, log)
 
     private var ticks: Job? = null
@@ -167,27 +170,42 @@ class IosPlayerGraph internal constructor(
         savePlace()
     }
 
-    /** Not in a book, nor in the live Camp's queue: Android's session offers neither there (sessionCommands). */
+    /**
+     * Not in a book, as Android's session (sessionCommands). In a live Camp's queue they move this player alone: Android
+     * hands them to the Camp first (campTap), which the iPhone's Camp has yet to take.
+     */
     private fun skip(to: () -> Unit) {
-        val queue = core.book.value.current
-        if (!inBook(queue) && !onLiveCamp(queue, liveCamp.value)) to()
+        if (!inBook(core.book.value.current)) to()
     }
 
     private fun say() {
-        // Not engine.isPlaying: that is false from a seek till its first render, and no change of it is told then.
+        // Not engine.isPlaying: that is false from a seek till its first render, which is no stop.
         _transport.value = Transport(connected = true, playing = playing.value, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000, speed = engine.speed, durationMs = engine.durationMs)
+    }
+
+    /** [say] now; [drive] tells it once more when the sound has passed the place told. */
+    private fun sayAhead() {
+        say()
+        ahead = _transport.value.positionMs
     }
 
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     private fun drive(play: Boolean) {
+        val stopped = !engine.running
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
+        // It goes on from the place last heard, which the screens have counted past, and no tick may have told the stop.
+        if (stopped) sayAhead()
         ticks?.cancel()
         ticks = scope.launch {
             var ticked = 0L
             while (engine.playWhenReady) {
                 engine.tick()
+                if (engine.isPlaying && ahead?.let { engine.positionMs > it } == true) {
+                    ahead = null
+                    say()
+                }
                 val wait = if (playing.value || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
                 delay(wait)
                 ticked += wait
@@ -227,19 +245,19 @@ class IosPlayerGraph internal constructor(
                 savePlace()
             }
             parts.songStarted(uid, lap, natural)
-            say()
+            sayAhead()
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
             parts.seeked(toMs)
-            say()
+            sayAhead()
         }
 
         override fun onPlayingChanged(playing: Boolean) {
             _playing.value = playing
             if (!playing && !engine.playWhenReady) core.flush()
             parts.playingChanged(playing)
-            say()
+            sayAhead()
         }
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */

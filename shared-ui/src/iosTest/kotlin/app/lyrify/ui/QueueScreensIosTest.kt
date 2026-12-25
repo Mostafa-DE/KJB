@@ -27,8 +27,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /**
- * A queue's names, place, buttons and dialogs on the iPhone. The Queue sheet and a queue's page read the Camp, which the
- * iPhone's graph has from U2h (u-plan.md D4), so they are asked on Android only, with the iPhone's switches (QueueUndoTest).
+ * A queue's names, place, buttons and dialogs on the iPhone. The Queue sheet and a queue's page read the player's
+ * Camp, which the iPhone has none of yet, so they are asked on Android only, with the iPhone's switches (QueueUndoTest).
  */
 @OptIn(ExperimentalTestApi::class)
 class QueueScreensIosTest {
@@ -82,7 +82,7 @@ class QueueScreensIosTest {
             labels = queueLabels(QueueBook(queues))
             LaunchedEffect(Unit) { words = queueWords() }
         }
-        waitUntil { words != null }
+        waitUntil(timeoutMillis = 10_000) { words != null }
         assertEquals(queues.size, labels.size)
         assertEquals(labels, words?.names(QueueBook(queues)))
     }

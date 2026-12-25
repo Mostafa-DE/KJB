@@ -59,6 +59,7 @@ class NameOrderTest {
             "...And Kit" to "A", "auk" to "A", "(Don't Go) Home" to "D", "ǆungla" to "D", "Émile Kit" to "E",
             "Ève Lumen" to "E", "eve lumen" to "E", "Łódź Wren" to "Ł", "ßeta Kit" to "ß",
             "ẞtadt Kit" to "ẞ", "the wren band" to "T", "'Til Dawn" to "T", "Track ٢" to "T", "Ｗren" to "W",
+            "\uD83E\uDD0D Wren" to "W", "\uD840\uDC0B Wren" to "\uD840\uDC0B",
             "Zoë Wren" to "Z", "Ωmega Auk" to "Ω", "Кино" to "К",
             "أحمد" to "ا", "باسم" to "ب", DESERET to "𐐀",
         )

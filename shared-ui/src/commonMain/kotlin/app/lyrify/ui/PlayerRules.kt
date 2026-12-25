@@ -15,6 +15,7 @@ import app.lyrify.books.previousChapter
 import app.lyrify.books.toChapter
 import app.lyrify.cut.CutFormats
 import app.lyrify.library.Song
+import app.lyrify.player.MAX_SEEK_TO_PREVIOUS_MS
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueItem
@@ -24,19 +25,16 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.abs
 import kotlin.native.HiddenFromObjC
 
-// The player's rules, as pure functions: its screens are PlayerScreen.kt's.
+// The player's rules, as pure functions: PlayerCover.kt and PlayerFrame.kt draw by them.
 
 // The cover's swipe (the prototype's coverSwipe) and the player's drag down, in dp
 
 /** How far sideways a drag skips. */
-@HiddenFromObjC
-const val SWIPE_SKIP_DP: Float = 70f
+internal const val SWIPE_SKIP_DP: Float = 70f
 
 /** The cover moves this share of the finger's way, and tilts a degree for each [TILT_DP] of it. */
-@HiddenFromObjC
-const val COVER_FOLLOW: Float = 0.6f
-@HiddenFromObjC
-const val TILT_DP: Float = 40f
+internal const val COVER_FOLLOW: Float = 0.6f
+internal const val TILT_DP: Float = 40f
 
 /** A swipe to the left plays the next song, to the right the previous one. */
 @HiddenFromObjC
@@ -171,7 +169,7 @@ fun incoming(ui: PlayerUi, way: SkipWay, positionMs: Long, book: BookNow? = null
     val items = ui.queue.items
     val at = when (way) {
         SkipWay.NEXT -> (ui.queue.index + 1).let { if (it < items.size) it else 0 }
-        SkipWay.PREVIOUS -> if (positionMs > PREVIOUS_RESTARTS_MS) -1 else (ui.queue.index - 1).let { if (it >= 0) it else if (ui.repeat == Repeat.ALL) items.lastIndex else -1 }
+        SkipWay.PREVIOUS -> if (positionMs > MAX_SEEK_TO_PREVIOUS_MS) -1 else (ui.queue.index - 1).let { if (it >= 0) it else if (ui.repeat == Repeat.ALL) items.lastIndex else -1 }
     }
     return items.getOrNull(at)?.takeIf { it.uid != ui.queue.current?.uid }
 }
@@ -193,9 +191,6 @@ fun coversAhead(ui: PlayerUi, versions: Map<String, Int>): List<SongArt> {
         .distinctBy { it.song.path }
         .map { SongArt(it.song.path, ui.library?.resolver?.find(it.song)?.ref?.mediaStoreId, versions[it.song.path] ?: 0) }
 }
-
-/** Previous starts the song over once it has played this long (the player's own rule, LyrifyPlayer's MAX_SEEK_TO_PREVIOUS_MS). */
-private const val PREVIOUS_RESTARTS_MS = 3_000L
 
 /**
  * How far the cover travels to make way for the next one: the incoming cover waits with its near edge at the screen's

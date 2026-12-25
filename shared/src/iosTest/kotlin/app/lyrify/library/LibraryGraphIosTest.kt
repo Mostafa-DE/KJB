@@ -29,15 +29,27 @@ import platform.AVFoundation.AVAssetResourceLoader
 import platform.AVFoundation.AVAssetResourceLoaderDelegateProtocol
 import platform.AVFoundation.AVAssetResourceLoadingRequest
 import platform.AVFoundation.AVKeyValueStatusCancelled
+import platform.AVFoundation.AVMetadataCommonKeyAlbumName
+import platform.AVFoundation.AVMetadataCommonKeyArtist
+import platform.AVFoundation.AVMetadataCommonKeyTitle
 import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMetadataKeySpaceQuickTimeUserData
+import platform.AVFoundation.AVMetadataKeySpaceiTunes
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.commonKey
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.NSEC_PER_MSEC
 import platform.darwin.NSObject
+import platform.darwin.dispatch_after
 import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_time
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -71,12 +83,14 @@ class LibraryGraphIosTest {
 
     private fun songs(tags: TagReader): List<Song> = (FolderSource(FileSystem.SYSTEM, folder, tags, emptyFlow()).read() as SongsRead.Songs).songs
 
-    /** What a song lists, and what AVFoundation gave for it should that be wrong. */
-    private fun assertTags(expected: String, path: Path) {
+    /** What a song lists, and what AVFoundation gave for it should that be wrong. Returns the items the reader loaded. */
+    private fun assertTags(expected: String, path: Path): List<AVMetadataItem> {
         val asset = AVURLAsset(uRL = NSURL.fileURLWithPath(path.toString()), options = null)
         val song = (AvTagReader { asset }.read(path, songs({ _, song, _ -> TagsRead.Read(song) }).single { it.fileName == path.name }, 10_000) as? TagsRead.Read)?.song
-        val given = asset.metadata.map { (it as AVMetadataItem).identifier }
+        val items = asset.metadata.map { it as AVMetadataItem }
+        val given = items.map { it.identifier ?: "${it.key()} of ${it.keySpace()}" }
         assertEquals(expected, song?.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" }, "${path.name}: $given")
+        return items
     }
 
     /** KJB comes to the front, again until it has [count] songs: the repository listens on a thread of its own, from when isn't told. */
@@ -170,8 +184,22 @@ class LibraryGraphIosTest {
         }
         assertTags("Paper Lantern, Kit, Tides, Wren, 3, 1, 1999, Folk", flac("small.flac", "title" to "Paper Lantern", "artist" to "Kit", "album" to "Tides", "album artist" to "Wren", "tracknumber" to "3", "discnumber" to "1", "date" to "2004-05-06", "year" to "1999", "genre" to "Folk"))
         assertTags("twice, Kit, null, null, null, null, 2004, Folk", flac("twice.flac", "ARTIST" to "Rook", "ARTIST" to "Kit", "DATE" to "05/2004", "GENRE" to "Rock", "GENRE" to "Folk"))
-        assertTags("capitals, Kit, null, Wren, null, null, null, null", flac("capitals.flac", "ALBUMARTIST" to "Wren", "ARTIST" to "Kit"))
+        // Names near the song's own aren't taken for them; they come last here, as the last counts.
+        assertTags("Paper Lantern, Kit, Tides, Wren, null, null, null, null", flac("capitals.flac", "TITLE" to "Paper Lantern", "ARTIST" to "Kit", "ALBUM" to "Tides", "ALBUMARTIST" to "Wren", "PERFORMER" to "Rook", "SUBTITLE" to "Tide Bell", "DISCSUBTITLE" to "Tin Roof"))
         assertTags("group, Wren, null, Wren, null, null, null, null", flac("group.flac", "ALBUM ARTIST" to "Wren"))
+
+        // iOS gives each of the three common keys to one item here, its own name's, so either finds the same.
+        val common = assertTags("Salt Clock, Mira Solen, Glass Harbour Sessions, Mira Solen, 4, null, 2021, null", write("salt-clock.flac", salt)).map { it.commonKey() to it.identifier }
+            .filter { it.first in setOf(AVMetadataCommonKeyTitle, AVMetadataCommonKeyArtist, AVMetadataCommonKeyAlbumName) }
+        assertEquals(listOf(AVMetadataCommonKeyAlbumName to "vorb/ALBUM", AVMetadataCommonKeyArtist to "vorb/ARTIST", AVMetadataCommonKeyTitle to "vorb/TITLE"), common.sortedBy { it.second })
+    }
+
+    @Test
+    fun `an item without an identifier has a name only among the ID3 frames`() {
+        val reader = AvTagReader()
+        assertEquals("ID3/TP2", reader.name(null, "org.id3", "TP2"))
+        assertEquals(listOf(null, null, null), listOf(AVMetadataKeySpaceQuickTimeUserData, AVMetadataKeySpaceiTunes, null).map { reader.name(null, it, "TP2") })
+        assertEquals("itsk/aART", reader.name("itsk/aART", AVMetadataKeySpaceiTunes, "aART"))
     }
 
     @Test
@@ -243,11 +271,14 @@ class LibraryGraphIosTest {
     fun `an answer that came in while its time ran out counts`() {
         write("paper-comet.mp3", bytes(tagged / "paper-comet-v23.mp3"))
         val file = songs({ _, song, _ -> TagsRead.Read(song) }).single()
-        val asset = AVURLAsset(uRL = NSURL.fileURLWithPath((folder / "paper-comet.mp3").toString()), options = null)
+        // It starts loading after a while and tells nobody, so only a reader that waits its time out finds it loaded.
+        val late = AvTagReader(load = { asset, _ ->
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 200 * NSEC_PER_MSEC.toLong()), dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+                asset.loadValuesAsynchronouslyForKeys(listOf("metadata", "duration")) {}
+            }
+        })
 
-        // The second is told nothing, though the first has loaded the asset.
-        val read = listOf(AvTagReader { asset }.read(folder / "paper-comet.mp3", file, 10_000), AvTagReader(load = { _, _ -> }) { asset }.read(folder / "paper-comet.mp3", file, 100))
-        assertEquals(listOf("Paper Comet", "Paper Comet"), read.map { (it as? TagsRead.Read)?.song?.title })
+        assertEquals("Paper Comet", (late.read(folder / "paper-comet.mp3", file, 5_000) as? TagsRead.Read)?.song?.title)
     }
 
     @Test
