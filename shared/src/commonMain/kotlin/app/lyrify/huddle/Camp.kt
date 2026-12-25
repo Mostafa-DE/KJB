@@ -3307,7 +3307,7 @@ class Camp(
      * sync, again each [GATE_RETRY_MS] and at once on a network change till one answers. A freeze while a gate is still
      * closed replaces it, so only the newest gate's own sync opens it. A host's gate holds its sends only once its last send
      * is [WAITING_MS] old; younger, no member can have taken over yet. One that holds after a freeze sets [CampView.thawing].
-     * Also first as a message comes ([received]) and on an iPhone's Camp log's look ([watchCamp]).
+     * Also first as a state ([heard]) or a HAND_OVER comes and on an iPhone's Camp log's look ([watchCamp]).
      */
     internal suspend fun gapCheck(thawed: Boolean = false) {
         val gap = resumeGapMs ?: return
@@ -3496,8 +3496,6 @@ class Camp(
     }
 
     override suspend fun received(friend: Friend, message: Message) {
-        // Off the socket from before a freeze it is no news of now.
-        gapCheck()
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
@@ -3518,6 +3516,8 @@ class Camp(
 
     /** A member hears a state of its Camp: newer than the last, from its host or one it was handed to. */
     private suspend fun heard(friend: Friend, state: Message.CampState) {
+        // Off the socket from before a freeze it is no news of now.
+        gapCheck()
         val huddle = link.huddle()
         val own = huddle.self
         // A Camp this iPhone left, a live state of it still listing it (a host that took over from a list with it): one LEAVE back.
@@ -3864,9 +3864,11 @@ class Camp(
             signal.type == CampSignalType.END -> ended(signal.campId, signal.closing)
             signal.campId == null || signal.campId != v.campId -> Unit
             v.phase == CampPhase.HOSTING -> hostHeard(friend, signal)
-            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER ->
+            signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> {
+                gapCheck()
                 // Held while the gate is closed (F-26): taken, if at all, once its sync answered ([resumed]).
                 if (resumeGapMs == null || lock.withLock { gate?.also { it.handOver = friend.id to signal.bye } } == null) takeOver(handedOver = true, bye = signal.bye)
+            }
             signal.type == CampSignalType.NOT_IN && friend.id == v.hostId && v.phase == CampPhase.JOINING -> lock.withLock {
                 stop()
                 files.ended()
@@ -5266,6 +5268,8 @@ class Camp(
 
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
+        // Ended by what came before the first gap check since a freeze.
+        if (resumeGapMs?.let(::frozen) == true) _view.update { it.copy(thawing = true) }
         gate = null
         dropHanding()
         keptAsks.clear()
