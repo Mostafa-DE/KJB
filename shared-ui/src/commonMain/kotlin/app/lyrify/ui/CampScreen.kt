@@ -1691,7 +1691,6 @@ fun CampBars() {
                 ui != null -> stringResource(Res.string.camp_filling)
                 ended != null -> campWaitText(campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view))
                 view.phase == CampPhase.HOSTING -> place?.let { "${it.song.title} · ${stringResource(Res.string.player_not_on_phone)}" }
-                view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
                 else -> null
             }?.let { CampBar(it, action = null, onClick = null) }
         } else {

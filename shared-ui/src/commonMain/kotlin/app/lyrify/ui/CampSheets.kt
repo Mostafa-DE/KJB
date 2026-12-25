@@ -482,7 +482,7 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     // Nothing left (its Camp ended meanwhile): its ended state told them.
-                    if (camp.leave(bye = bye)) toasts.show(Toast(getString(if (ui != null) Res.string.camp_left else Res.string.camp_left_card), glyph(Glyph.LOGOUT)))
+                    if (camp.leave(bye = bye)) toasts.show(Toast(getString(Res.string.camp_left), glyph(Glyph.LOGOUT)))
                 }
             },
             onDismiss = close,

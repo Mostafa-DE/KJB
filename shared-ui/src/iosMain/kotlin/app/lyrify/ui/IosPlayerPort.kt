@@ -55,7 +55,7 @@ internal class IosPlayerPort(
     private val words: Deferred<QueueWords> = scope.async { queueWords() },
 ) : OwnPlayerPort(
     player.core, library, scope, books,
-    camp = player::campView,
+    camp = { app.lyrify.huddle.CampView() },
     liveCamp = player.liveCamp,
     opened = player.arriving,
     names = words::names,
