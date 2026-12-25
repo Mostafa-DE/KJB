@@ -95,6 +95,23 @@ class LibraryGraphIosTest {
 
     private fun bytes(path: Path): ByteArray = FileSystem.SYSTEM.read(path) { readByteArray() }
 
+    /** A real picture, a tagged song's, that has [name] in a comment, and more comments till it is of [size] bytes at least. */
+    private fun jpeg(name: String, size: Int = 0): ByteArray {
+        val real = assertNotNull(AvTagReader().artwork(tagged / "northbound-tide.m4a"))
+        fun Buffer.comment(bytes: ByteArray) = writeShort(0xFFFE).writeShort(bytes.size + 2).write(bytes)
+        // Its first 20 bytes are the start and JFIF's own segment, which comes before any other.
+        val made = Buffer().write(real, 0, 20).comment(name.encodeToByteArray())
+        while (made.size < size) made.comment(ByteArray(60_000))
+        return made.write(real, 20, real.size - 20).readByteArray()
+    }
+
+    /** The name [jpeg] gave the picture. */
+    private fun nameIn(jpeg: ByteArray): String = jpeg.decodeToString(24, 22 + jpeg[23])
+
+    /** An MP3 whose cover is [picture]. */
+    private fun mp3(picture: ByteArray): ByteArray =
+        TagFixtures.id3v2(LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/jpeg".encodeToByteArray() + byteArrayOf(0, 3, 0) + picture), version = 4) + bytes(fixture("first-44-mono.mp3"))
+
     private fun songs(tags: TagReader): List<Song> = (FolderSource(FileSystem.SYSTEM, folder, tags, emptyFlow()).read() as SongsRead.Songs).songs
 
     /** What a song lists, and what AVFoundation gave for it should that be wrong. Returns the items the reader loaded. */
@@ -330,7 +347,7 @@ class LibraryGraphIosTest {
     fun `a song without a picture takes its folder's as Android ranks them and one whose file hangs is told apart from none`() {
         val song = write("song.mp3", bytes(fixture("first-44-mono.mp3")))
         fun picture(folder: Path? = this.folder): String? = when (val found = SongPicture(song, null, null, folder).read()) {
-            is CoverFound.Own -> found.cover.decodeToString()
+            is CoverFound.Own -> nameIn(found.cover)
             CoverFound.NoArt -> "none"
             null -> null
         }
@@ -339,7 +356,7 @@ class LibraryGraphIosTest {
         write("notes.txt")
         assertEquals("none", picture(), "neither a hidden file nor a text")
         for (better in listOf("b.png", "scan.JPG", "my albumart.jpg", "AlbumArt_Large.jpg", "AlbumArt.jpg")) {
-            write(better)
+            write(better, jpeg(better))
             assertEquals(better, picture())
         }
         assertEquals("none", picture(folder = null), "in no folder")
@@ -351,30 +368,47 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a folder's best picture is the best one of a size that can be used and of equals the first by name`() {
+    fun `a folder's best picture is the best one that can be used and of equals the first by name`() {
         val song = write("song.mp3", bytes(fixture("first-44-mono.mp3")))
-        write("AlbumArt.jpg", ByteArray(0))
-        write("AlbumArt_Large.jpg", ByteArray(EmbeddedLyrics.MAX_PICTURE_BYTES + 1))
-        write("scan.jpg")
-        write("cover.jpg")
-        write("a.png")
-        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.decodeToString())
+        fun picture(): String? = (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.let(::nameIn)
+        for (name in listOf("scan.jpg", "cover.jpg", "a.png")) write(name, jpeg(name))
+        assertEquals("cover.jpg", picture(), "of equals the first by name")
+        write("AlbumArt_1.jpg", ByteArray(0))
+        assertEquals("cover.jpg", picture(), "one is empty")
+        write("AlbumArt_2.jpg", jpeg("AlbumArt_2.jpg", EmbeddedLyrics.MAX_PICTURE_BYTES + 1))
+        assertEquals("cover.jpg", picture(), "one is over 8 MB")
+        FileSystem.SYSTEM.createDirectory(folder / "AlbumArt_3.jpg")
+        assertEquals("cover.jpg", picture(), "one is a folder")
+    }
+
+    @Test
+    fun `a file in a folder that is named as a picture and is none gives way to the next`() {
+        val song = write("song.mp3", bytes(fixture("first-44-mono.mp3")))
+        write("AlbumArt.jpg")
+        write("cover.jpg", jpeg("cover.jpg"))
+        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.let(::nameIn))
     }
 
     @Test
     fun `a song's own picture over 8 MB is passed over for its cover as in a FLAC and kept for an import`() {
-        val large = ByteArray(EmbeddedLyrics.MAX_PICTURE_BYTES + 1) { 7 }
-        val picture = LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/jpeg".encodeToByteArray() + byteArrayOf(0, 3, 0) + large)
-        val song = write("song.mp3", TagFixtures.id3v2(picture, version = 4) + bytes(fixture("first-44-mono.mp3")))
-        write("cover.jpg")
-        assertEquals(large.size, AvTagReader().artwork(song)?.size)
-        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.decodeToString()?.take(9))
+        val large = jpeg("its own", EmbeddedLyrics.MAX_PICTURE_BYTES + 1)
+        val song = write("song.mp3", mp3(large))
+        write("cover.jpg", jpeg("cover.jpg"))
+        assertContentEquals(large, AvTagReader().artwork(song), "AVFoundation gives it whole")
+        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.let(::nameIn))
+    }
+
+    @Test
+    fun `a song whose own picture is of no bytes takes its folder's`() {
+        val song = write("song.mp3", mp3(ByteArray(0)))
+        write("cover.jpg", jpeg("cover.jpg"))
+        assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.let(::nameIn))
     }
 
     @Test
     fun `a file that can't be read is not taken for one without a picture and has none of its folder's as on Android`() {
         val song = write("noise.flac", Random(2).nextBytes(20_000))
-        write("cover.jpg")
+        write("cover.jpg", jpeg("cover.jpg"))
         assertNull(AvTagReader().picture(song))
         assertNull(SongPicture(song, null, null, folder).read())
     }
