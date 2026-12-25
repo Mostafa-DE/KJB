@@ -331,6 +331,7 @@ class PhoneStatesTest {
             },
         )
         states.inFront(false)
+        after(1_000)
         for ((what, end) in ends) {
             phone.free = true
             engine.load(emptyList(), -1, 0)
