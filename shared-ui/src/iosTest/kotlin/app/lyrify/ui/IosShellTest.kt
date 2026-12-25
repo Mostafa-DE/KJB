@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -197,7 +198,7 @@ class IosShellTest {
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        // Library draws nothing, its header neither, until the settings are read, off the main thread.
+        // Placed, so the page is there to tap.
         waitFor(hasContentDescription("Huddle", substring = true) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
     }
 
@@ -272,6 +273,18 @@ class IosShellTest {
             onNode(hasContentDescription(tab) and isSelectable()).assertIsSelected()
         }
         onNodeWithContentDescription("Downloads").assertDoesNotExist()
+    }
+
+    @Test
+    fun huddlesRowOnToolsPromisesNoSongsToSendBeforeKjbSendsThem() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        waitFor(hasText("Huddle") and hasText("Invite a friend") and hasClickAction() and onScreen)
     }
 
     @Test
@@ -415,15 +428,6 @@ class IosShellTest {
         mainClock.autoAdvance = false
         val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
         songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
-        fun tourWaits(what: String, done: () -> Boolean) = assertTrue(
-            runCatching {
-                waitUntil(timeoutMillis = 10_000) {
-                    mainClock.advanceTimeByFrame()
-                    done()
-                }
-            }.isSuccess,
-            what,
-        )
         tourWaits("the tour never came") { onAllNodes(card).fetchSemanticsNodes().isNotEmpty() }
         onNodeWithText("Every song in KJB's folder on your phone is here. Swipe sideways to move between tabs.").assertExists()
         onNode(library).assertDoesNotExist()
@@ -433,6 +437,55 @@ class IosShellTest {
         mainClock.autoAdvance = true
         waitFor(library)
         onNode(card).assertDoesNotExist()
+    }
+
+    /** Till [done], with the clock held: the tour asks for a frame for as long as it shows. */
+    private fun ComposeUiTest.tourWaits(what: String, done: () -> Boolean) = assertTrue(
+        runCatching {
+            waitUntil(timeoutMillis = 10_000) {
+                mainClock.advanceTimeByFrame()
+                done()
+            }
+        }.isSuccess,
+        what,
+    )
+
+    @Test
+    fun aBackSwipeOverTheTourClosesAnInvitesSheetFirstWhicheverCameFirst() = runComposeUiTest {
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        openedInvite.value = inviteLink("Rook")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
+                IosApp()
+            }
+        }
+        val sheet = hasText("Rook invites you to Huddle")
+        val card = hasText("Your music")
+        fun shown(what: SemanticsMatcher) = onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+        waitFor(sheet)
+        mainClock.autoAdvance = false
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        tourWaits("the tour never came") { shown(card) }
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came before the tour stays") { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the sheet")
+        openedInvite.value = inviteLink("Rook")
+        tourWaits("no sheet over the tour") { shown(sheet) }
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came after the tour stays") { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the later sheet")
+        runOnUiThread { back.backCompleted() }
+        tourWaits("Back does not skip the tour") { !shown(card) }
+        mainClock.autoAdvance = true
     }
 
     @Test
@@ -816,22 +869,30 @@ class IosShellTest {
     private fun dockOf(tabs: List<DockTab>) = (tabs + (DockTab.entries - tabs.toSet())).map { DockItemSetting(it, shown = it in tabs) }
 
     @Test
-    fun theFirstFrameIsTheShellNotAnEmptyPage() = runComposeUiTest {
+    fun theFirstFrameIsTheShellInItsStoredThemeNotAnEmptyPage() = runComposeUiTest {
         // Dead button 7: settings.json is read off the main thread, so KJB opened on an empty page in the phone's own theme.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
-        var shell = false
-        var first: Boolean? = null
+        own.start(SettingsJson.encode(Settings(display = DisplaySettings(ThemeChoice.DARK, pureBlack = true)).let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
+        var page: Color? = null
+        var drawn = false
+        var first: Color? = null
         val graph = object : UiGraph by offline {
-            // The shell's first question.
-            override val features get() = offline.features.also { shell = true }
+            // Asked in the shell, so it is there, and in its theme.
+            @Composable
+            override fun rememberNoticeAsk(): () -> Unit {
+                page = MaterialTheme.colorScheme.background
+                return {}
+            }
         }
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                 IosApp()
             }
-            SideEffect { if (first == null) first = shell }
+            SideEffect {
+                if (!drawn) first = page
+                drawn = true
+            }
         }
-        assertEquals(true, first)
+        assertEquals(ThemeVariant.PURE_BLACK.colors.background, first)
     }
 
     @Test

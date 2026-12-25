@@ -530,7 +530,7 @@ class TourTargets {
 /**
  * The shell ([content]) with the tour over it. While the tour shows, the shell takes no touch, TalkBack can't reach
  * anything under the dimmed layer (the card is always there to take the focus), and the shell's Back handlers stand down:
- * the phone's Back skips the tour.
+ * the phone's Back skips the tour, but for what opened over it: that takes Back first, whichever came first.
  */
 @Composable
 fun TourHost(content: @Composable () -> Unit) {
@@ -538,6 +538,8 @@ fun TourHost(content: @Composable () -> Unit) {
     val state = tour?.state
     val nav = tour?.navigator
     val showing = state != null && nav != null
+    // Before all else, so whatever opens beside the shell comes after it.
+    BackHandler(enabled = showing) { tour?.skip() }
     val back = rememberNavigationEventDispatcherOwner(enabled = !showing)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(if (showing) Modifier.clearAndSetSemantics {} else Modifier)) {
@@ -600,7 +602,6 @@ private fun TourLayer(tour: Tour, state: TourState, nav: Navigator) {
     val hole = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     var placed by remember { mutableStateOf(false) }
     val appear = remember { Animatable(0f) }
-    BackHandler { tour.skip() }
     LaunchedEffect(Unit) { appear.animateTo(1f, tween(if (reduced) Motion.REDUCED_MS else Motion.DIALOG_MS)) }
 
     LaunchedEffect(state.stop) {

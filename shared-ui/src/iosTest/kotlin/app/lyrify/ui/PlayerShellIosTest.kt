@@ -318,15 +318,15 @@ class PlayerShellIosTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
         }
-        fun step(title: String, go: SemanticsMatcher) {
-            val there = { onAllNodes(hasText(title)).fetchSemanticsNodes().isNotEmpty() && onAllNodes(go).fetchSemanticsNodes().isNotEmpty() }
+        fun step(title: String, go: SemanticsMatcher, says: String = title) {
+            val there = { listOf(hasText(title), hasText(says), go).all { onAllNodes(it).fetchSemanticsNodes().isNotEmpty() } }
             val came = runCatching {
                 waitUntil(timeoutMillis = 10_000) {
                     mainClock.advanceTimeByFrame()
                     there()
                 }
             }.isSuccess
-            assertTrue(came, "the tour has no $title with ${go.description}")
+            assertTrue(came, "the tour has no $title with ${go.description} that says $says")
             // A step whose control is not there is passed after a second and a half.
             mainClock.advanceTimeBy(3_000)
             assertTrue(there(), "the tour went past $title: it found nothing to point at")
@@ -338,8 +338,8 @@ class PlayerShellIosTest {
         step("Play a song", hasContentDescription("Open the player"))
         assertEquals(listOf("play"), player.asked)
         step("Synced lyrics", next)
-        step("Find anything", next)
-        step("More tools", hasText("Done") and hasClickAction())
+        step("Find anything", next, "Search songs, albums, artists and playlists by name.")
+        step("More tools", hasText("Done") and hasClickAction(), "Huddle lives here. Settings has everything else, including this tour.")
         val seen = runCatching {
             waitUntil(timeoutMillis = 10_000) {
                 mainClock.advanceTimeByFrame()
