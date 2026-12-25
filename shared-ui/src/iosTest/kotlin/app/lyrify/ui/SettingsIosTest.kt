@@ -18,6 +18,9 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lyrify.books.IosBooks
 import app.lyrify.data.IosStartedOver
 import app.lyrify.data.StartedOver
+import app.lyrify.huddle.Accepted
+import app.lyrify.huddle.HttpAnswer
+import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.search.RecentSearchesFile
@@ -37,6 +40,7 @@ import kotlin.coroutines.suspendCoroutine
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -178,7 +182,13 @@ class SettingsIosTest {
     }
 
     @Test
-    fun anAnswerToAnOlderLookThatComesLastIsNotTaken() = runComposeUiTest {
+    fun anAnswerToAnOlderLookThatComesLastIsNotTaken() = anOlderAnswerComesLast(newer = true)
+
+    @Test
+    fun aRefusalFromAnOlderLookThatComesLastIsNotTaken() = anOlderAnswerComesLast(newer = false)
+
+    /** Two looks: the second says whether they are refused, [newer], and then the first says the opposite. */
+    private fun anOlderAnswerComesLast(newer: Boolean) = runComposeUiTest {
         befriended()
         val asked = mutableListOf<Continuation<Boolean>>()
         answer = { suspendCoroutine { asked += it } }
@@ -187,33 +197,46 @@ class SettingsIosTest {
         waitUntil("Settings never asked", 10_000) { asked.size == 1 }
         runOnIdle { phone.outAndBack() }
         waitUntil("KJB came back and Settings did not ask again", 10_000) { asked.size == 2 }
-        asked[1].resume(true)
-        waitFor(hasText("Notifications are off", substring = true))
-        asked[0].resume(false)
-        waitForIdle()
-        assertTrue(toldOff(), "the older look's answer was taken over the newer one's")
+        asked[1].resume(newer)
+        if (newer) waitFor(hasText("Notifications are off", substring = true)) else waitForIdle()
+        asked[0].resume(!newer)
+        // The row would wait for Huddle's friends, so it is given the time to come.
+        runCatching { waitUntil(timeoutMillis = 3_000) { toldOff() != newer } }
+        assertEquals(newer, toldOff(), "the older look's answer was taken over the newer one's")
     }
 
     @Test
     fun notificationsRefusedAreNotToldOfWithoutAFriend() = runComposeUiTest {
+        keepHuddle(folder, HuddleState(name = "Auk"))
         assertFalse(runBlocking { huddle().huddle.state.first() }.standIn)
         refused = true
         settings()
         waitUntil("Settings never asked", 10_000) { looks > 0 }
         waitForIdle()
         assertFalse(toldOff(), "it speaks of friends to someone who has none")
+        // The first friend while Settings is open, and the last one gone: the row follows, with no new look.
+        val huddle = huddle().huddle
+        val wren = runBlocking { assertIs<Accepted.Joined>(huddle.accept(checkNotNull(huddle.parse(inviteLink("Wren"))))) }.friend
+        waitFor(hasText("Notifications are off", substring = true))
+        runBlocking { assertTrue(huddle.remove(wren.id)) }
+        waitUntil("the row stays with the last friend gone", 10_000) { !toldOff() }
+        assertEquals(1, looks)
     }
 
     @Test
     fun notificationsRefusedAreNotToldOfWhileHuddleCannotBeRead() = runComposeUiTest {
-        // A folder in the file's place.
-        FileSystem.SYSTEM.createDirectories(folder / "huddle" / "huddle.json")
+        keepHuddle(folder, HuddleState(name = "Auk", friends = listOf(IosShellTest.wren)))
+        allowHuddle(folder, read = false)
         assertTrue(runBlocking { huddle().huddle.state.first() }.standIn)
         refused = true
         settings()
         waitUntil("Settings never asked", 10_000) { looks > 0 }
         waitForIdle()
         assertFalse(toldOff(), "it speaks of friends KJB cannot read")
+        allowHuddle(folder, read = true)
+        // Read again on its backoff, up to 30 s between two tries (ReadAgain).
+        waitFor(hasText("Notifications are off", substring = true), timeout = 40_000)
+        assertEquals(1, looks)
     }
 
     @Test
@@ -252,10 +275,11 @@ class SettingsIosTest {
         assertEquals(1, runBlocking { huddle().huddle.state.first() }.friends.size)
     }
 
-    /** The process's Huddle over its real files, with no network. */
+    /** The process's Huddle over its real files, with no network but a yes to an invite it joins. */
     private fun huddle(): IosHuddleGraph {
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
-        return IosHuddleGraph.graph({ folder }, plist::get, { Offline }, documents = { own.songs }) { false }
+        val server = HttpPort { request -> if (request.url.endsWith("/invites/accept")) HttpAnswer.Answered(200, emptyMap(), "{}".encodeToByteArray()) else HttpAnswer.Unsent }
+        return IosHuddleGraph.graph({ folder }, plist::get, { server }, documents = { own.songs }) { false }
     }
 
     /** Huddle and the books, which [own] does not let go, and every note. */

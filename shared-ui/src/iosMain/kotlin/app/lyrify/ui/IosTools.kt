@@ -51,7 +51,7 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
     LifecycleResumeEffect(graph) {
         val look = scope.launch {
             val answer = graph.noticesRefused()
-            // An older look's answer may still come after a newer one's.
+            // Whatever the graph's wait does, an older look's answer is not taken after a newer one's.
             ensureActive()
             refused = answer
         }
