@@ -494,7 +494,7 @@ class CampTurns(
                 make = make,
             )
         }
-        // Back in the timeline: the follower's next step places the player at once.
+        // Back in the timeline: the follower places the player at its next step that finds the Camp's song playable here.
         if (!followed) follower.back()
         followed = true
         hushed = false
