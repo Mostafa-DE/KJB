@@ -5158,8 +5158,8 @@ class CampPlayerLayoutTest {
      * Kit's Camp joined by its card on a phone with nothing loaded, as one that has never played, and [test] in the player
      * that opened, once Kit's first state is heard: Kit sends songs or not ([sends]), [control]s them or lets everyone, and
      * the song is not here, nor any other to play for it. A turn of the follower goes with `follows`. With [slides] the
-     * player is still drawn once closed, as while it slides away; with [told] the app says what the Camp tells it. [kit] is
-     * Kit as a friend.
+     * player is still drawn once closed, as while it slides away; with [told] the app says what the Camp tells it, with no
+     * recap kept. [kit] is Kit as a friend.
      */
     private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -5172,6 +5172,10 @@ class CampPlayerLayoutTest {
             camp(CampView(invites = listOf(CampInvite(CAMP_ID, kit.id, kit.name, lantern, System.currentTimeMillis(), CampJoin.FREE))))
             val graph = { app: UiGraph ->
                 object : UiGraph by app {
+                    // The toast that offers a recap has the words of a host's end with nothing loaded, and would pass for it.
+                    override val campLog = if (!told) app.campLog else object : CampLog by app.campLog {
+                        override suspend fun recapOf(campId: String): CampRecap? = null
+                    }
                     override val player = object : PlayerUiPort by app.player {
                         override fun playPause() {
                             asked += "play"
@@ -5403,11 +5407,14 @@ class CampPlayerLayoutTest {
         camps("a member who may control")
         // A seek moves nobody: there is no song's place to seek from.
         compose.runOnIdle { checkNotNull(steer)(CampAction.SEEK, 60_000) }
-        repeat(100) {
-            Thread.sleep(5)
-            shadowOf(Looper.getMainLooper()).idle()
-            assertNull("a seek with no song", camp.view.value.real)
+        // What the steer began goes on by the composition's own clock, which a wait moves.
+        runCatching {
+            compose.waitUntil("a seek is shown", 1_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                camp.view.value.real != null
+            }
         }
+        assertNull("a seek with no song", camp.view.value.real)
         // Kit leaves, and passes the mic.
         runBlocking { camp.received(campKit, Message.CampSignal("m-hand", System.currentTimeMillis(), CAMP_ID, CampSignalType.HAND_OVER)) }
         shows(hasText(sharedWords("camp_yours")) and inPlayer, unmerged = true)
