@@ -351,7 +351,7 @@ class MusicImportIosTest {
     fun `PROBE which tags an export keeps by the metadata it is given`() = runBlocking {
         write("library/any.mp3")
         val any = listed(1).single()
-        for (name in listOf("paper-comet-v23.mp3", "paper-comet-v24.mp3", "northbound-tide.m4a")) {
+        for (name in listOf("paper-comet-v23.mp3", "lanterns-over-kelp-v24.mp3", "northbound-tide.m4a")) {
             val asset = AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null)
             val own = listOf(
                 item(AVMetadataIdentifieriTunesMetadataSongName, NSString.create(string = "Own Title")),
