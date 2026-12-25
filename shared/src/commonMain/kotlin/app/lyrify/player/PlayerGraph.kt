@@ -139,7 +139,8 @@ internal class OkioQueueFiles(
 /**
  * The queues of the whole app, one per process: the [book] (every queue, the one playing, Recent and Saved), [repeat],
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
- * later when it could not be then ([stored]); every change of the book is stored (`queues.json`, see [keep]), while the
+ * later when it could not be then, and written with what was made meanwhile ([stored] once it is); every change of the book
+ * is stored (`queues.json`, see [keep]), while the
  * place of the queue playing is kept apart ([savePlace], `playback.json`, on every song start and pause and every 10 s
  * while playing) and folded into the book before the next change, so the book is not rewritten every 10 s. Each place
  * carries when it was said; on a restart the newer of the two wins ([withPlace]). Main thread only. A change asked for

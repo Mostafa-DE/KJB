@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.data.Retry
 import app.lyrify.library.SongRef
 import app.lyrify.syncFile
 import kotlinx.coroutines.CompletableDeferred
@@ -281,13 +282,13 @@ class OkioQueueFilesTest {
         assertFalse(core.stored)
 
         // Bounded: one try for each place said, none by itself.
-        val before = tries
+        val once = 1 + Retry.LEDGER_RETRIES
         advanceTimeBy(3_600_000)
-        assertEquals(before, tries, "tried with nothing said")
+        assertEquals(once, tries, "tried with nothing said")
         core.savePlace(playing.uid, 10_000)
         // Not an hour: each try is a real write.
         advanceTimeBy(60_000)
-        assertEquals(2 * before, tries, "not tried once as the place was said")
+        assertEquals(2 * once, tries, "not tried once as the place was said")
         assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertFalse(files.exists(placeFile))
 
