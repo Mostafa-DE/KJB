@@ -6836,7 +6836,8 @@ class CampTest {
             val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000) { backgroundScope.launch { it["wren"].camp.end() } }
             val kit = net["kit"]
             assertEquals(emptyList(), kit.link.thawCalls, "no check yet")
-            if (byState) kit.link.mailbox.last()() else kit.camp.received(net.friend("kit", "wren"), Message.CampSignal("end", 0, camp(net), CampSignalType.END))
+            val end = if (byState) net.states("kit").last().also { assertTrue(it.ended) } else Message.CampSignal("end", 0, camp(net), CampSignalType.END)
+            kit.camp.received(net.friend("kit", "wren"), end)
             runCurrent()
             assertEquals(CampPhase.ENDED, kit.view.phase)
             val kept = checkNotNull(log.recapOf(camp(net)))
@@ -6932,22 +6933,25 @@ class CampTest {
 
     @Test
     fun `a Camp an iPhone was handing over as it froze ends in its history at the look before`() = runTest {
-        val (net, log) = loggedFrozen(-20_000, lookMs = 1, who = "wren")
-        val host = net["wren"]
-        wait(3_000)
-        // Kit takes it over at once; its invite comes back once Wren is frozen.
-        net["kit"].link.slowTo["f-wren"] = 1_000
-        backgroundScope.launch { host.camp.handOver() }
-        runCurrent()
-        assertTrue(host.view.handing)
-        net.freeze("wren")
-        val over = host.bootMs()
-        wait(600_000)
-        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
-        net.thaw("wren")
-        wait(5_000)
-        assertEquals(CampPhase.INVITED, host.view.phase)
-        assertEquals(over, checkNotNull(log.recapOf(camp(net))).endedAt)
+        // Kit takes it over at once; its invite reaches Wren's mailbox during the freeze, or is still on its way as the gate's
+        // sync answers, and the hand-over then ends the Camp here by itself.
+        for ((inviteMs, phase) in listOf(1_000L to CampPhase.INVITED, 700_000L to CampPhase.ENDED)) {
+            val (net, log) = loggedFrozen(-20_000, lookMs = 1, who = "wren")
+            val host = net["wren"]
+            wait(3_000)
+            net["kit"].link.slowTo["f-wren"] = inviteMs
+            backgroundScope.launch { host.camp.handOver() }
+            runCurrent()
+            assertTrue(host.view.handing)
+            net.freeze("wren")
+            val over = host.bootMs()
+            wait(600_000)
+            assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+            net.thaw("wren")
+            wait(5_000)
+            assertEquals(phase, host.view.phase)
+            assertEquals(over, checkNotNull(log.recapOf(camp(net))).endedAt, "its invite after $inviteMs ms")
+        }
     }
 
     @Test
