@@ -878,7 +878,8 @@ class HuddleGraphIosTest {
         for (song in songs.drop(6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
 
         val sent = Json.parseToJsonElement(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).jsonObject.getValue("sent").jsonArray
-        val last = sent.single { it.jsonObject.getValue("fileId").jsonPrimitive.content == ids[7] }.jsonObject.getValue("hash").jsonPrimitive.content
+        assertEquals(ids, sent.map { it.jsonObject.getValue("fileId").jsonPrimitive.content }, "the book")
+        val last = sent.last().jsonObject.getValue("hash").jsonPrimitive.content
         val boot = { sinceBootNanos() / 1_000_000 }
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), last, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
