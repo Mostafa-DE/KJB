@@ -124,6 +124,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.ThemeChoice
+import app.lyrify.sinceBootNanos
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1646,18 +1647,22 @@ internal object Offline : HttpPort {
 }
 
 /**
- * The server a Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict each other
- * when an answer takes far less than one), [clockAsked] told of each look at it, and a yes to each message.
+ * The server a Camp needs: its clock, [clockAsked] told of each look at it, and a yes to each message. The clock is in ms
+ * with a fraction, as Huddle's (samples in whole ms can contradict each other when an answer takes far less than one), and
+ * keeps pace with this phone's own: a date being corrected runs off it, and samples that short contradict each other then too.
  */
-internal fun campServer(clockAsked: () -> Unit = {}) = HttpPort { request ->
-    when {
-        request.url.endsWith("/clock") -> {
-            clockAsked()
-            val at = Clock.System.now()
-            HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+internal fun campServer(clockAsked: () -> Unit = {}): HttpPort {
+    val serverAhead = Clock.System.now().toEpochMilliseconds() * 1_000_000 - sinceBootNanos()
+    return HttpPort { request ->
+        when {
+            request.url.endsWith("/clock") -> {
+                clockAsked()
+                val at = serverAhead + sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+            }
+            request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+            else -> HttpAnswer.Unsent
         }
-        request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
-        else -> HttpAnswer.Unsent
     }
 }
 
