@@ -717,6 +717,21 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a Camp's follower that puts an earlier song on after the last one is no pause`() {
+        following = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        player.next()
+        until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[0].ref, 0, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null)!!) } }
+        until("on the first song alone") { player.engine.loaded.size == 1 }
+        pump()
+        assertEquals(true, player.engine.playWhenReady, "paused by itself")
+    }
+
+    @Test
     fun `the queue put on after one gone in a call with Repeat all stays silent at the call's end`() {
         val player = playingPast(1_000)
         player.core.setRepeat(Repeat.ALL)

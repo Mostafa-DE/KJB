@@ -272,6 +272,27 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a song this phone played before in the Camp is heard here when it is added again once the Camp ran out`() = runTest {
+        suspend fun addedAgain(kit: IPhone, what: String) {
+            assertTrue(kit.camp.add(listOf(refs[0])), what)
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, what)
+            kit.assertInStep()
+            assertEquals(refs[0].path, kit.playing, what)
+        }
+        for (immediate in listOf(false, true)) {
+            val host = hostRanOut(immediate)
+            assertTrue(host.camp.ranOutAt())
+            addedAgain(host, "a host, immediate $immediate")
+        }
+        val member = listening()
+        runsOut(member)
+        assertTrue(member.sim["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE)))
+        wait(1_000)
+        addedAgain(member, "a member")
+    }
+
+    @Test
     fun `a host's taps that move the Camp are heard here too over another app's sound`() = runTest {
         val taps = listOf<Pair<String, suspend (IPhone) -> Unit>>(
             "Next" to { it.next() },
