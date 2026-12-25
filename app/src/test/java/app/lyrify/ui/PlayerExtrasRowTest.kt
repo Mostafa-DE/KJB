@@ -72,12 +72,19 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
 import app.lyrify.player.ShuffleStep
+import app.lyrify.player.SleepTimer
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.Suggested
 import app.lyrify.player.sleepAfter
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import app.lyrify.stats.FakePlayLog
+import app.lyrify.stats.InteractionKind
+import app.lyrify.stats.InteractionLog
+import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.Target
+import app.lyrify.stats.TargetKind
 import app.lyrify.suggestions.MoodGraph
 import app.lyrify.suggestions.MoodKeeper
 import app.lyrify.suggestions.MoodNow
@@ -548,15 +555,7 @@ class PlayerExtrasRowTest {
         val item = QueueItem(uid = 1, song = playing.ref)
         val queue = Queue("q", QueueSource(SourceKind.SONGS, "songs", ""), listOf(item))
         val ui = PlayerUi(QueueBook(listOf(queue), queue.id), queue, item, playing, playing = true, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
-        lateinit var extras: PlayerExtrasUi
-        compose.setContent {
-            Shell(1f) {
-                CompositionLocalProvider(LocalUiGraph provides graph) {
-                    extras = rememberPlayerExtras()
-                    PlayerExtrasHost(extras, ui)
-                }
-            }
-        }
+        val extras = sheets(ui, graph)
         fun route(route: PlayerRoute, of: PlayerUi = ui) = compose.runOnIdle { assertTrue(extras.route(route, of, Settings().library, null)) }
         route(PlayerRoute.PLAY_ON)
         compose.waitUntil(10_000) {
@@ -576,6 +575,87 @@ class PlayerExtrasRowTest {
             toasts.current?.toast?.text == "Couldn't share those songs"
         }
         assertEquals(listOf("play on", "opened ${playing.path}", "share [Copper Sky]", "share []"), asked)
+    }
+
+    @Test
+    fun songInfoFromThePlayerIsNotedAsItsSongOpened() {
+        val activity = compose.activity
+        val kept = FakePlayLog()
+        val noting = CoroutineScope(Dispatchers.Unconfined)
+        val made = StatsGraph::class.java.getDeclaredField("interactions").apply { isAccessible = true }
+        val before = made.get(StatsGraph)
+        made.set(StatsGraph, InteractionLog(kept, noting))
+        try {
+            // The app's own graph, without the song sheet itself.
+            val graph = object : UiGraph by AndroidUiGraph(activity, activity.resources, toasts) {
+                @Composable
+                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+            }
+            val ui = moodUi(seed)
+            val sheets = sheets(ui, graph)
+            compose.runOnIdle { assertTrue(sheets.route(PlayerRoute.SONG_INFO, ui, Settings().library, null)) }
+            compose.waitUntil("Song info is noted", 10_000) { kept.interactions.isNotEmpty() }
+            assertEquals(listOf(InteractionKind.OPEN to Target(TargetKind.SONG, seed.path)), kept.interactions.map { it.kind to it.target })
+        } finally {
+            made.set(StatsGraph, before)
+            noting.cancel()
+        }
+    }
+
+    /** The player's sheets over [ui], none open yet. */
+    private fun sheets(ui: PlayerUi, graph: UiGraph = uiGraph): PlayerExtrasUi {
+        lateinit var extras: PlayerExtrasUi
+        compose.setContent {
+            Shell(1f) {
+                CompositionLocalProvider(LocalUiGraph provides graph) {
+                    extras = rememberPlayerExtras()
+                    PlayerExtrasHost(extras, ui)
+                }
+            }
+        }
+        compose.waitForIdle()
+        return extras
+    }
+
+    @Test
+    fun aSleepTimerByTimeEndsItsMinutesFromTheTap() {
+        val extras = PlayerGraph.extras(compose.activity)
+        val sheets = sheets(moodUi(seed).copy(playing = true))
+        val picks = listOf(
+            Triple(ExtrasSheet.SLEEP, sharedWords("sleep_minutes_chip", plainNumber(15)), 15),
+            Triple(ExtrasSheet.SLEEP_MINUTES, sharedWords("sleep_start"), 20),
+        )
+        for ((sheet, tapped, minutes) in picks) {
+            compose.runOnIdle { sheets.open = sheet }
+            val before = SystemClock.elapsedRealtime()
+            compose.onNodeWithText(tapped).performClick()
+            compose.waitForIdle()
+            val timer = extras.sleep.value as SleepTimer.ByTime
+            assertEquals(minutes to (sheet == ExtrasSheet.SLEEP_MINUTES), timer.minutes to timer.custom)
+            assertTrue("$tapped ends ${timer.endsAt - before} ms from the tap", timer.endsAt - minutes * 60_000 in before..SystemClock.elapsedRealtime())
+        }
+    }
+
+    @Test
+    fun aBookmarkAndAPartOfASongPlayingStartWhereItIsNow() {
+        val extras = PlayerGraph.extras(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            extras.ready.value
+        }
+        val before = extras.state.value
+        val sheets = sheets(moodUi(seed))
+        try {
+            compose.runOnIdle {
+                // At 1:02 five seconds ago.
+                val ui = moodUi(seed).copy(playing = true, positionMs = 62_000, at = SystemClock.elapsedRealtime() - 5_000)
+                for (route in listOf(PlayerRoute.BOOKMARK, PlayerRoute.REPEAT_PART)) assertTrue(sheets.route(route, ui, Settings().library, null))
+            }
+            assertEquals(listOf(67_000L), extras.state.value.bookmarksOf(seed.path).map { it.positionMs })
+            assertEquals(67_000L, extras.state.value.part?.startMs)
+        } finally {
+            compose.runOnUiThread { extras.change { before } }
+        }
     }
 
     @Test
