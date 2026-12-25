@@ -8,6 +8,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SortSongs
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -18,8 +19,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
-/** The library kept current: read once, again only when MediaStore says its songs changed, regrouped when the filters change. */
+/** The library kept current: read once, again only when MediaStore says its songs changed or a look finds they did, regrouped when the filters change. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class LibraryRepositoryTest {
     private val lantern = song("Music/Harbour Glass/01 Paper Lantern.mp3", album = "Harbour Glass")
@@ -186,6 +190,37 @@ class LibraryRepositoryTest {
         runCurrent()
         assertEquals(2, source.reads)
         assertEquals(listOf(lantern, bell), repository.library().songs)
+    }
+
+    @Test
+    fun `looks that follow a change go on while songs come and end when a look finds nothing or cannot read`() = runTest {
+        val repository = repository()
+        backgroundScope.launch { repository.keepLooking(3.seconds) }
+        advanceTimeBy(1.seconds)
+        source.result = SongsRead.Songs(listOf(lantern, bell))
+        source.stampNow = "v1:2"
+        advanceTimeBy(3.seconds)
+        assertEquals(listOf(lantern, bell), repository.library().songs)
+
+        source.result = SongsRead.Songs(listOf(bell))
+        source.stampNow = "v1:3"
+        advanceTimeBy(1.minutes)
+        assertEquals(listOf(bell), repository.library().songs)
+        assertEquals(3, source.reads)
+        // The first, one for each change, and the one that finds nothing.
+        assertEquals(4, source.stamps)
+        advanceTimeBy(1.hours)
+        assertEquals(4, source.stamps)
+
+        // One look more after this change, and it can't read.
+        source.stampNow = "v1:4"
+        repository.look()
+        runCurrent()
+        source.result = SongsRead.Unavailable("IOException")
+        source.stampNow = null
+        advanceTimeBy(1.hours)
+        assertEquals(5, source.reads)
+        assertEquals(6, source.stamps)
     }
 
     @Test
