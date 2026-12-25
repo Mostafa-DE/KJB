@@ -621,7 +621,7 @@ class MusicImportIosTest {
         import.addFiles(listOf(second))
         assertEquals(1, openAtStart.first())
         assertEquals(1 to 0, first.opens to second.opens)
-        assertEquals(1, second.opened, "closed as it was never opened")
+        assertEquals(1, second.opened, "times opened")
         go.complete(Unit)
 
         assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())

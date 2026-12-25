@@ -51,6 +51,7 @@ import app.lyrify.sharedui.add_files_line
 import app.lyrify.sharedui.add_left_out
 import app.lyrify.sharedui.add_lyrics
 import app.lyrify.sharedui.add_more
+import app.lyrify.sharedui.add_no_more_room
 import app.lyrify.sharedui.add_no_room
 import app.lyrify.sharedui.add_no_room_message
 import app.lyrify.sharedui.add_no_room_rest
@@ -143,7 +144,7 @@ internal fun AddMusicSheet(
             else -> getString(Res.string.add_none)
         }
         val text = when (leftOut) {
-            null -> getString(Res.string.add_no_room_message)
+            null -> if (left.songs.isEmpty() && left.lyrics == 0) getString(Res.string.add_no_room_message) else getString(Res.string.add_no_more_room, came)
             0 -> came
             else -> getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
         }

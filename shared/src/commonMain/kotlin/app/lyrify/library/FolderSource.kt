@@ -67,8 +67,8 @@ class NoRoomException : IOException("no room")
 /**
  * The songs an import added, those that were there already, and the names of the files it left out: those KJB can't play
  * here (S-7) and those that couldn't be copied. [noRoom] counts the songs, and .lrc files picked by themselves,
- * it did not get to once the phone was full, null when nobody knows how many (a folder iOS had no room to bring here), and
- * [lyrics] the .lrc files that came without a new song.
+ * it did not get to once the phone was full, null when nobody knows how many (a folder iOS had no room to bring here, or one
+ * picked after the phone was full), and [lyrics] the .lrc files that came without a new song.
  */
 data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int? = 0, val lyrics: Int = 0)
 
