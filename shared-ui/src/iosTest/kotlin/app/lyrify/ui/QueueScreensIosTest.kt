@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -193,6 +194,31 @@ class QueueScreensIosTest {
         onNodeWithText("Night Ferry").performClick()
         waitForIdle()
         assertEquals(Page.Queue("q3"), nav.state.stacks[DockTab.LIBRARY]?.lastOrNull()?.page)
+    }
+
+    @Test
+    fun aRowSwipedToTheStartOpensByTheFingersWayAndSpeedAsOnAndroid() = runComposeUiTest {
+        showQueuesPage()
+        // In dp, all short of half of what opens.
+        val pulls = listOf(
+            Triple("a quick flick", List(6) { 10 }, true),
+            Triple("a flick that starts gently", GENTLE_FLICK, true),
+            Triple("a slow pull", List(50) { 1 }, false),
+        )
+        val opened = pulls.associate { (pull, moves) ->
+            pullBy(onNodeWithText("Night Ferry"), { center }, moves.map { it * density.density }, way = Offset(-1f, 0f))
+            val open = onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty()
+            // A tap on the row shuts it.
+            if (open) onNodeWithText("Night Ferry").performClick()
+            waitForIdle()
+            pull to open
+        }
+        assertEquals(pulls.associate { (pull, _, opens) -> pull to opens }, opened)
+        // Open, its buttons still take their tap, though they lie on what is dragged.
+        pullBy(onNodeWithText("Night Ferry"), { center }, List(6) { 10 * density.density }, way = Offset(-1f, 0f))
+        onNodeWithText("Delete").performClick()
+        waitForIdle()
+        assertEquals(listOf("delete q3"), asked)
     }
 
     @Test
