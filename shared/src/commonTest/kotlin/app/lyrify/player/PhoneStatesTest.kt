@@ -53,6 +53,7 @@ class PhoneStatesTest {
      */
     private inner class FakeCamp : CampHold {
         override var holds = false
+        override val following get() = this@PhoneStatesTest.following
         override var spareMs = PhoneStates.TASK_SPARE_MS
         var front = true
         var starts = true
@@ -92,9 +93,9 @@ class PhoneStatesTest {
     private val items = (1..2).map { Projected(it.toLong(), song("Music/Harbour Glass/0$it Paper Lantern $it.flac", album = "Harbour Glass", track = it, durationMs = 180_000)) }
     private val graph = SlotEngineTest.FakeNodeGraph().apply { items.forEach { formats[it.song.path] = SongFormat(48_000, 180 * 48_000L) } }
     private val engine: SlotEngine = SlotEngine(graph, object : SlotListener {
-        /** Each pause the player makes itself is told, and an emptied queue is none. As IosPlayerGraph's listener does. */
+        /** Each pause the player makes itself is told, and an emptied queue, but for a Camp's follower. As IosPlayerGraph's listener does. */
         override fun onEnded() {
-            if (engine.loaded.isNotEmpty()) states.pause()
+            if (!following) if (engine.loaded.isEmpty()) states.emptied() else states.pause()
         }
 
         override fun onError(error: SlotError, next: Int) {
@@ -474,7 +475,7 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a queue emptied once a call had paused it starts nothing at the call's end but in a live Camp`() {
+    fun `a queue emptied once a call had paused it starts nothing at the call's end but in a live Camp this phone follows`() {
         val pauses = listOf(
             "ten minutes long" to { after(FollowPort.SUPPRESS_LIMIT_MS + 1) },
             "its task over" to {
@@ -496,14 +497,39 @@ class PhoneStatesTest {
             assertFalse(engine.playWhenReady, "$what, the next queue started by itself")
         }
 
-        playing()
-        call()
-        after(FollowPort.SUPPRESS_LIMIT_MS + 1)
-        engine.load(emptyList(), -1, 0)
         camp.holds = true
-        forget()
-        callEnds()
-        assertEquals(listOf("activate true"), activations)
+        for (follows in listOf(true, false)) {
+            following = false
+            playing()
+            call()
+            after(FollowPort.SUPPRESS_LIMIT_MS + 1)
+            following = true
+            engine.load(emptyList(), -1, 0)
+            following = follows
+            forget()
+            callEnds()
+            assertEquals(if (follows) listOf("activate true") else emptyList(), activations)
+        }
+    }
+
+    @Test
+    fun `a queue put on in a call after the one it had paused was emptied stays silent at the call's end`() {
+        for (away in listOf(false, true)) {
+            camp.holds = false
+            playing()
+            call()
+            states.inFront(false)
+            states.taskExpired()
+            states.inFront(true)
+            // A member away on their own music: the Camp is live, and puts nothing on here.
+            camp.holds = away
+            engine.load(emptyList(), -1, 0)
+            engine.load(items, 0, 0)
+            forget()
+            callEnds()
+            assertEquals(emptyList(), activations, "away $away")
+            assertFalse(engine.playWhenReady, "away $away, started by itself")
+        }
     }
 
     @Test

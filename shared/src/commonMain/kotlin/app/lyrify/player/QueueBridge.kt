@@ -296,7 +296,8 @@ class QueueBridge(
     private val port: PlayerPort,
     private val repeat: () -> Repeat = { Repeat.OFF },
     private val coverVersion: (String) -> Int = { 0 },
-    private val stop: () -> Unit = {},
+    /** Told whether a song was put on in its place ([QueueBook.jumps]), as a live Camp's follower does, rather than an edit taking it. */
+    private val stop: (putOn: Boolean) -> Unit = {},
 ) {
     private var loadedId: String? = null
     private var jumps: Long = 0
@@ -347,7 +348,7 @@ class QueueBridge(
         if (leaves) {
             // The song playing leaves: the player moves to the queue's song before any edit, stopped first when it would
             // end there. A song it does not hold yet: the queue loads there.
-            if (stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop()
+            if (stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop(jumped && !edited)
             val at = projected.getOrNull(start)?.let { port.loaded.indexOf(it.uid) } ?: -1
             if (at < 0) {
                 paths = projected.associate { it.uid to it.song.path }

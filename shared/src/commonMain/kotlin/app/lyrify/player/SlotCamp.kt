@@ -64,9 +64,6 @@ interface PlayerCamp : CampHold {
     /** The live Camp's id, null outside one ([PlayerUiPort.liveCamp]). */
     val liveCamp: StateFlow<String?>
 
-    /** The follower drives the player: a song that fails or leaves the queue is left to it, and the queue's end does not park it. */
-    val following: Boolean
-
     /**
      * The person's Next, Previous or seek ([toMs]) on this phone's player as its Camp's ([campIntents]), as on Android: true
      * when the Camp takes it, and the player is left as it is.
@@ -111,10 +108,17 @@ class SlotCamp(
 
     override val view: StateFlow<CampView> get() = camp.view
 
-    /** No more once the Camp is over, though its loop has yet to let go. */
-    override var following: Boolean = false
+    /**
+     * The follower drives the player: a song that fails or leaves the queue is left to it, and the queue's end does not park
+     * it. No more once the Camp is over, though its loop has yet to let go.
+     */
+    override var following = false
         get() = field && camp.view.value.phase in Camp.LIVE
-        private set
+        private set(on) {
+            // Emptied here while it followed: a call's end would play the next queue put on.
+            if (field && !on && engine.loaded.isEmpty()) phone().emptied()
+            field = on
+        }
 
     override val liveCamp: StateFlow<String?> = camp.view.map { view -> view.campId?.takeIf { view.phase in Camp.LIVE } }.stateIn(scope, SharingStarted.Eagerly, null)
 

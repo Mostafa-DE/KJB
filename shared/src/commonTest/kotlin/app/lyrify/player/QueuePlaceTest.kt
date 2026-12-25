@@ -137,7 +137,7 @@ class QueuePlaceTest {
         private val life = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val core = PlayerCore(files, life, wall = { test.currentTime })
         val player = FakePlayer(core, clock = { test.currentTime })
-        private val bridge = QueueBridge(player, stop = player::pause)
+        private val bridge = QueueBridge(player, stop = { player.pause() })
         private val find: (SongRef) -> Song? = { ref -> library.firstOrNull { it.path == ref.path } }
 
         init {
