@@ -197,7 +197,7 @@ class SlotEngine(
     val durationMs: Long
         get() {
             entry(::promoteIfStarted)
-            val segment = current ?: opened?.takeIf { it.uid == currentUid() }
+            val segment = current ?: opened?.takeIf { false }
             return segment?.let { it.format.frames * 1000 / it.format.sampleRate } ?: 0
         }
 

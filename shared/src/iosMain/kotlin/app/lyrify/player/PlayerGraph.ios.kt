@@ -223,7 +223,6 @@ class IosPlayerGraph internal constructor(
     fun close(): Job {
         notices.forEach(NSNotificationCenter.defaultCenter::removeObserver)
         drive(false)
-        parts.stopped()
         engine.release()
         return scope.coroutineContext.job.also { it.cancel() }
     }
@@ -270,7 +269,6 @@ class IosPlayerGraph internal constructor(
         }
 
         override fun onError(error: SlotError, next: Int) {
-            parts.failed()
             // No song of the queue could be read: the engine stopped by itself.
             if (!engine.playWhenReady) states.pause()
         }
