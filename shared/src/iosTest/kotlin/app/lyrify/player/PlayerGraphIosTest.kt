@@ -1938,6 +1938,36 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a Play tapped in KJB that iOS refuses is said once and one from the lock screen or headphones never`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        val said = mutableListOf<ExtrasSaid>()
+        scope.launch(Dispatchers.Unconfined) { player.extras.said.collect { said += it } }
+        refuses = true
+        player.setPlayWhenReady(true, tapped = true)
+        pump()
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = false)), said)
+        press(buttons.playCommand)
+        press(buttons.togglePlayPauseCommand)
+        post(UIApplicationDidEnterBackgroundNotification)
+        press(buttons.playCommand)
+        post(UIApplicationWillEnterForegroundNotification)
+        pump()
+        assertEquals(1, said.size, "$said")
+
+        refuses = false
+        player.setPlayWhenReady(true, tapped = true)
+        until("heard") { player.playing.value }
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        assertEquals(1, said.size, "$said")
+        refuses = true
+        player.setPlayWhenReady(true, tapped = true)
+        pump()
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = true)), said.drop(1))
+    }
+
+    @Test
     fun `a Play the player gives up on later shows paused again`() {
         songs = listOf(song("Music/long-48000-0.wav"))
         val player = paused()
