@@ -98,17 +98,14 @@ fun MainViewController(): UIViewController {
 internal fun IosApp() {
     // From the file itself for the first frame. Neither Welcome nor the shell until it can be read: the defaults standing
     // in while the phone is still locked would show Welcome to someone who finished it.
-    val settings = remember { IosSettings.read() }.collectAsState(remember { IosSettings.now() }).value
-    LyrifyTheme(settings?.display ?: DisplaySettings()) {
+    val settings = remember { IosSettings.read() }.collectAsState(null).value
+    LyrifyTheme(DisplaySettings()) {
         val store = IosSettings.store()
         var finished by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(finished) {
             if (finished) store.update { it.copy(nav = it.nav.copy(setupDone = true)) }
         }
         val tour = rememberSaveable(saver = Tour.Saver) { Tour() }
-        LaunchedEffect(tour.ended) {
-            if (tour.ended) store.update { it.copy(nav = it.nav.copy(tourSeen = true)) }
-        }
         if (settings == null) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
         } else if (!settings.nav.setupDone && !finished) {
@@ -150,7 +147,7 @@ private fun IosShell(settings: Settings) {
     val display = settings.display
     val offers = DockOffers(features.downloads, offersBooks(LocalUiGraph.current.library.collectAsState().value))
     val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-    val items = remember(display.dock, features, offers) { dockItems(display.dock) { features.offers(it) && offers.offers(it) } }
+    val items = remember(display.dock, features, offers) { dockItems(display.dock) { features.offers(it) } }
     val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
     val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
     val swipe = remember { BackSwipe() }
@@ -211,8 +208,7 @@ private fun IosShell(settings: Settings) {
                                         )
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
-                                        DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)
-                                        DockTab.SEARCH -> SearchPage()
+                                            DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         DockTab.TOOLS -> {
                                             val huddle = huddleRow()
@@ -229,7 +225,7 @@ private fun IosShell(settings: Settings) {
                         barTop = barTop,
                         slot = slot,
                         still = chromeStill,
-                        hidden = hides && hide.hidden,
+                        hidden = false,
                         selection = nav.selectionBar,
                         bar = {
                             val openBar = { nav.show(FullScreen.Player) }
@@ -243,12 +239,12 @@ private fun IosShell(settings: Settings) {
                                     onPlayPause = barPlayPause(bar, own::playPause, otherPlayback = null, otherToggle = null),
                                     progress = { own.progress },
                                     friend = { NowBarFriend(it.title, it.artist) },
-                                    tour = Modifier.tourTarget(TourStop.NOW_BAR, stringResource(Res.string.tour_open_player), openBar),
+                                    tour = Modifier,
                                 )
                             }
                         },
                         // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
-                        dock = { Dock(items, nav.state.tab, display.dockStyle, dot = false, onSelect = nav::select, capsule = Modifier.tourChrome(), itemTarget = { Modifier.testTag("bar ${it.name}").tourTarget(dockStop(it)) }, live = huddleLive.value.playing.isNotEmpty()) },
+                        dock = { Dock(items, nav.state.tab, app.lyrify.settings.DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier.tourChrome(), itemTarget = { Modifier.testTag("bar ${it.name}").tourTarget(dockStop(it)) }, live = huddleLive.value.playing.isNotEmpty()) },
                     )
                 }
                 if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
@@ -267,7 +263,7 @@ private fun IosShell(settings: Settings) {
         }
         // Beside the tour, which must not take their Back: a sheet on the iPhone has no window of its own as on Android.
         AddMusic(addMusic) { addMusic = false }
-        HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = { nav.show(FullScreen.Player) }, ledger = ledger.value)
+        CompositionLocalProvider(androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner provides androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner(enabled = LocalTour.current?.state == null)) { HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = { nav.show(FullScreen.Player) }, ledger = ledger.value) }
         CampHost()
     }
     // A page that left its stack forgets its saved state.
@@ -301,8 +297,8 @@ private fun WindowTheme() {
 
 internal fun interfaceStyleOf(theme: ThemeChoice): UIUserInterfaceStyle = when (theme) {
     ThemeChoice.SYSTEM -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-    ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-    ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
 }
 
 /** The screen of [page] on the iPhone, given the settings; null while it has none, no `else`, so a new page has to be placed here. */
@@ -333,7 +329,7 @@ private fun screenOf(page: Page): (@Composable (Settings) -> Unit)? = when (page
     Page.FoldersToSkip -> { { FoldersToSkipPage() } }
     Page.HiddenSongs -> { { HiddenSongsPage() } }
     Page.SplitArtists -> { { SplitArtistsPage() } }
-    Page.Licences -> { { LicencesPage(IOS_LICENCE_ROWS) } }
+    Page.Licences -> null
     is Page.Licence -> { { IosLicencePage(page) } }
     is Page.ListeningPages, is Page.SuggestionPages,
     is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,

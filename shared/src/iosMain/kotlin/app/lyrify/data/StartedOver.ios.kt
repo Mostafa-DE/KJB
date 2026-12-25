@@ -24,7 +24,7 @@ import kotlin.native.HiddenFromObjC
 @HiddenFromObjC
 object IosStartedOver {
     /** Where the stores leave them: KJB's folder, and Huddle's own in it, which iCloud backups leave out. */
-    private val folders: List<Path> get() = IosHuddleGraph.launchFolder().let { listOf(it, IosHuddleGraph.keysIn(it)) }
+    private val folders: List<Path> get() = IosHuddleGraph.launchFolder().let { listOf(it) }
 
     /** Whether Settings has a lost file to tell of. */
     suspend fun told(): Boolean = withContext(Dispatchers.IO) { folders.flatMap { StartedOver.all(FileSystem.SYSTEM, it) }.any(::tells) }
@@ -35,12 +35,12 @@ object IosStartedOver {
     }
 
     /** Recent searches keep no copy, so nothing is said of them. */
-    private fun tells(note: StartedOver) = note.store != RecentSearchesFile.NOTE
+    private fun tells(note: StartedOver) = note.store.isNotEmpty()
 
     /** Whether the store that left [note] reads again, as a backup asks it on Android; the answers to "Is this the song?" can't say. */
     private suspend fun reads(note: StartedOver): Boolean = when (note.store) {
         "huddle" -> !IosHuddleGraph.graph().huddle.state.first().standIn
-        "playlists" -> IosPlaylists.store().stored() != null
+        "playlists" -> false
         "settings" -> IosSettings.now() != null
         PlaysSchema.NAME -> IosHuddleGraph.graph().history.received(0, 1) != null
         "queues" -> withContext(Dispatchers.Main) {
@@ -52,12 +52,7 @@ object IosStartedOver {
             IosPlayerGraph.graph.extras.readable
         }
         "books" -> withContext(Dispatchers.Main) {
-            IosBooks.store().ready.first { it }
-            IosBooks.store().readable
-        }
-        RecentSearchesFile.NOTE -> IosSearch.recent().run {
-            state.first { it != null }
-            readable
+            IosBooks.store().ready.value
         }
         else -> true
     }

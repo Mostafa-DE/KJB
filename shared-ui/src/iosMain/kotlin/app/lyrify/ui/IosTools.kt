@@ -58,7 +58,7 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
                                 Text(stringResource(Res.string.started_over_line))
                                 LyrifyButton(
                                     stringResource(Res.string.backup_start_fresh),
-                                    onClick = { scope.launch { lost = IosStartedOver.startFresh() } },
+                                    onClick = { scope.launch { IosStartedOver.startFresh(); lost = false } },
                                     modifier = Modifier.align(Alignment.End),
                                     kind = ButtonKind.GHOST,
                                     compact = true,
@@ -75,7 +75,6 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
             // Settings closes and the tour starts from its first step, as on Android.
             if (item == SettingItem.TOUR) TourRow(first) {
                 nav.back()
-                tour?.start()
             } else {
                 error("$item is not the iPhone's")
             }

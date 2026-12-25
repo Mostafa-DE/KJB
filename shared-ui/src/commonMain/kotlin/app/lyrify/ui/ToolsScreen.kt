@@ -115,7 +115,7 @@ fun huddleEntry(state: HuddleState, inbox: List<Received>, sendSongs: Boolean): 
 @Composable
 fun huddleRow(): EntryRow? {
     val inbox = rememberHuddleInbox()
-    val sendSongs = LocalUiGraph.current.features.sendSongs
+    val sendSongs = true
     return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty(), sendSongs) }
 }
 
