@@ -1424,7 +1424,9 @@ class HuddleGraphIosTest {
         val at = Clock.System.now().toEpochMilliseconds()
         made.camp.received(rook, Message.CampSignal("i1", at, campId, CampSignalType.INVITE, song = card.song, startedAt = at))
         assertTrue(made.camp.join(campId))
-        made.camp.received(rook, Message.CampState("s1", at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = card.song, hash = card.file.hash, membersKeep = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren"))))
+        // As the switch in the Camp: Save is offered only where the host lets members keep its songs.
+        made.camp.keep(false)
+        made.camp.received(rook, Message.CampState("s1", at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = card.song, hash = card.file.hash, members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren"))))
         val share = Message.Share("m2", at, Card(CardKind.SONG, listOf(card.song), file = card.file.copy(campId = campId)))
         made.files.received(rook, share)
         made.camp.received(rook, share)
