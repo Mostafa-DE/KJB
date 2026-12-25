@@ -125,6 +125,7 @@ class ExtrasDriver(
         lastMs = port.positionMs
         path.value = song?.path
         if (song == null) return
+        extras.started = true
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null

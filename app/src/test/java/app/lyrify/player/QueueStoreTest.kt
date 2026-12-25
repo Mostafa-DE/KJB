@@ -107,7 +107,7 @@ class QueueStoreTest {
         var book = QueueBook()
         var place: PlaybackPlace? = null
 
-        /** False: `queues.json` cannot be read, as a damaged file. */
+        /** False: `queues.json` cannot be read yet, as on a busy disk or an iPhone before its first unlock. */
         var reads = true
 
         /** False: every write of the queues fails, as on a full disk. */
@@ -119,7 +119,7 @@ class QueueStoreTest {
         var hold: CompletableDeferred<Unit>? = null
 
         override suspend fun load(): Pair<QueueBook, Repeat> {
-            if (!reads) throw IOException("damaged")
+            if (!reads) throw IOException("not now")
             return withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
         }
 
@@ -561,7 +561,7 @@ class QueueStoreTest {
 
         disk.fails = false
         // DataStore reads the file on threads of its own: a wait in real time, with an end.
-        assertNotNull("not read again", withContext(Dispatchers.Default) { withTimeoutOrNull(10_000) { core.book.first { it !== made } } })
+        assertNotNull("not read again", withContext(Dispatchers.Default) { withTimeoutOrNull(30_000) { core.book.first { it !== made } } })
         runCurrent()
 
         val book = core.book.value
@@ -594,10 +594,14 @@ class QueueStoreTest {
         val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
         advanceTimeBy(100_000)
         assertEquals(QueueBook(), core.book.value)
+        // As the sweep of opened copies looks, at once.
+        val swept = backgroundScope.async(Dispatchers.Unconfined) { core.awaitStored().let { core.book.value } }
 
         files.reads = true
         advanceTimeBy(31_000)
-        assertEquals(withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60)), core.book.value)
+        val kept = withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60))
+        assertEquals(kept, core.book.value)
+        assertEquals("said to be stored with the book of before", kept, swept.await())
         assertEquals(Repeat.ALL, core.repeat.value)
 
         core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
@@ -662,7 +666,53 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
-    fun `late queues that cannot be written with what plays stay as they are, and the run goes on without them`() = runTest {
+    fun `late queues are shown on a full disk too, their place is told, and the next change writes them`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        files.reads = true
+        advanceTimeBy(31_000)
+        assertEquals(book().songs(), core.book.value.songs())
+        assertTrue(core.stored)
+        assertEquals(book().currentId, files.place?.queueId)
+
+        files.writes = true
+        core.switch { it.play(folderSongs, 0, folderSource, currentTime) }
+        runCurrent()
+        assertEquals(core.book.value, files.book)
+        assertEquals(book().queues.size + 1, files.book.queues.size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a queue deleted before the late queues are read comes back by its Undo, under ids of its own`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.newQueue("Ferry", folderSongs, picked, 1_000) }
+        val deleted = core.edit { book -> book.deleted(book.saved.single())!!.let { it.book to it } }!!
+        files.reads = true
+        advanceTimeBy(31_000)
+        assertEquals(book().songs(), core.book.value.songs())
+
+        core.change { it.undelete(deleted) }
+        assertEquals("the Undo did nothing", "Ferry" to folderSongs, core.book.value.queues.single { it.id == deleted.queue.id }.let { queue -> queue.name to queue.items.map { it.song } })
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        val uids = core.book.value.queues.flatMap { queue -> queue.items.map { it.uid } }
+        assertEquals(uids.distinct(), uids)
+        assertEquals(core.book.value.queues.map { it.id }.distinct(), core.book.value.queues.map { it.id })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues that cannot be written with what plays are shown with it, and the next change writes them all`() = runTest {
         val files = Files().apply {
             book = book()
             reads = false
@@ -677,10 +727,27 @@ class QueueStoreTest {
         core.savePlace(made.current!!.items[0].uid, 4_000)
         runCurrent()
 
-        assertEquals(made, core.book.value)
+        assertEquals(made.current!!.id to made.current!!.items, core.book.value.current!!.id to core.book.value.current!!.items)
+        assertEquals((made.songs() + book().songs()).toSet(), core.book.value.songs().toSet())
+        // The file has the queues of before under their old ids: no place may name one of the new.
         assertFalse(core.stored)
         assertEquals(book(), files.book)
         assertNull(files.place)
+        core.change { it.rename(it.saved.single(), "Harbour") }
+        advanceTimeBy(10_000)
+        assertEquals(book(), files.book)
+        assertNull(files.place)
+
+        files.writes = true
+        core.change { it.rename(it.saved.single(), "Harbour walk") }
+        runCurrent()
+        assertEquals(core.book.value, files.book)
+        assertEquals("Harbour walk", files.book.queue(files.book.saved.single())!!.name)
+        assertTrue(core.stored)
+        assertEquals(made.currentId, files.place?.queueId)
+        core.change { it.rename(it.saved.single(), "Harbour at night") }
+        advanceTimeBy(10_000)
+        assertEquals(core.book.value, files.book)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)

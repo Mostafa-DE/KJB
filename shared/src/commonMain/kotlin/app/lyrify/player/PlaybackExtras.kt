@@ -15,16 +15,16 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.dropWhile
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -383,6 +383,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
+    /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
+    var started = false
+
+    /** Whether the state read only later is in. */
+    private val late = MutableStateFlow(false)
+
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
@@ -414,14 +420,25 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep(read) }
             _ready.value = true
             if (!refused) return@launch
-            val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
+            val stored = ReadAgain().read(storage::load)
+            val kept = if (started) stored.copy(part = null) else stored
             readable = true
             usualKept = kept.usual
             val now = _state.value.over(kept, unplaced)
             unplaced.retainAll(kept.places.keys)
             _state.value = now
-            keep(kept)
+            late.value = true
+            keep(stored)
         }
+    }
+
+    /**
+     * Each library read of [libraries], once the state is read, and the last one again for a state read later: a moved song's
+     * state follows it, and songs gone leave (never on an empty read).
+     */
+    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+        _ready.first { it }
+        combine(libraries, late) { library, _ -> library }.collect { library -> change { it.followLibrary(library) } }
     }
 
     /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */

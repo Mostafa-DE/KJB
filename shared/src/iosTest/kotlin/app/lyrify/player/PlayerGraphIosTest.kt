@@ -549,6 +549,19 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a song moved before the first unlock is followed once the queue kept is read`() {
+        songs = listOf("first-48-mono.wav", "second-44-stereo.wav").mapIndexed { at, name -> song("Music/$name", id = at + 1L) }
+        keptBefore()
+        songs = listOf(song("Archive/first-48-mono.wav", id = 1), songs[1])
+        locked = true
+        val woken = player()
+        until("shown empty") { woken.core.ready.value }
+
+        locked = false
+        until("followed") { woken.core.book.value.current?.items?.map { it.song.path } == songs.map { it.path } }
+    }
+
+    @Test
     fun `a song playing at the first unlock is heard whole and the queue kept is with it for the next run`() {
         val at = keptBefore()
         val before = songs
@@ -562,6 +575,7 @@ class PlayerGraphIosTest {
 
         locked = false
         until("the queue kept is there") { woken.core.book.value.queues.size == 2 }
+        assertTrue(woken.engine.playWhenReady, "the songs had ended before the queues were read")
         assertEquals(loaded, woken.engine.loaded)
         until("parked") { !woken.engine.playWhenReady }
         output.render(12)
