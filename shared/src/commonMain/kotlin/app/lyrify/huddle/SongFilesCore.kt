@@ -104,6 +104,9 @@ interface FilePhone {
     /** Whether the player reads a song file still arriving ([SongFiles.source]); the iPhone's opens whole files alone ([SongFiles.file]). */
     val playsArriving: Boolean get() = true
 
+    /** Whether this phone plays a song file with this [ending], without its dot: one it can't is never fetched unless Download is tapped. */
+    fun plays(ending: String): Boolean = true
+
     /** Whether a song of [size] bytes fits on the disk, with room to spare. */
     fun room(size: Long): Boolean
 

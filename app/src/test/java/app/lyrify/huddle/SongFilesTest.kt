@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import android.content.ContextWrapper
 import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DownloadFolders
+import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
@@ -12,9 +13,13 @@ import app.lyrify.library.SongsRead
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.ui.CopyState
 import app.lyrify.ui.PanelLyrics
+import app.lyrify.ui.campGetting
+import app.lyrify.ui.copyState
 import app.lyrify.ui.picture
 import app.lyrify.ui.readLrc
+import app.lyrify.ui.shown
 import app.lyrify.ui.songLyrics
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -1144,6 +1149,127 @@ class SongFilesTest {
         again.start()
         assertEquals(FileStage.EXPIRED, again.incoming.value.getValue(heldId).stage)
         assertFalse("never fetched by itself", receiver.phone.receives.any { it.first == heldId })
+    }
+
+    // A song file this phone can't play ([FilePhone.plays])
+
+    @Test
+    fun `a friend's song an iPhone can't play stays on the server with Download songs on, its sender told nothing, and any other comes`() = runTest(timeout = 30.seconds) {
+        for (iphone in listOf(true, false)) {
+            val server = FakeFiles { 1_000L }
+            val receiver = Side("receiver-$iphone", server, listOf(juniper)).apply { if (iphone) iphone() }
+            val files = receiver.files(backgroundScope)
+            val held = ArrayList<String>()
+            for ((at, ending) in listOf("opus", "OPUS", "mp3", "MP3").withIndex()) for (onRequest in listOf(false, true)) {
+                val (fileId, card) = sent(server, Random(1_000 + 10 * at + (if (onRequest) 1 else 0) + if (iphone) 100 else 0).nextBytes(10_000), backgroundScope)
+                receiver.phone.receives.clear()
+                receiver.friends.posts.clear()
+                files.received(juniper, Message.Share("m-$fileId", 2_000, card.copy(file = card.file!!.copy(ext = ending, onRequest = onRequest))))
+                val said = "$ending, an iPhone: $iphone, on request: $onRequest"
+                val comes = !iphone || ending.lowercase() == "mp3"
+                if (!comes) held += fileId
+                assertEquals(said, if (comes) FileStage.WAITING else FileStage.HELD, files.incoming.value.getValue(fileId).stage)
+                assertEquals(said, if (comes) listOf(fileId to false) else emptyList<Any>(), receiver.phone.receives.toList())
+                assertEquals(said, if (comes && onRequest) listOf(CampSignalType.WANT to fileId) else emptyList(), receiver.friends.posts.map { (_, _, message) -> (message as Message.CampSignal).let { it.type to it.fileId } })
+            }
+            assertEquals("an iPhone: $iphone", if (iphone) 4 else 0, held.size)
+            assertTrue("no byte asked for", "download" !in server.calls)
+
+            // KJB started again.
+            receiver.phone.receives.clear()
+            val again = receiver.files(backgroundScope)
+            again.start()
+            assertEquals(held.associateWith { FileStage.HELD }, held.associateWith { again.incoming.value.getValue(it).stage })
+            assertFalse(receiver.phone.receives.any { it.first in held })
+        }
+    }
+
+    @Test
+    fun `Get their copy answered with a song an iPhone can't play leaves it on the server and says so at once, and one it plays comes`() = runTest(timeout = 30.seconds) {
+        for (iphone in listOf(true, false)) for (auto in listOf(true, false)) {
+            var now = 1_000L
+            val server = FakeFiles { 1_000L }
+            val receiver = Side("asker-$iphone-$auto", server, listOf(juniper), clock = { now }).apply { if (iphone) iphone() }
+            receiver.phone.autoDownload = auto
+            val files = receiver.files(backgroundScope)
+            for ((at, ending) in listOf("opus", "mp3").withIndex()) {
+                val said = "$ending, an iPhone: $iphone, Download songs on: $auto"
+                val song = lantern.copy(title = "Copper Moon $ending")
+                val (fileId, card) = sent(server, Random(1_300 + at + (if (iphone) 10 else 0) + if (auto) 20 else 0).nextBytes(10_000), backgroundScope)
+                now += 100
+                assertTrue(files.getCopy(juniper.id, song))
+                assertEquals(said, CopyState.Asked, copyState(juniper, song, files.wants.value, files.incoming.value.values))
+                files.received(juniper, Message.Share("m-$fileId", now, card.copy(songs = listOf(song), file = card.file!!.copy(ext = ending))))
+
+                val comes = !iphone || ending == "mp3"
+                assertTrue("$said: answered", files.wants.value.isEmpty())
+                val copy = copyState(juniper, song, files.wants.value, files.incoming.value.values) as CopyState.File
+                assertEquals(said, if (comes) FileStage.WAITING else FileStage.HELD, copy.file.stage)
+                assertEquals("$said: as the row draws it", if (comes) FileStage.WAITING else FileStage.FAILED, copy.file.shown(receiver.phone.playable))
+                assertFalse("$said: not offered again", copy.offered(receiver.phone.playable))
+                assertEquals(said, comes, receiver.phone.receives.any { it.first == fileId })
+            }
+        }
+    }
+
+    @Test
+    fun `a friend's song an iPhone can't play stays on the server as the Camp that holds its card ends or KJB starts again, its sender told nothing`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            var seed = 1_500
+            // Left on the server with Download songs on, or by Get their copy with it off, or asked about first.
+            for ((stage, yes) in listOf(FileStage.HELD to false, FileStage.HELD to true, FileStage.OTHER_COPY to false)) for (killed in listOf(false, true)) {
+                val said = "$stage, asked for: $yes, KJB killed: $killed"
+                val server = FakeFiles { 1_000L }
+                val (fileId, card) = sent(server, Random(seed).nextBytes(10_000), scope)
+                val receiver = Side("receiver-${seed++}", server, listOf(juniper)).iphone()
+                receiver.phone.autoDownload = !yes
+                val files = receiver.files(scope)
+                val held = IncomingFile(fileId, juniper.id, lantern, card.file!!.copy(ext = "opus", onRequest = true), stage, at = 900, yes = yes)
+                files.putIncoming(listOf(held))
+                server.files.getValue(fileId).tokens += "t-camp"
+                files.fetch(held.file.copy(campId = "k".repeat(22), token = "t-camp", onRequest = false), CampFetch.TEMPORARY)
+                withTimeoutOrNull(5_000) { files.incoming.first { it[fileId]?.card == held } }
+                assertEquals("$said: the Camp's", FileStage.FAILED to held, files.incoming.value.getValue(fileId).let { it.stage to it.card })
+
+                val after = if (killed) receiver.files(scope).also { it.start() } else files.also { it.ended() }
+                withTimeoutOrNull(5_000) { after.incoming.first { it[fileId]?.friendId == juniper.id } }
+                assertEquals(said, held, after.incoming.value[fileId])
+                assertTrue(said, receiver.phone.receives.isEmpty() && "download" !in server.calls && receiver.friends.posts.isEmpty())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a Camp's song an iPhone can't play is never fetched, so the Camp says its own music plays, and the Camp's next song comes`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            for (how in CampFetch.entries) {
+                val server = FakeFiles { 1_000L }
+                val (opusId, opus) = sent(server, Random(1_700 + how.ordinal).nextBytes(10_000), scope)
+                val (nextId, next) = sent(server, Random(1_710 + how.ordinal).nextBytes(10_000), scope)
+                val receiver = Side("receiver-$how", server, listOf(juniper)).iphone()
+                val files = receiver.files(scope)
+                fun getting(hash: String) = campGetting(CampView(CampPhase.LISTENING, hostName = "Juniper", filling = true), lantern, hash, files.incoming.value, files.streaming.value)
+                val song = opus.file!!.copy(ext = "opus", campId = "k".repeat(22))
+                files.fetch(song, how)
+                withTimeoutOrNull(5_000) { files.incoming.first { it[opusId]?.stage == FileStage.FAILED } }
+                assertEquals("$how", FileStage.FAILED to (how != CampFetch.KEEP), files.incoming.value.getValue(opusId).let { it.stage to it.temporary })
+                assertNull("$how: not Getting", getting(song.hash))
+                assertNull("$how", files.playable(song.hash))
+
+                val comes = next.file!!.copy(campId = "k".repeat(22))
+                files.fetch(comes, how)
+                withTimeoutOrNull(5_000) { while (files.playable(comes.hash) == null) delay(10) }
+                assertNotNull("$how: the next one", files.playable(comes.hash))
+                assertEquals("$how: that one's job alone", listOf(nextId to false), receiver.phone.receives.toList())
+                assertEquals("$how: asked for once", 1, server.calls.count { it == "download" })
+            }
+        } finally {
+            scope.cancel()
+        }
     }
 
     // The full disk, and the player reading a file still arriving
@@ -8785,6 +8911,12 @@ class SongFilesTest {
         }
     }
 
+    /** This phone as an iPhone: what [FolderSource] plays, and whole files alone. */
+    private fun Side.iphone(): Side = apply {
+        phone.playable = { FolderSource.plays(it) }
+        phone.playsArriving = false
+    }
+
     /** The tokens this side's book owes acks for (c5): none while the book was never written. */
     private fun Side.owed(): List<String> = File(root, "huddle-files.json").takeIf { it.isFile }?.let { book -> Json.parseToJsonElement(book.readText()).jsonObject["owed"]?.jsonArray?.map { it.jsonObject.getValue("token").jsonPrimitive.content } }.orEmpty()
 
@@ -8831,6 +8963,11 @@ class SongFilesTest {
         @Volatile var saveFails = false
         var room = true
         override var playsArriving = true
+
+        /** The endings it plays: all, as Android, or an iPhone's ([iphone]). */
+        var playable: (String) -> Boolean = { true }
+
+        override fun plays(ending: String): Boolean = playable(ending)
 
         /** All files access ([canSave]): without it no save goes. */
         var access = true
