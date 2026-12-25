@@ -79,12 +79,13 @@ class CodePointTest {
             Row(0xE000),
             Row(0xD801),
             Row(0xDC00),
-            // Above the BMP: Deseret, Osage, Warang Citi and Adlam capitals, a rare kanji, a mathematical A.
+            // Above the BMP: Deseret, Osage, Warang Citi and Adlam capitals, a rare kanji, a Tangut ideograph, a mathematical A.
             Row(0x10400, letterOrDigit = true, lower = 0x10428),
             Row(0x104B0, letterOrDigit = true, lower = 0x104D8),
             Row(0x118A0, letterOrDigit = true, lower = 0x118C0),
             Row(0x1E900, letterOrDigit = true, lower = 0x1E922),
             Row(0x20000, letterOrDigit = true),
+            Row(0x17000, letterOrDigit = true),
             Row(0x1D400, letterOrDigit = true),
             // A Brahmi and a mathematical digit. An Aegean number is no digit.
             Row(0x11066, letterOrDigit = true),
