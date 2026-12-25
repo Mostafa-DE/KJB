@@ -196,7 +196,7 @@ class QueueStoreTest {
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `a change of the queues never waits for the next try of ones a full disk refused`() = runTest {
-        for ((what, change) in listOf<Pair<String, (QueueBook) -> QueueBook>>("a name" to { it.rename(it.currentId!!, "Sunday chores") }, "a place" to { it.place(it.current!!.items[0].uid, 9_000) })) {
+        for ((what, change) in listOf<Pair<String, (QueueBook) -> QueueBook>>("a name" to { it.rename(it.currentId!!, "Sunday chores") }, "a place" to { it.place(0, 9_000) })) {
             val files = Files()
             val core = PlayerCore(files, backgroundScope, wall = { currentTime })
             runCurrent()
