@@ -1150,6 +1150,24 @@ class CampPartTest {
     }
 
     @Test
+    fun `a member who paused just before a song's end and plays as the Camp's next one starts never hears that end, also after other music filled in`() = runTest {
+        val (loop, missing) = filledIn()
+        val view = loop.view(missing.state!!)
+        // The song's file came: the Camp's song plays to 1.2 s before its end.
+        loop.follow(view, 48_800 - loop.clock())
+        assertEquals("on the Camp's song", 0, loop.song)
+        loop.assertInStep(0, view.state!!)
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 1_700)
+        loop.heard.clear()
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(view, 5_000)
+        assertEquals("the song before heard, ms", 0, loop.heard.count { it.second == 0 } * Loop.TICK_MS)
+        loop.assertInStep(1, view.state!!)
+    }
+
+    @Test
     fun `back after a pause to other music filling in, a member is placed at once as the Camp moves on to that very song`() = runTest {
         val (loop, view) = filledIn()
         loop.engine.setPlayWhenReady(false)
