@@ -166,7 +166,7 @@ class ExtrasDriver(
         current?.let { keep(it, port.positionMs) }
     }
 
-    /** The place of [song] left at [positionMs], or none, when that changes anything; never for a book's part. */
+    /** The place of [song] left at [positionMs], or none; one kept already is written again if its write failed. Never for a book's part. */
     private fun keep(song: Playing, positionMs: Long) {
         if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
