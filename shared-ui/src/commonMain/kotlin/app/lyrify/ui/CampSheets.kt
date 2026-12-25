@@ -942,7 +942,7 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
 
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
- * you call them, else a member by the name they go by, as the Camp's faces ([campFaces]); none when not known (a KJB
+ * you call them, else a member by the name they gave, or its stand-in, as the Camp's faces ([campFaces]); none when not known (a KJB
  * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
  * Camp's faces name them ([campReactor]; 4.5).
  */

@@ -828,7 +828,10 @@ class HuddleScreenTest {
             "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications."),
             "_address" to listOf("only a fingerprint of it in memory until it next restarts"),
             "_camp" to listOf("everyone in it, also people who aren't your friends", "your name and random number", "whether you are there, away, getting the song or grabbing a drink", "whether the host lets you control the music", "whether your KJB can take friend requests from people in it"),
-            "_camp_songs" to listOf("the songs that play and come next, who added each and whether it is one of their favourites", "dedicated with a note", "reactions, phrases, goodbyes", "the Camp's rules, like who may control it and how friends join. The host also gets", "the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step"),
+            "_camp_songs" to listOf(
+                "The host's phone also tells everyone in the Camp the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated with a note, reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join.",
+                "The host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step.",
+            ),
             "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
             "_camp_files" to listOf("A Camp sends song files by itself", "A song's synced lyrics go with it, sealed, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made them."),
             "_camp_requests" to listOf("through its host"),
