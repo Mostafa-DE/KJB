@@ -5297,14 +5297,17 @@ class CampPlayerLayoutTest {
     @Test
     fun whileJoiningPreviousAndNextAreOffAndTheHeartAndMorePromiseNothing() {
         val steps = listOf(R.string.player_previous, R.string.player_next)
-        joinedWithNothingLoaded(
-            sends = true,
-            joining = {
-                for (label in steps + listOf(R.string.lib_favourite_song)) button(compose.activity.getString(label)).assertIsNotEnabled()
-                button(sharedWords("player_more")).assertIsNotEnabled()
-                compose.onAllNodes(hasContentDescription(sharedWords("camp_wait_download"))).assertCountEquals(0)
-            },
-        ) { _, _, _ -> for (label in steps) button(compose.activity.getString(label)).assertIsEnabled() }
+        fun joining() {
+            for (label in steps + R.string.lib_favourite_song) button(compose.activity.getString(label)).assertIsNotEnabled()
+            button(sharedWords("player_more")).assertIsNotEnabled()
+            compose.onAllNodes(hasContentDescription(sharedWords("camp_wait_download"))).assertCountEquals(0)
+        }
+        joinedWithNothingLoaded(sends = true, joining = ::joining) { camp, _, _ ->
+            for (label in steps) button(compose.activity.getString(label)).assertIsEnabled()
+            // Kit's state can be here before the server's clock is: joining still.
+            camp(camp.view.value.copy(phase = CampPhase.JOINING))
+            joining()
+        }
     }
 
     @Test
