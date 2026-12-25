@@ -25,7 +25,7 @@ import kotlin.time.Clock
 
 /**
  * The iPhone's books, one store per process ([store]) and one reader of their chapters ([chapters]), as Android's BooksGraph:
- * `datastore/books.json` in Application Support's KJB folder, copies of an unreadable one in that folder.
+ * `datastore/books.json` in this launch's folder ([IosHuddleGraph.launchFolder]), copies of an unreadable one in that folder.
  */
 @HiddenFromObjC
 object IosBooks {

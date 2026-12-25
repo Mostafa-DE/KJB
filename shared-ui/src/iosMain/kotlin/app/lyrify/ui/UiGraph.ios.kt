@@ -168,7 +168,7 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
-    /** KJB's own player ([IosPlayerGraph.graph]), made with the first screen that asks. */
+    /** KJB's own player ([IosPlayerGraph.graph], made as KJB launches), for the screens. */
     override val player: PlayerUiPort by lazy {
         IosPlayerPort(
             IosPlayerGraph.graph,
