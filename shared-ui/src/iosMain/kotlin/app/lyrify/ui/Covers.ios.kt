@@ -81,8 +81,8 @@ internal open class FileCovers(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(READS))
     private val readings = mutableMapOf<SongPicture, Reading>()
 
-    /** One cover is scaled at a time, so at most one large one is in memory, and a step two places wait for is scaled once. */
-    private val scaling = Mutex()
+    /** One cover is scaled at a time, so at most one large one is in memory, and a step two places wait for is scaled once. Tests hold it. */
+    internal val scaling = Mutex()
 
     init {
         NSNotificationCenter.defaultCenter.addObserverForName(UIApplicationDidReceiveMemoryWarningNotification, null, NSOperationQueue.mainQueue) { _ ->

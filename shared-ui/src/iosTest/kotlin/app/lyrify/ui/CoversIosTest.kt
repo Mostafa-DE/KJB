@@ -20,6 +20,7 @@ import app.lyrify.data.LedgerState
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -119,13 +120,14 @@ class CoversIosTest {
         waitUntil("half a second", 10_000) { begun.elapsedNow() > 500.milliseconds }
     }
 
-    /** The songs' covers through [SongCover], each read in [reads] as it begins and held until [go]. */
+    /** The songs' covers through [SongCover], each look at a file in [looks], and each read in [reads] as it begins and held until [go]. */
     private inner class Counted(bytesMax: Int = FileCovers.COVER_BYTES) {
+        val looks = MutableStateFlow<List<String>>(emptyList())
         val reads = MutableStateFlow<List<String>>(emptyList())
         val go = MutableStateFlow(true)
         val atOnce = MutableStateFlow(0)
         val most = MutableStateFlow(0)
-        val covers = FileCovers(bytesMax, read = { picture ->
+        val covers = FileCovers(bytesMax, find = { path -> looks.update { it + path }.let { SongPicture.of(path) } }, read = { picture ->
             reads.update { it + picture.file.name }
             val now = atOnce.updateAndGet { it + 1 }
             most.update { maxOf(it, now) }
@@ -210,8 +212,9 @@ class CoversIosTest {
         halfASecond()
         val begun = counted.reads.value
         assertEquals(3, begun.size, "the others wait")
-        // Those three go on, so these get no further than the line for a read, and leave it.
+        // Those three reads go on without their rows, whose turns the next rows have at once: these wait for a read, and leave too.
         shown = all.subList(3, 6)
+        waitUntil("the next three have the turns", 10_000) { counted.looks.value.takeLast(3).toSet() == all.subList(3, 6).map { "kjb-docs:/$it" }.toSet() }
         halfASecond()
         shown = all.takeLast(1)
         waitForIdle()
@@ -220,6 +223,37 @@ class CoversIosTest {
         halfASecond()
         assertEquals(begun + "11.flac", counted.reads.value)
         assertEquals(3, counted.most.value)
+    }
+
+    @Test
+    fun ofTwelveSongsOnAScreenNoMoreThanThreeAreReadAndNotYetScaled() = runComposeUiTest {
+        val all = List(12) { "Low Harbour/$it.flac" }.onEach { write(it, flac(green())) }
+        val counted = Counted()
+        assertTrue(counted.covers.scaling.tryLock(), "nothing is scaled till the test lets it")
+        setContent { LyrifyTheme { Column { all.forEach { path -> SongCover(art(path), size = 20.dp) } } } }
+        waitUntil("three are read", 10_000) { counted.reads.value.size >= 3 && counted.atOnce.value == 0 }
+        halfASecond()
+        assertEquals(3, counted.reads.value.size, "the others wait for a scaled cover")
+        counted.covers.scaling.unlock()
+        waitUntil("all twelve arrive", 10_000) { counted.covers.bytes == 12 * 192 * 192 * 4 }
+        assertEquals(List(12) { "$it.flac" }.toSet(), counted.reads.value.toSet())
+        assertEquals(12, counted.reads.value.size)
+    }
+
+    @Test
+    fun aRowThatLeavesWhileItsCoverWaitsToBeScaledGivesItsTurnBackAtOnce() = runComposeUiTest {
+        val all = List(6) { "Low Harbour/$it.flac" }.onEach { write(it, flac(green())) }
+        val counted = Counted()
+        assertTrue(counted.covers.scaling.tryLock(), "nothing is scaled till the test lets it")
+        var shown by mutableStateOf(all.take(3))
+        setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
+        waitUntil("three are read", 10_000) { counted.reads.value.size == 3 && counted.atOnce.value == 0 }
+        shown = all.takeLast(3)
+        waitUntil("the next three are read with nothing scaled yet", 10_000) { counted.reads.value.size == 6 }
+        counted.covers.scaling.unlock()
+        waitUntil("they arrive", 10_000) { counted.covers.bytes == 3 * 192 * 192 * 4 }
+        halfASecond()
+        assertEquals(3 * 192 * 192 * 4, counted.covers.bytes, "the ones that left were not scaled")
     }
 
     @Test
