@@ -627,7 +627,7 @@ data class NavState(
     fun offering(offers: (DockTab) -> Boolean): NavState {
         val before = history.filter { offers(it) || pagesOf(it).isNotEmpty() }
         return when {
-            views.isEmpty() && pages.isEmpty() && !offers(tab) -> copy(tab = before.lastOrNull() ?: DockTab.LIBRARY, history = before.dropLast(1))
+            pages.isEmpty() && !offers(tab) -> copy(tab = before.lastOrNull() ?: DockTab.LIBRARY, history = before.dropLast(1))
             before.size < history.size -> copy(history = before)
             else -> this
         }
