@@ -87,4 +87,46 @@ class SheetDismissTest {
             assertEquals(way, listOf("Auk"), turnedAway)
         }
     }
+
+    @Test
+    fun probeTheNextAskShowsOnceTheFirstIsPutAway() {
+        show { if (it == "Wren") "Auk" else null }
+        val shown = listOf("content", "handle", "scrim", "back").associateWith { way ->
+            asked = "Wren"
+            settle()
+            when (way) {
+                "content" -> compose.onNodeWithText("Wren asks to join").dragAway()
+                "handle" -> compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).dragAway()
+                "scrim" -> compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+                else -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            }
+            settle()
+            val seen = runCatching { compose.onNodeWithText("Auk asks to join").assertIsDisplayed() }.isSuccess
+            asked = null
+            settle()
+            seen
+        }
+        assertEquals(mapOf("content" to true, "handle" to true, "scrim" to true, "back" to true), shown)
+    }
+
+    @Test
+    fun probeASheetThatWillNotCloseYetComesBack() {
+        show { it }
+        val shown = listOf("content", "handle", "scrim", "back").associateWith { way ->
+            asked = "Wren"
+            settle()
+            when (way) {
+                "content" -> compose.onNodeWithText("Wren asks to join").dragAway()
+                "handle" -> compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).dragAway()
+                "scrim" -> compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+                else -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            }
+            settle()
+            val seen = runCatching { compose.onNodeWithText("Wren asks to join").assertIsDisplayed() }.isSuccess
+            asked = null
+            settle()
+            seen
+        }
+        assertEquals(mapOf("content" to true, "handle" to true, "scrim" to true, "back" to true), shown)
+    }
 }
