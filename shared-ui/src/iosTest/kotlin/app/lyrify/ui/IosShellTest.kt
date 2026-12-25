@@ -7,10 +7,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -70,6 +73,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.boolean
@@ -473,7 +477,10 @@ class IosShellTest {
     fun anInviteWaitsWhileTheIphoneCannotReadTheHuddleAndShowsOnceItCan() = runComposeUiTest {
         // As before the first unlock (U1g's settings test), here huddle.json.
         val graph = OfflineGraph(state = HuddleState(name = "Auk"), locked = true)
-        val toasts = ToastState()
+        // Its 3 s could end before the huddle is read again: on a phone set to keep messages, it is there to be seen.
+        val toasts = ToastState(object : AccessibilityManager {
+            override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 3_600_000L
+        })
         try {
             openedInvite.value = inviteLink("Rook")
             setContent {
@@ -491,7 +498,8 @@ class IosShellTest {
             graph.unlock()
             // Read again on its backoff, up to 30 s between two tries (ReadAgain).
             waitFor(hasText("Rook invites you to Huddle"), timeout = 40_000)
-            assertEquals("Couldn't read Huddle", toasts.current?.toast?.text, "its own time, whatever the sheet does")
+            // Still said as the sheet comes, now by the sheet's own slot.
+            waitFor(hasText("Couldn't read Huddle") and hasAnyAncestor(hasAnyDescendant(hasText("Rook invites you to Huddle"))))
         } finally {
             graph.close()
         }
@@ -567,11 +575,17 @@ class IosShellTest {
 
     @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
-        // The server a joined Camp needs: its clock, and a yes to each message.
+        // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
+        // each other when an answer takes far less than one), and a yes to each message.
+        val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
             { request ->
                 when {
-                    request.url.endsWith("/clock") -> HttpAnswer.Answered(200, emptyMap(), "{\"now\":${now()}}".encodeToByteArray())
+                    request.url.endsWith("/clock") -> {
+                        clockAsked.update { it + now() }
+                        val at = Clock.System.now()
+                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                    }
                     request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                     else -> HttpAnswer.Unsent
                 }
@@ -592,6 +606,15 @@ class IosShellTest {
             override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
         }
         val dock = hasContentDescription("Library") and isSelectable()
+        // A Camp listens once it has a state and three clock samples that agree, asked 125 ms apart: few or late ones here
+        // are a slow Mac, many in time are samples that do not agree.
+        fun waitToListen() = try {
+            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+        } catch (_: ComposeTimeoutException) {
+            val view = camp.view.value
+            val asked = clockAsked.value
+            fail("still ${view.phase}, a state there: ${view.state != null}, a clock sample kept: ${camp.serverNow() != null}, the clock asked ${asked.size} times, ms after the first: ${asked.map { it - asked.first() }}, now ${now() - (asked.firstOrNull() ?: now())}")
+        }
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
@@ -604,12 +627,12 @@ class IosShellTest {
                 assertTrue(camp.join(CAMP))
                 camp.received(wren, state)
             }
-            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+            waitToListen()
             onNodeWithText("Camp with Wren is playing").assertDoesNotExist()
             runBlocking { assertTrue(camp.stepOut(StepOut.OWN)) }
             waitFor(hasText("Camp with Wren is playing"))
             onNodeWithText("Rejoin").performClick()
-            waitUntil(timeoutMillis = 5_000) { camp.view.value.phase == CampPhase.LISTENING }
+            waitToListen()
             waitForIdle()
             onNodeWithText("Camp with Wren is playing").assertDoesNotExist()
 
