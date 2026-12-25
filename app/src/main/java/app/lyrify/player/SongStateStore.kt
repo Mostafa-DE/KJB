@@ -18,7 +18,7 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.StandardOpenOption
 
-/** [SongStateStorage] on its DataStore, written on change. A file that cannot be read throws: [PlayerExtras] then writes nothing over it. */
+/** [SongStateStorage] on its DataStore, written on change. A file that cannot be read throws: [PlayerExtras] then writes nothing over it till it is. */
 class SongStateFiles internal constructor(
     private val store: DataStore<SongState>,
     private val io: CoroutineDispatcher,

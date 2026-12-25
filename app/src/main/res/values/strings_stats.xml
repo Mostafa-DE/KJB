@@ -19,11 +19,6 @@
     <string name="stats_empty_title">Nothing yet</string>
     <string name="stats_empty_text">Play some music and your top songs show here.</string>
 
-    <!-- Listening time: whole minutes, then hours and minutes. -->
-    <plurals name="stats_plays">
-        <item quantity="one">%1$s play</item>
-        <item quantity="other">%1$s plays</item>
-    </plurals>
     <!-- A top list's row for TalkBack: its rank, its name, its plays. -->
     <string name="stats_row">%1$d. %2$s, %3$s</string>
     <!-- Under a row's name: "Wren Halloran · 42 min". -->
@@ -39,11 +34,4 @@
         <item quantity="other">Played %1$s times</item>
     </plurals>
     <string name="stats_not_played">Not played yet</string>
-    <string name="stats_never">Never</string>
-    <string name="stats_today">Today %1$s</string>
-    <string name="stats_yesterday">Yesterday</string>
-    <plurals name="stats_days_ago">
-        <item quantity="one">%1$d day ago</item>
-        <item quantity="other">%1$d days ago</item>
-    </plurals>
 </resources>

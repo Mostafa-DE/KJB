@@ -12,6 +12,9 @@ class FakeExtrasPort : ExtrasPort {
     override var volume: Float = 1f
     val seeks = mutableListOf<Pair<Int, Long>>()
 
+    /** Told of each seek at once, as the engine tells its listeners. */
+    var onSeek: (Long) -> Unit = {}
+
     override fun load(items: List<Projected>, index: Int, positionMs: Long) = Unit
 
     override fun apply(edit: Edit) = Unit
@@ -20,6 +23,7 @@ class FakeExtrasPort : ExtrasPort {
         this.index = index
         this.positionMs = positionMs
         seeks += index to positionMs
+        onSeek(positionMs)
     }
 
     override fun setPlayWhenReady(play: Boolean) {

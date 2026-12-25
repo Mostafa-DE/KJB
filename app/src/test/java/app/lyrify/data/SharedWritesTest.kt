@@ -449,6 +449,8 @@ class SharedWritesTest {
             // Songs on their way and a Camp's copies, in the app's files; PhoneFiles alone saves into the kjb folder.
             "huddle/SongFilesCore.kt",
             "dupes/DuplicatesStore.kt",
+            // The iPhone's alone: songs picked there, copied into KJB's own Documents folder. Android never makes one.
+            "library/FolderSource.kt",
             "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",

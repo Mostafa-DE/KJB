@@ -211,7 +211,11 @@ class PlaybackService : MediaLibraryService() {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
-        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = ::heardSoFar, campTap = { action, toMs ->
+        player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = { to ->
+            heardSoFar()
+            // A book's part picked in the car's list of the queue: its start, also when the kept place in it is read later.
+            to?.let { playingBook(core.book.value.current, library.value, it) }?.let { BooksGraph.store(this).chose(it.book) }
+        }, campTap = { action, toMs ->
             val camp = HuddleGraph.camp(this)
             val fromMs = engine.positionMs
             campIntents(camp.view.value).also { taken ->

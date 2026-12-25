@@ -16,6 +16,7 @@ import androidx.media3.extractor.mp4.BoxParser
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.lyrics.LyricsTagFixtures.frame
 import kotlinx.coroutines.runBlocking
+import okio.Path.Companion.toPath
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -39,7 +40,7 @@ class FileChaptersParityTest {
         val file = File.createTempFile("kjb-chapters", null)
         try {
             file.writeBytes(bytes)
-            return runBlocking { FileChapters().read(file.path, 12_000) }
+            return runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000) }
         } finally {
             file.delete()
         }
@@ -50,7 +51,7 @@ class FileChaptersParityTest {
         val entries = media3(file.readBytes()).let { found -> (0 until found.length()).map(found::get) }
         val chapters = chaptersOf(entries, 12_000)
         assertEquals(name, 3, chapters.size)
-        assertEquals(name, chapters, runBlocking { FileChapters().read(file.path, 12_000) })
+        assertEquals(name, chapters, runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000) })
     }
 
     @Test

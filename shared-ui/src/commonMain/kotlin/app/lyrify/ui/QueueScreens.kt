@@ -637,7 +637,7 @@ fun QueueSheet(onClose: () -> Unit) {
         val labels = queueLabels(book)
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
-        LazyColumn(Modifier.weight(1f), state = list) {
+        LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = toastRoom())) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {
                     Column(Modifier.weight(1f)) {
