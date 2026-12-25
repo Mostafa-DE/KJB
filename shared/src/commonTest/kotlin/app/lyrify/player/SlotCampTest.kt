@@ -170,6 +170,9 @@ class SlotCampTest {
 
         fun seekTo(positionMs: Long) = personMove(CampAction.SEEK, positionMs, core, engine, slot::tap)
 
+        /** The person takes the song playing out of the queue. */
+        fun removesPlaying() = core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+
         /** Out of the front and back: from then on the Camp's own Play leaves another app its sound. */
         fun leftAndBack() {
             states.inFront(false)
@@ -196,18 +199,18 @@ class SlotCampTest {
         .also { it["wren"].player.mine = mapOf("h-lantern" to refs[0], "h-bell" to refs[1]) }
 
     /** Kit's iPhone, invited to Wren's Camp. */
-    private suspend fun TestScope.invited(has: List<Int> = refs.indices.toList()): IPhone {
+    private suspend fun TestScope.invited(has: List<Int> = refs.indices.toList(), immediate: Boolean = false): IPhone {
         val sim = sim()
         sim["wren"].player.now = playing
         assertTrue(sim["wren"].camp.start(listOf("f-kit"), CampSettings()))
         runCurrent()
-        return IPhone(this, sim, has)
+        return IPhone(this, sim, has, immediate)
     }
 
     private suspend fun IPhone.joins() = assertTrue(camp.join(sim["wren"].view.campId!!))
 
     /** Kit's iPhone listening for 15 s. */
-    private suspend fun TestScope.listening(): IPhone = invited().also {
+    private suspend fun TestScope.listening(immediate: Boolean = false): IPhone = invited(immediate = immediate).also {
         it.joins()
         wait(15_000)
         it.assertInStep()
@@ -290,6 +293,77 @@ class SlotCampTest {
         assertTrue(member.sim["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE)))
         wait(1_000)
         addedAgain(member, "a member")
+    }
+
+    @Test
+    fun `the Camp's last song taken out by its host is silent here and the next one added is heard`() = runTest {
+        for (hosts in listOf(true, false)) {
+            val kit = if (hosts) hosting() else listening()
+            val host = if (hosts) kit.camp else kit.sim["wren"].camp
+            repeat(if (hosts) 3 else 1) {
+                host.control(CampAction.NEXT)
+                wait(5_000)
+            }
+            kit.assertInStep()
+            assertTrue(host.remove(host.queue().single().first.id, now = true), "hosts $hosts")
+            wait(5_000)
+            assertTrue(host.ranOutAt(), "hosts $hosts")
+            assertFalse(kit.engine.isHeard, "hosts $hosts")
+            assertNull(kit.camp.view.value.away, "hosts $hosts")
+            assertTrue(host.changeRules(CampSettings(CampControl.EVERYONE)))
+            wait(1_000)
+            assertTrue(kit.camp.add(listOf(refs[0])), "hosts $hosts")
+            wait(10_000)
+            kit.assertInStep()
+        }
+    }
+
+    @Test
+    fun `a member who empties the queue here steps out and nothing sounds till a Rejoin`() = runTest {
+        val kit = listening()
+        kit.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        wait(10_000)
+        assertEquals(StepOut.OWN, kit.camp.view.value.away)
+        assertFalse(kit.engine.playWhenReady)
+        kit.camp.rejoin()
+        wait(10_000)
+        kit.assertInStep()
+    }
+
+    @Test
+    fun `the last song of a member's own queue taken out while the Camp is live stops the player`() = runTest {
+        val kit = listening()
+        kit.core.change { it.play(refs.take(2), 1, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        wait(5_000)
+        assertEquals(StepOut.OWN, kit.camp.view.value.away)
+        assertTrue(kit.engine.isHeard)
+        kit.removesPlaying()
+        wait(5_000)
+        assertEquals(refs[0].path, kit.playing)
+        assertFalse(kit.engine.playWhenReady)
+    }
+
+    @Test
+    fun `the last song taken out just as the person's Leave or End ends the Camp here stops the player`() = runTest {
+        for (immediate in listOf(false, true)) {
+            for (hosts in listOf(true, false)) {
+                val what = "hosts $hosts, immediate $immediate"
+                val kit = if (hosts) hosting(immediate) else listening(immediate)
+                repeat(if (hosts) 3 else 1) {
+                    (if (hosts) kit.camp else kit.sim["wren"].camp).control(CampAction.NEXT)
+                    wait(5_000)
+                }
+                kit.assertInStep()
+                backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+                    kit.camp.view.first { it.phase !in Camp.LIVE }
+                    kit.removesPlaying()
+                }
+                if (hosts) kit.camp.end() else kit.camp.leave()
+                wait(5_000)
+                assertFalse(kit.slot.following, what)
+                assertFalse(kit.engine.playWhenReady, what)
+            }
+        }
     }
 
     @Test
