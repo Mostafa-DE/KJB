@@ -638,12 +638,13 @@ fun RoundButton(
     iconSize: Dp = 26.dp,
     container: Color = Color.Transparent,
     tint: Color = LocalContentColor.current,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-    ) { Icon(painterOf(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize)) }
+        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+    ) { Icon(painterOf(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize)) }
 }
 
 /**

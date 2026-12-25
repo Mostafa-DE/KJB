@@ -376,17 +376,18 @@ internal fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
  * on a phone almost full ([SongFilesPort.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
  * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music. A move
  * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1). A
- * host's Camp that [ranOut] of songs by the clock now (5.7, tl3).
+ * host's Camp that [ranOut] of songs by the clock now (5.7, tl3). With nothing [loaded] no music of the member's plays
+ * either: it waits for the host's next song.
  */
 @HiddenFromObjC
-fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null, ranOut: Boolean = false): CampSync = when {
+fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null, ranOut: Boolean = false, loaded: Boolean = true): CampSync = when {
     view.phase == CampPhase.JOINING -> if (view.invites.any { it.campId == view.campId && it.join == CampJoin.ASK }) CampSync.Asking else CampSync.Joining
     view.away == StepOut.PAUSED -> CampSync.PausedHere
     view.state?.playing == false -> CampSync.PausedForEveryone
     view.real != null || serverNow != null && view.state?.startMs?.let { it > serverNow } == true -> CampSync.Starting
     view.phase == CampPhase.HOSTING -> if (ranOut) CampSync.RanOut else campCount(view, huddle)
     view.waiting -> CampSync.Waiting
-    view.filling -> if (getting) CampSync.Getting else CampSync.Filling
+    view.filling -> if (getting) CampSync.Getting else if (loaded) CampSync.Filling else CampSync.Waiting
     missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
     streams -> CampSync.Streaming
@@ -412,10 +413,13 @@ data class CampGetting(val song: CardSong, val from: String, val progress: Float
 fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
     if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
     val entry = incoming.values.filter { it.file.hash == hash }.minByOrNull { it.friendId != null }
-    if (entry != null && entry.stage in setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) return null
+    if (entry != null && entry.stage in NOT_COMING) return null
     if (entry == null && hash !in streaming.values && view.state?.autoSend != true) return null
     return CampGetting(song, view.hostName.orEmpty(), entry?.let { it.got.toFloat() / FileSeal.records(it.file.size).coerceAtLeast(1) })
 }
+
+/** A download that ended without its song. */
+private val NOT_COMING = setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)
 
 /** Where Next, Previous and a seek go: the host's own player, the Camp's timeline, or, a member's under Only I control, an ask. */
 internal enum class CampTap { PLAYER, CAMP, ASK }
@@ -660,6 +664,7 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     val getting = campGetting(view, place?.song, playing, incoming, streaming) != null
     val scope = rememberCoroutineScope()
     val settings by rememberSettingsStore().settings.collectAsStateWithLifecycle(initialValue = null)
+    val ui by remember(graph) { graph.player }.ui.collectAsStateWithLifecycle()
     // The newest moment's bubble (4.5, design 5.2), each person as this Camp knew them: one who left is out of its list by
     // the time their goodbye shows.
     var note by remember { mutableStateOf<IndexedValue<CampNote>?>(null) }
@@ -685,7 +690,7 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     }
     CampBand(
         title = if (hosting) stringResource(Res.string.camp_yours) else stringResource(Res.string.camp_with, host),
-        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now)),
+        sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now), loaded = ui != null),
         who = stringResource(campControlWords(view, huddle.self)),
         hostName = host,
         faces = campFaces(view, huddle),
@@ -887,10 +892,10 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * skip a thumb rests near; Camp settings are the header's gear. The heart and More act on this phone's own copy of what
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
  * not saved on this phone; on a temporary copy the host lets this phone keep, a tap asks to save it first, then loves it
- * or opens More on the saved song (fx14). TalkBack reads each one's name.
+ * or opens More on the saved song (fx14). With nothing loaded (no [ui]) both are greyed. TalkBack reads each one's name.
  */
 @Composable
-fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
+fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
     val graph = LocalUiGraph.current
     val camp = rememberCamp()
     val toasts = LocalToasts.current
@@ -898,13 +903,14 @@ fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> 
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
     val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
-    val own = campOwnSong(ui.item.song, incoming)
-    val reason = campWaitWords(ui.item.song, incoming, streaming, view)
+    val song = ui?.item?.song ?: SongRef("")
+    val own = campOwnSong(song, incoming)
+    val reason = campWaitWords(song, incoming, streaming, view)
     val wait = campWaitText(reason)
-    val (favourite, heart) = rememberHeart(own ?: ui.item.song)
+    val (favourite, heart) = rememberHeart(own ?: song)
     val taps = LocalDoubleTaps.current
     // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
-    var saving by remember(ui.item.song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
+    var saving by remember(song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))) } }
     val hosting = view.phase == CampPhase.HOSTING
     val huddle = rememberHuddleState() ?: HuddleState()
@@ -926,6 +932,7 @@ fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> 
             if (favourite) glyph(Glyph.FAVORITE_FILL) else glyph(Glyph.FAVORITE),
             if (own != null) stringResource(heartLabel(favourite)) else wait,
             tint = (if (favourite) LocalBrandColors.current.highlight else MaterialTheme.colorScheme.onSurface).copy(alpha = if (own != null) 1f else 0.38f),
+            enabled = ui != null,
         ) {
             when {
                 own != null -> heart()
@@ -942,7 +949,7 @@ fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> 
             },
             onClick = onLibrary,
         )
-        RoundButton(glyph(Glyph.MORE_HORIZ), if (own != null) stringResource(Res.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f)) {
+        RoundButton(glyph(Glyph.MORE_HORIZ), if (own != null) stringResource(Res.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f), enabled = ui != null) {
             when {
                 own != null -> onMore(own)
                 reason == CampWait.SAVE_ASK -> saving = onMore
@@ -950,7 +957,7 @@ fun CampRow(view: CampView, ui: PlayerUi, onQueue: () -> Unit, onLibrary: () -> 
             }
         }
     }
-    saving?.let { then -> CampSaveAsk(ui.item.song, onDismiss = { saving = null }, then = then) }
+    saving?.let { then -> CampSaveAsk(song, onDismiss = { saving = null }, then = then) }
 }
 
 /**
@@ -1632,7 +1639,8 @@ fun CampfireButton(onClick: () -> Unit) {
 /**
  * The Camp's bars, above the Now bar and at the top of the player: Rejoin while this phone plays its own music in a Camp
  * ("Camp with <host> is playing", spec 2.5); while other music plays on for the Camp's song (4.3), "Getting <song> from
- * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes. Then the host's one banner
+ * <host>" over how much of it came ([campGetting]), or "Playing your music" when nothing comes; with nothing loaded either,
+ * why it does not come. Then the host's one banner
  * at a time (4.5, design 5.3): the asks to skip the Camp shows ([CampView.skipAsks]) first, as its song plays now, Keep
  * or Skip; else the first suggestion, Not now or Add, one answer each. None on a phone without the Camp ([UiFeatures.camp]).
  */
@@ -1662,7 +1670,14 @@ fun CampBars() {
         val place = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }
         val getting = campGetting(view, place?.song, place?.hash, incoming, streaming)
         if (getting == null) {
-            CampBar(stringResource(Res.string.camp_filling), action = null, onClick = null)
+            val ui by remember(graph) { graph.player }.ui.collectAsStateWithLifecycle()
+            val ended = incoming.values.firstOrNull { it.file.hash == place?.hash && it.stage in NOT_COMING }
+            when {
+                ui != null -> stringResource(Res.string.camp_filling)
+                ended != null -> campWaitText(campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view))
+                view.phase != CampPhase.HOSTING && view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
+                else -> null
+            }?.let { CampBar(it, action = null, onClick = null) }
         } else {
             CampBar(
                 stringResource(Res.string.camp_getting, getting.song.title, getting.from),
