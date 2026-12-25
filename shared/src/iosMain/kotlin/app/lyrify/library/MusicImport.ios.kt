@@ -101,7 +101,7 @@ internal class MusicImport(private val library: IosLibraryGraph) {
         library.repository.refresh()
     }
 
-    /** Has iOS bring [url] here first when it is in iCloud. */
+    /** Asks iOS for [url], whatever it is: one still in iCloud or with another app is brought here first. */
     private suspend fun download(url: NSURL) {
         val error = suspendCancellableCoroutine { done ->
             val coordinator = NSFileCoordinator()
@@ -150,7 +150,8 @@ internal class MusicImport(private val library: IosLibraryGraph) {
 
     /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
     private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
-        download(NSURL.fileURLWithPath("$parent/$name"))
+        // One picked by itself was asked for already, by the URL the picker gave.
+        if (folders.isNotEmpty()) download(NSURL.fileURLWithPath("$parent/$name"))
         copy("$parent/$name", to)
     }
 
@@ -169,6 +170,8 @@ internal class MusicImport(private val library: IosLibraryGraph) {
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                // Stopped just as the first way failed: nobody would end the second.
+                currentCoroutineContext().ensureActive()
                 val session = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } ?: continue
                 session.outputURL = NSURL.fileURLWithPath(to.toString())
                 session.outputFileType = AVFileTypeAppleM4A

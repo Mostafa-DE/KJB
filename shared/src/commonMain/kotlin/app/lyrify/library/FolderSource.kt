@@ -165,8 +165,8 @@ class FolderSource(
     }
 
     /**
-     * The `.lrc` beside [ref]'s song, or `.LRC`, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
-     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     * The `.lrc` beside [ref]'s song, in small or capital letters, read as UTF-8 as on Android; null without one KJB reads ([fileOf],
+     * [readSidecar]), and while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
      */
     fun readLrc(ref: SongRef): String? = try {
         LrcFormat.sidecarPath(ref.path)?.removeSuffix(LYRICS)?.let { name ->
