@@ -291,28 +291,30 @@ fun CampRecapView(view: FullScreen.CampRecap) {
         if (value == null) nav.close(view)
     }
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        val shown = recap ?: return@Box
-        val name = stringResource(Res.string.camp_recap_playlist, dayText(dayOf(shown.startedAt).date))
-        CampRecapScreen(
-            shown,
-            friends = huddle?.let { state -> state.friends.map { FriendName(it.id, it.shownName, past = false) } + state.past.map { FriendName(it.id, it.name, past = true) } }.orEmpty(),
-            library = ui?.library,
-            favourites = ui?.playlists?.favouriteSongs.orEmpty().toSet(),
-            onClose = { nav.close(view) },
-            onSave = { songs, missing ->
-                graph.player.saveAsPlaylist(songs.map { it.ref }, name) { saved ->
-                    scope.launch {
-                        // None of its songs here: no empty playlist, only how many are missing.
-                        when {
-                            saved != null -> toasts.show(Toast(getPluralString(Res.plurals.camp_recap_saved, songs.size, saved, plainNumber(songs.size.toLong())), glyph(Glyph.PLAYLIST_ADD)))
-                            songs.isNotEmpty() -> toasts.show(Toast(getString(Res.string.queue_playlist_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
+        recap?.let { shown ->
+            val name = stringResource(Res.string.camp_recap_playlist, dayText(dayOf(shown.startedAt).date))
+            CampRecapScreen(
+                shown,
+                friends = huddle?.let { state -> state.friends.map { FriendName(it.id, it.shownName, past = false) } + state.past.map { FriendName(it.id, it.name, past = true) } }.orEmpty(),
+                library = ui?.library,
+                favourites = ui?.playlists?.favouriteSongs.orEmpty().toSet(),
+                onClose = { nav.close(view) },
+                onSave = { songs, missing ->
+                    graph.player.saveAsPlaylist(songs.map { it.ref }, name) { saved ->
+                        scope.launch {
+                            // None of its songs here: no empty playlist, only how many are missing.
+                            when {
+                                saved != null -> toasts.show(Toast(getPluralString(Res.plurals.camp_recap_saved, songs.size, saved, plainNumber(songs.size.toLong())), glyph(Glyph.PLAYLIST_ADD)))
+                                songs.isNotEmpty() -> toasts.show(Toast(getString(Res.string.queue_playlist_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
+                            }
+                            if (missing > 0) toasts.show(Toast(getPluralString(Res.plurals.camp_recap_missing, missing, plainNumber(missing.toLong())), glyph(Glyph.INFO)))
                         }
-                        if (missing > 0) toasts.show(Toast(getPluralString(Res.plurals.camp_recap_missing, missing, plainNumber(missing.toLong())), glyph(Glyph.INFO)))
                     }
-                }
-            },
-            onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights || !graph.features.insights },
-        )
+                },
+                onInsights = { nav.open(Page.CampRecaps) }.takeUnless { view.fromInsights || !graph.features.insights },
+            )
+        }
+        // There while the recap is read, too: a message up as it opens moves here.
         ToastSlot(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
     }
 }

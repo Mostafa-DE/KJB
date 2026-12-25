@@ -239,7 +239,6 @@ internal fun StoryFrame(title: String, state: StoryState, onClose: () -> Unit, c
             // TalkBack hears where it is as the slides change.
             Text(slideOf, color = BrandLilac, modifier = Modifier.size(1.dp).semantics { liveRegion = LiveRegionMode.Polite })
         }
-        ToastSlot(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
     }
 }
 
@@ -283,14 +282,16 @@ internal fun StoryOf(page: InsightsPage?, settings: Settings, onClose: () -> Uni
         state = StoryState(storySlides(page.cards))
     }
     Box(Modifier.fillMaxSize().background(HuddleCardShade)) {
-        val story = opened ?: return@Box
-        val shown = state ?: return@Box
-        // Nothing heard in it: there is no story, so it closes.
-        if (shown.slides.isEmpty()) {
-            LaunchedEffect(Unit) { onClose() }
-            return@Box
+        val story = opened
+        val shown = state
+        when {
+            story == null || shown == null -> Unit
+            // Nothing heard in it: there is no story, so it closes.
+            shown.slides.isEmpty() -> LaunchedEffect(Unit) { onClose() }
+            else -> StoryFrame(storyName(story.period), shown, onClose) { slide -> Slide(slide, story, settings, shown) }
         }
-        StoryFrame(storyName(story.period), shown, onClose) { slide -> Slide(slide, story, settings, shown) }
+        // There while the story is read, too: a message up as it opens moves here.
+        ToastSlot(Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
     }
 }
 

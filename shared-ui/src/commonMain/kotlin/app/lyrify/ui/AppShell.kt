@@ -397,7 +397,8 @@ fun SharedTransitionScope.ViewLayers(
                     Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also { it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) } }
                 }
                 val container = end.takeIf { grows }
-                Box(Modifier.fillMaxSize().then(if (view in wanted && view != shown.lastOrNull()) Modifier.clearAndSetSemantics {} else Modifier)) {
+                // The one on top is the last drawn: a view under another that is asked for again keeps its place.
+                Box(Modifier.fillMaxSize().then(if (view in wanted && view != all.lastOrNull { it in shown }) Modifier.clearAndSetSemantics {} else Modifier)) {
                     // The layer under this one dims as it arrives, and lights up again under a back swipe and as the
                     // player closes into the bar.
                     Box(
