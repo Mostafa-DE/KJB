@@ -115,6 +115,7 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIRectFill
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
@@ -1607,29 +1608,29 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = readAgain(null)
+    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() =
+        // Its file's reader gives up after FolderSource.SONG_MS.
+        readAgain { AvTagReader(load = { _, _ -> }).picture(it.file) }
 
     @Test
-    fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() = readAgain(CoverFound.Own(audio(100)))
+    fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() = readAgain { CoverFound.Own(audio(100)) }
 
     /** The song's cover, whose first read gives [first], reaches Kit after a second one, and there are no more. */
-    private fun readAgain(first: CoverFound<ByteArray>?) = runBlocking {
+    private fun readAgain(first: (SongPicture) -> CoverFound<ByteArray>?) = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
         val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
         val reads = MutableStateFlow(0)
-        launch(http = kits(), library = library, picture = { of -> if (reads.updateAndGet { it + 1 } == 1) first else of.read() })
+        val ended = MutableStateFlow(0)
+        launch(http = kits(), library = library, picture = { of -> (if (reads.updateAndGet { it + 1 } == 1) first(of) else of.read()).also { ended.update { it + 1 } } })
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
-        assertTrue(mainUntil(20.seconds) { reads.value == 1 }, "never read")
-        // A now told before the first read is through keeps that read, and the one after it asks again.
+        assertTrue(mainUntil(20.seconds) { ended.value == 1 }, "never read")
+        // Huddle has the answer a moment after the read ended: a now told before that keeps it, and the next one asks again.
         var beats = 0
-        while (reads.value == 1 && beats < 3) {
-            plays(1, song, began, ++beats * SharedPlays.HEARTBEAT_MS)
-            mainUntil(8.seconds) { reads.value > 1 }
-        }
-        assertEquals(2, reads.value, "not read again")
+        do plays(1, song, began, ++beats * SharedPlays.HEARTBEAT_MS) while (!mainUntil(8.seconds) { reads.value == 2 } && beats < 3)
+        assertTrue(mainUntil(20.seconds) { reads.value == 2 }, "not read again")
         // One read later than COVER_WAIT_MS goes with the song's next now.
         if (!mainUntil(3.seconds) { nows.any { it.cover != null } }) plays(1, song, began, ++beats * SharedPlays.HEARTBEAT_MS)
         assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
@@ -1638,10 +1639,24 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a song played from a Camp's file has no cover for friends as on Android and none is asked for again`() {
+    fun `a song played from a Camp's file has no cover for friends as on Android and is asked for one once`() = runBlocking {
+        befriend()
         val library = library()
-        val made = graph(library = library)
-        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, made.cover(library, "$SONG_FILE_SCHEME://$FILE"))
+        val made = graph(http = kits(), library = library)
+        val asks = MutableStateFlow(0)
+        val began = Clock.System.now().toEpochMilliseconds()
+        fun beat(heardMs: Long) = made.huddle.listening(NowState.PLAYING, heardMs, began + heardMs, coverOf = {
+            asks.update { it + 1 }
+            made.cover(library, "$SONG_FILE_SCHEME://$FILE")
+        }) { CardSong("Paper Lantern", "Rook", null, 200_000) to false }
+        beat(0)
+        assertTrue(mainUntil(20.seconds) { asks.value == 1 }, "never asked")
+        for (at in 1..2) {
+            beat(at * SharedPlays.HEARTBEAT_MS)
+            assertFalse(mainUntil(8.seconds) { asks.value > 1 }, "asked again at heartbeat $at")
+        }
+        assertTrue(mainUntil(10.seconds) { nows.size == 3 }, "Kit heard ${told.value}")
+        assertEquals(listOf(null, null, null), nows.map { it.cover })
         assertNull(made.cover(library, "kjb-docs:/Paper Lantern.mp3"), "a library song whose file is not there now is asked for again")
     }
 
@@ -1680,8 +1695,8 @@ class HuddleGraphIosTest {
     @Test
     fun `a cover goes to friends within its most bytes or not at all and only one that could not be drawn is asked for again`() {
         val random = Random(1)
-        // From flat to noise: the best quality is too large for some of them, and each is for the last.
-        val sizes = listOf(0, 40, 80, 160, 255).map { noise ->
+        // From flat to noise, each with its size at the best quality: some are too large at that one and go at a lower one.
+        val sizes = listOf(0, 40, 80, 120, 160, 200, 255).map { noise ->
             val picture = png(96, 96) {
                 for (x in 0 until 96) for (y in 0 until 96) {
                     val (red, green, blue) = List(3) { 0.5 + (random.nextDouble() - 0.5) * noise / 255 }
@@ -1689,18 +1704,26 @@ class HuddleGraphIosTest {
                     UIRectFill(CGRectMake(x.toDouble(), y.toDouble(), 1.0, 1.0))
                 }
             }
-            (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover?.size
+            val drawn = checkNotNull(picture.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = picture.size.toULong())) })
+            val best = checkNotNull(UIImageJPEGRepresentation(drawn, Messages.COVER_QUALITIES.first() / 100.0)).length.toInt()
+            best to (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover?.size
         }
-        assertTrue(sizes.all { it == null || it <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
-        // Its header, and nothing else, claims 9,000 by 9,000.
-        val jpeg = jpegOf(friendsCover(png(48, 48) { UIRectFill(CGRectMake(0.0, 0.0, 48.0, 48.0)) }))
-        val size = (0 until jpeg.size - 1).first { jpeg[it] == 0xFF.toByte() && jpeg[it + 1] in 0xC0.toByte()..0xC2.toByte() } + 5
-        for (at in listOf(size, size + 2)) {
-            jpeg[at] = (9_000 shr 8).toByte()
-            jpeg[at + 1] = 9_000.toByte()
-        }
-        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, friendsCover(jpeg))
+        assertTrue(sizes.all { (_, sent) -> sent == null || sent <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
+        assertTrue(sizes.any { (best, sent) -> best > Messages.COVER_MAX_BYTES && sent != null }, "none at a lower quality: $sizes bytes")
+        // Of a claim that large ImageIO may give no size, so this one is real.
+        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, friendsCover(greyJpeg(9_000)))
         assertNull(friendsCover(audio(100)))
+    }
+
+    /** A real JPEG of [side] x [side] in mid grey, two bits to a block, as :shared-ui's tests make it (PhotosIosTest.kt). */
+    private fun greyJpeg(side: Int): ByteArray {
+        fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
+        val code = bytes(1) + ByteArray(16)
+        val blocks = (side + 7) / 8
+        return bytes(0xFF, 0xD8, 0xFF, 0xDB, 0, 67, 0) + ByteArray(64) { 1 } +
+            bytes(0xFF, 0xC0, 0, 11, 8, side shr 8, side and 0xFF, side shr 8, side and 0xFF, 1, 1, 0x11, 0) +
+            bytes(0xFF, 0xC4, 0, 20, 0x00) + code + bytes(0xFF, 0xC4, 0, 20, 0x10) + code +
+            bytes(0xFF, 0xDA, 0, 8, 1, 1, 0, 0, 63, 0) + ByteArray((blocks * blocks + 3) / 4) + bytes(0xFF, 0xD9)
     }
 
     /** A picture of [width] by [height] as a PNG, with what [draw] puts in it. */
