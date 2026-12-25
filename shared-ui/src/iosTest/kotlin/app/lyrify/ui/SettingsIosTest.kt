@@ -106,11 +106,11 @@ class SettingsIosTest {
         openSettings()
         startFresh()
         waitUntil("Start fresh asked no store", 10_000) { !note("books").pending }
-        assertTrue(told(), "the notice goes before the books are read")
-        // They are asked on the main queue, which runs only now. A store's first read may be slow on a busy Mac.
+        // They are asked on the main queue, which each wait here runs too. A store's first read may be slow on a busy Mac.
         assertTrue(mainUntil(30.seconds) { !told() }, "one tap was not enough")
         assertFalse(note("books").pending)
-        // A store made only by this question would not have read them yet.
+        // Had the tap asked no store, the one made by the next line would not have read them yet. A tap that asks and does not
+        // wait for the read is caught by the test of the one store that cannot be read.
         assertTrue(IosBooks.store().readable, "the notice went and no one read the books")
     }
 
@@ -131,7 +131,7 @@ class SettingsIosTest {
             FileSystem.SYSTEM.createDirectories(file)
             own.start()
             val books = IosBooks.store { own.folder }
-            assertTrue(mainUntil { books.ready.value }, "with $store not to be read, the books' first read does not end")
+            assertTrue(mainUntil(30.seconds) { books.ready.value }, "with $store not to be read, the books' first read does not end")
             huddle()
             files.keys.forEach { note(it).mark() }
             // Off the main thread: books are asked on it. Five stores are read, which may be slow on a busy Mac.

@@ -31,6 +31,7 @@ import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -267,7 +268,7 @@ class HuddleGraphIosTest {
         library: IosLibraryGraph = library(home),
         sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
-    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked).also { graphs += it }
+    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
     private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
@@ -1147,7 +1148,9 @@ class HuddleGraphIosTest {
 
             override suspend fun save(state: BookState) = true
         }
-        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
+        // The songs here are of 8 s: "Skip short clips" would leave the library, and so the Camp, none.
+        val clips = Settings(playback = PlaybackSettings(skipShortClips = false))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, clips)))
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
         return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone(route) }).also {
@@ -1228,9 +1231,11 @@ class HuddleGraphIosTest {
         player.setPlayWhenReady(true)
         assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
 
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
-        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted && made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
+        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted }, "the Camp's start never ends")
+        assertTrue(started.await(), "no Camp starts from the song playing")
+        assertTrue(mainUntil(each = { output.render() }) { made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
         assertEquals(CampPhase.HOSTING, player.campView.phase)
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
@@ -1275,8 +1280,10 @@ class HuddleGraphIosTest {
 
         // Nothing is rendered from here on: the player stays just past its place, however long the start takes.
         val before = sinceBootNanos() / 1_000_000
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
-        assertTrue(mainUntil(20.seconds) { started.isCompleted && made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
+        assertTrue(mainUntil(20.seconds) { started.isCompleted }, "the Camp's start never ends")
+        assertTrue(started.await(), "no Camp starts from the song playing")
+        assertTrue(mainUntil { made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
         val state = checkNotNull(made.camp.view.value.state)
         val beganMs = state.serverMs - state.positionMs - (checkNotNull(made.camp.serverNow()) - (sinceBootNanos() / 1_000_000 - before))
         assertTrue(beganMs > -LATE / 2, "the song began $beganMs ms after the start was asked for")

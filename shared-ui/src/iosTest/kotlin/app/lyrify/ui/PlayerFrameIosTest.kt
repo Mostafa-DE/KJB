@@ -166,4 +166,45 @@ class PlayerFrameIosTest {
         assertEquals(1, closed)
         assertFalse(queue.shown)
     }
+
+    // In parts of the screen's height. The one that closes comes last: the player stays where it was let go.
+    private val pulls = listOf(
+        Triple("a slow pull", List(50) { 0.004f }, false),
+        Triple("down, flicked up at the end", List(6) { 0.04f } + List(4) { -0.03f }, false),
+        Triple("a quick flick", List(5) { 0.04f }, true),
+    )
+
+    /** Which of [pulls] shut what is dragged from [from], as [gone] says after each. */
+    private fun ComposeUiTest.pulled(from: () -> Offset, gone: () -> Boolean) = pulls.associate { (pull, moves) ->
+        val start = from()
+        val height = onRoot().fetchSemanticsNode().size.height
+        pullBy(onRoot(), { start }, moves.map { it * height })
+        pull to gone()
+    }
+
+    @Test
+    fun aFlickShutsTheQueueShortOfHalfWayAndASlowPullOrAFlickBackUpDoesNot() = runComposeUiTest {
+        showPlayer()
+        handle().performClick()
+        waitForIdle()
+        val shut = pulled({ onNodeWithContentDescription("Queue").fetchSemanticsNode().boundsInRoot.center }) { !queue.shown }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, shut)
+        assertEquals(0, closed)
+    }
+
+    @Test
+    fun aFlickUpFromTheFootOpensTheQueueShortOfHalfWay() = runComposeUiTest {
+        showPlayer()
+        val from = handle().fetchSemanticsNode().boundsInRoot.center
+        pullBy(onRoot(), { from }, List(5) { -0.04f * onRoot().fetchSemanticsNode().size.height })
+        assertTrue(queue.state.currentValue)
+        assertEquals(0, closed)
+    }
+
+    @Test
+    fun aFlickClosesThePlayerShortOfAQuarterAndASlowPullOrAFlickBackUpDoesNot() = runComposeUiTest {
+        showPlayer()
+        val gone = pulled({ onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot.run { topCenter + Offset(0f, height * 0.1f) } }) { closed == 1 }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, gone)
+    }
 }
