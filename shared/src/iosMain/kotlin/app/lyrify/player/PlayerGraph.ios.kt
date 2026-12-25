@@ -107,10 +107,12 @@ class IosPlayerGraph internal constructor(
             combine(core.ready.filter { it }, core.book, library) { _, book, state -> book to (state as? LibraryState.Ready)?.library }
                 .distinctUntilChanged { (was, wasSongs), (now, songs) -> songs === wasSongs && movedOnly(was, now) }
                 .collect { (book, songs) ->
+                    // Read first, as the engine pauses itself once emptied.
+                    val asked = engine.playWhenReady
                     if (songs != null) bridge.sync(book, songs.resolver::find)
                     say()
-                    // Still asked to play, the next queue would start by itself.
-                    if (engine.loaded.isEmpty() && engine.playWhenReady && !following()) states.pause()
+                    // The states are told, or a call's end would play on and the next queue start by itself.
+                    if (engine.loaded.isEmpty() && asked && !following()) states.pause()
                 }
         }
         scope.launch {

@@ -717,6 +717,25 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a queue gone in a call with Repeat all starts nothing at the call's end`() {
+        val player = playingPast(1_000)
+        player.core.setRepeat(Repeat.ALL)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        until("empty") { player.engine.loaded.isEmpty() }
+        asked.clear()
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        pump()
+        assertEquals(emptyList(), asked, "other apps' sound stopped for no song")
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "started by itself")
+    }
+
+    @Test
     fun `a queue gone from under the player leaves nothing asked to play`() {
         val player = playingPast(1_000)
         player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
