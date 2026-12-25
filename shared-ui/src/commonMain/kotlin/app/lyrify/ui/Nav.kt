@@ -685,7 +685,7 @@ data class NavState(
             )
         }
 
-        /** Keeps a [Navigator] across a turn of the phone and process death, with the pages the shell [has]; anything else saved there (2.x's tab) starts over. */
+        /** Keeps a [Navigator] across a turn of the phone and process death, with the pages the shell [has] and never on the root of a tab the phone does not offer ([offering]); anything else saved there (2.x's tab) starts over. */
         fun saver(lastTab: DockTab, has: (Page) -> Boolean, offers: (DockTab) -> Boolean = { true }): Saver<Navigator, Any> =
             Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab).having(has), has, offers) })
 
