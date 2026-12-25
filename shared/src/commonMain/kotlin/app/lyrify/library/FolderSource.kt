@@ -28,6 +28,7 @@ import okio.FileSystem
 import okio.HashingSource
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import okio.use
 
 /** What a [TagReader] made of a song file. */
@@ -186,7 +187,8 @@ class FolderSource(
 
     /**
      * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
-     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. Blocking.
+     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. The
+     * `.lrc` beside a song goes with it only as KJB wrote it for that song ([lyricsMark]). Blocking.
      */
     fun delete(songs: List<Song>): Deleted? {
         val listed = try {
@@ -197,12 +199,22 @@ class FolderSource(
         val (gone, left) = listed.partition { (_, file) ->
             try {
                 files.delete(file)
+                deleteLyrics(file)
                 true
             } catch (_: IOException) {
                 false
             }
         }
         return Deleted(gone.map { it.first }, left.size)
+    }
+
+    private fun deleteLyrics(song: Path) {
+        val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
+        try {
+            if (originOf(lrc)?.let { it == lyricsMark(song, files.read(lrc) { readByteArray() }) } == true) files.delete(lrc)
+        } catch (_: IOException) {
+            // safe: it stays, as one KJB didn't write
+        }
     }
 
     /**
@@ -427,6 +439,9 @@ class FolderSource(
 
         /** Whether [read] lists a file with this [ending], without its dot. */
         fun plays(ending: String): Boolean = ending.lowercase() in PLAYABLE
+
+        /** What [keepOrigin] keeps with the `.lrc` KJB writes beside [song]: it fits as long as the bytes and the song's name do. */
+        internal fun lyricsMark(song: Path, lrc: ByteArray): String = Buffer().writeUtf8(song.name).write(lrc).sha256().hex()
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
