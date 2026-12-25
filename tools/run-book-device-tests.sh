@@ -13,7 +13,7 @@
 # shell would read it, and it names the log file) is refused: dotted Java names only, with one optional #method.
 #
 # Each class runs on its own with
-#   adb shell am instrument -w -r -e class <TEST_CLASS> app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner
+#   adb shell am instrument -w -r -e class <TEST_CLASS> app.lyrify.debug.test/app.lyrify.TestRunner
 # never with connectedDebugAndroidTest, which uninstalls KJB dev afterwards and wipes its data. KJB dev needs All files
 # access (once: adb shell appops set --uid app.lyrify.debug MANAGE_EXTERNAL_STORAGE allow). The debug build writes only
 # in Music/KJB test/ (BookChaptersDeviceTest's folder book, deleted after) and reads Audiobooks/KJB test/; it never
@@ -24,7 +24,7 @@ set -euo pipefail
 ADB="${ADB:-adb}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT:-$REPO/build/book-device-tests}"
-RUNNER="app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner"
+RUNNER="app.lyrify.debug.test/app.lyrify.TestRunner"
 DEFAULT_CLASSES=(app.lyrify.books.BookChaptersDeviceTest app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.ui.BookLyricsDeviceTest)
 
 install=0
@@ -70,6 +70,7 @@ for class in "${classes[@]}"; do
   echo "   passed $passed, failed $broke, skipped $skipped (raw output: $log)"
   if [ "$passed" -eq 0 ]; then
     echo "   nothing passed: are the books on the phone, and the test APK installed?" >&2
+    grep '^INSTRUMENTATION_RESULT: longMsg=' "$log" >&2 || true
     failed=1
   fi
   if [ "$broke" -gt 0 ] || ! grep -q '^INSTRUMENTATION_CODE: -1$' "$log"; then

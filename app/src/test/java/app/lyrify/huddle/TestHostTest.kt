@@ -1,0 +1,66 @@
+package app.lyrify.huddle
+
+import app.lyrify.BuildConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/** Test builds use an unreachable server, only what ships the live one (app/build.gradle.kts, iosApp/project.yml). Reads the names, starts nothing. */
+class TestHostTest {
+    private val live = listOf("kjb-huddle.up.railway.app", "huddle.kjb.mostafade.com")
+    private val none = listOf("huddle.invalid", "huddle.invalid")
+    private val project = File("../iosApp/project.yml").readText()
+    private val settings = project.substringAfter("\n    settings:\n").substringBefore("\n  KJBUITests:")
+    private val configs = settings.substringAfter("\n      configs:\n", "")
+
+    @Test
+    fun `the build under test has no Huddle server`() = assertEquals(none, listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN))
+
+    @Test
+    fun `the release build has the live ones`() = assertEquals("the last opens invite links", live + live.first(), File("build/reports/huddle-host-release.txt").readLines())
+
+    @Test
+    fun `the device tests' runner reads the installed app, not its own copy`() {
+        val runner = File("src/androidTest/java/app/lyrify/TestRunner.kt").readText()
+        assertTrue("both, by reflection", "listOf(\"HUDDLE_HOST\", \"HUDDLE_DOMAIN\").map { BuildConfig::class.java.getField(it).get(null) }" in runner)
+        assertFalse("a constant is copied into the test APK", "BuildConfig.HUDDLE_" in runner)
+    }
+
+    @Test
+    fun `the iPhone build its launch tests start has none either`() {
+        for (key in listOf("Host", "Domain")) assertTrue("Info.plist takes the build's $key", "\n        KJBHuddle$key: \$(KJB_HUDDLE_${key.uppercase()})\n" in project)
+        assertEquals(none, hosts(settings.substringBefore("\n      configs:\n")))
+        assertEquals("Debug names no other", emptyList<String>(), hosts(configs.substringBefore("        Release:\n")))
+        assertFalse("the scheme tests Debug", "config: Release" in project)
+        assertEquals(listOf("KJBDebug.entitlements"), entitlements(configs.substringBefore("        Release:\n")))
+        assertFalse("no link file asked for", live.any { it in File("../iosApp/KJBDebug.entitlements").readText() })
+    }
+
+    @Test
+    fun `the iPhone build stops on any other pair`() {
+        val phase = project.substringBefore("\n    settings:\n").substringAfter("    preBuildScripts:\n      - name: Huddle's server\n", "").substringBefore("\n      - name:")
+        assertTrue("runs in every build", phase.startsWith("        basedOnDependencyAnalysis: false\n"))
+        val script = phase.substringAfter("        script: |\n").lines().map(String::trim).filterNot { it.startsWith("#") }
+        val pairs = "\"Release ${live.joinToString(" ")}\"|\"Debug ${none.joinToString(" ")}\") ;;"
+        assertEquals(listOf("case \"\$CONFIGURATION \$KJB_HUDDLE_HOST \$KJB_HUDDLE_DOMAIN\" in", pairs, "esac"), script.filterNot { it.startsWith("*) ") })
+        assertTrue("the rest stop", Regex("\\*\\) echo \"[^\"]*\"; exit 1 ;;").matches(script[2]))
+    }
+
+    @Test
+    fun `the iPhone build that ships has the live ones`() {
+        assertEquals(live, hosts(configs.substringAfter("        Release:\n", "")))
+        assertEquals(listOf("KJB.entitlements"), entitlements(settings.substringBefore("\n      configs:\n")))
+        assertEquals(live.map { "applinks:$it" }, Regex("<string>(applinks:.*)</string>").findAll(File("../iosApp/KJB.entitlements").readText()).map { it.groupValues[1] }.toList())
+        assertEquals("Release names no other", emptyList<String>(), entitlements(configs.substringAfter("        Release:\n", "")))
+        val archive = File("../.github/workflows/ios.yml").readText().substringAfter("xcodebuild archive ").substringBefore("-archivePath")
+        assertTrue("ios.yml archives Release", " -configuration Release " in archive)
+    }
+
+    private fun hosts(settings: String) = values("KJB_HUDDLE_(?:HOST|DOMAIN)", settings)
+
+    private fun entitlements(settings: String) = values("CODE_SIGN_ENTITLEMENTS", settings)
+
+    private fun values(key: String, settings: String) = Regex("$key: (.*)").findAll(settings).map { it.groupValues[1] }.toList()
+}
