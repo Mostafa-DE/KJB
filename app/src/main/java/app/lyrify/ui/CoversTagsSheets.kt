@@ -106,6 +106,7 @@ internal fun ReviewSheet(
     LaunchedEffect(album.id, match?.release?.id) { match?.let { tags.date(album.id, it) } }
     LyrifySheet(
         onDismiss = onDismiss,
+        dismissible = applying == null,
         footer = {
             if (applying != null) {
                 ApplyProgress(applying, onStop)
