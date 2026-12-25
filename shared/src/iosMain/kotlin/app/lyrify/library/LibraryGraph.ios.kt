@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -144,7 +146,16 @@ class IosLibraryGraph internal constructor(
      * Deletes [songs] for good ([FolderSource.delete]), then as on Android after its trash: they leave [player]'s queues, all
      * at once, and [playlists] with Favourites. The library is read again. It finishes though the page that asked goes.
      */
-    suspend fun delete(songs: List<Song>, player: PlayerCore, playlists: PlaylistStore): Deleted? = Deleted(emptyList(), songs.size)
+    suspend fun delete(songs: List<Song>, player: PlayerCore, playlists: PlaylistStore): Deleted? = withContext(NonCancellable) {
+        val deleted = withContext(Dispatchers.IO) { source.delete(songs) }
+        val gone = deleted?.songs.orEmpty().map { it.path }.toSet()
+        if (gone.isNotEmpty()) {
+            withContext(Dispatchers.Main) { player.trashed(gone) }
+            playlists.forget(gone)
+        }
+        repository.refresh()
+        deleted
+    }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()

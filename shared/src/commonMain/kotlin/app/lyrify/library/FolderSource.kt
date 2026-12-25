@@ -188,7 +188,22 @@ class FolderSource(
      * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
      * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. Blocking.
      */
-    fun delete(songs: List<Song>): Deleted? = Deleted(emptyList(), songs.size)
+    fun delete(songs: List<Song>): Deleted? {
+        val listed = try {
+            songs.distinctBy { it.path }.map { song -> song.ref to (fileOf(song.ref)?.takeIf { files.metadata(it).size == song.sizeBytes } ?: return null) }
+        } catch (_: IOException) {
+            return null
+        }
+        val (gone, left) = listed.partition { (_, file) ->
+            try {
+                files.delete(file)
+                true
+            } catch (_: IOException) {
+                false
+            }
+        }
+        return Deleted(gone.map { it.first }, left.size)
+    }
 
     /**
      * The `.lrc` beside [ref]'s song, in small or capital letters, read as UTF-8 as on Android; null without one KJB reads ([fileOf],

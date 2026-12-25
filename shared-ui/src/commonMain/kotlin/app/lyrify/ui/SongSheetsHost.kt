@@ -288,7 +288,15 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
+            val songs = open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }
+            moveToTrash?.invoke(songs, onActed)
+            graph.deleteSongs?.let { delete ->
+                lasting.launch {
+                    val deleted = songs?.let { delete(it) }
+                    if (deleted?.left == 0) onActed()
+                    toasts.say(deleted)
+                }
+            }
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)
