@@ -53,6 +53,12 @@ final class PlayerStartTest: XCTestCase {
         openPlayer(app)
         XCTAssertTrue(speed("1.25×", app).waitForExistence(timeout: 30), "the extras' speed of the song")
         shoot("U3h a song's speed")
+        // Apple's own button, which no Kotlin test places. Not tapped: iOS's picker is another process's, and the simulator has nothing to play on.
+        app.buttons["More options"].tap()
+        let playOn = app.buttons["Play on"]
+        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button")
+        XCTAssertGreaterThanOrEqual(playOn.frame.height, 44, "the whole tile")
+        shoot("U3h the player's menu")
     }
 
     // The song has a speed of its own too: the book's wins, so 1.5 can only be the books' own.
