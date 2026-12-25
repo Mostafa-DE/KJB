@@ -37,10 +37,12 @@ class SwiftTokensTest {
     /** Firebase holds Apple's token: without it, it makes no address. */
     private var holdsApples = false
     private var registered: ((Boolean) -> Unit)? = null
+    private var starting: ((Boolean) -> Unit)? = null
 
     private val firebase = object : SwiftFirebase {
         override fun start(answer: (Boolean) -> Unit) {
             asked += "start"
+            starting = answer
             config?.let(answer)
         }
 
@@ -113,11 +115,14 @@ class SwiftTokensTest {
     }
 
     @Test
-    fun `with no answer to Firebase's start the try ends`() = runTest {
+    fun `with no answer to Firebase's start the try ends and one that comes later still counts`() = runTest {
         config = null
         assertEquals(listOf(null), withTimeoutOrNull(5 * 60_000) { listOf(tokens.token()) }, "the start is waited on for good")
         assertEquals(90_000, currentTime)
         assertEquals(listOf("start"), asked)
+        assertEquals(false, tokens.started)
+        checkNotNull(starting)(true)
+        assertEquals(true, tokens.started, "the address of a last friend gone now would be left live")
     }
 
     @Test

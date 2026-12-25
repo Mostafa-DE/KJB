@@ -165,15 +165,17 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `Swift hands on a delete's own Messaging code as it is and starts Firebase only when Kotlin asks`() {
+    fun `Swift hands on a delete's own Messaging code as it is and starts Firebase and asks Apple only when Kotlin asks`() {
         // SwiftTokens reads 6, "no address to delete", which the public MessagingError leaves out: by its cases it would come as unknown.
         val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
         val delete = firebase.substringAfter("func deleteToken(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
         assertTrue(delete, "answer((error as NSError?).map { KotlinInt(int: $0.domain == MessagingErrorDomain ? Int32(truncatingIfNeeded: $0.code) : 0) })" in delete)
 
-        val starts = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { codeOf(it.readText()).split("FirebaseApp.configure").size - 1 }
-        assertEquals("one start of Firebase in all of the app's Swift", 1, starts)
-        assertTrue("in the step Kotlin asks for", "FirebaseApp.configure" in firebase.substringAfter("func start(").substringBefore("\n    }\n"))
+        for ((call, step) in listOf("FirebaseApp.configure" to "start", "registerForRemoteNotifications" to "register")) {
+            val calls = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { codeOf(it.readText()).split(call).size - 1 }
+            assertEquals("one $call in all of the app's Swift", 1, calls)
+            assertTrue("$call in the step Kotlin asks for", call in firebase.substringAfter("func $step(").substringBefore("\n    }\n"))
+        }
     }
 
     @Test

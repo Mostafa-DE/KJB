@@ -116,7 +116,8 @@ internal class IosHuddleGraph(
     private var tokens: SwiftTokens? = null
 
     @Volatile
-    private var address: PushAddress? = null
+    internal var address: PushAddress? = null
+        private set
 
     /** Held so the phone keeps telling it each network change. */
     private var networks: nw_path_monitor_t = null
