@@ -18,7 +18,7 @@
     <string name="huddle_file_getting">Getting the song file: %1$s%</string>
     <string name="huddle_found">In your library</string>
     <string name="huddle_file_saved">Saved, adding to your library</string>
-    <!-- An .opus or .ogg song on the iPhone, whose library lists none. -->
+    <!-- A song in a format the iPhone can't play (.opus, .ogg, .mka), which its library never lists. -->
     <string name="huddle_file_cannot_play">Saved, but it can't play on this phone</string>
     <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>

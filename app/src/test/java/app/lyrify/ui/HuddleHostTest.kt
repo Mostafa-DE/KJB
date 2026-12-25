@@ -867,6 +867,63 @@ class HuddleHostTest {
     }
 
     @Test
+    fun aSongHereAlreadyThatThisPhoneCannotPlaySaysSoOnItsCardItsSheetAnAlbumsRowAndARecentPlay() {
+        // U2h-c council r2: the same audio came before in a format the iPhone can't play, so it is not in the library, and
+        // getting it again would bring the same. In a format it plays, all four are as they were.
+        val file = SongFile("h-tide", "opus", "Zm9vYmFyYmF6cXV4MTIzNA", "host", 4_000_000, 4, Long.MAX_VALUE)
+        val now = System.currentTimeMillis()
+        val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file))
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, tideCard.copy(title = "Made-up Reef"))))
+        val incoming = MutableStateFlow(emptyMap<String, IncomingFile>())
+        var at by mutableStateOf("postcard")
+        runBlocking {
+            HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
+            assertTrue(history().keep(listOf(card, album), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), playsFrom = 0))
+        }
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles { override val cards = incoming }
+                    }
+                },
+            ) {
+                when (at) {
+                    "postcard" -> KeptPostcard(card, "Wren", friendColor(wren.id), cardMatcher(emptyList()), tilt = 0f, onOpen = {}, onPlay = {})
+                    "sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "album" -> ReceivedHost(album.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "play" -> HuddleHistoryPage(Page.HuddlePlays(wren.id))
+                }
+            }
+        }
+        val cannotPlay = sharedWords("huddle_file_cannot_play")
+        val found = sharedWords("huddle_found")
+        val notHere = sharedWords("huddle_not_found")
+        val copy = sharedWords("huddle_get_copy", "Wren")
+        // An album's row says Not in your library of any song not matched, before its file's words.
+        val expected = listOf(
+            "postcard opus" to listOf(cannotPlay),
+            "sheet opus" to listOf(cannotPlay),
+            "album opus" to listOf(cannotPlay, notHere),
+            "play opus" to listOf(cannotPlay),
+            "postcard mp3" to listOf(notHere),
+            "sheet mp3" to listOf(copy, notHere),
+            "album mp3" to listOf(found, notHere),
+            "play mp3" to listOf(found),
+        )
+        val said = expected.map { (name, words) ->
+            val (place, ext) = name.split(' ')
+            at = place
+            incoming.value = mapOf(file.fileId to IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = "kjb-docs:/Made-up Tide.$ext", at = now, had = true))
+            compose.waitForIdle()
+            waitFor(words.first())
+            name to listOf(cannotPlay, found, copy, notHere).filter(::shown)
+        }
+        assertEquals(expected, said)
+    }
+
+    @Test
     fun aCardsSheetWithNoButtonLeavesNoRoomForOne() {
         // U2h-a council r3 nit 6: a song still matched, one found, and an album, on a phone with neither the player nor Send.
         // With them, a song's Play has its 52 dp place, an album Send back, over the 24 dp round them.

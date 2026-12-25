@@ -32,6 +32,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 
@@ -155,15 +156,34 @@ class FolderSourceTest {
     }
 
     @Test
-    fun `an ogg file is listed as not playable`() {
+    fun `a song in a format it cannot play is listed as not playable and no other file is`() {
         write("Music/Tide Bell.ogg")
         write("Music/Kit Tin Roof.opus")
+        write("Music/Night Ferry.mka")
+        write("Music/Harbour Glass.OGA")
         write("Music/Paper Lantern.m4a")
+        write("Music/Paper Lantern.lrc")
+        write("Music/cover.jpg")
+        write("Music/Lowtide")
 
-        assertEquals(listOf("Music/Kit Tin Roof.opus", "Music/Tide Bell.ogg"), source.notPlayable())
+        assertEquals(listOf("Music/Harbour Glass.OGA", "Music/Kit Tin Roof.opus", "Music/Night Ferry.mka", "Music/Tide Bell.ogg"), source.notPlayable())
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })
-        val paths = listOf("kjb-docs:/Music/Tide Bell.ogg", "kjb-docs:/Kit Tin Roof.OPUS", "kjb-docs:/Paper Lantern.m4a", "kjb-docs:/opus", "/storage/emulated/0/Music/Tide Bell.ogg")
-        assertEquals(listOf(true, true, false, false, false), paths.map { FolderSource.notPlayable(it) })
+    }
+
+    @Test
+    fun `a friend's song saved here plays only with an ending the library lists`() {
+        val played = listOf("mp3", "m4a", "m4b", "aac", "flac", "wav", "aif", "aiff")
+        for (ending in played) {
+            write("Ending $ending/Paper Lantern.$ending")
+            assertFalse(FolderSource.notPlayable("kjb-docs:/Paper Lantern.$ending"), ending)
+        }
+        assertEquals(played.size, songs().size)
+        assertFalse(FolderSource.notPlayable("kjb-docs:/Paper Lantern.MP3"))
+        // Two nobody listed: an ending no phone has yet, and none at all.
+        for (name in listOf("Tide Bell.ogg", "Kit Tin Roof.OPUS", "Tide Bell.oga", "Tide Bell.mka", "Tide Bell.webm", "Tide Bell.lowtide", "Tide Bell")) {
+            assertTrue(FolderSource.notPlayable("kjb-docs:/$name"), name)
+        }
+        assertFalse(FolderSource.notPlayable("/storage/emulated/0/Music/Tide Bell.ogg"), "Android's")
     }
 
     @Test

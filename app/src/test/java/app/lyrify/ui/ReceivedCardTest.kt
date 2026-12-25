@@ -155,7 +155,8 @@ class ReceivedCardTest {
 
     @Test
     fun aSavedSongTheIphoneCannotPlaySaysSoNeverThatItIsBeingAddedAndAndroidsIsAddedAsBefore() {
-        // The iPhone's library lists no .opus or .ogg, so "adding to your library" would stay for ever.
+        // The iPhone's library lists only what it plays, so "adding to your library" would stay for ever, and with the same
+        // audio here already (had) so would Get Wren's copy.
         val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
         var saved by mutableStateOf(IncomingFile(file.fileId, "f-wren", lantern, file, FileStage.SAVED))
         var lost = 0
@@ -171,27 +172,33 @@ class ReceivedCardTest {
                 lost = LocalBrandColors.current.highlightContainer.toArgb()
                 coming = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
                 Column {
-                    HaveChip(Match.Missing, Modifier.testTag("chip"), file = saved.shown to copyWords(CopyState.File(saved), "Wren", wifiOnly = false))
+                    HaveChip(Match.Missing, Modifier.testTag("chip"), file = saved.shown to copyWords(CopyState.File(saved), "Wren", wifiOnly = false), had = saved.hadHere)
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(saved), onPlay = {})
                 }
             }
         }
         val adding = "Saved, adding to your library"
         val cannotPlay = "Saved, but it can't play on this phone"
-        for ((path, words) in listOf(
-            "kjb-docs:/Paper Lantern.opus" to cannotPlay,
-            "kjb-docs:/Paper Lantern.OGG" to cannotPlay,
-            "kjb-docs:/Paper Lantern.mp3" to adding,
-            "/storage/emulated/0/Music/kjb/Paper Lantern.opus" to adding,
+        val notHere = compose.activity.getString(R.string.huddle_not_found)
+        val getCopy = "Get Wren's copy"
+        for (had in listOf(false, true)) for ((path, plays) in listOf(
+            "kjb-docs:/Paper Lantern.opus" to false,
+            "kjb-docs:/Paper Lantern.OGG" to false,
+            "kjb-docs:/Paper Lantern.oga" to false,
+            "kjb-docs:/Paper Lantern.mka" to false,
+            "kjb-docs:/Paper Lantern.lowtide" to false,
+            "kjb-docs:/Paper Lantern.mp3" to true,
+            "/storage/emulated/0/Music/kjb/Paper Lantern.opus" to true,
         )) {
-            saved = saved.copy(saved = path)
+            saved = saved.copy(saved = path, had = had)
             compose.waitForIdle()
-            // The chip and the button.
-            for (text in listOf(adding, cannotPlay)) assertEquals("$path: $text", if (text == words) 2 else 0, compose.onAllNodes(hasText(text)).fetchSemanticsNodes().size)
+            // The chip's words, then the button's. Here already and not listed, it was deleted since: Not in your library.
+            val words = if (!plays) listOf(cannotPlay, cannotPlay) else if (had) listOf(notHere, getCopy) else listOf(adding, adding)
+            assertEquals("$path, had: $had", words, listOf(cannotPlay, adding, notHere, getCopy).flatMap { text -> compose.onAllNodes(hasText(text)).fetchSemanticsNodes().map { text } })
             // On the coral of a song not to be had, not on the ground of one on its way.
             val pixels = compose.onNodeWithTag("chip").captureToImage().toPixelMap()
             val drawn = (0 until pixels.width).flatMap { x -> (0 until pixels.height).map { y -> pixels[x, y].toArgb() } }.toSet()
-            assertEquals("$path: drawn as lost, as coming", (words == cannotPlay) to (words == adding), (lost in drawn) to (coming in drawn))
+            assertEquals("$path, had: $had: drawn as lost, as coming", (words[0] != adding) to (words[0] == adding), (lost in drawn) to (coming in drawn))
         }
     }
 

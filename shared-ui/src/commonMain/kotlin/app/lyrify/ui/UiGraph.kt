@@ -195,7 +195,7 @@ data class UiFeatures(
     /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
     val player: Boolean,
     val suggestions: Boolean,
-    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
     val lyricsLookup: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads and Insights only where their features are. */
