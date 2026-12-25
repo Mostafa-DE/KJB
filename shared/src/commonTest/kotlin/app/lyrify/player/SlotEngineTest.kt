@@ -5,6 +5,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -2128,6 +2129,27 @@ class SlotEngineTest {
         graph.calls.clear()
         engine.campHold(false)
         assertEquals(listOf("play 0 now"), graph.calls)
+    }
+
+    @Test
+    fun `a start is ticked fast till it sounds or a second is over and the owner hears after each tick`() = runTest {
+        suspend fun ticksOf(ms: Long, soundsAtMs: Long?): List<Long> {
+            val from = testScheduler.currentTime
+            val at = mutableListOf<Long>()
+            engine.load(items, 0, 0)
+            engine.setPlayWhenReady(true)
+            val ticks = backgroundScope.launch { engine.keepTicking { at += testScheduler.currentTime - from } }
+            if (soundsAtMs != null) {
+                delay(soundsAtMs)
+                graph.render(0, 480, atNs = 1_000)
+            }
+            delay(ms - (soundsAtMs ?: 0))
+            ticks.cancel()
+            engine.setPlayWhenReady(false)
+            return at
+        }
+        assertEquals((0L..1_000 step 50) + listOf(1_250L, 1_500L), ticksOf(1_600, soundsAtMs = null))
+        assertEquals(listOf(0L, 50, 100, 350, 600), ticksOf(700, soundsAtMs = 75))
     }
 
     @Test
