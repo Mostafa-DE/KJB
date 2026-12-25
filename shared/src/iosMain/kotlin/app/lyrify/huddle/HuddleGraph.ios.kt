@@ -310,7 +310,7 @@ class IosHuddleGraph(
             if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
                 // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
                 val own = notices.filterNotNull().first()
-                if (!front.value) own.sent()
+                own.sent()
             }
         }
     }
@@ -327,7 +327,7 @@ class IosHuddleGraph(
             var asking = emptySet<String>()
             camp.view.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
                 // Told at the start too, when nobody asks: one that a KJB iOS ended left behind goes.
-                if (now.isEmpty()) notices.knockOver() else if (!front.value && !asking.containsAll(now)) notices.knocked()
+                if (now.isEmpty()) notices.knockOver() else if (!front.value) notices.knocked()
                 asking = now
             }
         }
@@ -409,9 +409,6 @@ class IosHuddleGraph(
     /** Gives back the background time [finishParts] asked for; null while it has none. Main queue only. */
     private var finishing: (() -> Unit)? = null
 
-    /** [finishing] once iOS's time is up: no more is asked for till KJB is in front, all is done or music plays. */
-    private val usedUp: () -> Unit = {}
-
     /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() {
         // Queued after watch's block, so a front rule not yet installed is still taken down.
@@ -457,7 +454,6 @@ class IosHuddleGraph(
         override fun close(code: Int) = own.close(code)
 
         override fun cancel() {
-            link.compareAndSet(this, null)
             own.cancel()
         }
 
@@ -592,7 +588,6 @@ class IosHuddleGraph(
         val share = Share().apply { take() }
         scope.launch {
             try {
-                withTimeoutOrNull(LINK_CLOSE_MS) { link.first { it !== closing } }
                 if (link.value === closing && socket?.held?.value == false) closing.cancel()
             } finally {
                 share.end()
@@ -603,17 +598,17 @@ class IosHuddleGraph(
     /**
      * What is [underWay] is finished in the background (F-22), as KJB leaves the front or the music stops: iOS gives the
      * time for it till the last is done, or till its time is up, once each time; music that starts meanwhile ends none of it.
-     * Once music plays after a time that is up, the next pause asks anew. Main queue only.
+     * Main queue only.
      */
     private fun finishParts() {
-        if (front.value || underWay.value == 0 || playing.value && finishing === usedUp) {
+        if (front.value || underWay.value == 0) {
             finishing?.invoke()
             finishing = null
         } else if (finishing == null && !playing.value) {
             var end = {}
             end = awake {
                 end()
-                finishing = usedUp.takeUnless { playing.value }
+                finishing = {}
             }
             finishing = end
         }
