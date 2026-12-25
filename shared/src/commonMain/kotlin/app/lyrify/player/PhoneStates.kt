@@ -305,7 +305,7 @@ class PhoneStates(
     /** The wait, then a start with [tries] left. */
     private fun settle(tries: Int) {
         if (!front) beginTask()
-        // A guard for a notice told inside a start: the glue tells each in a turn of its own.
+        // A guard only: the glue tells a notice posted inside a start once that start is over.
         settling?.cancel()
         settling = scope.launch {
             delay(SETTLE_MS)

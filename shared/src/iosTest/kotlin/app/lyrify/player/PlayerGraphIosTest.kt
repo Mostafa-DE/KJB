@@ -5,6 +5,8 @@ import app.lyrify.audio.OutputKind
 import app.lyrify.library.Library
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import okio.FileSystem
 import okio.Path
@@ -63,6 +65,9 @@ class PlayerGraphIosTest {
     /** The output the session tells. */
     private var route = OutputKey(OutputKind.WIRED)
 
+    /** Another app's sound, or a call's, plays. */
+    private var others = false
+
     /** Whether each question for [route] came on the main thread. */
     private val routeAskedOnMain = mutableListOf<Boolean>()
 
@@ -81,7 +86,7 @@ class PlayerGraphIosTest {
     private inner class FakePhone : Phone {
         override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
         override val taskLeftMs = 30_000L
-        override val othersSound = false
+        override val othersSound: Boolean get() = others
 
         override fun activate(): Boolean = true.also { asked += "activate" }
 
@@ -452,13 +457,51 @@ class PlayerGraphIosTest {
     @Test
     fun `a call's end told just before the front is heard before it`() {
         val player = playingPast(1_000)
-        post(UIApplicationDidEnterBackgroundNotification)
-        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
-        until("held") { player.states.suppressed }
-        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
-        post(UIApplicationWillEnterForegroundNotification)
-        // With nothing run in between: the front alone would have paused it.
-        assertEquals(false to true, player.states.suppressed to player.engine.playWhenReady)
+        for (heard in listOf(true, false)) {
+            post(UIApplicationDidEnterBackgroundNotification)
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+            if (heard) until("held") { player.states.suppressed }
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+            post(UIApplicationWillEnterForegroundNotification)
+            // With nothing run in between: the front alone, or the call's start alone before it, would have paused it.
+            assertEquals(false to true, player.states.suppressed to player.engine.playWhenReady, "the call's start heard before: $heard")
+        }
+    }
+
+    @Test
+    fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
+        val camp = object : CampHold {
+            override val holds = true
+            override val spareMs = PhoneStates.TASK_SPARE_MS
+
+            override fun front(on: Boolean) = Unit
+
+            override fun start() = true
+
+            override fun stop() = Unit
+
+            override suspend fun callOutlived() = Unit
+        }
+        for (reset in listOf(false, true)) {
+            val scope = MainScope()
+            val states = PhoneStates(SlotEngine(SlotEngineTest.FakeNodeGraph(), object : SlotListener {}), FakePhone(), scope, player = {}, rebuild = {}, refused = {}, nowMs = { 0 }, log = {}, camp = camp)
+            val notices = phoneNotices(states) {}
+            post(UIApplicationDidEnterBackgroundNotification)
+            if (reset) {
+                post(AVAudioSessionMediaServicesWereResetNotification)
+            } else {
+                others = true
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+                pump()
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to 0uL)
+            }
+            post(UIApplicationWillEnterForegroundNotification)
+            pump()
+            others = false
+            assertTrue(states.campPlay(), "services reset: $reset")
+            notices.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+            scope.cancel()
+        }
     }
 
     @Test
