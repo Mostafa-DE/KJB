@@ -179,16 +179,8 @@ class ComponentsIosTest {
                 LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
             }
         }
-        val scrim = onNodeWithContentDescription("Close sheet")
-        // Its card's top edge is 9 dp over its handle.
-        var taps = 0
-        while (taps < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= scrim.getUnclippedBoundsInRoot().bottom) {
-            // A click takes a frame itself, and could end on a card in sight.
-            scrim.performSemanticsAction(SemanticsActions.OnClick)
-            mainClock.advanceTimeByFrame()
-            taps++
-        }
-        assertTrue(taps in 1..59, "tapped before it was seen, $taps times")
+        // A click takes a frame itself, and could end on a card in sight.
+        untilInSight { onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick) }
         mainClock.advanceTimeBy(700)
         assertEquals(0, away)
         onNodeWithText("Notes").assertIsDisplayed()
@@ -270,6 +262,18 @@ class ComponentsIosTest {
  * follows it: there its moves before the slop read enough.
  */
 internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
+
+/** Does [act] at every frame until a rising sheet's card, whose top edge is 9 dp over its handle, is on the screen. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.untilInSight(act: () -> Unit) {
+    var times = 0
+    while (times < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom) {
+        act()
+        mainClock.advanceTimeByFrame()
+        times++
+    }
+    assertTrue(times in 1..59, "$times times before it was in sight")
+}
 
 /**
  * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
