@@ -409,6 +409,9 @@ class ChromeTest {
             compose.setContent { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
             compose.waitForIdle()
             assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+            covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
         } finally {
             appCovers = old
         }

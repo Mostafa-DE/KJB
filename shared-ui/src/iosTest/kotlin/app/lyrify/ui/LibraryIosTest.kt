@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasText
@@ -78,6 +79,9 @@ import kotlin.time.Clock
 @OptIn(ExperimentalTestApi::class)
 class LibraryIosTest {
     private val own = OwnSettings(library = true)
+
+    /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
+    private val offline = OfflineGraph()
 
     /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
     private val offline = OfflineGraph()
@@ -426,8 +430,8 @@ class LibraryIosTest {
 
     @Test
     fun everyCollectionsPageShowsItsSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
-        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", Clock.System.now().toEpochMilliseconds(), null, 4_000_000, "audio/mpeg")
-        val made = Library.of(listOf(song), Settings())
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, "Shanty", "Music/", Clock.System.now().toEpochMilliseconds(), null, 4_000_000, "audio/mpeg")
+        val made = Library.of(listOf(song, song.copy(ref = SongRef("Music/loose.mp3"), title = "Loose Tide", album = null, genre = null)), Settings())
         val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
             override val playlists = object : PlaylistStore by IosUiGraph.playlists {
@@ -447,17 +451,22 @@ class LibraryIosTest {
                 LyrifyTheme { CollectionPage(page) }
             }
         }
-        val rows = listOf("Play next", "Add to…", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
+        fun scrollTo(title: String) {
+            // The list has nothing to scroll to until its songs are in order (rememberInOrder, off the main thread).
+            waitUntil(timeoutMillis = 10_000) { onAllNodes(hasAnyAncestor(hasScrollToIndexAction())).fetchSemanticsNodes().isNotEmpty() }
+            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("$title, Wren", substring = true))
+        }
+        val rows = listOf("Play next", "Add to…", "Shuffle", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
         listOf(
-            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Go to artist")),
-            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next")),
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Shuffle", "Go to artist")),
+            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Shuffle")),
             Triple(Page.Folder("Music"), "More for this folder", listOf("Hide folder")),
             Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
         ).forEach { (shown, more, has) ->
             page = shown
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
-            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
-            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Made-up Tide, Wren", substring = true))
+            scrollTo("Made-up Tide")
             onNodeWithContentDescription(more).performClick()
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
             assertEquals(has, rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }, more)
@@ -466,7 +475,12 @@ class LibraryIosTest {
             page = Page.BuiltIn(list)
             waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() && onAllNodesWithContentDescription("Made-up Tide, Wren", substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
-        page = Page.Genre("Gone")
+        listOf(Triple(Page.Genre("Shanty"), "Shanty", "Made-up Tide"), Triple(Page.UnknownAlbum, "Unknown album", "Loose Tide")).forEach { (shown, name, title) ->
+            page = shown
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(name).fetchSemanticsNodes().isNotEmpty() }
+            scrollTo(title)
+        }
+        page = Page.Album("gone")
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("It was moved, renamed or deleted.").fetchSemanticsNodes().isNotEmpty() }
     }
 

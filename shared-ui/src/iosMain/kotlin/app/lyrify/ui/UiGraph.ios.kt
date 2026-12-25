@@ -70,6 +70,7 @@ import kotlinx.datetime.YearMonth
 import okio.Path
 import org.jetbrains.compose.resources.stringResource
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -80,6 +81,8 @@ import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
@@ -234,7 +237,7 @@ internal object IosUiGraph : UiGraph {
         override fun show(songs: List<SongRef>) = Unit
     }
 
-    /** None till U4c. */
+    /** None till U4c's c-3. */
     @Composable
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
 
@@ -306,14 +309,7 @@ internal object IosUiGraph : UiGraph {
     /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
     override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
 
-    /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
-    override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), listOf(text))
-
-        /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
-        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
-            shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(keyRoot(), it) }
-    }
+    override val shareSheet: ShareSheet = IosShareSheet(::keyRoot)
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
     override fun copyText(label: String, text: String): Boolean {
@@ -324,6 +320,15 @@ internal object IosUiGraph : UiGraph {
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
+
+/** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
+internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {
+    override fun shareText(text: String): Boolean = shareFrom(root, listOf(text))
+
+    /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
+    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
+        shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(root, it) }
+}
 
 /**
  * [open]s the share sheet with [songs]' files, each found again now ([fileOf]): as on Android, one gone meanwhile stops
@@ -338,10 +343,16 @@ internal suspend fun shareSongFiles(songs: List<Song>, fileOf: (SongRef) -> Path
 
 /**
  * iOS's share sheet for [items] (a text, or files' URLs) over the top controller from [root]; false where iOS would show
- * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up.
+ * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up. [root] is asked and
+ * the sheet shown on the main queue, whoever calls.
  */
-internal fun shareFrom(root: UIViewController?, items: List<Any>): Boolean {
-    val top = topController(root)?.takeIf { it !is UIActivityViewController } ?: return false
+internal fun shareFrom(root: () -> UIViewController?, items: List<Any>): Boolean {
+    if (!NSThread.isMainThread) {
+        var shown = false
+        dispatch_sync(dispatch_get_main_queue()) { shown = shareFrom(root, items) }
+        return shown
+    }
+    val top = topController(root())?.takeIf { it !is UIActivityViewController } ?: return false
     top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
     return true
 }
