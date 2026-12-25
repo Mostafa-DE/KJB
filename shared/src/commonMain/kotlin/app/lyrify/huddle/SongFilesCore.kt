@@ -1016,13 +1016,13 @@ class SongFiles(
     /**
      * A friend's "Get <name>'s copy" for [song] (item 140): this phone's copy ([copyOf]) goes at once, as the song the card
      * names, so the friend's card follows its file; with "Song requests from friends" on Ask me, or when it could not go
-     * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy, or none that can go
-     * (a format no KJB takes, whatever that setting), the friend's card says it is not here.
+     * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy, or one whose file never
+     * goes ([goes]), whatever that setting, the friend's card says it is not here.
      */
     private suspend fun answer(friend: Friend, song: CardSong) {
         // A library that could not be read is not one without the song: the owner's Send tries again.
         val copy = copyOf(song, phone.songs() ?: return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())))
-        if (copy != null && CutFormats.reads(copy.path) && phone.askFirst()) return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
+        if (copy != null && goes(copy) && phone.askFirst()) return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
         when (copy?.let { send(it.path, song, listOf(asker(friend)), note = null, campId = null, askers = mapOf(friend.id to song)) }) {
             SendAnswer.SENT -> Unit
             SendAnswer.REFUSED, SendAnswer.NO_ANSWER -> keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
@@ -1036,6 +1036,9 @@ class SongFiles(
      */
     private suspend fun copyOf(song: CardSong, songs: List<Song>): Song? =
         withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
+
+    /** Whether [copy]'s file can go to a friend: of a format KJB takes, and not too big. */
+    private fun goes(copy: Song): Boolean = CutFormats.reads(copy.path) && copy.sizeBytes <= Messages.FILE_MAX_BYTES
 
     /**
      * This phone's copy of a friend's song file [file], the song [song] (u6), of the few songs that may be it only: a song
@@ -1469,12 +1472,12 @@ class SongFiles(
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
      * Null while the library, or for a RESEND the book, cannot be read, which says nothing either way (fx16), and for a song
-     * here in a format no KJB takes, its ask kept before that was known ([answer]): it is not gone, and never goes.
+     * here whose file never goes ([goes]), its ask kept before that was known ([answer]): it is not gone.
      */
     override suspend fun canSend(ask: ResendAsk): Boolean? {
         if (ask.fileId != null) return book()?.let { sentFor(ask, it) != null }
         val copy = copyOf(ask.song, phone.songs() ?: return null) ?: return false
-        return true.takeIf { CutFormats.reads(copy.path) }
+        return true.takeIf { goes(copy) }
     }
 
     private suspend fun sentFor(ask: ResendAsk, book: FileBook): SentFile? {

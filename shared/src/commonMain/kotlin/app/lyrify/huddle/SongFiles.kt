@@ -201,7 +201,7 @@ interface SongFilesPort {
 
     /**
      * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
-     * Null while the library cannot be read, which says nothing either way (fx16), and for one here in a format no KJB takes.
+     * Null while the library cannot be read, which says nothing either way (fx16), and for one here whose file never goes.
      */
     suspend fun canSend(ask: ResendAsk): Boolean?
 
