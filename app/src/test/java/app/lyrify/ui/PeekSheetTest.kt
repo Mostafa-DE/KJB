@@ -652,11 +652,18 @@ class PeekSheetTest {
         val files = huddleFiles("""{"schemaVersion":99}""")
         val toasts = ToastState()
         opened = inviteLink("Kit")
-        compose.setContent { OnHuddle(files, toasts = toasts) { Host() } }
+        compose.setContent {
+            OnHuddle(files, toasts = toasts) {
+                // The shell's, under the sheet: the message's time runs from here.
+                ToastSlot()
+                Host()
+            }
+        }
         runCatching { compose.waitUntil(5_000) { opened == null } }
         assertNull("taken", opened)
-        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        runCatching { compose.waitUntil(10_000) { count("Couldn't read Huddle") > 0 } }
         assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
+        assertEquals("shown by the shell", 1, count("Couldn't read Huddle"))
         assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
         readAgain()
         waits(sharedWords("huddle_accept_title", "Kit"))
