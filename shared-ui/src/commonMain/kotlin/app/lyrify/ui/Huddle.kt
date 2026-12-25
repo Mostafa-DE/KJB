@@ -402,7 +402,8 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
  * for a song you have ([offer]); for one you lack, where their copy stands ([copy], [copyState]): Get <name>'s copy, each
  * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, or Download for a
  * file left on the server; a friend on a KJB before 4.2 ([copy] null) needs it to send songs. Not matched yet: a blank of
- * its size, so nothing moves once it is (fx5, item 16). A loose match asks "Is this the song?" in its own place.
+ * its size, so nothing moves once it is (fx5, item 16). A loose match asks "Is this the song?" in its own place. Nothing
+ * for one you lack without [UiFeatures.songFiles].
  * [compact]: the Huddle page's card.
  */
 @Composable
@@ -421,7 +422,7 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         }
         is PeekOffer.Ask -> return
         is PeekOffer.Play -> if (!graph.features.player) return
-        PeekOffer.Missing -> Unit
+        PeekOffer.Missing -> if (!graph.features.songFiles) return
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
     // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).

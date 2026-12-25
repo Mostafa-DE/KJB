@@ -557,9 +557,9 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
                         }
                     }
                 }
-                // Without the player and Send, only a song not here has a button: no empty row then.
+                // A song here has a button with the player, one not here with song files: no empty row.
                 val features = LocalUiGraph.current.features
-                if (features.player || features.sendSongs || offer == PeekOffer.Missing) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
+                if (features.sendSongs || if (offer == PeekOffer.Missing) features.songFiles else features.player) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 12.dp, end = 6.dp)) {
                     if (offer is PeekOffer.Ask && features.player) {
                         LyrifyButton(stringResource(Res.string.huddle_maybe_title), onClick = onOpen, modifier = Modifier.weight(1f), icon = glyph(Glyph.HELP), compact = true)
                     } else {
