@@ -11,6 +11,7 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -183,6 +184,19 @@ class OkioQueueFilesTest {
         assertIs<IOException>(runCatching { queues().load() }.exceptionOrNull())
         assertContentEquals("[not queues]".encodeToByteArray(), files.read(queuesFile) { readByteArray() })
         assertEquals(setOf("datastore", "queues-started-over"), names())
+    }
+
+    @Test
+    fun `an unreadable queues file that cannot be started over at first is tried again and then the queues start over`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        val syncs = MutableStateFlow(0)
+        val store = queues(sync = { if (syncs.getAndUpdate { it + 1 } == 0) throw IOException("not synced") })
+        val main = Dispatchers.Default.limitedParallelism(1)
+        val core = PlayerCore(store, CoroutineScope(scope.coroutineContext + main), wall = { 70 }, log = { line -> log.update { it + line } })
+        core.ready.first { it }
+        assertTrue(core.stored, "$logged")
+        assertEquals(2, syncs.value)
+        assertEquals(QueuesJson.encode(QueueBook()), read(queuesFile))
     }
 
     @Test

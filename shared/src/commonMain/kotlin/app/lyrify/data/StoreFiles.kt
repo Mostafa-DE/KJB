@@ -1,5 +1,6 @@
 package app.lyrify.data
 
+import androidx.datastore.core.IOException as DataStoreIOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
@@ -57,6 +58,12 @@ internal class SyncedMoves(fileSystem: FileSystem, private val sync: (Path) -> U
 }
 
 /**
+ * This as the IOException it is, or null for anything else. On the iPhone DataStore's (a CorruptionException it could not
+ * start over from) is a class of its own, not okio's; on Android both are java.io's.
+ */
+internal fun Throwable.asIOException(): IOException? = this as? IOException ?: (this as? DataStoreIOException)?.let { IOException(it.message, it) }
+
+/**
  * A store's data read again after a failed read, for as long as it is collected ([reading]): an iPhone woken before its
  * first unlock cannot read files yet. One per store.
  */
@@ -72,8 +79,8 @@ internal class ReadAgain {
         var seen = works.value
         emitAll(
             data.onEach { worked() }.retryWhen { e, failures ->
-                if (e !is IOException) return@retryWhen false
-                if (failures == 0L) emit(failed(e))
+                val failure = e.asIOException() ?: return@retryWhen false
+                if (failures == 0L) emit(failed(failure))
                 val wait = (FIRST_WAIT_MS shl failures.coerceAtMost(5).toInt()).coerceAtMost(MAX_WAIT_MS)
                 withTimeoutOrNull(wait) { works.first { it != seen } }
                 seen = works.value
