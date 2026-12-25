@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
@@ -32,7 +33,16 @@ import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataReleaseDate
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataSongName
+import platform.AVFoundation.AVMutableMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.commonMetadata
+import platform.AVFoundation.metadata
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -55,6 +65,7 @@ import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
 import platform.posix.ENOENT
 import platform.posix.ENOSPC
+import kotlin.coroutines.resume
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -365,6 +376,87 @@ class MusicImportIosTest {
             // The second an M4A's dates are written in passes.
             delay(1_100.milliseconds)
             assertEquals(listOf(SongRef("kjb-docs:/$name.m4a")), graph.source.importFiles(picked).alreadyThere, name)
+        }
+    }
+
+    private suspend fun probe(name: String, to: Path, given: List<*>?): String = try {
+        val presets = mutableListOf<String>()
+        MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null), to) { session ->
+            presets += session.presetName
+            given?.let { session.metadata = it }
+            suspendCancellableCoroutine { done -> session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) } }
+            if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+        }
+        presets.toString()
+    } catch (e: IOException) {
+        "failed: ${e.message}"
+    }
+
+    private fun item(identifier: String?, value: NSObject) = AVMutableMetadataItem().apply {
+        setIdentifier(identifier)
+        setValue(value)
+    }
+
+    @Test
+    fun `PROBE which tags an export keeps by the metadata it is given`() = runBlocking {
+        write("library/any.mp3")
+        val any = listed(1).single()
+        for (name in listOf("paper-comet-v23.mp3", "lanterns-over-kelp-v24.mp3", "northbound-tide.m4a")) {
+            val asset = AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / name).toString()), options = null)
+            val own = listOf(
+                item(AVMetadataIdentifieriTunesMetadataSongName, NSString.create(string = "Own Title")),
+                item(AVMetadataIdentifieriTunesMetadataArtist, NSString.create(string = "Own Artist")),
+                item(AVMetadataIdentifieriTunesMetadataAlbum, NSString.create(string = "Own Album")),
+                item(AVMetadataIdentifieriTunesMetadataAlbumArtist, NSString.create(string = "Own Band")),
+                item(AVMetadataIdentifieriTunesMetadataReleaseDate, NSString.create(string = "2021")),
+            )
+            for ((kind, given) in listOf("none" to null, "asset" to asset.metadata, "common" to asset.commonMetadata, "own" to own)) {
+                val to = temporary / "$kind-$name.m4a"
+                val how = probe(name, to, given)
+                val song = if (FileSystem.SYSTEM.exists(to)) (AvTagReader().read(to, any, 10_000) as? TagsRead.Read)?.song else null
+                println("PROBE tags $name $kind $how ${song?.run { "$title, $artist, $album, $albumArtist, $track, $year" }}")
+            }
+        }
+    }
+
+    @Test
+    fun `PROBE whether an encoder says the same twice`() = runBlocking {
+        for (name in listOf("paper-comet-v23.mp3", "northbound-tide.m4a")) repeat(6) { turn ->
+            val to = temporary / "$turn-$name.m4a"
+            val how = probe(name, to, null)
+            println("PROBE twice $name $turn $how ${FileSystem.SYSTEM.metadataOrNull(to)?.size} ${if (FileSystem.SYSTEM.exists(to)) PayloadHash.of(to)?.sha256?.take(16) else null}")
+            delay(400.milliseconds)
+        }
+    }
+
+    @Test
+    fun `PROBE whether an export that nobody ends goes on to be whole`() = runBlocking {
+        val tone = object : AbstractList<Double>() {
+            override val size = 5 * 60 * 44_100
+            override fun get(index: Int): Double = index % 100 / 200.0
+        }
+        wav(temporary / "tone.wav", 44_100, tone)
+        val presets = mutableListOf<String>()
+        suspend fun export(name: String, ends: Boolean) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / name) { session ->
+            presets += session.presetName
+            suspendCancellableCoroutine { done ->
+                if (ends) done.invokeOnCancellation { session.cancelExport() }
+                session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
+            }
+            if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+        }
+        fun file(name: String) = (temporary / name).let { "${FileSystem.SYSTEM.metadataOrNull(it)?.size} whole ${PayloadHash.of(it) != null}" }
+        val first = measureTime { export("first.m4a", ends = true) }
+        val took = measureTime { export("whole.m4a", ends = true) }
+        println("PROBE stop first $first then $took ${file("whole.m4a")} $presets")
+        for (ends in listOf(false, true)) {
+            presets.clear()
+            val running = launch { export("ends-$ends.m4a", ends) }
+            delay(took / 4)
+            println("PROBE stop ends $ends at a quarter: active ${running.isActive} $presets ${file("ends-$ends.m4a")}")
+            running.cancelAndJoin()
+            delay(took * 2)
+            println("PROBE stop ends $ends later: ${file("ends-$ends.m4a")}")
         }
     }
 
