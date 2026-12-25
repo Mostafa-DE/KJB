@@ -230,13 +230,15 @@ internal class AvNodeGraph(
 
     /**
      * [path]'s song from its file now, asked for again when it did not open, as Save moves a Camp's meanwhile; one whose file
-     * is gone, a Camp's once the Camp ended, from the file a slot opened, unless the other slot still plays from that.
+     * is gone, a Camp's once the Camp ended, from the file a slot opened, unless the other slot still plays from that, or the
+     * one [open] read last, as in a call, where no slot takes it.
      */
     private fun read(path: String): Source? {
         val at = fileOf(path)
         return at?.let { read(path, it) }
             ?: fileOf(path)?.takeIf { it != at }?.let { read(path, it) }
             ?: slots.mapNotNull { it.last }.firstOrNull { gone -> gone.path == path && slots.none { it.source === gone } }
+            ?: opened?.takeIf { it.path == path }
     }
 
     private fun read(path: String, at: Path): Source? {

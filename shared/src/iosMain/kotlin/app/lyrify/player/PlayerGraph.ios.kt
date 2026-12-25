@@ -98,7 +98,8 @@ class IosPlayerGraph internal constructor(
 
     /**
      * The song playing, when a Camp or a friend brought it and the library has not read it: it plays on from the file it opened
-     * ([AvNodeGraph]) once the Camp ended, which takes back its file and its tags.
+     * ([AvNodeGraph]) once the Camp ended, which takes back its file and its tags; not after a media services reset, whose new
+     * graph has opened none.
      */
     private val received = MutableStateFlow<Song?>(null)
 
@@ -171,8 +172,9 @@ class IosPlayerGraph internal constructor(
     init {
         core.follow { engine.loaded.getOrNull(engine.index)?.let { PlayerAt(it, engine.positionMs) } }
         scope.launch {
-            combine(core.ready.filter { it }, core.book, library) { _, book, state -> book to (state as? LibraryState.Ready)?.library }
-                .distinctUntilChanged { (was, wasSongs), (now, songs) -> songs === wasSongs && movedOnly(was, now) }
+            // Huddle too, whose songs the library lacks.
+            combine(core.ready.filter { it }, core.book, library, huddle) { _, book, state, huddle -> Triple(book, (state as? LibraryState.Ready)?.library, huddle) }
+                .distinctUntilChanged { (was, wasSongs, had), (now, songs, huddle) -> songs === wasSongs && huddle === had && movedOnly(was, now) }
                 .collect { (book, songs) ->
                     // Read first, as the engine pauses itself once emptied.
                     val asked = engine.playWhenReady
@@ -193,7 +195,7 @@ class IosPlayerGraph internal constructor(
 
     /**
      * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, its
-     * song files play here, and it hears what keeps KJB running.
+     * song files play here, and it hears what keeps KJB running. Called once, as KJB launches ([startPlayer]).
      */
     fun attach(huddle: IosHuddleGraph, favourites: Flow<List<SongRef>>) {
         this.huddle.value = huddle
@@ -258,10 +260,13 @@ class IosPlayerGraph internal constructor(
         if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, ::campTap)) savePlace()
     }
 
+    /** A live Camp's start is held, which is no stop; one a call takes is. */
+    private val holding: Boolean get() = engine.campHolding && !engine.suppressed
+
     private fun say() {
         // Not engine.isPlaying: that is false from a Play, a seek or a song's start till the first render, which is no stop. Nor is
-        // a live Camp's held start.
-        _transport.value = Transport(connected = true, playing = playing.value || engine.campHolding, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000, speed = engine.speed, durationMs = engine.durationMs)
+        // a held start ([holding]).
+        _transport.value = Transport(connected = true, playing = playing.value || holding, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000, speed = engine.speed, durationMs = engine.durationMs)
     }
 
     /** [say] now; [drive] tells it once more when the sound has passed the place told. */
@@ -276,7 +281,10 @@ class IosPlayerGraph internal constructor(
         engine.setPlayWhenReady(play)
         // A pause before the first tick, or in a live Camp's hold, is no change of [playing].
         if (!play) {
-            if (_transport.value.playing) say()
+            if (_transport.value.playing) {
+                say()
+                camp.value?.stir()
+            }
             return savePlace()
         }
         // It goes on from the place last heard, which the screens have counted past, and no tick may have told the stop.
@@ -286,7 +294,8 @@ class IosPlayerGraph internal constructor(
             engine.keepTicking {
                 val out = engine.isPlaying && ahead?.let { engine.positionMs > it } == true
                 if (out) ahead = null
-                if (out || engine.campHolding && !_transport.value.playing) say()
+                val told = _transport.value.playing
+                if (out || holding && !told || engine.suppressed && told && !playing.value) say()
             }
         }
     }
@@ -373,7 +382,7 @@ class IosPlayerGraph internal constructor(
 
 /**
  * The player made as KJB launches (KJBApp.swift), on the main thread: what a call, an output or the background does reaches
- * it from the start, and a launch in the background has it too. Huddle's graph comes to it once made ([startHuddle]).
+ * it from the start, and a launch in the background has it too. Huddle's graph comes to it once made.
  */
 fun startPlayer() {
     val player = IosPlayerGraph.graph

@@ -100,7 +100,7 @@ class SlotCamp(
     /** The clock that stands while the phone sleeps. */
     awakeNs: () -> Long,
     /** The speed a live Camp plays at: 1, or the drift loop's; null outside one. The player's, made before the Camp (ExtrasDriver's campSpeed). */
-    private val speed: MutableStateFlow<Speed?> = MutableStateFlow(null),
+    private val speed: MutableStateFlow<Speed?>,
 ) : CampPlayer, PlayerCamp {
     private val follower = CampFollower(awakeNs)
     private val stirred = MutableStateFlow(0L)

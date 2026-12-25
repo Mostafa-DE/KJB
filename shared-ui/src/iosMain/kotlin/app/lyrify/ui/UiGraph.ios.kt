@@ -167,7 +167,7 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
-    /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
+    /** The screens' player is not the process's own yet ([IosPlayerPort]): no song, no queue, and nothing a Camp waits on. */
     override val player: PlayerUiPort = object : PlayerUiPort, PlaybackCommands by NoPlayback {
         override val ui: StateFlow<PlayerUi?> = MutableStateFlow(null)
 

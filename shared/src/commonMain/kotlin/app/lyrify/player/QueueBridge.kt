@@ -330,7 +330,8 @@ class QueueBridge(
             loadedId = queue.id
             jumps = book.jumps
         }
-        if (queue.id != loadedId) {
+        // An empty player has no place to keep: songs found only now are loaded at the queue's.
+        if (queue.id != loadedId || port.loaded.isEmpty() && projected.isNotEmpty()) {
             port.load(projected, start, position)
             loadedId = queue.id
             jumps = book.jumps
