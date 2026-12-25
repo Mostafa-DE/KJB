@@ -3,6 +3,7 @@
 package app.lyrify.player
 
 import app.lyrify.books.Book
+import app.lyrify.books.playsAsBook
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.PlaybackSettings
@@ -459,6 +460,17 @@ interface ExtrasPort : PlayerPort {
 
     /** 0 to 1: the sleep timer's fade. */
     var volume: Float
+}
+
+/** The song [uid] of the queue playing, as the library has it now (a moved file's new path, its length). */
+fun playingOf(uid: Long, core: PlayerCore, library: StateFlow<LibraryState>, port: ExtrasPort): Playing? {
+    val queue = core.book.value.current
+    val ref = queue?.items?.firstOrNull { it.uid == uid }?.song ?: return null
+    val read = (library.value as? LibraryState.Ready)?.library
+    val song = read?.resolver?.find(ref)
+    val decoded = port.durationMs.takeIf { port.loaded.getOrNull(port.index) == uid } ?: 0
+    // A book's queue is a book from its source, before the library is read too ([playsAsBook]).
+    return Playing(uid, song?.ref ?: ref, song?.durationMs?.takeIf { it > 0 } ?: decoded, inBook = playsAsBook(queue, read, uid))
 }
 
 /**
