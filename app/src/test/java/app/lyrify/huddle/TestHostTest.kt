@@ -23,9 +23,19 @@ class TestHostTest {
 
     @Test
     fun `the device tests' runner reads the installed app, not its own copy`() {
+        val must = """
+            package app.lyrify
+            import androidx.test.runner.AndroidJUnitRunner
+            class TestRunner : AndroidJUnitRunner() {
+                init {
+                    val hosts = listOf("HUDDLE_HOST", "HUDDLE_DOMAIN").map { BuildConfig::class.java.getField(it).get(null) }
+                    check(hosts.all { it == "huddle.invalid" }) { "the installed KJB dev names ${'$'}hosts: install one built without -PhuddleHost" }
+                }
+            }
+        """.trimIndent()
         val runner = File("src/androidTest/java/app/lyrify/TestRunner.kt").readText()
-        assertTrue("both, by reflection", "listOf(\"HUDDLE_HOST\", \"HUDDLE_DOMAIN\").map { BuildConfig::class.java.getField(it).get(null) }" in runner)
-        assertFalse("a constant is copied into the test APK", "BuildConfig.HUDDLE_" in runner)
+        assertEquals("word for word, on purpose", must, Regex("(?s)/\\*.*?\\*/").replace(runner, "").lines().filter(String::isNotBlank).joinToString("\n"))
+        assertEquals(listOf("testInstrumentationRunner = \"app.lyrify.TestRunner\""), File("build.gradle.kts").readLines().filter { "testInstrumentationRunner" in it }.map(String::trim))
     }
 
     @Test
@@ -35,7 +45,7 @@ class TestHostTest {
         assertEquals("Debug names no other", emptyList<String>(), hosts(configs.substringBefore("        Release:\n")))
         assertFalse("the scheme tests Debug", "config: Release" in project)
         assertEquals(listOf("KJBDebug.entitlements"), entitlements(configs.substringBefore("        Release:\n")))
-        assertFalse("no link file asked for", live.any { it in File("../iosApp/KJBDebug.entitlements").readText() })
+        assertEquals(listOf("applinks:huddle.invalid"), links("KJBDebug.entitlements"))
     }
 
     @Test
@@ -52,7 +62,7 @@ class TestHostTest {
     fun `the iPhone build that ships has the live ones`() {
         assertEquals(live, hosts(configs.substringAfter("        Release:\n", "")))
         assertEquals(listOf("KJB.entitlements"), entitlements(settings.substringBefore("\n      configs:\n")))
-        assertEquals(live.map { "applinks:$it" }, Regex("<string>(applinks:.*)</string>").findAll(File("../iosApp/KJB.entitlements").readText()).map { it.groupValues[1] }.toList())
+        assertEquals(live.map { "applinks:$it" }, links("KJB.entitlements"))
         assertEquals("Release names no other", emptyList<String>(), entitlements(configs.substringAfter("        Release:\n", "")))
         val archive = File("../.github/workflows/ios.yml").readText().substringAfter("xcodebuild archive ").substringBefore("-archivePath")
         assertTrue("ios.yml archives Release", " -configuration Release " in archive)
@@ -61,6 +71,8 @@ class TestHostTest {
     private fun hosts(settings: String) = values("KJB_HUDDLE_(?:HOST|DOMAIN)", settings)
 
     private fun entitlements(settings: String) = values("CODE_SIGN_ENTITLEMENTS", settings)
+
+    private fun links(file: String) = Regex("<string>(.*?)</string>").findAll(File("../iosApp/$file").readText().substringAfter("com.apple.developer.associated-domains").substringBefore("</array>")).map { it.groupValues[1] }.toList()
 
     private fun values(key: String, settings: String) = Regex("$key: (.*)").findAll(settings).map { it.groupValues[1] }.toList()
 }
