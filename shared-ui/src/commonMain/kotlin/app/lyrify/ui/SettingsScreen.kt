@@ -214,6 +214,7 @@ fun SettingsScreen(
     fun setAudio(change: (AudioSettings) -> AudioSettings) = onChange { it.copy(audio = change(it.audio)) }
     fun setAdvanced(change: (AdvancedSettings) -> AdvancedSettings) = onChange { it.copy(advanced = change(it.advanced)) }
     fun go(item: SettingItem) {
+        words = ""
         keyboard?.hide()
         item.page?.let { return onOpen(it(item)) }
         val section = item.section
@@ -249,7 +250,7 @@ fun SettingsScreen(
         }
         // A row search went to: the list goes to its section (or Advanced, after the sections), and the row comes into
         // view and lights up once its section has opened round it.
-        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.let(drawn::indexOf) ?: drawn.size) } }
+        LaunchedEffect(found) { found?.let { list.scrollToItem(it.item.section?.ordinal ?: drawn.size) } }
         LazyColumn(state = list, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp)) {
             fun phone(at: SettingsSection) {
                 if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
@@ -455,7 +456,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
     // What becomes of the song files friends send and ask for.
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
@@ -477,7 +478,7 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
     val chosen = settings.library.opensOn in shown
     fun move(tab: LibraryTab, up: Boolean) = onChange { current ->
         val all = current.library.tabs
-        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { features.offers(it.tab) }))
+        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { true }))
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,

@@ -17,7 +17,7 @@ Third-party software built into the app (screens, storage and network)
   navigationevent 1.1.0; https://github.com/JetBrains/compose-multiplatform), Apache License 2.0, Copyright JetBrains
   s.r.o. and respective authors and developers, on AndroidX's libraries.
 - AndroidX DataStore 1.3.0 and SQLite 2.5.0 (androidx.*, https://developer.android.com/jetpack/androidx), and the
-  AndroidX libraries they and Compose Multiplatform bring, SavedState 1.4.0 among them, Apache License 2.0, Copyright
+  AndroidX libraries they and Compose Multiplatform bring, SavedState 1.5.0 among them, Apache License 2.0, Copyright
   The Android Open Source Project.
 - SQLite (https://sqlite.org), inside AndroidX SQLite, in the public domain.
 - The Kotlin standard library 2.4.21, kotlinx.coroutines 1.11.0, kotlinx.serialization 1.12.0, kotlinx-datetime 0.8.0
