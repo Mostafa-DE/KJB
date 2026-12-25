@@ -54,6 +54,11 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.dupes.AudioLibrary
+import app.lyrify.dupes.Duplicates
+import app.lyrify.dupes.DuplicatesStore
+import app.lyrify.dupes.LibraryRead
+import app.lyrify.dupes.trashFile
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
@@ -64,12 +69,16 @@ import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Bookmark
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
@@ -82,6 +91,7 @@ import app.lyrify.stats.PlayStats
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -433,6 +443,98 @@ class SongMenuSheetTest {
         }
         assertEquals(listOf("trash [Paper Lantern, Tide Bell]", "trash null"), asked)
         assertEquals(1, acted)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongsBookmarksAreOnItsSheetWithARowThatTakesItOutUnderThemOrWithNone() {
+        var out by mutableStateOf(true)
+        val marked = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = SongState(bookmarks = mapOf(bell.path to listOf(Bookmark(1, 61_000, "Bridge"))))
+                override suspend fun save(state: SongState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.List))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app, out) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(tools = out, trash = out)
+                    override val extras = marked
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(out) { SongSheetsHost(sheets, ui) } } }
+        }
+        val words = listOf("book_mark", "bookmarks_title", "lib_hide", "lib_move_to_trash").map { sharedWords(it) }
+        // Down the sheet.
+        fun shown(): List<String> {
+            compose.waitForIdle()
+            return (words + "Bridge").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }.sortedBy { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+        }
+        assertEquals(listOf(words[0], words[1], "Bridge", words[2], words[3]), shown())
+        out = false
+        assertEquals("with no row under them", listOf(words[0], words[1], "Bridge"), shown())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSelectionsMoreWhoseSongsAreGoneCloses() {
+        val sheets = SongSheets(OpenSheet.More(listOf(SongRef("Music/Made Up/Gone.mp3"))))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitForIdle()
+        assertNull(sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theAppsMoveToTrashEndsTheSelectionOnceThePhoneIsAskedAndNotForASongThatChanged() {
+        val picked = listOf(lantern.copy(ref = lantern.ref.copy(mediaStoreId = 11)), bell.copy(ref = bell.ref.copy(mediaStoreId = 12)))
+        val songs = LibraryUi(LibraryState.Ready(Library.of(picked, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        // MediaStore has the songs as listed, but for one of another size.
+        var changed: Long? = 12
+        val work = CoroutineScope(Dispatchers.IO)
+        val engine = Duplicates(
+            library = object : AudioLibrary {
+                override fun read(): LibraryRead = error("no scan here")
+
+                override fun rows(ids: Collection<Long>) = picked.mapNotNull(::trashFile).filter { it.id in ids }.associate { it.id to if (it.id == changed) it.copy(size = 1) else it }
+            },
+            store = DuplicatesStore(File(compose.activity.filesDir, "duplicates-made-up.json")),
+            cleanup = {},
+            phoneTrash = { emptyMap() },
+            scope = work,
+            io = Dispatchers.IO,
+            clock = { 0 },
+        )
+        // Made once per process: this test's own instead.
+        val holder = Class.forName("app.lyrify.dupes.DuplicatesHolder")
+        val made = holder.getDeclaredField("engine").apply { isAccessible = true }
+        val before = made.get(null)
+        made.set(null, engine)
+        try {
+            var acted = 0
+            lateinit var toasts: ToastState
+            val sheets = SongSheets()
+            compose.setContent {
+                Shell {
+                    toasts = LocalToasts.current
+                    SongSheetsHost(sheets, songs) { acted++ }
+                }
+            }
+            fun said(): String {
+                compose.runOnIdle { sheets.show(OpenSheet.Trash(picked.map { it.ref })) }
+                compose.waitForIdle()
+                compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
+                compose.waitUntil("the trash says something", TIMEOUT_MS / 4) { toasts.current != null }
+                return toasts.current!!.toast.text.also { compose.runOnIdle { toasts.current?.dismiss() } }
+            }
+            assertEquals(text(R.string.lib_trash_changed) to 0, said() to acted)
+            changed = null
+            // A phone without MediaStore refuses, once it was asked.
+            assertEquals(compose.activity.resources.getQuantityString(R.plurals.dupes_trash_refused, 2, 2) to 1, said() to acted)
+        } finally {
+            made.set(null, before)
+            work.cancel()
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)

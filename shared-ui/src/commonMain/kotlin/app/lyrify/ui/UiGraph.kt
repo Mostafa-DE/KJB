@@ -413,15 +413,15 @@ data class UiFeatures(
     /** Whether Library may have [tab] at all: Books only where its feature is. */
     fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 
-    /** Whether the player's "⋯" ([playerMenuRows]) or a song's sheet ([sheetRows], which asks for [coversTags] itself) may have [row] at all: only where its feature is. */
+    /** Whether the player's "⋯" ([playerMenuRows]) or a song's sheet ([sheetRows], which asks for [coversTags] itself) may have [row] at all: only where its feature is, and for a row the song sheets open, where they are ([songSheets]). */
     fun offers(row: SheetRow): Boolean = when (row) {
         SheetRow.ADD_TO, SheetRow.SONG_INFO -> songSheets
-        SheetRow.SEND -> sendSongs
+        SheetRow.SEND -> songSheets && sendSongs
         SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> suggestions
         SheetRow.PLAY_ON -> outputPicker
         SheetRow.EQUALIZER -> equalizer
-        SheetRow.TONE, SheetRow.CUT -> tones
-        SheetRow.MOVE_TO_TRASH -> trash
+        SheetRow.TONE, SheetRow.CUT -> songSheets && tones
+        SheetRow.MOVE_TO_TRASH -> songSheets && trash
         SheetRow.LYRICS -> lyricsLookup
         SheetRow.EDIT_TAGS -> tagEditing
         SheetRow.BOOK -> books
@@ -492,7 +492,7 @@ interface SongTools {
     fun openSongCoversTags(song: Song, nav: Navigator)
 }
 
-/** Whether a song's sheets have [row]: its feature is on, and what it opens is on this phone ([UiGraph.songTools]). */
+/** Whether a song's sheets and the player's "⋯" have [row]: its feature is on, and what it opens is on this phone ([UiGraph.songTools]). */
 fun UiGraph.offers(row: SheetRow): Boolean = features.offers(row) && when (row) {
     SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
     SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.FAVOURITE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD,

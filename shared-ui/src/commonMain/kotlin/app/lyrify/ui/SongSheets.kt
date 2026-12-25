@@ -150,7 +150,8 @@ fun SongMenuSheet(
 ) {
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         song?.let { SongSheetHeader(it, title, artists, onArtist, onAlbum, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) }
-        rows.groupBy { it.part }.forEach { (part, inPart) ->
+        val parts = rows.groupBy { it.part }
+        (parts - SheetPart.TRASH).forEach { (part, inPart) ->
             key(part) {
                 when (part) {
                     SheetPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,22 +179,6 @@ fun SongMenuSheet(
                                 }
                                 SheetRow.FAVOURITE -> FavouriteRow(song != null && ui?.isFavourite(song) == true) { onRow(row) }
                                 else -> Unit
-                            }
-                        }
-                    }
-                    // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
-                    SheetPart.TRASH -> {
-                        bookmarks?.invoke()
-                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        Column {
-                            inPart.forEach { row ->
-                                when (row) {
-                                    SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
-                                    SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
-                                    SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
-                                    SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
-                                    else -> Unit
-                                }
                             }
                         }
                     }
@@ -257,6 +242,22 @@ fun SongMenuSheet(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+        bookmarks?.invoke()
+        // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
+        parts[SheetPart.TRASH]?.let { inPart ->
+            HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Column {
+                inPart.forEach { row ->
+                    when (row) {
+                        SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
+                        SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
+                        SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
+                        SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
+                        else -> Unit
                     }
                 }
             }

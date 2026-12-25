@@ -25,6 +25,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Bookmark
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
@@ -175,7 +176,7 @@ class SongSheetsIosTest {
         val offline = OfflineGraph()
         val kept = PlayerExtras(
             object : SongStateStorage {
-                override suspend fun load() = SongState()
+                override suspend fun load() = SongState(bookmarks = mapOf(lantern.path to listOf(Bookmark(1, 61_000, "Bridge"))))
                 override suspend fun save(state: SongState) = true
             },
             CoroutineScope(Dispatchers.Unconfined),
@@ -225,6 +226,8 @@ class SongSheetsIosTest {
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
                 waitFor("Song info")
                 assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                onNodeWithText("Bookmarks").assertExists()
+                onNodeWithText("Bridge").assertExists()
                 onNodeWithText("Share").performClick()
                 waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
                 assertEquals(listOf("Paper Lantern"), sent)

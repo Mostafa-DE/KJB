@@ -238,6 +238,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             }
             is OpenSheet.More -> {
                 val songs = step.songs.mapNotNull(::songOf)
+                if (songs.isEmpty()) return@SheetFlow Gone(sheets)
                 SelectionMoreSheet(
                     count = songs.size,
                     onInfo = songs.singleOrNull()?.let { song ->

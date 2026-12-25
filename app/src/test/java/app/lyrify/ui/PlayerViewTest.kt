@@ -843,6 +843,30 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun noFeatureAloneGivesThePlayersMenuARowThatOpensNothing() {
+        var tools by mutableStateOf(true)
+        var sheets by mutableStateOf(true)
+        over({ app ->
+            object : UiGraph by app {
+                override val songTools get() = app.songTools.takeIf { tools }
+                override val features get() = app.features.copy(songSheets = sheets)
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        val rows = listOf("player_menu_add_to", "huddle_send", "player_menu_speed", "player_menu_tone", "cut_row", "player_menu_info", "lib_move_to_trash")
+        fun shown(): List<String> {
+            compose.waitForIdle()
+            return rows.filter { compose.onAllNodes(hasText(sharedWords(it))).fetchSemanticsNodes().isNotEmpty() }
+        }
+        assertEquals(rows, shown())
+        tools = false
+        assertEquals("without the app's own tools", listOf("player_menu_add_to", "huddle_send", "player_menu_speed", "player_menu_info"), shown())
+        tools = true
+        sheets = false
+        assertEquals("without the song sheets", listOf("player_menu_speed"), shown())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun turningToTheLyricsAndTheirFullScreenAreNotedThroughTheGraphAndTurningBackIsNot() {
         val noted = mutableListOf<String>()
         over({ app ->

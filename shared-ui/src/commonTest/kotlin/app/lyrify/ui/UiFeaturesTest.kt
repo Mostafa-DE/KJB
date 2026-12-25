@@ -45,7 +45,8 @@ class UiFeaturesTest {
     @Test
     fun eachRowOfThePlayersMenuGoesWithItsOwnFeatureAlone() {
         val rows = mapOf(
-            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            // The sheets' host opens these too.
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
             on.copy(sendSongs = false) to listOf(SheetRow.SEND),
             on.copy(suggestions = false) to listOf(SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
             on.copy(outputPicker = false) to listOf(SheetRow.PLAY_ON),
@@ -60,7 +61,7 @@ class UiFeaturesTest {
     fun eachRowOfASongsSheetGoesWithItsOwnFeatureAlone() {
         val songRows = sheetRows(SheetPlace.Queue("q", 1), album = true, artist = true, coversTags = true, cut = true, suggested = true)
         val rows = mapOf(
-            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
             on.copy(sendSongs = false) to listOf(SheetRow.SEND),
             on.copy(suggestions = false) to listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
             on.copy(lyricsLookup = false) to listOf(SheetRow.LYRICS),

@@ -5109,9 +5109,9 @@ class CampPlayerLayoutTest {
             // The Camp lists the song till the phone was asked for it; then the next version's sheet shows.
             assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
             compose.runOnIdle { acted?.invoke() }
-            runCatching { compose.waitUntil(5_000) { HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") } }
-            assertEquals(setOf("h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
-            compose.onNodeWithText(sharedWords("camp_copies_title")).assertExists()
+            compose.waitUntil("the Camp asks about Brass Bell alone, in its sheet", 5_000) {
+                HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") && compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty()
+            }
         }
     }
 

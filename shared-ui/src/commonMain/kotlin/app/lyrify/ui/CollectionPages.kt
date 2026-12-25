@@ -371,7 +371,7 @@ private fun AlbumMenu(open: Boolean, album: Album, library: Library, list: PageS
             coversTags = features.coversTags && first != null,
             playNext = playSongsNext != null,
             addTo = features.songSheets,
-            send = features.sendSongs,
+            send = features.offers(SheetRow.SEND),
             edit = features.tagEditing,
         ),
         onDismiss = onClose,
