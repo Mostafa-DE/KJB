@@ -461,7 +461,7 @@ class SlotEngine(
 
     /**
      * The graph rests till the next play; false, and it does not, while it is asked to play, kept awake ([stayAwake]), or a
-     * live Camp waits at a song's end, unless [anyway]: the session goes.
+     * live Camp waits at a song's end. [anyway], the session goes: it rests in that last one, never in the first two.
      */
     fun rest(anyway: Boolean = false): Boolean = entry {
         if (playWhenReady || awake.value || !anyway && campWaits && atItemEnd) return@entry false

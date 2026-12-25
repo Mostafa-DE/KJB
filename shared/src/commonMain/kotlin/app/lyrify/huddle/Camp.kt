@@ -1417,8 +1417,9 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
  */
 interface CampPlayer {
     /**
-     * The person joined this Camp, tapped Rejoin, or moved its songs (Next, Previous, a seek, a pick): they ask for its sound
-     * (the iPhone's session, SlotCamp), before anything of it is sent or plays. One who starts a Camp plays already, or is
+     * The person joined this Camp, tapped Rejoin or Play, moved its songs (Next, Previous, a seek, a pick, Play for everyone,
+     * the host's Skip as a member asks), or added one to a Camp that ran out: they ask for its sound (the iPhone's session,
+     * SlotCamp), before anything of it is sent or plays. One who starts a Camp plays already, or is
      * played ([control]). Android's player takes the sound with each start. Never waits for the Camp: [Camp.join] asks under
      * its lock.
      */
@@ -2995,7 +2996,8 @@ class Camp(
      * Add to Camp: [songs], the first [Messages.CAMP_ADD_MAX] of them, go after the song playing and earlier additions, in
      * their order. The host adds them in one step; a member asks the host, when it lets members add (or the member
      * controls): one song in an ADD as before, several in one ADD while [campAddsMany] (ma1). A one-song add carries its
-     * [dedication] (4.5, social). False when it cannot.
+     * [dedication] (4.5, social). False when it cannot. In a Camp that ran out the song added starts it, so it asks for the
+     * sound as a Play does.
      */
     suspend fun add(songs: List<SongRef>, dedication: CampDedication? = null): Boolean {
         val dedicated = dedication?.copy(note = Messages.campNote(dedication.note))
@@ -3020,6 +3022,7 @@ class Camp(
             if (found.isEmpty()) return false
             // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
             _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+            if (ranOutAt()) player.asked()
             return insert(found.map { it.first })
         }
         val state = v.state ?: return false
@@ -3029,6 +3032,7 @@ class Camp(
         // Two files of the same audio are one song to the host.
         val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedicated) } }.distinctBy { it.second.hash }
         if (added.isEmpty()) return false
+        if (serverNow()?.let { campPlace(state, it) == null } == true) player.asked()
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
         val going = songs.map { it to nowMs() }
