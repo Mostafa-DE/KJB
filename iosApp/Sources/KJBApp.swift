@@ -46,10 +46,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; all here is on the main one.
+/// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; each step is made on the main one.
 final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
     private var started = false
-    private var registering: [(KotlinBoolean) -> Void] = []
+    /// Kotlin's try under way: it makes one at a time, and has given up the one before.
+    private var registering: ((KotlinBoolean) -> Void)?
 
     func start(answer: @escaping (KotlinBoolean) -> Void) {
         DispatchQueue.main.async {
@@ -66,7 +67,7 @@ final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
     func register(answer: @escaping (KotlinBoolean) -> Void) {
         DispatchQueue.main.async {
             if Messaging.messaging().apnsToken != nil { return answer(KotlinBoolean(bool: true)) }
-            self.registering.append(answer)
+            self.registering = answer
             UIApplication.shared.registerForRemoteNotifications()
         }
     }
@@ -74,9 +75,8 @@ final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
     /// Apple's answer, nil when it gives no token.
     func registered(_ token: Data?) {
         if let token { Messaging.messaging().apnsToken = token }
-        let answers = registering
-        registering = []
-        answers.forEach { $0(KotlinBoolean(bool: token != nil)) }
+        registering?(KotlinBoolean(bool: token != nil))
+        registering = nil
     }
 
     func token(answer: @escaping (String?) -> Void) {

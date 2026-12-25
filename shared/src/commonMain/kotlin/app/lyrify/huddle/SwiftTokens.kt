@@ -30,7 +30,7 @@ interface SwiftFirebase {
 
 /**
  * The iPhone's [PushTokens], over [firebase]. Each step is waited for only so long, as one that never answers would keep
- * [PushAddress] from its next try; an answer that comes later is let go.
+ * [PushAddress] from its next try; an answer that comes later is let go, but that Firebase runs ([started]).
  */
 class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     @Volatile
@@ -56,7 +56,12 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
         return done
     }
 
-    private suspend fun start(): Boolean = (answered(ANSWER_MS, firebase::start) == true).also { if (it) started = true }
+    private suspend fun start(): Boolean = answered(ANSWER_MS) { answer ->
+        firebase.start { runs ->
+            if (runs) started = true
+            answer(runs)
+        }
+    } == true
 
     private suspend fun <T> answered(withinMs: Long, ask: ((T) -> Unit) -> Unit): T? = withTimeoutOrNull(withinMs) {
         CompletableDeferred<T>().also { answer -> ask { answer.complete(it) } }.await()
