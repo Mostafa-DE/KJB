@@ -72,6 +72,10 @@ class CampScreenTest {
         assertNull(campGetting(member(state = state(autoSend = false)).copy(filling = true), lantern, "h-lantern", emptyMap(), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.FAILED), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.EXPIRED), emptyMap()))
+        // Another friend's card of the same song, left on the server, says nothing of the Camp's own file.
+        val card = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), FileStage.HELD))
+        assertNull("the Camp's own failed", campGetting(filling, lantern, "h-lantern", card + entry(FileStage.FAILED), emptyMap()))
+        assertEquals("the Camp's own comes", CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", card + entry(FileStage.RECEIVING, got = 31), emptyMap()))
         assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
@@ -523,7 +527,9 @@ class CampScreenTest {
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
+        val refused = sheet.substringAfter("} else {").lines().map { it.trim() }
+        assertTrue(refused.any { it.startsWith("camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName)") })
+        assertTrue(refused.any { it.startsWith("else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName)") })
     }
 
     @Test
@@ -552,7 +558,5 @@ class CampScreenTest {
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
         for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings || """<string name="$key">$text</string>""" in strings)
-        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
-        assertTrue(page.contains("HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }

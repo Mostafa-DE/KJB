@@ -123,7 +123,7 @@ class CampIosTest {
     }
 
     @Test
-    fun yourOtherVersionOfACampsSongIsAskedAboutWithNoDeleteAndKeepBothSettlesIt() = runComposeUiTest {
+    fun yourOtherVersionOfACampsSongIsAskedAboutWithDeleteMineAndKeepBothSettlesIt() = runComposeUiTest {
         val scope = MainScope()
         // The host's copy saved, as I2d's song files will have it.
         val files = object : CampFiles by offline.camp.files {
@@ -143,8 +143,7 @@ class CampIosTest {
             }
             waitForIdle()
             onNodeWithText("You have another version").assertExists()
-            // No trash on the iPhone (design.md section 7, 40).
-            onNodeWithText("Delete mine").assertDoesNotExist()
+            onNodeWithText("Delete mine").assertExists()
             onNodeWithText("Keep both").performClick()
             waitForIdle()
             assertEquals(emptyMap(), made.view.value.duplicates)

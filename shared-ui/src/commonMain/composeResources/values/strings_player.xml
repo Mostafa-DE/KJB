@@ -147,6 +147,48 @@
     <string name="queue_your_place">%1$s, your place</string>
     <string name="queue_add_all">Add all %1$s</string>
     <string name="queue_gone">Queue deleted</string>
+    <!-- The Queues page: a queue swiped to the start, Pin, Clear all and Select (4.1.1). -->
+    <string name="queues_title">Queues</string>
+    <string name="queues_recent">Recent</string>
+    <string name="queues_none">No queues yet</string>
+    <string name="queues_none_text">Play a song and its queue shows here.</string>
+    <string name="queue_line">%1$s · %2$s</string>
+    <string name="queues_pinned">Pinned</string>
+    <string name="queue_pin">Pin to the top</string>
+    <string name="queue_pin_line">Stays through Clear all</string>
+    <string name="queue_unpin">Unpin</string>
+    <string name="queue_unpin_line">Back to Recent</string>
+    <string name="queue_pinned_toast">Pinned to the top</string>
+    <string name="queue_unpinned_toast">Back in Recent</string>
+    <string name="queue_play_next_line">Its songs play after this song</string>
+    <string name="queue_play_next_done">Its songs play next</string>
+    <string name="queue_locked">Playing</string>
+    <string name="queue_playing_kept">The queue playing can't be deleted.</string>
+    <string name="queues_clear_all">Clear all</string>
+    <string name="queues_clear_title">Clear all queues?</string>
+    <plurals name="queues_clear_text">
+        <item quantity="one">%1$s queue goes. The queue playing and pinned queues stay. Your songs stay on your phone.</item>
+        <item quantity="other">%1$s queues go. The queue playing and pinned queues stay. Your songs stay on your phone.</item>
+    </plurals>
+    <string name="queues_select">Select queues</string>
+    <string name="queues_keep_selected">Keep selected</string>
+    <string name="queues_delete_selected">Delete selected</string>
+    <plurals name="queues_keep_title">
+        <item quantity="one">Keep %1$s queue?</item>
+        <item quantity="other">Keep %1$s queues?</item>
+    </plurals>
+    <plurals name="queues_keep_text">
+        <item quantity="one">The other queue goes, even if pinned. The queue playing stays. Your songs stay on your phone.</item>
+        <item quantity="other">The other %1$s queues go, pinned ones too. The queue playing stays. Your songs stay on your phone.</item>
+    </plurals>
+    <plurals name="queues_delete_others">
+        <item quantity="one">Delete %1$s</item>
+        <item quantity="other">Delete %1$s</item>
+    </plurals>
+    <plurals name="queues_deleted">
+        <item quantity="one">%1$s queue deleted</item>
+        <item quantity="other">%1$s queues deleted</item>
+    </plurals>
     <!-- The song sheet's rows and parts, the player's too. -->
     <string name="player_menu_add_to">Add to…</string>
     <string name="player_menu_album">Go to album</string>
@@ -193,6 +235,10 @@
     <string name="player_full_screen">Full screen</string>
     <string name="player_lyrics_text">Lyrics text: size, weight and alignment</string>
     <!-- Bookmarks: the player's, a song's, a book's and Tools > Bookmarks. -->
+    <plurals name="tools_bookmarks">
+        <item quantity="one">%1$s bookmark</item>
+        <item quantity="other">%1$s bookmarks</item>
+    </plurals>
     <string name="tools_bookmarks_none">No bookmarks yet</string>
     <string name="bookmark_added">Bookmark added at %1$s</string>
     <string name="bookmark_add_note">Add note</string>

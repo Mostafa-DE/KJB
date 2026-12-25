@@ -39,18 +39,27 @@
     <!-- The tour: five steps, each pointing at one control. -->
     <string name="tour_tabs_title">Your music</string>
     <string name="tour_tabs_body">Everything on your phone is here. Swipe sideways to move between tabs.</string>
+    <!-- Where KJB's songs are the ones in its own folder. -->
+    <string name="tour_tabs_body_folder">Every song in KJB's folder on your phone is here. Swipe sideways to move between tabs.</string>
     <string name="tour_play_title">Play a song</string>
     <string name="tour_play_body">Tap a song to play it. Tap the bar at the bottom to open the player.</string>
     <string name="tour_lyrics_title">Synced lyrics</string>
     <string name="tour_lyrics_body">Lyrics follow the song as it plays. Tap a line to jump to it.</string>
     <string name="tour_search_title">Find anything</string>
     <string name="tour_search_body">Search songs, albums, artists, and words in lyrics.</string>
+    <!-- Where Search does not look in lyrics. -->
+    <string name="tour_search_body_names">Search songs, albums, artists and playlists by name.</string>
     <string name="tour_tools_title">More tools</string>
     <string name="tour_tools_body">Covers and tags, duplicates, tones and the AI live here. Settings has everything else, including this tour.</string>
+    <!-- Where KJB has none of those tools. -->
+    <string name="tour_tools_body_few">Huddle lives here. Settings has everything else, including this tour.</string>
     <string name="tour_skip">Skip</string>
     <string name="tour_back">Back</string>
     <string name="tour_next">Next</string>
     <string name="tour_done">Done</string>
+    <!-- A screen reader's names of what the tour points at: a tap does it for real. -->
+    <string name="tour_play_song">Play %1$s</string>
+    <string name="tour_open_player">Open the player</string>
 
     <!-- What's new (WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
     <string name="whats_new_eyebrow">New in KJB %1$s</string>

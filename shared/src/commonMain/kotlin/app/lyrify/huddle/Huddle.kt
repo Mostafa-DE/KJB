@@ -480,13 +480,13 @@ class Huddle(
      * ([CoverFound.NoArt] for none; null when it could not be read now, as for a read that throws, and read again once the
      * song keeps playing [COVER_AFTER_MS] from its next now that plays), and one read within [COVER_WAIT_MS] goes at once
      * with a now of its own; one read later, or one a friend did not get, goes with the song's next now that plays.
-     * Called in the player's order.
+     * Called in the player's order. Its job is over once each friend got it, a newer one replaced it, or its last try is made.
      */
-    fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?) =
+    fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?): Job =
         tell(nows.incrementAndFetch(), state, positionMs, at, coverOf, songOf)
 
     /** Tells friends the now numbered [told] ([listening]): the player's, or its song's cover's own. */
-    private fun tell(told: Long, state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>?, songOf: suspend () -> Pair<CardSong, Boolean>?) {
+    private fun tell(told: Long, state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>?, songOf: suspend () -> Pair<CardSong, Boolean>?): Job =
         scope.launch {
             delay(NOW_GAP_MS)
             if (nows.load() != told) return@launch
@@ -595,7 +595,6 @@ class Huddle(
                 log("huddle: now not sent to $missed (no_answer)")
             }
         }
-    }
 
     /**
      * After a card or a play without an answer: the outbox is posted again after each of [RETRY_MS]'s waits, one set of
@@ -698,19 +697,31 @@ class Huddle(
     }
 
     /**
+     * The friends gone in this run of KJB, counted as each goes: an address asked for before the last one went is asked for
+     * again ([setPush]), which the state alone does not show when none is kept before and after. It may count too
+     * many (a change tried again, or not written), never too few.
+     */
+    @Volatile
+    var partings: Int = 0
+        private set
+
+    /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
-     * False when it could not be written.
+     * False when it could not be written, or when it comes too late: the address kept is no longer that of [over], the state
+     * it was asked for in, or a friend went since [gone], [partings] by then.
      */
-    suspend fun setPush(token: String?): Boolean {
+    suspend fun setPush(token: String?, over: HuddleState? = null, gone: Int = partings): Boolean {
         photos.load()
         var changed = false
+        var late = false
         val kept = storage.change { state ->
             changed = token != state.push
-            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+            late = changed && (gone != partings || over != null && state.push != over.push)
+            if (changed && !late) state.copy(push = token).toldEveryFriend(clock()) else state
         }
-        if (kept && changed) flush()
-        return kept
+        if (kept && changed && !late) flush()
+        return kept && !late
     }
 
     /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
@@ -740,8 +751,10 @@ class Huddle(
     /**
      * Ends your friend requests (F2) but those in the Camp [keepCampId]: each is taken back on the server ([takeBack]), and
      * one without an answer stays, ended, until a sync hears it ([joins]); an accept that beat the end still makes the friend.
+     * Waits while huddle.json cannot be read (an iPhone not unlocked since its restart), as it would find none to end.
      */
     suspend fun endRequests(keepCampId: String? = null) {
+        storage.untilRead()
         requests.withLock { one.withLock { cancelRequestNow { it.campId != keepCampId } } }
     }
 
@@ -1469,7 +1482,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left ([PushAddress]).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]), and [partings] counts them.
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },
@@ -1479,7 +1492,7 @@ class Huddle(
         joined = joined - friend.id,
         push = null,
         dropping = dropping + boxes,
-    )
+    ).also { partings++ }
 
     /**
      * This state with [friend]'s [profile]: their new name, under a stand-in while another friend goes by it, and asked for

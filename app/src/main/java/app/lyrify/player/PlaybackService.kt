@@ -79,7 +79,6 @@ import app.lyrify.ui.EXTRA_DESTINATION
 import app.lyrify.ui.LockLyricsActivity
 import app.lyrify.ui.LockLyricsPart
 import app.lyrify.ui.MainActivity
-import app.lyrify.ui.campSeek
 import app.lyrify.widget.WidgetPart
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
@@ -327,7 +326,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        // Written before the process may go; a queue change still waiting is written too, off the main thread.
+        // Written before the process may go; what is not in the queues' file yet, also what a full disk refused, is written too, off the main thread.
         engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
         core.flush()
         core.follow(null)

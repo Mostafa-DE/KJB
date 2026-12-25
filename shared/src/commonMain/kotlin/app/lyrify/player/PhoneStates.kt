@@ -7,6 +7,9 @@ import app.lyrify.audio.OutputKind
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -43,13 +46,20 @@ interface Phone {
 @HiddenFromObjC
 interface CampHold {
     /**
-     * The Camp is live here and the player not asked to play, held for a start, or waiting at a song's end: true as soon as a
-     * pause is made, false once a hold reached its cap. A start the engine did not make is no hold: KJB tries it again.
+     * The Camp is live here and the player not asked to play, held for a start, waiting at a song's end, or asked to play with
+     * no song opened: true as soon as a pause is made, false once a hold reached its cap. A start the engine did not make is
+     * no hold: KJB tries it again.
      */
     val holds: Boolean
 
+    /** The Camp's follower drives the player: not for a member away on their own music. */
+    val following: Boolean
+
     /** KJB came to the front or left it: the cap counts the time in the background alone. */
     fun front(on: Boolean)
+
+    /** The output changed: the player's place on the new one is not the old one's. */
+    fun rerouted()
 
     /** The silent sound plays, begun now or already on, the session KJB's by then; false when it did not start. */
     fun start(): Boolean
@@ -85,10 +95,12 @@ class PhoneStates(
     private val refused: (inCall: Boolean) -> Unit,
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
-    private val camp: CampHold? = null,
+    camp: CampHold? = null,
     /** KJB is in front. False as the player is made may only mean that iOS has not said so yet: [inFront] then tells it. */
     private var front: Boolean = true,
 ) {
+    private var camp: CampHold? = camp
+
     /** Who made the last pause. */
     var pausedFor: PausedBy = PausedBy.USER
         private set
@@ -118,6 +130,11 @@ class PhoneStates(
     /** The output KJB last played on, or the person last chose. */
     private var output = phone.output
 
+    private val _route = MutableStateFlow(output)
+
+    /** The output now, by which "My speaker is late" is kept. Not [output], the one before while iOS fell back to the speaker by itself. */
+    val route: StateFlow<OutputKey> = _route.asStateFlow()
+
     /** The background task runs. */
     private var tasked = false
 
@@ -143,6 +160,12 @@ class PhoneStates(
      * longer run, the person's Play, a call's end that plays on, and once KJB is opened.
      */
     private var stops = 0
+
+    /** The Camp of a player made before it. */
+    fun attach(camp: CampHold) {
+        this.camp = camp
+        if (!front) camp.front(false)
+    }
 
     fun play() {
         if (engine.loaded.isEmpty()) return playOnceLoaded()
@@ -184,6 +207,11 @@ class PhoneStates(
         pause(PausedBy.USER)
     }
 
+    /** The queue was emptied, and no Camp's follower puts another on: a call's end plays nothing put on since. A Play's wait for its songs stays. */
+    fun emptied() {
+        resumes = false
+    }
+
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
@@ -197,7 +225,7 @@ class PhoneStates(
         return true
     }
 
-    /** The person joined, started or came back into a Camp: they ask for its sound, also over another app's. */
+    /** The person joined or came back into a Camp, or moved its songs ([app.lyrify.huddle.CampPlayer.asked]): they ask for its sound, also over another app's. */
     fun askedForCamp() {
         yields = false
         untilPerson = false
@@ -218,10 +246,10 @@ class PhoneStates(
         hold()
     }
 
-    /** [CampHold.holds] turned false and nothing plays: the Camp ended, KJB left it, or the hold reached its cap. */
+    /** [CampHold.holds] turned false: a song plays, the Camp ended, KJB left it, or the hold reached its cap. */
     fun holdEnded() {
         camp?.stop()
-        if (!front && !engine.playWhenReady) leave()
+        if (!front && !engine.sounds) leave()
     }
 
     /** iOS ends the background task before its time. */
@@ -229,7 +257,7 @@ class PhoneStates(
         if (!tasked) return
         // The Camp's silence is off: it ends the task as it starts (hold), and is stopped before one begins.
         stopWaiting()
-        if (engine.playWhenReady && !engine.running) {
+        if (engine.playWhenReady && !(engine.sounds && engine.running)) {
             pausedFor = PausedBy.PHONE
             player(false)
         }
@@ -255,6 +283,8 @@ class PhoneStates(
         yields = true
         resumes = engine.playWhenReady
         camp?.stop()
+        // iOS may tell before it stops the graph, and then nothing here tells that KJB is not kept going.
+        engine.rest(anyway = true)
         limit = scope.launch {
             delay(FollowPort.SUPPRESS_LIMIT_MS)
             if (engine.playWhenReady) pause(PausedBy.PHONE)
@@ -264,7 +294,8 @@ class PhoneStates(
 
     fun interruptionEnded(mayResume: Boolean) {
         if (!held && !resumes) return
-        if (resumes && mayResume && phone.activate()) {
+        // An emptied queue would leave the next one to start by itself; a Camp this phone follows brings its own songs.
+        if (resumes && mayResume && (camp?.following == true || engine.loaded.isNotEmpty()) && phone.activate()) {
             stops = 0
             return start()
         }
@@ -279,9 +310,13 @@ class PhoneStates(
         if (!front) silent()
     }
 
+    /** Reads the output into [route]; alone it is for a change nobody chose. */
+    fun routed(): OutputKey = phone.output.also { _route.value = it }
+
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
-        output = phone.output
+        output = routed()
+        camp?.rerouted()
         if (lost && loading?.isActive == true) {
             loading?.cancel()
             waited()
@@ -321,6 +356,8 @@ class PhoneStates(
         if (engine.running || holds && front) return endTask()
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && phone.output.kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
+        // It waits for the Camp's next song.
+        if (!holds && !engine.stalled && !engine.campHolding) return if (front) Unit else leave()
         if (holds) return if (tries > 0) hold() else leave()
         if (tries > 0 && phone.activate()) return start(tries - 1)
         log(if (stops > MAX_RETRIES) "iOS stopped the player $stops times in a row, paused at its place" else "the player did not start, paused at its place")
@@ -350,9 +387,12 @@ class PhoneStates(
                 holds || !engine.playWhenReady -> silent()
                 // Suspended in the wait, KJB would start by itself when next opened.
                 settling?.isActive == true -> beginTask()
+                !engine.running -> leave()
                 else -> Unit
             }
         }
+        // Suspended, KJB may not have been told.
+        routed()
         camp?.stop()
         camp?.front(true)
         untilPerson = false
@@ -376,12 +416,15 @@ class PhoneStates(
         untilPerson = false
         yields = !front
         camp?.stop()
-        output = phone.output
+        output = routed()
         // Before the Play: a hold that begins in it is not heard.
         release()
         player(true)
         // iOS may have stopped the engine for a new output just then: tried again.
         if (engine.stalled) return settle(tries)
+        // The Camp's next song is not here yet, or its held start waits for the let-go: a graph still running for the last
+        // sound is not kept going for that.
+        if (!front && engine.playWhenReady && !engine.sounds) return silent()
         startedMs = nowMs()
         // Paused again in there (the queue's end), the task lasts till the session is back.
         if (leaving?.isActive != true) endTask()
@@ -421,7 +464,10 @@ class PhoneStates(
         endTask()
     }
 
-    /** Paused in the background: the session goes back once the last sound is out. A call has it already. */
+    /**
+     * Silent in the background: the session goes back once the last sound is out, or, while the Camp's next song may still
+     * come, as the task runs out. A call has it already.
+     */
     private fun leave() {
         camp?.stop()
         beginTask()
@@ -432,13 +478,21 @@ class PhoneStates(
         if (held) return endTask()
         leaving = scope.launch {
             if (engine.running) delay(engine.restInMs)
+            while (!engine.rest() && phone.taskLeftMs > TASK_SPARE_MS) {
+                delay(TASK_LOOK_MS)
+                if (engine.sounds && engine.running) return@launch endTask()
+            }
+            if (engine.playWhenReady) {
+                pausedFor = PausedBy.PHONE
+                player(false)
+            }
             giveBack()
             endTask()
         }
     }
 
     private fun giveBack() {
-        engine.rest()
+        engine.rest(anyway = true)
         phone.deactivate()
     }
 

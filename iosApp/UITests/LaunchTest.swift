@@ -32,22 +32,41 @@ final class LaunchTest: XCTestCase {
         let library = app.buttons["bar LIBRARY"]
         XCTAssertTrue(library.waitForExistence(timeout: 60))
         let selected = NSPredicate(format: "isSelected == true")
+        let hittable = NSPredicate(format: "isHittable == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: library)], timeout: 30), .completed)
         let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atShell.name = "U2b shell"
         atShell.lifetime = .keepAlways
         add(atShell)
-        for (tag, name) in [("bar PLAYLISTS", "Playlists"), ("bar SEARCH", "Search"), ("bar LIBRARY", "Library")] {
+        for (tag, name) in [("bar PLAYLISTS", "Playlists"), ("bar SEARCH", "Search"), ("bar TOOLS", "Tools"), ("bar LIBRARY", "Library")] {
             let tab = app.buttons[tag]
             XCTAssertTrue(tab.waitForExistence(timeout: 30), name)
             XCTAssertEqual(tab.label, name)
             tab.tap()
+            // Search opens with its field ready and the keyboard in the bar's place; the keyboard's search key brings the bar back.
+            if tag == "bar SEARCH" {
+                let key = app.keyboards.buttons["Search"]
+                XCTAssertTrue(key.waitForExistence(timeout: 30), "Search opens with the keyboard up")
+                // It exists while the keyboard still slides in, where a tap goes nowhere, and under iOS's tip on sliding from key
+                // to key, which lies over a new simulator's first keyboard until its Continue is tapped.
+                let tip = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
+                let end = Date(timeIntervalSinceNow: 30)
+                while !key.isHittable && Date() < end {
+                    if tip.waitForExistence(timeout: 1) {
+                        tip.tap()
+                        _ = tip.waitForNonExistence(timeout: 5)
+                    }
+                }
+                XCTAssertTrue(key.isHittable, "the keyboard is all the way up with nothing over it\n\(app.debugDescription)")
+                key.tap()
+                XCTAssertTrue(tab.waitForExistence(timeout: 30), "the bar is back once the keyboard is away")
+            }
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: tab)], timeout: 30), .completed, name)
         }
-        // The bar holds those three only: Tools waits for its rows (U4e's e-7), and the tabs the default leaves off, Downloads
-        // among them, are not on it. Huddle is at the end of every header instead.
+        // The bar holds those four only: the tabs the default leaves off, Downloads among them, are not on it.
+        // Huddle is at the end of every header instead.
         let bar = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'bar '")).allElementsBoundByIndex.map { $0.identifier }
-        XCTAssertEqual(bar.sorted(), ["bar LIBRARY", "bar PLAYLISTS", "bar SEARCH"])
+        XCTAssertEqual(bar.sorted(), ["bar LIBRARY", "bar PLAYLISTS", "bar SEARCH", "bar TOOLS"])
         // U2h-a: the header's Huddle opens on its name step; a name shows the empty Huddle, with no Camp to start.
         let unnamed = app.buttons["Huddle, not joined yet"]
         XCTAssertTrue(unnamed.waitForExistence(timeout: 60), "a fresh install's Huddle has no name")
@@ -63,7 +82,6 @@ final class LaunchTest: XCTestCase {
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: library)], timeout: 30), .completed, "no bar over the keyboard")
         let save = app.buttons["Save"]
-        let hittable = NSPredicate(format: "isHittable == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: save)], timeout: 30), .completed, "Save can be tapped above the keyboard")
         let atName = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atName.name = "U2h-a name step, keyboard up"
@@ -90,5 +108,25 @@ final class LaunchTest: XCTestCase {
         atSecond.name = "U1g second launch"
         atSecond.lifetime = .keepAlways
         add(atSecond)
+        // U4e: Tools > Settings > Theme > Dark. The clock follows the theme, which only the picture shows.
+        app.buttons["Back"].tap()
+        let tools = app.buttons["bar TOOLS"]
+        XCTAssertTrue(tools.waitForExistence(timeout: 30))
+        tools.tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30))
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Playback"].waitForExistence(timeout: 30))
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+        for _ in 0..<6 where !(theme.exists && theme.isHittable) { app.swipeUp() }
+        theme.tap()
+        let dark = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dark'")).firstMatch
+        XCTAssertTrue(dark.waitForExistence(timeout: 30))
+        dark.tap()
+        let chosen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme' AND label CONTAINS 'Dark'")).firstMatch
+        XCTAssertTrue(chosen.waitForExistence(timeout: 30), "Settings says Dark")
+        let atDark = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atDark.name = "U4e Settings, Dark"
+        atDark.lifetime = .keepAlways
+        add(atDark)
     }
 }

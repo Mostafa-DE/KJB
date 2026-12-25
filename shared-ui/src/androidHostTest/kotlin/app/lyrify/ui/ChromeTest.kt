@@ -40,6 +40,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -721,8 +722,8 @@ class ChromeTest {
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
+            books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false,
         )
 
         override val settings = object : SettingsStore {
@@ -753,6 +754,7 @@ class ChromeTest {
         override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
 
         override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
+        override fun plays(ending: String): Boolean = error("ChromeTest plays nothing")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
@@ -767,6 +769,7 @@ class ChromeTest {
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
         override val songTools: SongTools? get() = error("ChromeTest opens no song sheet")
+        override val deleteSongs: (suspend (List<Song>) -> Deleted?)? get() = error("ChromeTest opens no song sheet")
 
         override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = error("ChromeTest shares nothing")
 
@@ -858,6 +861,8 @@ class ChromeTest {
         override fun songOpened(path: String) = error("ChromeTest opens no song")
 
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
+
+        override val outputButton: (@Composable (Modifier, Color) -> Unit)? get() = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

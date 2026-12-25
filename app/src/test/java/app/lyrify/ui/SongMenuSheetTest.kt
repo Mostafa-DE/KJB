@@ -31,6 +31,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
@@ -54,9 +55,15 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
+import app.lyrify.dupes.AudioLibrary
+import app.lyrify.dupes.Duplicates
+import app.lyrify.dupes.DuplicatesStore
+import app.lyrify.dupes.LibraryRead
+import app.lyrify.dupes.trashFile
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -64,12 +71,16 @@ import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.player.Bookmark
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.Undo
@@ -82,6 +93,7 @@ import app.lyrify.stats.PlayStats
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -264,6 +276,81 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun withoutATrashASongIsDeletedForGoodInWordsThatSaySoAndWhatCameOfItIsSaid() {
+        val asked = mutableListOf<List<String>>()
+        var answer: Deleted? = null
+        var acted = 0
+        lateinit var toasts: ToastState
+        val sheets = SongSheets()
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(trash = false)
+                    override val songTools = null
+                    override val deleteSongs: suspend (List<Song>) -> Deleted? = { songs -> answer.also { asked += songs.map { it.title } } }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SongSheetsHost(sheets, ui) { acted++ }
+                }
+            }
+        }
+        fun said(words: String) {
+            waitFor("\"$words\" is said", 5_000, { listOf("${toasts.current?.toast?.text}") }) { shadowOf(Looper.getMainLooper()).idle(); toasts.current?.toast?.text == words }
+            compose.runOnIdle { toasts.current?.dismiss() }
+        }
+        val both = listOf(lantern.ref, bell.ref)
+        compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move to trash").assertCountEquals(0)
+        compose.onNodeWithText("Delete from phone").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete 1 song?").assertExists()
+        compose.onNodeWithText("It's deleted from your phone and leaves your playlists and queues. You can't bring it back.").assertExists()
+        assertEquals("asked before the yes", emptyList<List<String>>(), asked)
+        answer = Deleted(listOf(bell.ref), left = 0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        said("Song deleted")
+        assertNull(sheets.open)
+        assertEquals(listOf(listOf("Tide Bell")) to 1, asked to acted)
+
+        compose.runOnIdle { sheets.show(OpenSheet.More(both)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move to trash").assertCountEquals(0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete 2 songs?").assertExists()
+        compose.onNodeWithText("They're deleted from your phone and leave your playlists and queues. You can't bring them back.").assertExists()
+        answer = Deleted(both, left = 0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        said("2 songs deleted")
+        assertEquals(2, acted)
+
+        // With any song left the selection stays, to try them again.
+        val left = List(2) { SongRef("Music/Made Up/Gone $it.mp3") }
+        for ((songs, answered, words) in listOf(
+            // One that left the library meanwhile: none is asked for.
+            Triple(both + left, Deleted(both + left, left = 0), "This song changed. Try again."),
+            Triple(both, Deleted(listOf(lantern.ref), left = 1), "1 deleted. 1 couldn't be deleted and is still on your phone."),
+            Triple(both, Deleted(both, left = 3), "2 deleted. 3 couldn't be deleted and are still on your phone."),
+            Triple(listOf(bell.ref), Deleted(emptyList(), left = 1), "Couldn't delete the song. Try again."),
+            Triple(both, Deleted(emptyList(), left = 2), "Couldn't delete the 2 songs. Try again."),
+            Triple(both, null, "This song changed. Try again."),
+        )) {
+            answer = answered
+            compose.runOnIdle { sheets.show(OpenSheet.Trash(songs)) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Delete from phone").performClick()
+            said(words)
+        }
+        assertEquals(2, acted)
+        assertEquals(listOf(listOf("Tide Bell"), listOf("Paper Lantern", "Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") } + listOf(listOf("Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") }, asked)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun whereAFeatureIsOffNoSheetHasItsRowsAndItsSlotsAreNotAsked() {
         var on by mutableStateOf(true)
         val sheets = SongSheets()
@@ -283,23 +370,31 @@ class SongMenuSheetTest {
             }
             CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(on) { SongSheetsHost(sheets, ui) } } }
         }
-        // Each sheet's rows, those of the features first.
+        // All of each sheet's rows, those of the features first; the song's head has its artist's and album's links.
+        fun words(vararg names: String) = names.map { sharedWords(it) }
         val rows = listOf(
             OpenSheet.Menu(bell.ref) to (
-                listOf("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_hide", "lib_move_to_trash") to
-                    listOf("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info")
+                words("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_hide", "lib_move_to_trash") to
+                    words("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info") + "Kit Calloway" + "Road Trip"
                 ),
-            OpenSheet.Info(bell.ref) to (listOf("lib_edit_tags", "lib_info_plays", "lib_lyrics") to listOf("lib_info_title", "lib_info_format")),
-            OpenSheet.More(listOf(bell.ref)) to (listOf("lib_edit_tags", "lib_hide", "lib_move_to_trash") to listOf("lib_song_info")),
+            OpenSheet.Info(bell.ref) to (
+                words("lib_edit_tags", "lib_info_plays", "lib_info_last_played", "lib_lyrics") to
+                    words("lib_info_title", "lib_info_artist", "lib_info_album", "lib_info_length", "lib_info_file", "lib_info_format")
+                ),
+            OpenSheet.More(listOf(bell.ref)) to (words("lib_edit_tags", "lib_hide", "lib_move_to_trash") to words("lib_song_info")),
         )
+        // Each thing to tap and each of Song info's lines, by its first words.
+        fun shown() = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().mapNotNull { node ->
+            val lines = node.config.getOrNull(SemanticsProperties.Text).orEmpty()
+            lines.firstOrNull()?.text.takeIf { SemanticsActions.OnClick in node.config || lines.size > 1 }
+        }.sorted()
         for (has in listOf(true, false)) {
             on = has
             for ((sheet, words) in rows) {
                 val (featured, always) = words
                 compose.runOnIdle { sheets.show(sheet) }
-                fun shown() = (featured + always).filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
                 // Song info's plays are read off the main thread.
-                val due = if (has) featured + always else always
+                val due = (if (has) featured + always else always).sorted()
                 waitFor("$sheet, features $has, has $due", 5_000, ::shown) { shown() == due }
             }
         }
@@ -348,20 +443,21 @@ class SongMenuSheetTest {
             }
         }.filterValues { it != null }
         fun there(word: String) = compose.onAllNodesWithText(sharedWords(word)).fetchSemanticsNodes().isNotEmpty()
-        // The rows by their words, and how many things there are to tap: a row whose words went missing still counts.
-        fun drawn(tools: Boolean): Pair<Set<SheetRow>, Int> {
+        // How many things there are to tap once the rows [due] are there, by their words: a row whose words went missing still counts.
+        fun taps(tools: Boolean, due: Set<SheetRow>): Int {
             compose.runOnIdle {
                 has = tools
                 sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
             }
-            compose.waitForIdle()
-            return words.filterValues { there(it!!) }.keys to compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
+            fun shown() = words.filterValues { there(it!!) }.keys
+            // A suggestion's rows come once the queues are read.
+            waitFor("tools $tools, has $due", 5_000, { shown().map { it.name } }) { shown() == due }
+            return compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
         }
-        val (every, taps) = drawn(tools = true)
-        assertEquals(words.keys, every)
+        val every = taps(tools = true, words.keys)
         val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH)
-        assertEquals(words.keys - theirs to taps - theirs.size, drawn(tools = false))
-        // Song info's plays, and Move to trash of a selection.
+        assertEquals(every - theirs.size, taps(tools = false, words.keys - theirs))
+        // Song info's plays, never asked for without the tools, so none comes late; and Move to trash of a selection.
         compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }
         compose.waitForIdle()
         assertEquals(listOf("lib_info_format"), listOf("lib_info_format", "lib_info_plays").filter(::there))
@@ -433,6 +529,110 @@ class SongMenuSheetTest {
         }
         assertEquals(listOf("trash [Paper Lantern, Tide Bell]", "trash null"), asked)
         assertEquals(1, acted)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongsBookmarksAreOnItsSheetWithARowThatTakesItOutUnderThemOrWithNone() {
+        var out by mutableStateOf(true)
+        val marked = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = SongState(bookmarks = mapOf(bell.path to listOf(Bookmark(1, 61_000, "Bridge"))))
+                override suspend fun save(state: SongState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.List))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app, out) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(tools = out, trash = out)
+                    override val extras = marked
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(out) { SongSheetsHost(sheets, ui) } } }
+        }
+        val words = listOf("book_mark", "bookmarks_title", "lib_hide", "lib_move_to_trash").map { sharedWords(it) }
+        fun there() = (words + "Bridge").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        // Down the sheet, once its bookmark is read.
+        fun shown(rows: String): List<String> {
+            compose.waitForIdle()
+            waitFor("the bookmark $rows", 5_000, ::there) { "Bridge" in there() }
+            return there().sortedBy { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+        }
+        // From the last thing to tap to the sheet's end.
+        fun under(): Float {
+            val sheet = compose.onNode(hasScrollAction())
+            sheet.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+            settle()
+            val rows = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollAction()))
+            return (sheet.getUnclippedBoundsInRoot().bottom - List(rows.fetchSemanticsNodes().size) { rows[it].getUnclippedBoundsInRoot().bottom }.max()).value
+        }
+        assertEquals(listOf(words[0], words[1], "Bridge", words[2], words[3]), shown("with rows under it"))
+        val end = under()
+        out = false
+        assertEquals(listOf(words[0], words[1], "Bridge"), shown("with no row under it"))
+        assertEquals("the line goes with the rows", end, under(), 0.5f)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSelectionsMoreWhoseSongsAreGoneCloses() {
+        val sheets = SongSheets(OpenSheet.More(listOf(SongRef("Music/Made Up/Gone.mp3"))))
+        compose.setContent { Shell { SongSheetsHost(sheets, ui) } }
+        compose.waitForIdle()
+        assertNull(sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theAppsMoveToTrashEndsTheSelectionOnceThePhoneIsAskedAndNotForASongThatChanged() {
+        val picked = listOf(lantern.copy(ref = lantern.ref.copy(mediaStoreId = 11)), bell.copy(ref = bell.ref.copy(mediaStoreId = 12)))
+        val songs = LibraryUi(LibraryState.Ready(Library.of(picked, Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        // MediaStore has the songs as listed, but for one of another size.
+        var changed: Long? = 12
+        val work = CoroutineScope(Dispatchers.IO)
+        val engine = Duplicates(
+            library = object : AudioLibrary {
+                override fun read(): LibraryRead = error("no scan here")
+
+                override fun rows(ids: Collection<Long>) = picked.mapNotNull(::trashFile).filter { it.id in ids }.associate { it.id to if (it.id == changed) it.copy(size = 1) else it }
+            },
+            store = DuplicatesStore(File(compose.activity.filesDir, "duplicates-made-up.json")),
+            cleanup = {},
+            phoneTrash = { emptyMap() },
+            scope = work,
+            io = Dispatchers.IO,
+            clock = { 0 },
+        )
+        // Made once per process: this test's own instead.
+        val holder = Class.forName("app.lyrify.dupes.DuplicatesHolder")
+        val made = holder.getDeclaredField("engine").apply { isAccessible = true }
+        val before = made.get(null)
+        made.set(null, engine)
+        try {
+            var acted = 0
+            lateinit var toasts: ToastState
+            val sheets = SongSheets()
+            compose.setContent {
+                Shell {
+                    toasts = LocalToasts.current
+                    SongSheetsHost(sheets, songs) { acted++ }
+                }
+            }
+            fun said(): String {
+                compose.runOnIdle { sheets.show(OpenSheet.Trash(picked.map { it.ref })) }
+                compose.waitForIdle()
+                compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
+                compose.waitUntil("the trash says something", TIMEOUT_MS / 4) { toasts.current != null }
+                return toasts.current!!.toast.text.also { compose.runOnIdle { toasts.current?.dismiss() } }
+            }
+            assertEquals(text(R.string.lib_trash_changed) to 0, said() to acted)
+            changed = null
+            // A phone without MediaStore refuses, once it was asked.
+            assertEquals(compose.activity.resources.getQuantityString(R.plurals.dupes_trash_refused, 2, 2) to 1, said() to acted)
+        } finally {
+            made.set(null, before)
+            work.cancel()
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)

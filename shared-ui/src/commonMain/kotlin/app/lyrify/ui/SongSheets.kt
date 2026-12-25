@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.books.looksLikeBook
 import app.lyrify.books.readsChaptersFor
+import app.lyrify.library.Deleted
 import app.lyrify.library.Song
 import app.lyrify.player.PlayerUi
 import app.lyrify.sharedui.Res
@@ -83,7 +84,14 @@ import app.lyrify.sharedui.lib_remove_from_playlist
 import app.lyrify.sharedui.lib_remove_from_queue
 import app.lyrify.sharedui.lib_selected
 import app.lyrify.sharedui.lib_shuffle
+import app.lyrify.sharedui.lib_song_delete
+import app.lyrify.sharedui.lib_song_delete_text
+import app.lyrify.sharedui.lib_song_delete_title
+import app.lyrify.sharedui.lib_song_deleted
+import app.lyrify.sharedui.lib_song_deleted_none
+import app.lyrify.sharedui.lib_song_deleted_some
 import app.lyrify.sharedui.lib_song_info
+import app.lyrify.sharedui.lib_trash_changed
 import app.lyrify.sharedui.lib_trash_text
 import app.lyrify.sharedui.lib_unknown_album
 import app.lyrify.sharedui.part_stop
@@ -115,6 +123,8 @@ import app.lyrify.sharedui.tools_covers
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -150,7 +160,8 @@ fun SongMenuSheet(
 ) {
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         song?.let { SongSheetHeader(it, title, artists, onArtist, onAlbum, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 4.dp)) }
-        rows.groupBy { it.part }.forEach { (part, inPart) ->
+        val parts = rows.groupBy { it.part }
+        (parts - SheetPart.TRASH).forEach { (part, inPart) ->
             key(part) {
                 when (part) {
                     SheetPart.TOP -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -178,22 +189,6 @@ fun SongMenuSheet(
                                 }
                                 SheetRow.FAVOURITE -> FavouriteRow(song != null && ui?.isFavourite(song) == true) { onRow(row) }
                                 else -> Unit
-                            }
-                        }
-                    }
-                    // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
-                    SheetPart.TRASH -> {
-                        bookmarks?.invoke()
-                        HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
-                        Column {
-                            inPart.forEach { row ->
-                                when (row) {
-                                    SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
-                                    SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
-                                    SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
-                                    SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true) { onRow(row) }
-                                    else -> Unit
-                                }
                             }
                         }
                     }
@@ -226,14 +221,14 @@ fun SongMenuSheet(
                                         SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) })
                                         SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) })
                                         SheetRow.BOOKMARKS -> MenuTile(glyph(Glyph.BOOKMARK), stringResource(Res.string.bookmarks_title), onClick = { onRow(row) })
-                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) })
+                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, button = LocalUiGraph.current.outputButton)
                                         // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
                                         SheetRow.EQUALIZER -> MenuTile(glyph(Glyph.EQUALIZER), stringResource(Res.string.player_menu_equalizer), onClick = { onRow(row) })
                                         // The lyrics' status under the word, as the row's pill said it.
                                         SheetRow.LYRICS -> MenuTile(glyph(Glyph.LYRICS), stringResource(Res.string.lib_lyrics), onClick = { onRow(row) }, supporting = song?.let { ui?.status(it) }?.let { stringResource(it.style.label) })
                                         SheetRow.TONE -> MenuTile(glyph(Glyph.RING_VOLUME), stringResource(Res.string.player_menu_tone), onClick = { onRow(row) })
                                         SheetRow.CUT -> MenuTile(glyph(Glyph.CONTENT_CUT), stringResource(Res.string.cut_row), onClick = { onRow(row) })
-                                        // "Song info and tags" where Edit tags has no tile of its own (the player's): Song info has it at its foot.
+                                        // "Song info and tags" where Song info has Edit tags at its foot and it has no tile of its own (the player's).
                                         SheetRow.SONG_INFO -> MenuTile(glyph(Glyph.INFO), stringResource(if (SheetRow.EDIT_TAGS in rows || !LocalUiGraph.current.features.tagEditing) Res.string.lib_song_info else Res.string.player_menu_info), onClick = { onRow(row) })
                                         SheetRow.EDIT_TAGS -> MenuTile(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = { onRow(row) })
                                         SheetRow.COVERS_TAGS -> MenuTile(glyph(Glyph.ALBUM), stringResource(Res.string.tools_covers), onClick = { onRow(row) })
@@ -257,6 +252,22 @@ fun SongMenuSheet(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+        bookmarks?.invoke()
+        // Under a line at the bottom: each takes the song out, of this playlist or queue, of KJB's lists, or off the phone.
+        parts[SheetPart.TRASH]?.let { inPart ->
+            HorizontalDivider(Modifier.padding(horizontal = 8.dp), color = MaterialTheme.colorScheme.outlineVariant)
+            Column {
+                inPart.forEach { row ->
+                    when (row) {
+                        SheetRow.REMOVE_FROM_QUEUE -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_queue)) { onRow(row) }
+                        SheetRow.REMOVE_FROM_PLAYLIST -> ActionRow(glyph(Glyph.PLAYLIST_REMOVE), stringResource(Res.string.lib_remove_from_playlist)) { onRow(row) }
+                        SheetRow.HIDE -> ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide)) { onRow(row) }
+                        SheetRow.MOVE_TO_TRASH -> ActionRow(glyph(Glyph.DELETE), stringResource(if (LocalUiGraph.current.deleteSongs == null) Res.string.lib_move_to_trash else Res.string.lib_song_delete), danger = true) { onRow(row) }
+                        else -> Unit
                     }
                 }
             }
@@ -463,22 +474,38 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Uni
             onInfo?.let { ActionRow(glyph(Glyph.INFO), stringResource(Res.string.lib_song_info), onClick = it) }
             onEditTags?.let { ActionRow(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = it) }
             onHide?.let { ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = it) }
-            onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true, onClick = it) }
+            onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(if (LocalUiGraph.current.deleteSongs == null) Res.string.lib_move_to_trash else Res.string.lib_song_delete), danger = true, onClick = it) }
         }
     }
 }
 
-/** KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. */
+/**
+ * KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. On a
+ * phone without a trash "Delete 2 songs?" ([UiGraph.deleteSongs]).
+ */
 @Composable
 fun SongTrashDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+    val forGood = LocalUiGraph.current.deleteSongs != null
     ConfirmDialog(
-        title = pluralStringResource(Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
-        text = stringResource(Res.string.lib_trash_text),
-        confirm = stringResource(Res.string.dupes_trash_confirm),
+        title = pluralStringResource(if (forGood) Res.plurals.lib_song_delete_title else Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
+        text = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_text, count) else stringResource(Res.string.lib_trash_text),
+        confirm = stringResource(if (forGood) Res.string.lib_song_delete else Res.string.dupes_trash_confirm),
         dismiss = stringResource(Res.string.remove_cancel),
         onConfirm = onConfirm,
         onDismiss = onCancel,
     )
+}
+
+/** Says what a delete did ([UiGraph.deleteSongs]); null is a song that changed, so none was deleted. */
+suspend fun ToastState.say(deleted: Deleted?) {
+    val gone = deleted?.songs?.size ?: 0
+    val text = when {
+        deleted == null -> getString(Res.string.lib_trash_changed)
+        deleted.left == 0 -> getPluralString(Res.plurals.lib_song_deleted, gone, plainNumber(gone.toLong()))
+        gone == 0 -> getPluralString(Res.plurals.lib_song_deleted_none, deleted.left, plainNumber(deleted.left.toLong()))
+        else -> getPluralString(Res.plurals.lib_song_deleted_some, deleted.left, plainNumber(gone.toLong()), plainNumber(deleted.left.toLong()))
+    }
+    show(if (deleted?.left == 0) Toast(text, glyph(Glyph.DELETE)) else Toast(text, glyph(Glyph.ERROR), Tone.ERROR))
 }
 
 private const val BITS_PER_BYTE: Long = 8

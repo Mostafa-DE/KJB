@@ -96,6 +96,7 @@ import app.lyrify.player.PlayNextTo
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.player.campSeek
 import app.lyrify.player.playNextTo
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.first
@@ -403,13 +404,14 @@ data class CampGetting(val song: CardSong, val from: String, val progress: Float
 
 /**
  * What [view]'s member gets while other music plays on for the Camp's [song] of [hash] (the timeline's now): coming when the
- * host sends songs or its download is under way ([incoming] by file id, [streaming]); null in step, and when nothing comes
- * (the host sends none, or its file failed, expired or found no room): the member's own music then ("Playing your music").
+ * host sends songs or its download is under way ([incoming] by file id, the Camp's own before a friend's card, [streaming]);
+ * null in step, and when nothing comes (the host sends none, or its file failed, expired or found no room): the member's own
+ * music then ("Playing your music").
  */
 @HiddenFromObjC
 fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
     if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
-    val entry = incoming.values.firstOrNull { it.file.hash == hash }
+    val entry = incoming.values.filter { it.file.hash == hash }.minByOrNull { it.friendId != null }
     if (entry != null && entry.stage in setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) return null
     if (entry == null && hash !in streaming.values && view.state?.autoSend != true) return null
     return CampGetting(song, view.hostName.orEmpty(), entry?.let { it.got.toFloat() / FileSeal.records(it.file.size).coerceAtLeast(1) })
@@ -586,15 +588,6 @@ fun campAnswerWords(outcome: Timeline.Outcome): StringResource? = when (outcome)
     Timeline.Outcome.NOT_ALLOWED -> Res.string.camp_host_controls
     Timeline.Outcome.HELD, Timeline.Outcome.APPLIED, Timeline.Outcome.DUPLICATE, Timeline.Outcome.ALREADY_THERE, Timeline.Outcome.HAND_OVER -> null
 }
-
-/**
- * Where a seek on this phone's player goes on the Camp's timeline ([state] at [serverNow]): as far from the Camp's place
- * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
- * another song), and within the Camp's song. Null while the Camp has no song.
- */
-@HiddenFromObjC
-fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
-    campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /** A list's tap asks first ([CampPickSheet]) while the Camp plays on this phone, never one of the Camp's own queue. */
 @HiddenFromObjC

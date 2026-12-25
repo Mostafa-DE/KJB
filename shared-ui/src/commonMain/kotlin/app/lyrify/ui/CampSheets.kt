@@ -202,7 +202,9 @@ import app.lyrify.sharedui.camp_members_invite_text
 import app.lyrify.sharedui.camp_members_keep
 import app.lyrify.sharedui.camp_members_keep_text
 import app.lyrify.sharedui.camp_no_adding
+import app.lyrify.sharedui.camp_no_room_row
 import app.lyrify.sharedui.camp_not_handed
+import app.lyrify.sharedui.camp_not_handed_yet
 import app.lyrify.sharedui.camp_not_invited
 import app.lyrify.sharedui.camp_not_now
 import app.lyrify.sharedui.camp_not_started
@@ -494,11 +496,16 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                 close()
                 lifecycle.launch {
                     // One who left a moment ago is handed nothing: the Camp stays yours, and the toast says so, with the info icon (fx17).
-                    // Nothing said while the Camp's End is on its way, or once it ended: nothing was handed, nor kept.
+                    // Nothing said while the Camp's End is on its way, or once it ended: nothing was handed, nor kept. One still in
+                    // it can't take it now: an iPhone just back from a freeze, or its hand-over to another under way.
                     if (camp.leave(friend.id, bye)) {
                         toasts.show(Toast(getString(Res.string.camp_handed, friend.shownName), glyph(Glyph.LOGOUT)))
                     } else {
-                        if (camp.view.value.let { it.phase == CampPhase.HOSTING && it.state?.ended != true }) toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO)))
+                        when {
+                            camp.view.value.let { it.phase != CampPhase.HOSTING || it.state?.ended == true } -> Unit
+                            camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName), glyph(Glyph.INFO)))
+                            else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO)))
+                        }
                     }
                 }
             },
@@ -634,10 +641,11 @@ fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = tru
             val local = (matcher?.match(next.song) as? Match.Found)?.song
             val file = ui?.item?.song?.takeIf { at == 0 && it.path.startsWith("$SONG_FILE_SCHEME://") }
             // Why one not here has no heart yet (4.5, design 3.6): the song playing as the Camp row's heart says, one to come
-            // once downloaded while the host sends songs.
+            // once downloaded while the host sends songs, or never: it sends each once, and this phone had no room.
             val wait = when {
                 local != null -> null
                 file != null -> campWaitWords(file, incoming, streaming, view)
+                !graph.songFiles.playsArriving && incoming.values.filter { it.file.hash == next.hash }.let { rows -> rows.isNotEmpty() && rows.all { it.stage == FileStage.NO_ROOM } } -> CampWait.NO_ROOM
                 view.phase != CampPhase.HOSTING && view.state?.autoSend == true -> CampWait.DOWNLOAD
                 else -> null
             }
@@ -956,7 +964,8 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * ended: no gold, no bars. A lazy list: a host's Camp queue lists every song to come (tl3). With no [window], it shows in
  * place ([LyrifySheet]), with no [toasts] its messages in the page's slot. Each row ends with this phone's heart (4.5,
  * design 3.6): on a song here it saves it to Favourites, on one not here it is greyed and a tap says why
- * ([CampQueueRow.wait]), or on the song playing's temporary copy asks to save it first ([onSaveAsk]).
+ * ([CampQueueRow.wait]), or on the song playing's temporary copy asks to save it first ([onSaveAsk]). One with no room on a
+ * phone that plays only whole songs says so under its title, whole, in place of its artist.
  */
 @Composable
 fun CampQueueSheet(
@@ -980,6 +989,7 @@ fun CampQueueSheet(
     val reduced = LocalReducedMotion.current
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val playsArriving = LocalUiGraph.current.songFiles.playsArriving
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 4.dp,
@@ -1061,7 +1071,9 @@ fun CampQueueSheet(
                         Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                             Text(row.song.title, style = MaterialTheme.typography.bodyLarge, color = colors.onSurface, maxLines = lines, overflow = TextOverflow.Ellipsis)
                             // One line whatever the title: a long artist is cut first, so who added it and their heart stay in sight.
-                            if (row.song.artist != null || added != null) {
+                            if (row.wait == CampWait.NO_ROOM && !playsArriving) {
+                                Text(stringResource(Res.string.camp_no_room_row), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+                            } else if (row.song.artist != null || added != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     row.song.artist?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
                                     if (added != null) {

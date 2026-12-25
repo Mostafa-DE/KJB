@@ -9,6 +9,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
+import app.lyrify.player.PlayerCore
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -21,6 +22,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -70,8 +73,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
- * :shared-ui's Library tab, never in Swift's header.
+ * or one of its pages comes to the front, as the Files app and Finder change them behind it, when Library is pulled down,
+ * and [NEXT_LOOK] after each change. Public for :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(
@@ -137,6 +140,21 @@ class IosLibraryGraph internal constructor(
 
     init {
         scope.launch { repository.keepLooking(nextLook) }
+    }
+
+    /**
+     * Deletes [songs] for good ([FolderSource.delete]), then as on Android after its trash: they leave [player]'s queues, all
+     * at once, and [playlists] with Favourites. The library is read again. It finishes though the page that asked goes.
+     */
+    suspend fun delete(songs: List<Song>, player: PlayerCore, playlists: PlaylistStore): Deleted? = withContext(NonCancellable) {
+        val deleted = withContext(Dispatchers.IO) { source.delete(songs) }
+        val gone = deleted?.songs.orEmpty().map { it.path }.toSet()
+        if (gone.isNotEmpty()) {
+            withContext(Dispatchers.Main) { player.trashed(gone) }
+            playlists.forget(gone)
+        }
+        repository.refresh()
+        deleted
     }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */

@@ -106,6 +106,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasClickAction
@@ -2828,6 +2829,59 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aCampSongAPhoneThatPlaysOnlyWholeSongsHasNoRoomForSaysSoWholeInItsRowPlayingOrNextAndAndroidsRowsStay() {
+        fun file(hash: String, stage: FileStage) = IncomingFile("file-$hash", null, lantern, SongFile(hash, "mp3", "file-$hash", "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token"), stage)
+        val files = listOf(file("h-lantern", FileStage.NO_ROOM), file("h-copper", FileStage.NO_ROOM), file("h-tide", FileStage.RECEIVING)).associateBy { it.fileId }
+        val next = listOf(CampSong(CardSong("Copper Sky", "Kestrel", null, 187_000), "h-copper", "s-kit"), CampSong(CardSong("Tide Bell", "Rook Ellery", null, 190_000), "h-tide", "s-kit"))
+        var whole by mutableStateOf(true)
+        fun hearts(words: String) = compose.onAllNodes(hasContentDescription(words) and hasClickAction()).fetchSemanticsNodes().size
+        try {
+            camp(member.copy(state = state.copy(playing = false, autoSend = true, next = next)))
+            compose.setContent {
+                key(whole) {
+                    Shell(1.5f, graph = { app ->
+                        object : UiGraph by app {
+                            override val songFiles = object : SongFilesPort by app.songFiles {
+                                override val incoming = MutableStateFlow(files)
+                                override val playsArriving = !whole
+                            }
+                        }
+                    }) { CampQueue(onClose = {}) }
+                }
+            }
+            compose.waitForIdle()
+            val rows = compose.onAllNodesWithText("No room on your phone for this song. Free up space for the next ones.", useUnmergedTree = true)
+            rows.assertCountEquals(2)
+            for (row in rows.fetchSemanticsNodes()) {
+                val drawn = mutableListOf<TextLayoutResult>().also { row.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+                assertFalse("whole in ${drawn.lineCount} lines", drawn.hasVisualOverflow)
+            }
+            assertEquals(2 to 1, hearts(sharedWords("camp_not_saved_room")) to hearts(sharedWords("camp_wait_download")))
+            compose.onAllNodesWithText("Kestrel", useUnmergedTree = true).assertCountEquals(0)
+
+            whole = false
+            compose.waitForIdle()
+            rows.assertCountEquals(0)
+            assertEquals(0 to 3, hearts(sharedWords("camp_not_saved_room")) to hearts(sharedWords("camp_wait_download")))
+            compose.onAllNodesWithText("Kestrel", useUnmergedTree = true).assertCountEquals(1)
+        } finally {
+            camp(CampView())
+        }
+    }
+
+    @Test
+    fun aCampSongThatOnlyStreamsOnAFullAndroidPhoneKeepsItsArtistInTheQueue() {
+        compose.setContent {
+            Shell(1f) {
+                CampQueueSheet(listOf(CampQueueRow(lantern, null, now = true, local = null, wait = CampWait.NO_ROOM)), "", onAdd = null, onPlay = null, onOut = null, onMove = null, reorder = null, handle = { _, _, _ -> }, onDismiss = {})
+            }
+        }
+        compose.onNode(hasContentDescription(sharedWords("camp_not_saved_room")) and hasClickAction()).assertExists()
+        compose.onNodeWithText(lantern.artist!!, useUnmergedTree = true).assertExists()
+        compose.onNodeWithText(sharedWords("camp_no_room_row"), useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
     fun theCampRowIsIconsOnlyEachAsLargeAndAsHighAsThePlayersSecondRow() {
         // A song no other test makes a favourite: the app's favourites outlive a test.
         val ui = ui("/storage/emulated/0/Music/Made up/Juniper Glass.mp3")
@@ -5109,9 +5163,9 @@ class CampPlayerLayoutTest {
             // The Camp lists the song till the phone was asked for it; then the next version's sheet shows.
             assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
             compose.runOnIdle { acted?.invoke() }
-            runCatching { compose.waitUntil(5_000) { HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") } }
-            assertEquals(setOf("h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
-            compose.onNodeWithText(sharedWords("camp_copies_title")).assertExists()
+            compose.waitUntil("the Camp asks about Brass Bell alone, in its sheet", 5_000) {
+                HuddleGraph.camp(compose.activity).view.value.duplicates.keys == setOf("h-bell") && compose.onAllNodes(hasText(sharedWords("camp_copies_title"))).fetchSemanticsNodes().isNotEmpty()
+            }
         }
     }
 

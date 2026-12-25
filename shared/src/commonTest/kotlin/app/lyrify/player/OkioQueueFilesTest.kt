@@ -119,11 +119,16 @@ class OkioQueueFilesTest {
     @Test
     fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
-        val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val tries = MutableStateFlow(0)
+        val store = queues(sync = {
+            tries.update { it + 1 }
+            throw IOException("not synced")
+        })
         val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
         assertEquals(before, store.load())
-        assertEquals(4, logged.count { it == "queues not written: IOException" })
+        assertEquals(4, tries.value)
+        assertEquals(listOf("queues not written: IOException"), logged)
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
     }
@@ -164,10 +169,14 @@ class OkioQueueFilesTest {
     }
 
     @Test
-    fun `a queues file that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+    fun `a queues file that cannot be written gives false and never throws and is logged once and once more when it is written again`() = runBlocking {
         write(folder / "datastore", "a file where the folder should be")
-        assertFalse(queues().saveBook(book()))
-        assertEquals(4, logged.count { it.startsWith("queues not written: ") })
+        val queues = queues()
+        repeat(2) { assertFalse(queues.saveBook(book())) }
+        assertTrue(logged.single().startsWith("queues not written: "))
+        files.delete(folder / "datastore")
+        repeat(2) { assertTrue(queues.saveBook(book())) }
+        assertEquals(listOf("queues written again"), logged.drop(1))
     }
 
     @Test
@@ -281,19 +290,20 @@ class OkioQueueFilesTest {
         assertEquals(book().queues.size + 1, core.book.value.queues.size, "not shown")
         assertFalse(core.stored)
 
-        // Bounded: one try for each place said, none by itself.
-        val once = 1 + Retry.LEDGER_RETRIES
-        advanceTimeBy(3_600_000)
-        assertEquals(once, tries, "tried with nothing said")
+        // Bounded by [PlayerCore]'s waits; a place said makes no try.
+        val before = tries
         core.savePlace(playing.uid, 10_000)
-        // Not an hour: each try is a real write.
-        advanceTimeBy(60_000)
-        assertEquals(2 * once, tries, "not tried once as the place was said")
+        advanceTimeBy(1_000)
+        assertEquals(before, tries, "tried as the place was said")
+        core.flush()
+        advanceTimeBy(1_000)
+        assertEquals(before + 1 + Retry.LEDGER_RETRIES, tries, "not tried once at the pause")
         assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertFalse(files.exists(placeFile))
 
         room = true
         core.savePlace(playing.uid, 55_000)
+        core.flush()
         advanceTimeBy(1_000)
         assertTrue(core.stored, "never written")
         // Killed.

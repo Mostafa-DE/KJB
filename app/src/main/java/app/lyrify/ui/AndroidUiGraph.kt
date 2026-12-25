@@ -13,6 +13,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
@@ -38,6 +39,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -82,8 +84,8 @@ class AndroidUiGraph(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
+        books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true,
     )
 
     // Read at each use, as the screens did: no store is made before a screen asks for it.
@@ -117,6 +119,8 @@ class AndroidUiGraph(
 
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
+    override fun plays(ending: String): Boolean = true
+
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
@@ -137,6 +141,9 @@ class AndroidUiGraph(
     override val chapterReader: ChapterReader get() = Media3Chapters(context)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
+
+    /** None: Move to trash ([SongTools.rememberMoveToTrash]). */
+    override val deleteSongs: (suspend (List<Song>) -> Deleted?)? = null
 
     override val songTools: SongTools = object : SongTools {
         @Composable
@@ -258,6 +265,8 @@ class AndroidUiGraph(
             }
         }
     }
+
+    override val outputButton: (@Composable (Modifier, Color) -> Unit)? = null
 
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = app.lyrify.ui.rememberRecapDue(settings)

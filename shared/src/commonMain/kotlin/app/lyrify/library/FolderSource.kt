@@ -28,6 +28,7 @@ import okio.FileSystem
 import okio.HashingSource
 import okio.IOException
 import okio.Path
+import okio.Path.Companion.toPath
 import okio.use
 
 /** What a [TagReader] made of a song file. */
@@ -77,6 +78,9 @@ class NoRoomException : IOException("no room")
  * picked after the phone was full), and [lyrics] the .lrc files that came without a new song.
  */
 data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int? = 0, val lyrics: Int = 0)
+
+/** What a delete did: the songs gone from the phone for good, and how many it couldn't delete. */
+data class Deleted(val songs: List<SongRef>, val left: Int)
 
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
@@ -178,6 +182,38 @@ class FolderSource(
             }
         } catch (e: IOException) {
             null
+        }
+    }
+
+    /**
+     * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
+     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. The
+     * `.lrc` beside a song goes with it only as KJB wrote it for that song ([lyricsMark]). Blocking.
+     */
+    fun delete(songs: List<Song>): Deleted? {
+        val listed = try {
+            songs.distinctBy { it.path }.map { song -> song.ref to (fileOf(song.ref)?.takeIf { files.metadata(it).size == song.sizeBytes } ?: return null) }
+        } catch (_: IOException) {
+            return null
+        }
+        val (gone, left) = listed.partition { (_, file) ->
+            try {
+                files.delete(file)
+                deleteLyrics(file)
+                true
+            } catch (_: IOException) {
+                false
+            }
+        }
+        return Deleted(gone.map { it.first }, left.size)
+    }
+
+    private fun deleteLyrics(song: Path) {
+        val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
+        try {
+            if (originOf(lrc)?.let { it == lyricsMark(song, files.read(lrc) { readByteArray() }) } == true) files.delete(lrc)
+        } catch (_: IOException) {
+            // safe: it stays, as one KJB didn't write
         }
     }
 
@@ -399,7 +435,13 @@ class FolderSource(
          * Whether [path], a song a friend's phone sent, is in [DOCUMENTS] with an ending that is not [PLAYABLE], or none, so
          * [read] never lists it. Any other file there (a picture, an .lrc) says true too.
          */
-        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && path.substringAfterLast('.', "").lowercase() !in PLAYABLE
+        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && !plays(path.substringAfterLast('.', ""))
+
+        /** Whether [read] lists a file with this [ending], without its dot. */
+        fun plays(ending: String): Boolean = ending.lowercase() in PLAYABLE
+
+        /** What [keepOrigin] keeps with the `.lrc` KJB writes beside [song]: it fits as long as the bytes and the song's name do. */
+        internal fun lyricsMark(song: Path, lrc: ByteArray): String = Buffer().writeUtf8(song.name).write(lrc).sha256().hex()
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
@@ -413,8 +455,8 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE]. */
-        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "mp4", "3gp", "amr", "mid", "midi")
+        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE], without mp4 and 3gp, as often videos. */
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "amr", "mid", "midi")
 
         private const val LYRICS: String = "lrc"
 

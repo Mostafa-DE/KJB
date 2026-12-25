@@ -114,6 +114,8 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -714,6 +716,8 @@ class AppShellTest {
     fun playOnOpensTheOutputPanelElseBluetoothsSettingsElseSaysNoneOpened() {
         val app = compose.activity
         val graph = AndroidUiGraph(app, app.resources, ToastState())
+        // So the row takes the tap.
+        assertNull(graph.outputButton)
         assertTrue(graph.playOn())
         val panel = Shadows.shadowOf(app).nextStartedActivity
         assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", panel?.action)
@@ -807,6 +811,73 @@ class AppShellTest {
     }
 
     @Test
+    fun theTourOnTheRealShellNamesOnlyWhatThisPhonesKjbHas() {
+        val stops = mapOf(TourStop.TABS to "tour_tabs_body_folder", TourStop.SEARCH to "tour_search_body_names", TourStop.TOOLS to "tour_tools_body_few")
+        val tour = Tour(TourState(plan = stops.keys.toList()))
+        // Held: the tour asks for a frame for as long as it shows, so nothing here is ever idle.
+        compose.mainClock.autoAdvance = false
+        showShell(tour, track = null) { it.copy(phoneAccess = false, lyricsSearch = false, coversTags = false, tones = false, ai = false) }
+        for ((stop, words) in stops) {
+            compose.waitUntil("the tour's $stop says $words", 10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodes(hasText(sharedWords(words))).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnUiThread { tour.next() }
+        }
+    }
+
+    @Test
+    fun backOverTheRealShellEndsTheTourAndKjbStaysOpen() {
+        val tour = Tour(TourState())
+        compose.mainClock.autoAdvance = false
+        showShell(tour, track = null)
+        compose.waitUntil("the tour shows", 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodes(hasText(sharedWords("tour_skip"))).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertNull(tour.state)
+        assertTrue("told as seen", tour.ended)
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    fun backOverTheTourIsFirstForWhatOpenedBesideTheShellAndNeverForTheShell() {
+        val tour = Tour()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var beside by mutableStateOf(true)
+        var shell = 0
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides tour) {
+                    TourHost {
+                        BackHandler { shell++ }
+                        TourShell(nav, songs = true, bar = false, ownSong = false)
+                    }
+                    BackHandler(enabled = beside) { beside = false }
+                    if (beside) Text("Beside")
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun drawn(words: String) = compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty()
+        fun waits(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            done()
+        }
+        // It was there before the tour began.
+        compose.runOnUiThread { tour.start() }
+        waits("the tour shows") { drawn(sharedWords("tour_skip")) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waits("Back is its own") { !drawn("Beside") }
+        assertNotNull("Back skipped the tour under it", tour.state)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertNull(tour.state)
+        assertEquals("the shell took Back under the tour", 0, shell)
+    }
+
+    @Test
     fun aDoubleTapOnASongInTheRealShellMakesItAFavouriteAndSaysSo() {
         val playlists = LibraryGraph.playlists(compose.activity.application)
         val lantern = song("Music/Paper Lantern.mp3").ref
@@ -895,7 +966,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -905,6 +976,7 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                    override val features = has(app.features)
                     override val huddle get() = huddle ?: app.huddle
                     override val playlists = playlistStore ?: app.playlists
                 }

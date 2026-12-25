@@ -103,37 +103,47 @@ class SentToYouTest {
         assertEquals(listOf(lantern, bell, tide), songsOf(listOf(wrenNew, wrenOpened, aukNew)))
     }
 
+    private fun note(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, plays: (String) -> Boolean = { true }) = cardsNote(cards, incoming, plays)
+
+    @Test
+    fun aSongStillOnTheServerThatThisPhoneCannotPlayIsSkippedNotOnItsWay() {
+        for (stage in listOf(FileStage.HELD, FileStage.OTHER_COPY)) {
+            val file = arriving("wren", ember, stage)
+            assertEquals(1 to 0, note(listOf(wrenMissing), file) { it != file.values.single().file.ext }, "$stage")
+        }
+    }
+
     @Test
     fun aSongWhoseFileIsWaitingComingInOrHeldIsOnItsWayNeverSkippedAloneOrWithASongThatPlays() {
         for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.HELD)) {
-            assertEquals(0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage)), "$stage alone")
-            assertEquals(0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)), "$stage with a song that plays")
+            assertEquals(0 to 1, note(listOf(wrenMissing), arriving("wren", ember, stage)), "$stage alone")
+            assertEquals(0 to 1, note(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)), "$stage with a song that plays")
         }
     }
 
     @Test
     fun aSongSavedButNotYetListedOrWithACopyOfTheirsStillToGetIsNotHereYetLikeItsCardSaysNeverSkipped() {
         for (stage in listOf(FileStage.SAVED, FileStage.OTHER_COPY)) {
-            assertEquals(0 to 1, cardsNote(listOf(wrenMissing), arriving("wren", ember, stage)), "$stage alone")
-            assertEquals(0 to 1, cardsNote(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)), "$stage with a song that plays")
+            assertEquals(0 to 1, note(listOf(wrenMissing), arriving("wren", ember, stage)), "$stage alone")
+            assertEquals(0 to 1, note(listOf(wrenNew, wrenMissing), arriving("wren", ember, stage)), "$stage with a song that plays")
         }
     }
 
     @Test
     fun aSongNotHereWithNoFileOrOneThatCouldNotComeIsSkipped() {
-        assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap()))
-        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED)))
-        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING)), "another friend's file is not theirs")
+        assertEquals(1 to 0, note(listOf(wrenNew, wrenMissing), emptyMap()))
+        assertEquals(1 to 0, note(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED)))
+        assertEquals(1 to 0, note(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING)), "another friend's file is not theirs")
         fun saved(path: String) = arriving("wren", ember, FileStage.SAVED).mapValues { it.value.copy(saved = path) }
-        for (ending in listOf("opus", "oga")) assertEquals(1 to 0, cardsNote(listOf(wrenMissing), saved("kjb-docs:/Ember.$ending")), "saved, and the iPhone can't play .$ending")
-        assertEquals(0 to 1, cardsNote(listOf(wrenMissing), saved("/storage/emulated/0/Music/kjb/Ember.opus")), "Android plays it, so it is on its way")
-        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2)), "the newest file says")
+        for (ending in listOf("opus", "oga")) assertEquals(1 to 0, note(listOf(wrenMissing), saved("kjb-docs:/Ember.$ending")), "saved, and the iPhone can't play .$ending")
+        assertEquals(0 to 1, note(listOf(wrenMissing), saved("/storage/emulated/0/Music/kjb/Ember.opus")), "Android plays it, so it is on its way")
+        assertEquals(1 to 0, note(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2)), "the newest file says")
     }
 
     @Test
     fun aSongOnTwoCardsIsCountedOnceAndSkippedAndOnItsWayAreSaidApart() {
-        assertEquals(2 to 0, cardsNote(listOf(aukNew, aukMissing), emptyMap()))
-        assertEquals(2 to 1, cardsNote(listOf(wrenMissing, aukNew, aukMissing), arriving("wren", ember, FileStage.RECEIVING)))
+        assertEquals(2 to 0, note(listOf(aukNew, aukMissing), emptyMap()))
+        assertEquals(2 to 1, note(listOf(wrenMissing, aukNew, aukMissing), arriving("wren", ember, FileStage.RECEIVING)))
     }
 
     @Test

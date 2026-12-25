@@ -1,8 +1,13 @@
 package app.lyrify.ui
 
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -136,6 +141,13 @@ class BottomBarTest {
         assertFalse(DockOffers(downloads = false, books = true).offers(DockTab.DOWNLOADS))
         assertTrue(DockOffers(downloads = false, books = true).offers(DockTab.BOOKS))
         assertFalse(DockOffers(downloads = true, books = false).offers(DockTab.BOOKS))
+        // By the library: there while it is read, then only with a book in it.
+        val song = Song(SongRef("Music/Tide.mp3"), "Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val book = song.copy(ref = SongRef("Quiet Orchard.m4b"), folder = "")
+        assertEquals(
+            listOf(null, false, false, true),
+            listOf(LibraryState.Loading, LibraryState.Unreadable, LibraryState.Ready(Library.of(listOf(song), Settings())), LibraryState.Ready(Library.of(listOf(song, book), Settings()))).map(::booksOffered),
+        )
         assertTrue(DockOffers(downloads = false, books = false).offers(DockTab.QUEUES))
         val setting = on(DockTab.LIBRARY, DockTab.BOOKS, DockTab.DOWNLOADS)
         assertEquals(listOf(DockTab.LIBRARY, DockTab.BOOKS, DockTab.DOWNLOADS), dockItems(setting, DockOffers(null, null)::offers))

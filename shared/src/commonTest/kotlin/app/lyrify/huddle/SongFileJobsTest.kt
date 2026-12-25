@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** When the iPhone's uploads and downloads of song files run ([SongFileJobs]), by the test's clock. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -229,6 +230,169 @@ class SongFileJobsTest {
         ends[2].complete(FileStep.DONE)
         ends[3].complete(FileStep.FAILED)
         assertEquals(listOf("receive F3 DONE", "receive F4 FAILED", "send F6 at 1", "receive F1 at 1"), heardSoFar(), "behind those asked for before it")
+    }
+
+    @Test
+    fun `an upload a Camp needs takes one of the Camp's own places and none of the three`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..6) jobs.send("F$file")
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar())
+        jobs.send("F5", first = true)
+        assertEquals(listOf("F5"), heardSoFar(), "one in line already")
+        jobs.send("F7", first = true)
+        assertEquals(listOf("F7"), heardSoFar(), "one new")
+        ends.getValue("F5").complete(FileStep.DONE)
+        ends.getValue("F7").complete(FileStep.DONE)
+        assertEquals(emptyList(), heardSoFar(), "none of the three was theirs to give back")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar())
+        ends.getValue("F2").complete(FileStep.DONE)
+        assertEquals(listOf("F6"), heardSoFar())
+    }
+
+    @Test
+    fun `an upload that had a place gives it back as a Camp comes to need it`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        // As SongFiles asks for a Camp's new upload: as any other's first, then for the Camp.
+        jobs.send("camp")
+        assertEquals(listOf("camp"), heardSoFar())
+        jobs.send("camp", first = true)
+        for (file in 1..5) jobs.send("F$file")
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar(), "three beside it")
+        ends.getValue("camp").complete(FileStep.DONE)
+        assertEquals(emptyList(), heardSoFar(), "given back once")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar())
+    }
+
+    @Test
+    fun `three uploads for a Camp begun on an empty line leave the three places to a friend's songs`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            awaitCancellation()
+        }
+        for (file in 1..3) {
+            jobs.send("camp$file")
+            runCurrent()
+            jobs.send("camp$file", first = true)
+        }
+        assertEquals(listOf("camp1", "camp2", "camp3"), heardSoFar())
+        for (file in 1..4) jobs.receive("F$file", wifiOnly = false, follow = false)
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar())
+    }
+
+    @Test
+    fun `ten uploads for a Camp go three at a time beside the three others`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        // As SongFiles asks for them all again once KJB was killed.
+        for (file in 1..10) {
+            jobs.send("camp$file")
+            jobs.send("camp$file", first = true)
+        }
+        for (file in 1..4) jobs.send("F$file")
+        assertEquals(listOf("camp1", "camp2", "camp3", "F1", "F2", "F3"), heardSoFar(), "three and three")
+        ends.getValue("camp1").complete(FileStep.DONE)
+        assertEquals(listOf("camp4"), heardSoFar(), "the next of the Camp's")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar(), "the next of the others")
+    }
+
+    @Test
+    fun `a Camp's next song goes up first as a place is free also when its queue changed or a song was asked for meanwhile`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        var order = emptyList<String>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add, order = { order }) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..6) jobs.send("camp$file", first = true)
+        assertEquals(listOf("camp1", "camp2", "camp3"), heardSoFar(), "as they were asked for")
+        order = listOf("camp6", "camp5")
+        ends.getValue("camp1").complete(FileStep.DONE)
+        assertEquals(listOf("camp6"), heardSoFar(), "the queue changed")
+        jobs.send("now", first = true)
+        order = listOf("now", "camp5")
+        assertEquals(emptyList(), heardSoFar(), "asked for with the places taken")
+        ends.getValue("camp2").complete(FileStep.DONE)
+        assertEquals(listOf("now"), heardSoFar(), "before those that waited longer")
+        ends.getValue("camp3").complete(FileStep.DONE)
+        assertEquals(listOf("camp5"), heardSoFar(), "the next in the queue")
+        ends.getValue("now").complete(FileStep.DONE)
+        assertEquals(listOf("camp4"), heardSoFar(), "one the queue does not name comes last")
+    }
+
+    @Test
+    fun `ten uploads each begun before the Camp needs it are never more than six at a time`() = runTest {
+        val ends = LinkedHashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..10) {
+            jobs.send("camp$file")
+            runCurrent()
+            jobs.send("camp$file", first = true)
+            runCurrent()
+        }
+        assertEquals(6, heardSoFar().size, "three of the Camp's and the three places")
+        val over = HashSet<String>()
+        while (over.size < 10) {
+            val next = ends.keys.first { it !in over }
+            over += next
+            ends.getValue(next).complete(FileStep.DONE)
+            runCurrent()
+            assertTrue(ends.size - over.size <= 6, "${ends.size - over.size} at a time")
+        }
+        assertEquals((1..10).map { "camp$it" }.toSet(), ends.keys.toSet(), "each went")
+    }
+
+    @Test
+    fun `an upload that waits for its place again as a Camp comes to need it takes one of the Camp's own`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            heard += fileId
+            if (fileId == "camp") {
+                turn.leave()
+                delay(1_000)
+                turn.take()
+                heard += "goes on"
+            }
+            awaitCancellation()
+        }
+        jobs.send("camp")
+        for (file in 1..2) jobs.send("F$file")
+        assertEquals(listOf("camp", "F1", "F2"), heardSoFar())
+        jobs.send("camp", first = true)
+        advanceTimeBy(1_001)
+        assertEquals(listOf("goes on"), heardSoFar())
+        for (file in 3..4) jobs.send("F$file")
+        assertEquals(listOf("F3"), heardSoFar())
+    }
+
+    @Test
+    fun `an upload a Camp needs keeps to the Camp's places as it is tried again and as KJB asks for all of them`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            if (fileId == "camp") FileStep.RETRY else awaitCancellation()
+        }
+        jobs.send("camp", first = true)
+        for (file in 1..4) jobs.send("F$file")
+        assertEquals(listOf("camp", "F1", "F2", "F3"), heardSoFar())
+        advanceTimeBy(60_001)
+        assertEquals(listOf("camp"), heardSoFar())
+        jobs.send("camp")
+        assertEquals(listOf("camp"), heardSoFar())
     }
 
     @Test

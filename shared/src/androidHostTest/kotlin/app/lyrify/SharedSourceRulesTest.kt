@@ -23,8 +23,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * clock too: shared/build.gradle.kts runs those alone, as Apple's network and player keep real time and fail beside the
  * long CPU-bound tests, and a test's name is all its filter can go by. :shared-ui's sources keep the same rules, but they
  * may use Compose, which :shared's may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's
- * invite), Lifecycle and repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe),
- * multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
+ * invite), Lifecycle and repeatOnLifecycle (the player's clock), an owner and registry of a test's own and
+ * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
  * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
  * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the uses written
  * down here, and its two purpose strings aren't empty.
@@ -144,10 +144,11 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
-        // Of the rest of lifecycle, lifecycleScope, Lifecycle and repeatOnLifecycle alone.
+        // Of the rest of lifecycle, lifecycleScope, Lifecycle, its owner and registry, and repeatOnLifecycle alone.
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
-        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleOwner", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.LifecycleOwner\nimport androidx.lifecycle.LifecycleRegistry", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleService", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.Lifecycle", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.repeatOnLifecycle", UI_IMPORTS))
@@ -168,6 +169,39 @@ class SharedSourceRulesTest {
 
         listOf("NSDocumentDirectory", "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)", "URL.documentsDirectory", "home / \"Documents\"", "\"${'$'}home/Documents/songs\"").forEach { assertTrue(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
         listOf("// KJB's Documents folder", "NSApplicationSupportDirectory", "const val DOCUMENTS = \"kjb-docs:/\"").forEach { assertFalse(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
+    }
+
+    @Test
+    fun `Swift hands on a delete's own Messaging code as it is and starts Firebase and asks Apple only when Kotlin asks`() {
+        // SwiftTokens reads 6, "no address to delete", which the public MessagingError leaves out: by its cases it would come as unknown.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val delete = firebase.substringAfter("func deleteToken(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(delete, "answer((error as NSError?).map { KotlinInt(int: $0.domain == MessagingErrorDomain ? Int32(truncatingIfNeeded: $0.code) : 0) })" in delete)
+
+        for ((call, step) in listOf("FirebaseApp.configure" to "start", "registerForRemoteNotifications" to "register")) {
+            val calls = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { codeOf(it.readText()).split(call).size - 1 }
+            assertEquals("one $call in all of the app's Swift", 1, calls)
+            assertTrue("$call in the step Kotlin asks for", call in firebase.substringAfter("func $step(").substringBefore("\n    }\n"))
+        }
+    }
+
+    @Test
+    fun `Apple's token come before Firebase is started is kept in Swift and handed over as it starts`() {
+        // Asked for before its start, Firebase Messaging ends the app.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val come = firebase.substringAfter("func registered(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(come, "if started { Messaging.messaging().apnsToken = token } else { early = token }" in come)
+        val start = firebase.substringAfter("func start(").substringBefore("\n    }\n").substringAfter("FirebaseApp.configure")
+        assertTrue(start, "if let early = self.early { Messaging.messaging().apnsToken = early }" in start)
+        val given = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { Regex("""apnsToken\s*=[^=]""").findAll(codeOf(it.readText())).count() }
+        assertEquals("Apple's token is handed over in these two places alone", 2, given)
+
+        // One answer held, the last one asked for: the try before has given up.
+        assertTrue("private var registering: ((KotlinBoolean) -> Void)?" in firebase)
+        val register = firebase.substringAfter("func register(").substringBefore("\n    }\n")
+        assertTrue("self.registering = answer" in register)
+        assertEquals("asked for, given at once, or held: nowhere else", 3, Regex("""\banswer\b""").findAll(register).count())
+        assertTrue(come, come.trimEnd().endsWith("registering?(KotlinBoolean(bool: token != nil)) registering = nil"))
     }
 
     @Test
@@ -428,7 +462,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|LifecycleOwner|LifecycleRegistry|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

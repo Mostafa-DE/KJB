@@ -126,7 +126,7 @@ tasks.withType<Test>().configureEach {
     // NameOrderTest's orders are en_US's; a build machine in another language would reorder them.
     systemProperty("user.language", "en")
     systemProperty("user.country", "US")
-    // SharedSourceRulesTest reads this module's and :shared-ui's sources: a change there runs the tests again instead of reusing a result.
+    // SharedSourceRulesTest reads this module's, :shared-ui's and the iPhone app's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir("../shared-ui/src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("uiSources")
     // And the iPhone app's Swift, privacy manifest and purpose strings.

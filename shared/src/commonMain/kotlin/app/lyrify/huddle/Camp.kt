@@ -1417,6 +1417,15 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
  * tests): what plays now, copies of songs by their audio's hash, and a host's controls.
  */
 interface CampPlayer {
+    /**
+     * The person joined this Camp, tapped Rejoin or Play, moved its songs (Next, Previous, a seek, a pick, Play for everyone,
+     * the host's Skip as a member asks), or added one to a Camp that ran out: they ask for its sound (the iPhone's session,
+     * SlotCamp), before anything of it is sent or plays. One who starts a Camp plays already, or is
+     * played ([control]). Android's player takes the sound with each start. Never waits for the Camp: [Camp.join] asks under
+     * its lock.
+     */
+    suspend fun asked() = Unit
+
     /** What plays now; null for no song (a book, a podcast, nothing). */
     suspend fun playing(): CampNow?
 
@@ -2218,6 +2227,8 @@ class Camp(
             val v = _view.value
             val invite = v.invites.firstOrNull { it.campId == campId } ?: return false
             if (v.phase in LIVE || !campJoins(invite, huddle)) return false
+            // Before the Camp is live here: its first Play may come at once.
+            player?.asked()
             leftIds -= campId
             reset()
             clock.clear()
@@ -2360,6 +2371,9 @@ class Camp(
 
     /** How long ([bootMs]) the host's member set has stood unchanged, for Rule D's step 0 (state table 2c). */
     internal suspend fun membersSteadyMs(): Long = lock.withLock { bootMs() - membersAt }
+
+    /** Whether [friendId] is in this host's Camp now, so a [leave] that was refused was not for their going. */
+    suspend fun has(friendId: String): Boolean = lock.withLock { joined.any { it.friendId == friendId } }
 
     /** Whether the host's Camp is [idle] now, for Rule D at the cap (state table 2c). */
     internal suspend fun idleNow(): Boolean = lock.withLock { idle() }
@@ -2635,6 +2649,11 @@ class Camp(
      * to the Camp's place (paused with it, when it is paused for everyone), and the members are told.
      */
     suspend fun rejoin() {
+        player?.asked()
+        back()
+    }
+
+    private suspend fun back() {
         gapCheck()
         val (campId, told, place) = lock.withLock {
             val v = _view.value
@@ -2902,7 +2921,9 @@ class Camp(
             skipping = emptyList()
             if (v.skipAsks.isEmpty()) asked else skipFrom
         }
-        if (skip) apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
+        if (!skip) return
+        player?.asked()
+        apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
     }
 
     /**
@@ -2945,6 +2966,7 @@ class Camp(
             picking?.cancel()
             ++picks
         }
+        player.asked()
         val self = link.huddle().self
         // A pick that lost its token (camp-timeline/car-pick-design.md) acts nowhere: true, the car leaves the player as it is.
         // An unreadable first song of the latest pick plays here.
@@ -2978,7 +3000,8 @@ class Camp(
      * Add to Camp: [songs], the first [Messages.CAMP_ADD_MAX] of them, go after the song playing and earlier additions, in
      * their order. The host adds them in one step; a member asks the host, when it lets members add (or the member
      * controls): one song in an ADD as before, several in one ADD while [campAddsMany] (ma1). A one-song add carries its
-     * [dedication] (4.5, social). False when it cannot.
+     * [dedication] (4.5, social). False when it cannot. In a Camp that ran out the song added starts it, so it asks for the
+     * sound as a Play does.
      */
     suspend fun add(songs: List<SongRef>, dedication: CampDedication? = null): Boolean {
         val dedicated = dedication?.copy(note = Messages.campNote(dedication.note))
@@ -3003,6 +3026,7 @@ class Camp(
             if (found.isEmpty()) return false
             // Its own files, as at its start (5.5): played and kept at End, the matcher never asked.
             _view.update { view -> view.copy(copies = found.associate { (song, ref) -> song.hash to ref } + view.copies, lookedUp = view.lookedUp + found.map { it.first.hash }) }
+            if (ranOutAt()) player.asked()
             return insert(found.map { it.first })
         }
         val state = v.state ?: return false
@@ -3012,6 +3036,7 @@ class Camp(
         // Two files of the same audio are one song to the host.
         val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedicated) } }.distinctBy { it.second.hash }
         if (added.isEmpty()) return false
+        if (serverNow()?.let { campPlace(state, it) == null } == true) player.asked()
         val songs = added.map { it.second }
         // Waiting from before it goes: the host's state with them may come before its answer.
         val going = songs.map { it to nowMs() }
@@ -3060,6 +3085,7 @@ class Camp(
         val v = _view.value
         if (!campQueueTaps(v, link.huddle())) return false
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        player?.asked()
         // The song's entry for a Timeline host (tl2a); its hash and copy for a host on its own queue.
         val entry = v.state?.next?.entry(hash, nth)
         val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> entry?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
@@ -3075,6 +3101,7 @@ class Camp(
      */
     suspend fun pick(entryId: Long): Boolean {
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        if (_view.value.phase == CampPhase.HOSTING) player?.asked()
         val done = fold { line, serverNow -> hostTap(line, serverNow).let { (by, a) -> if (line.shows(entryId, now = false, serverNow)) Timeline.Command.Pick(by, a, entryId) else stale(by) } }
         if (!done) lock.withLock { pickedAt = last }
         return done
@@ -3107,6 +3134,7 @@ class Camp(
         val place = serverNow?.let { now -> shown?.let { campPlace(it, now) } }
         val face = serverNow?.let { shown?.face(it) }
         val p = positionMs.takeIf { action == CampAction.SEEK } ?: place?.positionMs ?: shown?.let { (listOfNotNull(it.song) + it.next.map(CampSong::song)).lastOrNull()?.durationMs }
+        if (action != CampAction.PAUSE) player?.asked()
         if (hosting) return apply(action, positionMs) { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Tap(by, a, action, shown?.seq ?: 0, face, p ?: 0) } }
         // A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does not know: none to show.
         ask(v, { now ->
@@ -3268,7 +3296,7 @@ class Camp(
     private fun frozen(gap: Long): Boolean = nowMs() - checkedTicks - TICK_MS >= gap || bootMs() - checkedBoot >= gap
 
     /**
-     * F-26's gap check, first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
+     * F-26's gap check, each second and first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
      * [resumeGapMs] past a tick's wait since the last check, so this process was frozen. Frozen with the phone awake,
      * [lastHeard] moves on by the time frozen, so a member's quiet counts only the time it ran; a gap on the clock since boot
      * alone (a doze) moves no timer. Then the socket from before the freeze is dropped, and the gate closed with its own
@@ -3397,7 +3425,7 @@ class Camp(
     suspend fun played() {
         val v = _view.value
         when {
-            v.away == StepOut.PAUSED -> rejoin()
+            v.away == StepOut.PAUSED -> back()
             v.phase == CampPhase.HOSTING && v.ownQueue && pausedAll -> player?.control(CampAction.PAUSE, null)
         }
     }
@@ -5121,6 +5149,13 @@ class Camp(
         hold = link.hold()
         sampling = sampleClock()
         live = scope.launch {
+            // A tick waits for its posts, 15 s for one on a bad network: that is no freeze.
+            if (resumeGapMs != null) launch {
+                while (true) {
+                    delay(TICK_MS)
+                    gapCheck()
+                }
+            }
             while (true) {
                 // A host its gate holds after a freeze sends no heartbeat, nor one whose End is on its way, so the one overdue
                 // would bring a tick each ms (F-26).
@@ -5553,7 +5588,7 @@ class Camp(
  */
 private const val SEEK_OVER_MS: Long = 400
 const val SPEED_FROM_MS: Long = 50
-private const val CORRECT_FROM_MS: Long = 60
+internal const val CORRECT_FROM_MS: Long = 60
 private const val FASTER_FROM_MS: Long = 150
 private const val SETTLED_MS: Long = 20
 private const val SLOW_STEP: Float = 0.02f

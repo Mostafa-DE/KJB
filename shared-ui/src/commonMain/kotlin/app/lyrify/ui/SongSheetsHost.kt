@@ -116,7 +116,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     song = song,
                     title = ui.title(song),
                     artists = artists,
-                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext),
+                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext).filter(graph::offers),
                     onArtist = { name -> sheets.close(); nav.open(Page.Artist(name), SheetReturn(at, step)) },
                     onAlbum = album?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
                     onShareLyrics = lyrics?.let { share -> { sheets.show(OpenSheet.ShareLyrics(song.ref, share == LyricsShare.SYNCED)) } },
@@ -238,6 +238,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             }
             is OpenSheet.More -> {
                 val songs = step.songs.mapNotNull(::songOf)
+                if (songs.isEmpty()) return@SheetFlow Gone(sheets)
                 SelectionMoreSheet(
                     count = songs.size,
                     onInfo = songs.singleOrNull()?.let { song ->
@@ -287,7 +288,15 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            moveToTrash?.invoke(open.songs.mapNotNull(::songOf), onActed)
+            val songs = open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }
+            moveToTrash?.invoke(songs, onActed)
+            graph.deleteSongs?.let { delete ->
+                lasting.launch {
+                    val deleted = songs?.let { delete(it) }
+                    onActed()
+                    toasts.say(deleted)
+                }
+            }
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)

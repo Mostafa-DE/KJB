@@ -156,7 +156,7 @@ interface FileServer {
 }
 
 /**
- * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] on the iPhone until U2h plugs its own in.
+ * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] in a test.
  * It grows with the screens that read it (U2c part 2).
  */
 interface SongFilesPort {
@@ -177,6 +177,9 @@ interface SongFilesPort {
 
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     val incoming: StateFlow<Map<String, IncomingFile>>
+
+    /** Whether this phone plays a song still arriving, so that a full disk stops none of a Camp's; the iPhone plays whole files alone. */
+    val playsArriving: Boolean get() = true
 
     /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
     val streaming: StateFlow<Map<String, String>>
@@ -254,8 +257,8 @@ interface Bucket {
 
 /**
  * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
- * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
- * No thanks, as this phone has another version of the song (u6).
+ * till the owner's Download, with "Download songs friends send me" off (fx13), or till its end, as this phone can't play it
+ * ([FilePhone.plays]); or [OTHER_COPY], on the server till Get it or No thanks, as this phone has another version of the song (u6).
  */
 enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
 

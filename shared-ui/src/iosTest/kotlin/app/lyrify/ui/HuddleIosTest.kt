@@ -44,7 +44,7 @@ class HuddleIosTest {
         }
         onNodeWithText("Wren sent you a song").assertExists()
         onNodeWithText("Made-up Tide").assertExists()
-        // Changed on purpose (U2h-a): no Play until the iPhone has its player (U3h).
+        // No Play without the player.
         onNodeWithText("Play").assertDoesNotExist()
         plays = true
         waitForIdle()
@@ -54,6 +54,11 @@ class HuddleIosTest {
         onNodeWithText("Hide").performClick()
         waitForIdle()
         assertEquals(listOf("open true", "hide"), taps)
+    }
+
+    @Test
+    fun theIphonePlaysWhatItsLibraryLists() {
+        assertEquals(listOf("mp3", "FLAC", "m4b"), listOf("mp3", "opus", "FLAC", "ogg", "m4b", "webm", "").filter(IosUiGraph::plays))
     }
 
     @Test

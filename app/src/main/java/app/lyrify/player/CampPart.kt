@@ -15,7 +15,6 @@ import app.lyrify.Lyrify
 import app.lyrify.audio.CrossfadeEngine
 import app.lyrify.audio.LiveEq
 import app.lyrify.backup.SongMatcher
-import app.lyrify.books.playsAsBook
 import app.lyrify.dupes.AudioFile
 import app.lyrify.dupes.ContentHasher
 import app.lyrify.huddle.Camp
@@ -775,31 +774,6 @@ class CampPart : ServicePart, CampPlayer {
     }
 
     companion object {
-        private fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
-
-        /**
-         * The library's song of [queue]'s item [uid] when it is the Camp's: music in [lib], not a book's part
-         * ([playsAsBook]); null for anything else (a podcast, an audiobook, an opened file, a song gone). What a host's state
-         * names ([playing]), and the only move of the host's own its Camp takes (council round 4, P1).
-         */
-        internal fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
-            queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
-
-        /** The index of [queue]'s item a Camp starts at from [at]: that one when it is music, else the next music after it (5.1: a podcast or a book plays); null for none. */
-        internal fun campStart(queue: Queue, lib: Library, at: Int): Int? = (at until queue.items.size).firstOrNull { campMusic(queue, lib, queue.items[it].uid) != null }
-
-        /** A Camp's [songs] its host plays on with at End past the one at [playing], the player's song: it ran on into it at a song's end. */
-        internal fun campPlaysOn(songs: List<SongRef>, playing: String?): List<SongRef> = songs.drop(songs.indexOfFirst { it.path == playing } + 1)
-
-        /**
-         * The uid of [queue]'s next song of [hash] with [nth] more of it after it (pk1), among its next songs as the Camp's
-         * state names them ([playing]): of [song]'s, by path, the music after the song playing, the first
-         * [Messages.CAMP_NEXT_MAX]; null for none. Apart from the player, for tests.
-         */
-        internal suspend fun picked(queue: Queue, song: (String) -> Song?, hashOf: suspend (Song) -> String?, hash: String, nth: Int): Long? =
-            queue.items.drop(queue.index + 1).mapNotNull { item -> song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
-                .filter { (_, next) -> hashOf(next) == hash }.asReversed().getOrNull(nth)?.first?.uid
-
         private val _live = MutableStateFlow(false)
 
         /** A Camp is live: the player plays without Crossfade (spec 2.7, PlaybackService). */

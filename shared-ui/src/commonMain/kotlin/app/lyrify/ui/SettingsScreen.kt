@@ -162,9 +162,9 @@ private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSS
  * opened and closed by its title ([SettingsSection]), engine detail under a collapsed Advanced. Each row stores its value
  * in [settings] through [onChange]. A row this phone's KJB doesn't have ([settingShown]) or can't offer now ([missing]) is
  * neither drawn nor found, and a section without rows isn't drawn. The phone draws the sections and rows only it has
- * ([phoneSection], [phoneRow]). A link into a [section] opens it and starts there. The search box under the top bar
- * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights
- * it up ([foundMark]), or opens the page of Settings it is on.
+ * ([phoneSection], [phoneRow]), and puts what it has to say first over Playback ([above]). A link into a [section] opens
+ * it and starts there. The search box under the top bar (item 90) lists the rows its words find ([findSettings]); a tap
+ * goes to one, its section or Advanced opened, and lights it up ([foundMark]), or opens the page of Settings it is on.
  */
 @Composable
 fun SettingsScreen(
@@ -174,6 +174,7 @@ fun SettingsScreen(
     missing: Set<SettingItem>,
     onOpen: (Page) -> Unit,
     section: SettingsSection? = null,
+    above: @Composable () -> Unit = {},
     phoneSection: @Composable (section: SettingsSection, sections: SettingsSections) -> Unit,
     phoneRow: @Composable (item: SettingItem, first: Boolean) -> Unit,
     onBack: () -> Unit,
@@ -255,7 +256,7 @@ fun SettingsScreen(
             fun phone(at: SettingsSection) {
                 if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
             }
-            if (SettingsSection.PLAYBACK in drawn) section(SettingsSection.PLAYBACK, sections, first = true) {
+            if (SettingsSection.PLAYBACK in drawn) section(SettingsSection.PLAYBACK, sections, first = true, above = above) {
                 if (SettingItem.REMEMBER in shown) ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
                 if (SettingItem.HEADSET in shown) SwitchRow(SettingItem.HEADSET, stringResource(Res.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
                 if (SettingItem.AUTOSTART in shown) phoneRow(SettingItem.AUTOSTART, first(SettingItem.AUTOSTART))
@@ -435,13 +436,14 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR, SettingItem.BAR_HIDE,
     SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES,
     -> true
-    SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS -> features.player
-    SettingItem.BOOST -> features.player && settings.audio.levelling != Levelling.OFF
+    SettingItem.REMEMBER, SettingItem.SKIPS -> features.player
+    SettingItem.LEVELLING, SettingItem.GAPLESS -> features.playerSound
+    SettingItem.BOOST -> features.playerSound && settings.audio.levelling != Levelling.OFF
     SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
     // A song is hidden from its sheet.
-    SettingItem.HIDDEN -> features.songSheets
+    SettingItem.HIDDEN -> features.songSheets && features.offers(SheetRow.HIDE)
     SettingItem.CROSSFADE -> features.crossfade
     SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
     SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,
@@ -552,9 +554,10 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
 
 // Rows
 
-/** A section of Settings ([SettingsSectionCard]): its title, and its rows on one card. */
-private fun LazyListScope.section(section: SettingsSection, sections: SettingsSections, first: Boolean = false, rows: @Composable () -> Unit) {
+/** A section of Settings ([SettingsSectionCard]): its title, and its rows on one card, under what comes [above] it. */
+private fun LazyListScope.section(section: SettingsSection, sections: SettingsSections, first: Boolean = false, above: @Composable () -> Unit = {}, rows: @Composable () -> Unit) {
     item(key = section.name, contentType = "section") {
+        above()
         SettingsSectionCard(section, sections, first) { GroupedRows { rows() } }
     }
 }

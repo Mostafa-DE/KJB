@@ -158,7 +158,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        // In the background Android may end the process: a queue change still waiting is written now.
+        // In the background Android may end the process: what is not in the file yet is written now, also what a full disk refused.
         PlayerGraph.flush()
     }
 

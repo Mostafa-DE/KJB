@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -759,6 +760,45 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a start held in silence is heard whole once let go and waits for no render`() {
+        // From a graph that never ran, then a song at another rate put on in the hold.
+        for ((before, name) in listOf(null to "first-44-stereo.wav", "first-44-stereo.wav" to "first-48-mono.wav")) {
+            load(before ?: name)
+            engine.campHold(true)
+            if (before != null) load(name)
+            assertTrue(graph.running, name)
+            output.render(40)
+            assertEquals(-1, output.span.first, "$name ${output.heard()}")
+            assertEquals(emptyList(), plays, name)
+            val rendered = output.left.size
+            engine.campHold(false)
+            assertEquals(rendered, output.left.size, "$name waited for a render")
+            assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, name)
+            output.render(80)
+            val heard = output.span
+            assertTrue(heard.first - rendered in 1 until 6_000, "$name ${output.heard()}, asked at $rendered")
+            assertEquals(14_400, heard.count(), 80)
+            engine.setPlayWhenReady(false)
+            output.render(20)
+            output.left.clear()
+            plays.clear()
+        }
+    }
+
+    @Test
+    fun `a graph that renders nothing as it is started is not running and a later play sounds`() {
+        var renders = false
+        graph = AvNodeGraph(fileOf, output.engine) { if (renders) output.render() }
+        engine = slotEngine()
+        assertEquals(false, graph.start())
+        assertEquals(false, graph.running)
+        renders = true
+        load("first-48-mono.wav")
+        playToEnd()
+        assertEquals(14_400, output.span.count(), 40)
+    }
+
+    @Test
     fun `a next song whose song before never started waits and a pause then Play starts that one at its place`() {
         var pauses = 0
         // The first wait runs out, a second one would not.
@@ -849,5 +889,48 @@ class AvNodeGraphIosTest {
     private companion object {
         /** A long song's frames as rendered, at 48 kHz. */
         const val LONG_FRAMES = 388_800
+    }
+
+    @Test
+    fun `a song whose file is gone since it began goes on after a pause and a seek and one never opened is unreadable`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        FileSystem.SYSTEM.copy(longSong(folder, "long-48000-0.wav"), folder / "short-kept.wav")
+        load("short-kept.wav", "short-gone.wav")
+        fun heard(what: String) = assertTrue(mainUntil(each = { output.render() }) { engine.isPlaying }, "not heard $what: $told")
+        engine.setPlayWhenReady(true)
+        heard("at first")
+        FileSystem.SYSTEM.delete(folder / "short-kept.wav")
+        engine.setPlayWhenReady(false)
+        engine.setPlayWhenReady(true)
+        heard("after a pause")
+        engine.seek(0, 4_000)
+        heard("after a seek")
+        assertTrue(engine.positionMs >= 4_000, "at ${engine.positionMs}")
+        assertEquals(listOf("started 1"), told)
+        engine.toNext()
+        assertEquals(listOf("started 1", "started 2", "error next -1"), told.take(3))
+    }
+
+    @Test
+    fun `a song moved between the answer and the open is asked for once more`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        val (was, saved) = listOf(folder / "short-arrived.wav", folder / "short-saved.wav")
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), was)
+        // Save moves it as soon as its place is told.
+        val moving = AvNodeGraph({ if (FileSystem.SYSTEM.exists(was)) was.also { FileSystem.SYSTEM.atomicMove(was, saved) } else saved }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), moving.open("kjbfile://f1"))
+        assertFalse(FileSystem.SYSTEM.exists(was))
+    }
+
+    @Test
+    fun `a song opened in a call and on no slot yet opens again once its file is gone`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        val at = folder / "short-taken.wav"
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), at)
+        val held = AvNodeGraph({ at.takeIf(FileSystem.SYSTEM::exists) }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        FileSystem.SYSTEM.delete(at)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        assertNull(held.open("kjbfile://f2"))
     }
 }

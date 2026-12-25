@@ -25,7 +25,7 @@ import kotlin.time.Clock
 
 /**
  * The iPhone's books, one store per process ([store]) and one reader of their chapters ([chapters]), as Android's BooksGraph:
- * `datastore/books.json` in Application Support's KJB folder, copies of an unreadable one in that folder.
+ * `datastore/books.json` in this launch's folder ([IosHuddleGraph.launchFolder]), copies of an unreadable one in that folder.
  */
 @HiddenFromObjC
 object IosBooks {
@@ -46,7 +46,7 @@ object IosBooks {
     /** The single files' chapters, read by [reader] and kept in `books.json`. */
     fun chapters(): BookChapters = made().chapters
 
-    private fun made(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): Made = synchronized(lock) {
+    private fun made(folder: () -> Path = { IosHuddleGraph.launchFolder() }): Made = synchronized(lock) {
         made ?: folder().let { kjb ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> phoneLog("books work failed: ${e::class.simpleName}") })
             val files = OkioBookFiles(FileSystem.SYSTEM, kjb / "datastore" / "books.json", kjb, scope + Dispatchers.IO, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog)

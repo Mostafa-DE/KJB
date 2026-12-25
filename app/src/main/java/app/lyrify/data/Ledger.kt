@@ -9,56 +9,19 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.intOrNull
+import okio.FileSystem
+import okio.Path.Companion.toOkioPath
 import java.io.File
-import java.io.IOException
-import java.nio.file.Files
-import java.nio.file.StandardOpenOption
 
-/**
- * The note a store leaves in [dir] ([mark]) when a file that is not that store at all makes it start over empty: a
- * DataStore serializer with its copy of the file, the play logs and the equalizer with theirs, and the stores that keep
- * no copy (names kept apart, recent searches, downloads) as they find it. While it is there ([pending]) the store lacks what the user had, so a backup
- * leaves the store out and rotation keeps the backups that still have it (backup/AutoBackup.kt). The store's own writes
- * keep it: only a restore of its section ([clear], AppBackupStores.restored) or the user's Start fresh takes it away.
- */
-class StartedOver(dir: File, val store: String) {
-    private val note = File(dir, "$store$SUFFIX")
+/** [StartedOver] in one of the app's own folders. */
+fun StartedOver(dir: File, store: String): StartedOver = StartedOver(FileSystem.SYSTEM, dir.toOkioPath(), store)
 
-    val pending: Boolean get() = note.isFile
+/** Its notes in one of the app's own folders. */
+fun StartedOver.Companion.all(dir: File): List<StartedOver> = all(FileSystem.SYSTEM, dir.toOkioPath())
 
-    /** Throws an IOException when it cannot be made: the read then fails as one, and the file stays as it is. */
-    fun mark() {
-        Files.write(note.toPath(), ByteArray(0), StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.SYNC)
-    }
-
-    fun clear() {
-        note.delete()
-    }
-
-    companion object {
-        private const val SUFFIX = "-started-over"
-
-        /** Every note in [dir] still there: Settings tells the user while there is one, and Start fresh clears them all. */
-        fun all(dir: File): List<StartedOver> =
-            dir.list().orEmpty().filter { it.endsWith(SUFFIX) }.map { StartedOver(dir, it.removeSuffix(SUFFIX)) }.filter { it.pending }
-
-        /**
-         * Start fresh: every note in [dir] goes, but for a store that still [reads] none (its fresh file could not be
-         * written), whose note is made again, so the notice stays. The notes still there.
-         */
-        suspend fun startFresh(dir: File, reads: suspend (StartedOver) -> Boolean): List<StartedOver> = all(dir).filter { note ->
-            note.clear()
-            if (!reads(note)) {
-                try {
-                    note.mark()
-                } catch (_: IOException) {
-                    // Gone then, the notice with it; the store still reads as none, so backups leave it out.
-                }
-            }
-            note.pending
-        }
-    }
-}
+/** Start fresh in one of the app's own folders. */
+suspend fun StartedOver.Companion.startFresh(dir: File, reads: suspend (StartedOver) -> Boolean): List<StartedOver> =
+    startFresh(FileSystem.SYSTEM, dir.toOkioPath(), reads)
 
 /**
  * The entry after a lookup (or a sidecar found on disk, or an AI run) for [track] ended in
