@@ -52,6 +52,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.metadata
 import platform.AVFoundation.resourceLoader
+import platform.AVFoundation.supportedFileTypes
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
@@ -322,6 +323,7 @@ class MusicImportIosTest {
         for (name in made) {
             val file = temporary / "library/Wren - $name.m4a"
             val song = (AvTagReader().read(file, listed.getValue("kjb-docs:/Wren - $name.m4a"), 10_000) as TagsRead.Read).song
+            println("PROBE $name in: ${song.run { "$title, $artist, $album, $albumArtist, $track, $year" }}, picture ${AvTagReader().artwork(file)?.size}, lyrics ${EmbeddedLyrics.read(file) != null}, ${heard(file).let { (format, samples) -> "format $format, ${samples.size} samples" }}, payload ${PayloadHash.of(file)?.sha256?.take(16)}")
             assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions, Mira Solen, 1, 2021", song.run { "$title, $artist, $album, $albumArtist, $track, $year" }, name)
             assertContentEquals(assertNotNull(AvTagReader().artwork(comet)), AvTagReader().artwork(file), name)
             assertEquals(assertNotNull(EmbeddedLyrics.read(comet)), EmbeddedLyrics.read(file), name)
@@ -334,6 +336,37 @@ class MusicImportIosTest {
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren")
             assertEquals(assertNotNull(PayloadHash.of(file)), PayloadHash.of(temporary / "$name.m4a"), name)
         }
+    }
+
+    /** What else could carry a song's tags: each kind of file iOS offers to pass its samples on in. */
+    @Test
+    fun `PROBE every kind of file a WAV and an AIFF can be passed on in`() = runBlocking<Unit> {
+        val tag = FileSystem.SYSTEM.read(tagged / "paper-comet-v23.mp3") { readByteArray(995) }
+        val audio = Random(16).nextBytes(88_211 * 4)
+        val kinds = mapOf("com.microsoft.waveform-audio" to "wav", "public.aiff-audio" to "aiff", "public.aifc-audio" to "aifc", "com.apple.coreaudio-format" to "caf", "com.apple.quicktime-movie" to "mov", "com.apple.m4a-audio" to "m4a")
+        for ((name, bytes) in mapOf("16.wav" to TagFixtures.wav(audio = audio, id3 = tag), "16.aiff" to TagFixtures.aiff(audio = audio, id3 = tag))) {
+            FileSystem.SYSTEM.write(temporary / name) { write(bytes) }
+            val asset = AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null)
+            MusicImport.export(asset, temporary / "none.m4a", "Music Title", "Music Artist") { session ->
+                println("PROBE $name ${session.presetName} given ${session.metadata?.size} tags, offers ${session.supportedFileTypes}")
+                for (type in session.supportedFileTypes) try {
+                    val to = temporary / "$name.${kinds[type] ?: "m4a"}"
+                    val other = checkNotNull(AVAssetExportSession.exportSessionWithAsset(asset, session.presetName)).apply {
+                        outputURL = NSURL.fileURLWithPath(to.toString())
+                        outputFileType = type as String
+                        metadata = session.metadata
+                    }
+                    val error = withTimeout(30.seconds) { MusicImport.exported(other) }
+                    val untagged = Song(SongRef("probe"), "by its file name", artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
+                    println("PROBE $name as $type: status ${other.status} error $error, tags ${(AvTagReader().read(to, untagged, 10_000) as? TagsRead.Read)?.song?.run { "$title, $artist, $album, $albumArtist, $track, $year" }}, picture ${AvTagReader().artwork(to)?.size}")
+                    FileSystem.SYSTEM.delete(to)
+                } catch (e: Throwable) {
+                    println("PROBE $name as $type: threw $e")
+                }
+                null
+            }
+        }
+        println("PROBE done")
     }
 
     /** The format of the file at [path] and its left channel to the end, opened as the player opens it. */
