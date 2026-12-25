@@ -480,14 +480,16 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `friends sharing hears nothing of a Next and a seek the Camp takes but each song its follower puts on also the same one again`() {
+    fun `friends sharing hears only where the song is of a Next and a seek the Camp takes but each song its follower puts on also the same one again`() {
         val player = twoSecondsIn()
         camp.following = true
         camp.takes = true
+        val before = heard.size
         player.next()
         player.previous()
         player.seekTo(7_000)
         assertEquals(heard.take(1), heard.filter { it !is PlayEvent.Position }, "told though the player stayed")
+        assertEquals(listOf(true, true), heard.drop(before).map { (it as? PlayEvent.Position)?.playing }, "told more than that it still plays")
 
         // The follower's own hands: the Camp's next song put on, the last there and near its end.
         val side = object : CampSide {
