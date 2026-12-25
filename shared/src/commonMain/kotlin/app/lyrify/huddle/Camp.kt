@@ -4975,6 +4975,8 @@ class Camp(
                         joinAgain = Message.CampSignal("", 0, v.campId, CampSignalType.JOIN)
                         log("camp: join asked again")
                     }
+                    // The host's state is here, but the join's own samples were lost with the network: fresh ones, not the join given up.
+                    v.state != null && !clock.settled && now - joinedAt >= JOIN_SAMPLES * SAMPLE_GAP_MS && resampling?.isActive != true -> resample()
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
