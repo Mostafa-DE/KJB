@@ -1,8 +1,12 @@
 package app.lyrify.player
 
 import androidx.datastore.core.DataStore
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import app.lyrify.settings.RememberPlace
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -529,6 +533,36 @@ class ExtrasDriverTest {
         assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
         assertEquals(1_390_000L, disk.stored.places[long.path])
     }
+
+    /** [long]'s file moved, its place is kept under the old path, and the library finds it before that can be read; the song started as [first]. */
+    private fun TestScope.movedUnread(first: Playing) {
+        val moved = long.copy(song = movedFile.ref)
+        var now = first
+        val (run, disk) = drivingUnread(halfWay.copy(ids = mapOf(long.path to 101L))) { now }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val found = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+        backgroundScope.launch { run.extras.followLibrary(library) }
+        if (first == moved) library.value = found
+        runCurrent()
+        run.start(first)
+        run.pausedAt(20_000)
+        library.value = found
+        now = moved
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        assertEquals(mapOf(moved.path to 1_390_000L), disk.stored.places)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(mapOf(moved.path to 1_400_000L), disk.stored.places)
+    }
+
+    private val movedFile = song("Music/Archive/Night Ferry Talk.mp3", id = 101)
+
+    @Test
+    fun `a moved song started at its new path before its place could be read goes on from the kept place`() = runTest { movedUnread(long.copy(song = movedFile.ref)) }
+
+    @Test
+    fun `a song started at its old path before the library found it moved goes on from the kept place too`() = runTest { movedUnread(long) }
 
     // Books (books/BookPlayback.kt)
 
