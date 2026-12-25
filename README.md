@@ -143,7 +143,7 @@ gets covers from the Cover Art Archive and archive.org.
 - When you send one song, its file goes too, unless you turn off Send the song file too. A song file is locked on your
   phone with a key that goes only to the friends you send it to, kept on KJB's storage for 3 days at most, and deleted
   once they have it. The storage sees its size and the address of your phone and theirs, never the song. Its synced
-  lyrics go with it, locked, and say whether KJB's AI made them.
+  lyrics go with it, locked, marked if your phone knows that KJB's AI made them.
 - In a Camp, what you do goes locked to its host, and the host's phone passes most of it on to everyone in it, also to
   people who aren't your friends: your name and random number, that you are there, the songs that play and come next,
   who added each and whether it is one of their favourites, songs dedicated with a note, reactions, phrases and

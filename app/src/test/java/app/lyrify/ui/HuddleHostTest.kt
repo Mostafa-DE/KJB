@@ -1198,7 +1198,8 @@ class HuddleHostTest {
             assertEquals(said, all.filter { shown(sharedWords("huddle_privacy$it")) })
         }
         saysAllBut("_wake_iphone")
-        change = { it.copy(wakesItself = false) }
+        // The iPhone in release 1: its Camps, songs and song files on.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true) }
         saysAllBut("_wake")
         change = { it.copy(sendSongs = false) }
         saysAllBut("_wake_iphone", "_songs")
