@@ -27,6 +27,9 @@ import okio.IOException
 import okio.Path
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVAssetExportSession
+import platform.AVFoundation.AVAssetExportSessionStatusCancelled
+import platform.AVFoundation.AVAssetExportSessionStatusExporting
 import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
@@ -68,7 +71,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
-import kotlin.time.measureTime
 
 /** Imports into a library folder of its own. On CI only, on the simulator, which has no Music library: its list is for a real iPhone (I6). */
 class MusicImportIosTest {
@@ -323,20 +325,24 @@ class MusicImportIosTest {
             override fun get(index: Int): Double = index % 100 / 200.0
         }
         wav(temporary / "tone.wav", 44_100, tone)
-        suspend fun export(name: String) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / name)
-        // The first also loads the encoder.
-        export("first.m4a")
-        val took = measureTime { export("whole.m4a") }
-        assertNotNull(PayloadHash.of(temporary / "whole.m4a"))
+        val sessions = mutableListOf<AVAssetExportSession>()
+        suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
+            withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
+            "not $what: ${sessions.map { "${it.presetName}, status ${it.status}, ${it.progress} done" }}",
+        )
+        val running = launch {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / "tone.m4a") { session ->
+                sessions += session
+                MusicImport.exported(session)
+            }
+        }
+        // A WAV can't be passed on, so iOS encodes it.
+        waitFor("encoding") { sessions.any { it.presetName == AVAssetExportPresetAppleM4A && it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
+        running.cancel()
+        waitFor("stopped") { running.isCompleted }
+        waitFor("ended by iOS") { sessions.last().status != AVAssetExportSessionStatusExporting }
 
-        val running = launch { export("stopped.m4a") }
-        delay(took / 4)
-        assertTrue(running.isActive, "over in a quarter of $took")
-        withTimeout(10.seconds) { running.cancelAndJoin() }
-
-        // Long enough for one that went on to be whole.
-        delay(took * 2)
-        assertNull(PayloadHash.of(temporary / "stopped.m4a"))
+        assertEquals(AVAssetExportSessionStatusCancelled, sessions.last().status)
     }
 
     @Test

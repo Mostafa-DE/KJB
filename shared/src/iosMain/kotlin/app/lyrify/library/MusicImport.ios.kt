@@ -290,7 +290,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
-        private suspend fun exported(session: AVAssetExportSession): NSError? {
+        internal suspend fun exported(session: AVAssetExportSession): NSError? {
             suspendCancellableCoroutine { done ->
                 done.invokeOnCancellation { session.cancelExport() }
                 session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
