@@ -150,7 +150,11 @@ class SlotCamp(
      * The person's Next, Previous or seek ([toMs]) on this phone's player as its Camp's ([campIntents]), as on Android: true
      * when the Camp takes it, and the player is left as it is.
      */
-    fun tap(action: CampAction, toMs: Long? = null): Boolean = false
+    fun tap(action: CampAction, toMs: Long? = null): Boolean = campIntents(camp.view.value).also { taken ->
+        val fromMs = engine.positionMs
+        // A seek from the Camp's place, as the player's bar makes it ([campSeek]).
+        if (taken) scope.launch { camp.control(action, toMs?.let { campSeek(camp.view.value.state ?: return@launch, camp.serverNow() ?: return@launch, fromMs, it) ?: return@launch }) }
+    }
 
     private fun speedTo(speed: Speed?) {
         if (_speed.value == speed) return

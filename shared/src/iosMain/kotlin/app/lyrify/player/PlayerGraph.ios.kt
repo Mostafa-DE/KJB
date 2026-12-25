@@ -144,13 +144,15 @@ class IosPlayerGraph internal constructor(
     fun previous() = skip(CampAction.PREVIOUS) { engine.toPrevious(core.repeat.value) }
 
     fun seekTo(positionMs: Long) {
-        engine.seek(engine.index, positionMs.coerceAtLeast(0))
+        val toMs = positionMs.coerceAtLeast(0)
+        if (campTap(CampAction.SEEK, toMs)) return
+        engine.seek(engine.index, toMs)
         savePlace()
     }
 
     /** Not in a book, as Android's session (sessionCommands). */
     private fun skip(action: CampAction, to: () -> Unit) {
-        if (!inBook(core.book.value.current)) to()
+        if (!inBook(core.book.value.current) && !campTap(action, null)) to()
     }
 
     private fun say() {
