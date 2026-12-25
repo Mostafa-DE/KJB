@@ -132,12 +132,14 @@ gets covers from the Cover Art Archive and archive.org.
   back stay on your phone; suggestions never wait for them.
 - Huddle, once you use it: what you send, your name, your photo if you add one, and what you play go to your friends
   through KJB's Huddle server (kjb-huddle.up.railway.app). With them go what your version of KJB can do and a random
-  number that tells your friends' KJB it is you (so a friend's new invite never makes them a friend twice). With what
-  you play go a small picture of its cover, whether it is one of your favourites, where you are in it, and when you
-  started playing and last paused or stopped. Each is locked on your phone so only your friends' phones can open it.
+  number that tells your friends' KJB it is you (so a friend's new invite never makes them a friend twice). If you
+  already have a friend with their name, KJB tells them so. With what you play go a small picture of its cover, whether
+  it is one of your favourites, where you are in it, and when you started playing and last paused or stopped. Each is
+  locked on your phone so only your friends' phones can open it.
 - The server deletes most messages once they are delivered, and every one within 30 days. It stores no names, songs or
   IP addresses. While your phone talks to it, it sees your phone's address, your KJB's version, and each message's kind
-  and size, never what is in it. It counts calls by that address, in memory only.
+  and size, never what is in it. Railway, the company that runs the server's computers, may keep your phone's address
+  and your KJB's version in a log for a while.
 - An invite link holds your name, your random number, what your version of KJB can do, and the song, album or playlist
   you invite with, if any. Anyone who has the link can read that.
 - When you send one song, its file goes too, unless you turn off Send the song file too. A song file is locked on your
@@ -145,11 +147,12 @@ gets covers from the Cover Art Archive and archive.org.
   once they have it. The storage sees its size and the address of your phone and theirs, never the song. Its synced
   lyrics go with it, locked, marked if your phone knows that KJB's AI made them.
 - In a Camp, what you do goes locked to its host, and the host's phone passes most of it on to everyone in it, also to
-  people who aren't your friends: your name and random number, that you are there, the songs that play and come next,
-  who added each and whether it is one of their favourites, songs dedicated with a note, reactions, phrases and
-  goodbyes. The host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and
-  what the Camp needs to keep in step. While friends can join a Camp or ask to, its host's friends are told that it is
-  on and what is playing, and the friends you share your plays with see which Camp you are in.
+  people who aren't your friends: your name and random number, whether you are there, away, getting the song or grabbing
+  a drink, the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated
+  with a note, reactions, phrases, goodbyes, who may control the Camp and how friends join it. The host also gets the
+  songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step.
+  While friends can join a Camp or ask to, its host's friends are told that it is on and what is playing. Then the
+  friends you share your plays with also see that you are in it.
 - A Camp sends song files by itself. The host's phone sends a song to anyone in the Camp who doesn't have it, unless
   the host turned off Send songs friends don't have. A song you add goes to the host if they don't have it.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,

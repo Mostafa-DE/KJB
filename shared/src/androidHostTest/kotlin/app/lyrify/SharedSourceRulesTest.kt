@@ -26,8 +26,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * invite), Lifecycle and repeatOnLifecycle (the player's clock), an owner and registry of a test's own and
  * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
  * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
- * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the uses written
- * down here, and its two purpose strings aren't empty.
+ * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the data the
+ * server keeps and the uses written down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule

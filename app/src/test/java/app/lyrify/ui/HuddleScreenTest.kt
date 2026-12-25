@@ -815,16 +815,32 @@ class HuddleScreenTest {
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val privacy = Regex("""<string name="huddle_privacy(?:_(?!title)\w+)?">([^<]*)</string>""").findAll(strings).joinToString(" ") { it.groupValues[1] }
-        for (said in listOf("In a Camp", "reactions", "that you are there", "its host's friends", "synced lyrics", "fingerprint", "When you send a song, album or playlist, its name goes", "whether you already have the song", "kind and size", "internet address", "version of KJB", "which app installed it", "which version of KJB you have", "address Apple gives your phone", "An invite link holds", "dedicated with a note", "friends you ask to invite", "aren't your friends", "KJB asks you first", "A Camp sends song files by itself")) {
-            assertTrue(said, privacy.contains(said))
-        }
+        val privacy = Regex("""<string name="huddle_privacy((?:_(?!title)\w+)?)">([^<]*)</string>""").findAll(strings).associate { it.groupValues[1] to it.groupValues[2] }
+        val says = mapOf(
+            "" to listOf("what your version of KJB can do", "a friend with their name"),
+            "_songs" to listOf("When you send a song, album or playlist, its name goes"),
+            "_files" to listOf("synced lyrics"),
+            "_copy" to listOf("KJB asks you first"),
+            "_tells" to listOf("whether you already have the song"),
+            "_plays" to listOf("each song you play"),
+            "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. KJB's server doesn't store them, but the company that runs its computers may keep them in a log"),
+            "_wake" to listOf("which version of KJB you have", "which app installed it"),
+            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone"),
+            "_address" to listOf("fingerprint"),
+            "_camp" to listOf("also to people who aren't your friends", "whether you are there, away, getting the song or grabbing a drink", "dedicated with a note", "reactions", "who may control the Camp and how friends join it. The host also gets", "friends you ask to invite"),
+            "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
+            "_camp_files" to listOf("A Camp sends song files by itself"),
+            "_camp_requests" to listOf("through its host"),
+            "_invite" to listOf("An invite link holds"),
+        )
+        assertEquals(says.keys, privacy.keys)
+        for ((text, words) in says) for (said in words) assertTrue("huddle_privacy$text: $said", said in privacy.getValue(text))
         val api = File("../huddle-server/API.md").readText()
         val sees = api.substring(api.indexOf("## What the server can see"))
         for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
             assertTrue(said, sees.contains(said))
         }
-        assertTrue((privacy + sees).none { it == '\u2014' })
+        assertTrue((privacy.values.joinToString() + sees).none { it == '\u2014' })
     }
 
     @Test

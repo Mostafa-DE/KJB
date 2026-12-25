@@ -1298,15 +1298,18 @@ class HuddleHostTest {
             assertEquals(said, all.filter { shown(sharedWords("huddle_privacy$it")) })
         }
         saysAllBut("_wake_iphone")
-        // The iPhone in release 1: its Camps, songs and song files on.
-        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true) }
+        // The iPhone in release 1: its Camps, songs, song files and Settings on.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
         saysAllBut("_wake")
+        // No Settings, so no word of a choice there.
+        change = { it.copy(wakesItself = false, tools = false) }
+        saysAllBut("_wake", "_copy")
         change = { it.copy(sendSongs = false) }
         saysAllBut("_wake_iphone", "_songs")
         change = { it.copy(songFiles = false) }
         saysAllBut("_wake_iphone", "_files", "_copy")
         // An iPhone as it is.
-        change = { it.copy(camp = false, wakesItself = false, sendSongs = false, songFiles = false) }
+        change = { it.copy(camp = false, wakesItself = false, sendSongs = false, songFiles = false, tools = true) }
         saysAllBut("_wake", "_songs", "_files", "_copy", "_camp", "_camp_open", "_camp_files", "_camp_requests")
     }
 

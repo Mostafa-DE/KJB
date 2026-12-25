@@ -21,7 +21,7 @@
 			</array>
 		</dict>
 		<dict>
-			<!-- The internet address, and a fingerprint of the Firebase address, counted by in memory. -->
+			<!-- The internet address, which the company that runs the server's computers may keep in a log, and a fingerprint of the Firebase address, kept in memory. -->
 			<key>NSPrivacyCollectedDataType</key>
 			<string>NSPrivacyCollectedDataTypeDeviceID</string>
 			<key>NSPrivacyCollectedDataTypeLinked</key>
