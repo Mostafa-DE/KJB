@@ -27,7 +27,7 @@ import okio.Path
  */
 internal class OkioSettingsFiles(
     private val fileSystem: FileSystem,
-    file: Path,
+    private val file: Path,
     private val backupDir: Path,
     scope: CoroutineScope,
     private val clock: () -> Long,
@@ -50,8 +50,12 @@ internal class OkioSettingsFiles(
     /** [settings] with no defaults standing in: nothing until the file is read, so setup is not taken as never done (U1g). */
     val read: Flow<Settings> = reads.reading<Settings?>(store.data) { null }.filterNotNull()
 
-    /** Not built yet. */
-    fun now(): Settings? = null
+    /** What the file holds, read on this thread for the first frame; null where [read] has to say: none, not to be read, or no settings. */
+    fun now(): Settings? = try {
+        SettingsJson.decode(fileSystem.read(file) { readUtf8() })
+    } catch (_: IOException) {
+        null
+    }
 
     override suspend fun update(change: (Settings) -> Settings): Boolean =
         writeWithRetries(onFailure = { log("settings not written: ${it::class.simpleName}") }) { store.updateData(change) }
