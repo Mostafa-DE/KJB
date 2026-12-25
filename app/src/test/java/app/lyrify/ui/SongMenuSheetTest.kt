@@ -416,11 +416,11 @@ class SongMenuSheetTest {
         row("tools_covers")
         assertEquals(listOf("covers Tide Bell") to null, asked to sheets.open)
         row("player_menu_tone")
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a tone of Tide Bell" }
+        compose.waitUntil("the tone kept is said", 5_000) { toasts.current?.toast?.text == "a tone of Tide Bell" }
         assertNull(sheets.open)
         compose.runOnIdle { toasts.current?.dismiss() }
         row("cut_row")
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a cut of Tide Bell" }
+        compose.waitUntil("the cut kept is said", 5_000) { toasts.current?.toast?.text == "a cut of Tide Bell" }
         assertNull(sheets.open)
         asked.clear()
         // Asked for nothing till KJB's own dialog said yes, and a song gone meanwhile stops them all.
