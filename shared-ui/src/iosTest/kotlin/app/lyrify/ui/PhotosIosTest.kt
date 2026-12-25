@@ -146,6 +146,9 @@ class PhotosIosTest {
         assertNull(bomb.picture)
         assertTrue(bomb in covers, "the null is kept, so each draw does not read it again")
         assertNull(covers[bomb])
+        // ImageIO itself gives no size for a claim that large, so the limit is held by real covers on both sides of it.
+        val sides = listOf(COVER_CLAIM_MAX, COVER_CLAIM_MAX + 1).map { side -> NowCover(greyJpeg(side)).picture?.let { it.width to it.height } }
+        assertEquals(listOf(128 to 128, null), sides)
     }
 
     @Test
