@@ -116,6 +116,12 @@ class ComponentsIosTest {
                 LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
             }
         }
+        fun work(on: Boolean) {
+            busy = on
+            // While nothing moves, the clock alone doesn't tell the sheet.
+            waitForIdle()
+            mainClock.advanceTimeBy(100)
+        }
         waitForIdle()
         mainClock.autoAdvance = false
         onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
@@ -128,16 +134,14 @@ class ComponentsIosTest {
         mainClock.advanceTimeBy(2_000)
         onNodeWithText("Notes").assertIsDisplayed()
 
-        busy = true
-        mainClock.advanceTimeBy(100)
+        work(true)
         onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
         mainClock.advanceTimeBy(2_000)
         onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(1, away)
 
         // Work that begins as it slides away.
-        busy = false
-        mainClock.advanceTimeBy(100)
+        work(false)
         onNodeWithContentDescription("Close sheet").performClick()
         mainClock.advanceTimeBy(50)
         busy = true
@@ -146,8 +150,7 @@ class ComponentsIosTest {
         mainClock.advanceTimeBy(2_000)
         onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(1, away)
-        busy = false
-        mainClock.advanceTimeBy(100)
+        work(false)
         onNodeWithContentDescription("Close sheet").performClick()
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
