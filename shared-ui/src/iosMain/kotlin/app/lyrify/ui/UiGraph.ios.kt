@@ -23,6 +23,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
+import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -229,11 +230,9 @@ internal object IosUiGraph : UiGraph {
     override val extras: PlayerExtras
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets its extras with I3's engine at U3h (u-plan.md D4).")
 
-    override val books: BookStore
-        get() = error("No player on the iPhone's screens yet: IosUiGraph gets the books with I3's engine at U3h (u-plan.md D4).")
+    override val books: BookStore get() = IosBooks.store()
 
-    /** Never asked till U3h: no Books tab on the iPhone. */
-    override fun readChapters(book: Book) = Unit
+    override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 

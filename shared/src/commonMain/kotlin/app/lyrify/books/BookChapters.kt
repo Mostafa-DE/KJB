@@ -13,7 +13,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.IOException
 import okio.Path
-import okio.Path.Companion.toPath
 import okio.use
 
 // A book's chapters (research section 1): MP4 QuickTime chapter tracks are KJB's own reader here ([quickTimeChapters]),
@@ -428,7 +427,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
 class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
-            PayloadHash.handle(path.toPath()).use { file ->
+            PayloadHash.handle(fileOf(path) ?: return@withContext null).use { file ->
                 val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
                 if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
             }
