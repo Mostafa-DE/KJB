@@ -110,6 +110,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -701,7 +702,11 @@ private val TOAST_ACTION_PADDING = 8.dp
 
 /** What a message over a sheet takes of the sheet's end, its gap too: the room a sheet leaves under its last row. */
 @Composable
-internal fun toastRoom(): Dp = with(LocalDensity.current) { maxOf(TOAST_HEIGHT, MaterialTheme.typography.labelLarge.lineHeight.toDp() + TOAST_ACTION_PADDING * 2) } + SHEET_TOAST_GAP
+internal fun toastRoom(): Dp {
+    // Measured, as Android lets small words grow by a larger share than a line height given in sp.
+    val line = rememberTextMeasurer().measure(" ", MaterialTheme.typography.labelLarge).size.height
+    return maxOf(TOAST_HEIGHT, with(LocalDensity.current) { line.toDp() } + TOAST_ACTION_PADDING * 2) + SHEET_TOAST_GAP
+}
 
 /** How far the shell's message floats above the Now bar, or above the dock when nothing plays: clear of them, close to them. */
 val TOAST_GAP = 10.dp
