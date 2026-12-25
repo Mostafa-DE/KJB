@@ -1,7 +1,12 @@
 package app.lyrify.huddle
 
+import app.lyrify.books.BookMarks
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.song
 import app.lyrify.player.CoverFound
+import app.lyrify.settings.Settings
 import app.lyrify.suggestions.FriendPlay as SuggestionsPlay
 import app.lyrify.ui.picture
 import kotlinx.coroutines.CompletableDeferred
@@ -9,6 +14,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -3917,5 +3924,62 @@ class HuddleTest {
         late.await()
         later.await()
         assertEquals(listOf(NowState.PAUSED), wren.state.first().live.values.map { it.state })
+    }
+
+    @Test
+    fun `the job of telling friends is over once each got it, once a newer one replaces it, and after its last try`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        friends(wren, juniper)
+        val paused = juniper.listening(NowState.PAUSED, 9_000, now) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS - 1)
+        assertTrue(paused.isActive)
+        advanceTimeBy(2)
+        assertTrue("told", paused.isCompleted)
+
+        server.online = false
+        val replaced = juniper.listening(NowState.PAUSED, 9_000, now) { lantern to false }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        assertTrue(replaced.isActive)
+        val last = juniper.listening(NowState.PAUSED, 10_000, now) { lantern to false }
+        advanceTimeBy(2_000)
+        assertTrue("replaced", replaced.isCompleted)
+        advanceTimeBy(100_000)
+        assertTrue(last.isActive)
+        advanceTimeBy(20_000)
+        assertTrue("given up", last.isCompleted)
+    }
+
+    @Test
+    fun `friends are told of the library's music only, nothing is read while none gets your plays, and what it lacks only when given`() = runTest {
+        val music = song("Music/Paper Lantern.mp3")
+        val book = song("Audiobooks/Quiet Orchard.m4b")
+        val marked = song("Music/Night Readings/01 Lantern Keeper.mp3")
+        val podcast = song("Podcasts/Tide Talk.mp3", isPodcast = true)
+        var reads = 0
+        val library = flow {
+            reads++
+            emit(LibraryState.Loading)
+            delay(1_000)
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, podcast), Settings(), BookMarks(mapOf(marked.path to true)))))
+        }
+        val favourites = flowOf(listOf(music.ref))
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        assertNull(juniper.sharedSong(music.path, library, favourites))
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        juniper.sharePlays(wrenOnJuniper.id, false)
+        assertNull(juniper.sharedSong(music.path, library, favourites))
+        assertEquals(0, reads)
+
+        juniper.sharePlays(wrenOnJuniper.id, true)
+        assertEquals(Messages.song(music) to true, juniper.sharedSong(music.path, library, favourites))
+        assertEquals(Messages.song(music) to false, juniper.sharedSong(music.path, library, flowOf(emptyList())))
+        for (none in listOf(book, marked, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
+
+        val gone = song("Music/Brass Bell.mp3")
+        assertNull(juniper.sharedSong(gone.path, library, favourites))
+        assertEquals(bell to false, juniper.sharedSong(gone.path, library, favourites, inCamp = { bell }))
+        assertEquals(Messages.song(gone) to false, juniper.sharedSong(gone.path, library, favourites, arriving = { gone }, inCamp = { bell }))
     }
 }
