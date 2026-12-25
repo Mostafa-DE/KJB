@@ -57,6 +57,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -851,19 +852,13 @@ class SongFilesTest {
             val campId = checkNotNull(camp.view.value.campId)
             camp.received(friend, Message.CampSignal("m-join", 1, campId, CampSignalType.JOIN))
             fun files() = host.friends.cards.map { it.second.file!! }
-            // An ask that comes before the send of the one before is over makes no card of its own: asked till [done].
+            // One ask, its card waited for: one that came before the last send was over goes [Camp.NEED_AGAIN_MS] after it.
             suspend fun ask(stay: Long, done: () -> Boolean) {
-                withContext(Dispatchers.IO) {
-                    withTimeoutOrNull(10_000) {
-                        while (!done()) {
-                            camp.received(friend, Message.CampSignal("m-need", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
-                            delay(20)
-                        }
-                    }
-                }
+                camp.received(friend, Message.CampSignal("m-need", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
+                withContext(Dispatchers.IO) { for (look in 1..3_000) if (!done()) delay(20) }
                 assertTrue("in stay $stay: ${files()}", done())
             }
-            ask(stay = 1) { files().isNotEmpty() }
+            ask(stay = 1) { files().isNotEmpty() && host.phone.uploads.isNotEmpty() }
             server.grants = false
             ask(stay = 1) { files().size > 1 }
             server.grants = true
@@ -873,7 +868,104 @@ class SongFilesTest {
             assertEquals("a card for each stay, the old token was given back", 2, files().distinct().size)
             assertEquals("one file", 1, files().distinctBy { it.fileId }.size)
         } finally {
-            live.cancel()
+            // Both ended first: a sync still under way would write to a log that is closed.
+            listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
+    fun `A Camp's card that comes once more to a member who has its song, saved or streaming, downloads nothing and tells nothing, end to end`() = runTest {
+        val logs = ArrayList<JdbcHuddleLog>()
+        // On real time, as the test's own clock runs past the song while this waits for the disk.
+        val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun boot() = System.nanoTime() / 1_000_000
+        try {
+            for (room in listOf(true, false)) {
+                val (wrenPhone, juniperPhone) = huddles(logs)
+                val wrenThere = juniperPhone.state.first().friends.single()
+                val server = FakeFiles { 1_000L }
+                val host = Side("host-$room", server, listOf(wrenThere))
+                val song = host.song(Random(142).nextBytes(200_000))
+                host.phone.library += song
+                val hash = checkNotNull(host.phone.hash(song.path, song.sizeBytes))
+                val hostFiles = host.files(backgroundScope)
+                juniperPhone.plug(hostFiles)
+                // The server's clock runs in real time for both Camps too: on the test's own the song would be over at once.
+                fun link(phone: Huddle) = object : CampLink by campLink(phone) {
+                    override suspend fun serverClock(): ClockSample = System.nanoTime().let { ClockSample(it, HUDDLE_NOW + boot().toDouble(), it) }
+                }
+                val hostCamp = Camp(link(juniperPhone), hostFiles, live, ticks = System::nanoTime, bootMs = ::boot).also(juniperPhone::plug)
+                val member = Side("member-$room", server, listOf(juniper))
+                member.phone.room = room
+                val files = member.files(backgroundScope)
+                wrenPhone.plug(files)
+                val camp = Camp(link(wrenPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(wrenPhone::plug)
+                fun player(hash: String, copy: SongRef?) = object : CampPlayer {
+                    override suspend fun playing(): CampNow = CampNow(lantern, hash, 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to song.ref))
+                    override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(copy, null)
+                    override suspend fun campSong(song: SongRef): CampSong? = null
+                    override fun control(action: CampAction, positionMs: Long?) = Unit
+                    override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+                    override fun endWith(songs: List<SongRef>) = Unit
+                    override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+                    override fun waitingMove(): Pair<Long, Long?>? = null
+                    override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+                    override fun pick(hash: String, nth: Int) = Unit
+                    override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+                }
+                hostCamp.attach(player(hash, song.ref))
+                camp.attach(player(hash, null))
+                suspend fun till(what: String, done: suspend () -> Boolean) {
+                    for (look in 1..1_500) if (!done()) {
+                        juniperPhone.sync()
+                        wrenPhone.sync()
+                        withContext(Dispatchers.IO) { delay(20) }
+                    }
+                    assertTrue("$what: ${host.friends.cards}, ${camp.view.value}", done())
+                }
+                assertTrue(hostCamp.start(listOf(wrenThere.id), CampSettings()))
+                val campId = checkNotNull(hostCamp.view.value.campId)
+                till("invited") { camp.view.value.invites.any { it.campId == campId } }
+                live.launch { camp.join(campId) }
+                // Asked for by itself, and sent: its card goes to Wren as Huddle sends it.
+                till("the host's card") { host.friends.cards.isNotEmpty() && host.phone.uploads.isNotEmpty() }
+                assertEquals(FileStep.DONE, hostFiles.upload(server.files.keys.single()))
+                suspend fun hand(card: Card) {
+                    assertNotNull(juniperPhone.send(wrenThere.id, card))
+                    advanceTimeBy(Huddle.UNDO_MS + 1)
+                }
+                hand(host.friends.cards.first().second)
+                val fileId = server.files.keys.single()
+                till("the song here") { if (room) files.incoming.value[fileId]?.stage == FileStage.SAVED else (files.source(fileId) as? Arrival)?.complete == true }
+                // Its clock read a few times first.
+                till("listening") { camp.view.value.phase == CampPhase.LISTENING }
+                val here = files.playable(hash) to files.incoming.value
+                val stream = if (room) null else files.source(fileId)
+                val got = server.gets.size
+                val jobs = member.phone.receives.size
+
+                assertTrue(hostFiles.cardAgain(song.ref, wrenThere.id, campId))
+                assertEquals("the same card", 1, host.friends.cards.map { it.second }.distinct().size)
+                val before = wrenPhone.state.first().friends.single().seen.size
+                hand(host.friends.cards.last().second)
+                till("the second card read") { wrenPhone.state.first().friends.single().seen.size > before }
+                // A saved one's job is queued, which finds the song here; a stream's fetch has said by its return that it runs.
+                if (room) {
+                    till("its job") { member.phone.receives.size > jobs }
+                    assertEquals(FileStep.DONE, files.receive(fileId))
+                }
+                assertEquals("as it was", here, files.playable(hash) to files.incoming.value)
+                if (!room) assertSame("the same stream", stream, files.source(fileId))
+                assertEquals("nothing fetched again", got, server.gets.size)
+                assertEquals("one file", 1, server.calls.count { it == "create" })
+                assertEquals("copies saved", if (room) 1 else 0, member.phone.saves.size)
+                assertEquals("no message of it", emptyList<Received>(), wrenPhone.received(0, 10))
+                assertEquals(CampPhase.LISTENING, camp.view.value.phase)
+            }
+        } finally {
+            // Both ended first: a sync still under way would write to a log that is closed.
+            listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() }
             logs.forEach(JdbcHuddleLog::close)
         }
     }

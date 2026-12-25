@@ -4331,7 +4331,7 @@ class CampTest {
         for (tenth in 1..200) if (net["kit"].view.hostId != "f-auk") wait(100)
         assertEquals("f-auk", net["kit"].view.hostId)
         wait(500)
-        assertEquals(listOf<String?>("h-ferry"), askedAuk(net), "asked at once")
+        assertEquals(listOf<String?>("h-ferry"), askedAuk(net), "asked though three asks went to Wren")
         assertEquals(1, stays(net).size, "one stay with both hosts")
         wait(Huddle.UNDO_MS)
         assertEquals(listOf("h-ferry"), net["kit"].files.fetched.map { it.first.hash })
@@ -4358,20 +4358,25 @@ class CampTest {
     }
 
     @Test
-    fun `a host asked again while its first answer is on its way makes no second file`() = runTest {
-        val net = camped(members = listOf("kit")) {
-            it.cards("wren")
-            it["wren"].files.sendMs = SLOW_SEND_MS
+    fun `a host asked again while its first send is on its way sends the same card once more and no second file`() = runTest {
+        // Its card reaches Kit, or is lost once all of Kit's asks are made.
+        for (lost in listOf(false, true)) {
+            val net = camped(members = listOf("kit")) {
+                if (!lost) it.cards("wren")
+                it["wren"].files.sendMs = SLOW_SEND_MS
+            }
+            wait(2 * Camp.NEED_AGAIN_MS + 8_000)
+            assertEquals(3 to 1, asked(net) to net["wren"].files.sent.size, "all asks made in the first send, lost: $lost")
+            net.cards("wren")
+            wait(5 * Camp.NEED_AGAIN_MS)
+            assertEquals(3 to 2, asked(net) to net["wren"].files.tries, "lost: $lost")
+            assertEquals(1 to 1, net["wren"].files.sent.size to net["wren"].files.again.size, "lost: $lost")
+            assertEquals(if (lost) 1 else 2, net["kit"].files.fetched.size, "lost: $lost")
         }
-        wait(5 * Camp.NEED_AGAIN_MS)
-        assertEquals(3, asked(net), "the later asks crossed the answer")
-        assertEquals(1, net["wren"].files.tries)
-        assertEquals(1 to 0, net["wren"].files.sent.size to net["wren"].files.again.size)
-        assertEquals(1, net["kit"].files.fetched.size)
     }
 
     @Test
-    fun `a host whose slow send fails sends once more for the asks that came meanwhile`() = runTest {
+    fun `a host whose slow send fails sends once more a while later for the asks that came meanwhile`() = runTest {
         for (lost in listOf(1, 2)) {
             val net = camped(members = listOf("kit")) {
                 it.cards("wren")
@@ -4379,8 +4384,10 @@ class CampTest {
                 it["wren"].files.sendsLost = lost
             }
             val files = net["wren"].files
-            wait(2 * Camp.NEED_AGAIN_MS)
-            assertEquals(3 to 1, asked(net) to files.tries, "all asks made in the first send")
+            wait(SLOW_SEND_MS + Camp.NEED_AGAIN_MS - 5_000)
+            assertEquals(3 to 1, asked(net) to files.tries, "all asks made in the first send, and none sent at once")
+            wait(5_000)
+            assertEquals(2, files.tries, "$lost sends lost")
             // Long enough for a third send, and over before the song is: the ferry's comes then.
             wait(4 * Camp.NEED_AGAIN_MS)
             assertEquals(2, files.tries, "$lost sends lost")
@@ -4397,14 +4404,14 @@ class CampTest {
         net.cards("wren")
         files.sendMs = Camp.NEED_AGAIN_MS + 5_000
         files.sendsLost = 1
-        wait(5 * Camp.NEED_AGAIN_MS)
+        wait(6 * Camp.NEED_AGAIN_MS)
         assertEquals(3 to 3, asked(net) to files.tries)
         assertEquals(1 to 1, files.sent.size to files.again.size)
         assertEquals(1, net["kit"].files.fetched.size)
     }
 
     @Test
-    fun `a host whose slow send fails sends no more once the Camp is over or handed on or sends no songs or the member left`() = runTest {
+    fun `a host asked again in a slow send sends no more once the Camp is over or handed on or sends no songs or the member is gone`() = runTest {
         val ways = mapOf<String, suspend (Net) -> Unit>(
             "ended" to { it["wren"].camp.end() },
             "handed to Kit" to { it["wren"].camp.leave(handTo = "f-kit") },
@@ -4414,20 +4421,80 @@ class CampTest {
             },
             "no songs sent" to { it["wren"].camp.changeRules(CampSettings(autoSend = false)) },
             "Kit left" to { it["kit"].camp.leave() },
+            "Kit no friend any more" to {
+                it["wren"].link.nullAnswers["f-kit"] = 1
+                it["wren"].camp.changeRules(CampSettings(membersAdd = true))
+            },
         )
-        for ((way, over) in ways) {
+        // In the first send, which then fails, and in the wait after one that went.
+        for ((at, lost) in listOf(2 * Camp.NEED_AGAIN_MS - 1_000 to 1, SLOW_SEND_MS + 7_000 to 0)) for ((way, over) in ways) {
             val net = camped(members = listOf("kit", "auk"), iphones = setOf("wren")) {
                 it["auk"].player.mine = it["wren"].player.mine
                 it["wren"].files.sendMs = SLOW_SEND_MS
-                it["wren"].files.sendsLost = 1
+                it["wren"].files.sendsLost = lost
             }
             // Auk joined after Kit.
-            wait(2 * Camp.NEED_AGAIN_MS - 1_000)
-            assertEquals(3 to 1, asked(net) to net["wren"].files.tries, way)
+            wait(at)
+            assertEquals(3 to 1, asked(net) to net["wren"].files.tries, "$way at $at")
             backgroundScope.launch { over(net) }
             wait(4 * Camp.NEED_AGAIN_MS)
-            assertEquals(1, net["wren"].files.tries, way)
+            assertEquals(1, net["wren"].files.tries, "$way at $at")
         }
+    }
+
+    @Test
+    fun `an ask that comes while the host waits to send a card once more starts no send of its own`() = runTest {
+        val net = camped(members = listOf("kit")) { it["wren"].files.sendMs = Camp.NEED_AGAIN_MS + 5_000 }
+        val files = net["wren"].files
+        // Kit's second ask came in the first send, the third in the wait after it.
+        wait(2 * Camp.NEED_AGAIN_MS + 2_000)
+        assertEquals(3 to 1, asked(net) to files.tries, "it waits")
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(1 to 1, files.sent.size to files.again.size)
+    }
+
+    @Test
+    fun `a member's three asks bring three cards of one file at most though every card is lost`() = runTest {
+        // How long the first send takes, then each card again, and the cards that makes. In the second row the last ask comes
+        // while a card again is on its way: one more for it, and no fourth.
+        val slow = Camp.NEED_AGAIN_MS + 5_000
+        for ((first, again, cards) in listOf(Triple(0L, 0L, 3), Triple(0L, slow, 3), Triple(slow, slow, 2), Triple(SLOW_SEND_MS, SLOW_SEND_MS, 2))) {
+            val net = camped(members = listOf("kit")) { it["wren"].files.sendMs = first }
+            val files = net["wren"].files
+            files.sendMs = again
+            wait(7 * Camp.NEED_AGAIN_MS)
+            assertEquals(3, asked(net), "sends of $first and $again ms")
+            assertEquals(1 to cards - 1, files.sent.size to files.again.size, "sends of $first and $again ms")
+        }
+    }
+
+    @Test
+    fun `a Camp whose host only waits to send a card once more ends and goes to another host at once`() = runTest {
+        for (handTo in listOf(null, "f-auk")) {
+            val net = camped(members = listOf("kit", "auk"), iphones = setOf("wren")) {
+                it["auk"].player.mine = it["wren"].player.mine
+                it["wren"].files.sendMs = SLOW_SEND_MS
+            }
+            wait(SLOW_SEND_MS + 2_000)
+            assertEquals(3 to 1, asked(net) to net["wren"].files.sent.size, "it waits")
+            val from = currentTime
+            if (handTo == null) net["wren"].camp.end() else assertTrue(net["wren"].camp.leave(handTo = handTo))
+            assertTrue(currentTime - from < 2_000, "over after ${currentTime - from} ms, to $handTo")
+        }
+    }
+
+    @Test
+    fun `a host asked again in a slow send sends nothing for that ask once the member left and joined again`() = runTest {
+        val net = camped(members = listOf("kit")) { it["wren"].files.sendMs = SLOW_SEND_MS }
+        val files = net["wren"].files
+        wait(SLOW_SEND_MS + 2_000)
+        assertEquals(3 to 1, asked(net) to files.sent.size)
+        net.cards("wren")
+        files.sendMs = 0
+        assertTrue(net["kit"].camp.leave())
+        assertTrue(net["kit"].camp.join(camp(net)))
+        wait(3 * Camp.NEED_AGAIN_MS)
+        assertEquals(2 to 0, files.sent.size to files.again.size, "the new stay's own file alone")
     }
 
     @Test

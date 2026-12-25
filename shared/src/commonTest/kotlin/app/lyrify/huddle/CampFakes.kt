@@ -7,7 +7,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -289,7 +292,8 @@ internal class FakePlayer(private val clock: () -> Long, private val boot: () ->
         copyMs[hash]?.let { delay(it) }
         if (copyCuts > 0) {
             copyCuts--
-            throw CancellationException("the sync stopped")
+            currentCoroutineContext().cancel(CancellationException("the sync stopped"))
+            currentCoroutineContext().ensureActive()
         }
         if (holdsCopy) suspendCoroutine { copyHeld = it }
         return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
