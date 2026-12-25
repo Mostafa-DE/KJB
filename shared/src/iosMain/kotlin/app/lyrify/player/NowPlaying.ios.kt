@@ -51,7 +51,6 @@ import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoActionableNowPlayingIt
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoSuchContent
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIImage
-import platform.UIKit.imageByPreparingThumbnailOfSize
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import kotlin.math.abs
