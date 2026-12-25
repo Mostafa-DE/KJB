@@ -43,6 +43,8 @@
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
     <string name="huddle_file_send_again">Send</string>
     <string name="huddle_file_not_now">Not now</string>
+    <!-- Send on an ask's notification that did not go. -->
+    <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
     <!-- The name a received song without tags is saved under. -->
     <string name="huddle_file_name">Song from a friend</string>
     <string name="huddle_transfers_channel">Sending and receiving songs</string>

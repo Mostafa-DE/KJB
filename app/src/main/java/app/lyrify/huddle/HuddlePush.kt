@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.widget.Toast
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -349,7 +350,7 @@ class CampNotNowReceiver : BroadcastReceiver() {
 /**
  * A friend's ask for your copy of a song, its notification's Send or Not now (fx13): answered as the Huddle page's
  * ([SongFiles.reply], on the song files' own scope while the broadcast is held open); the notification goes once it is,
- * and stays to be tried again when it could not go.
+ * and stays to be tried again when it could not go. A Send that did not go says so, as the page's.
  */
 class SongAskReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -360,8 +361,14 @@ class SongAskReceiver : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)) { answered -> if (answered) PhoneNotices(context).answered(friendId, song) }
-            .invokeOnCompletion { pending.finish() }
+        val send = intent.getBooleanExtra(EXTRA_SEND, false)
+        HuddleGraph.files(context).reply(friendId, song, send) { answered ->
+            if (answered) {
+                PhoneNotices(context).answered(friendId, song)
+            } else if (send) {
+                context.mainExecutor.execute { Toast.makeText(context, R.string.huddle_file_not_sent, Toast.LENGTH_LONG).show() }
+            }
+        }.invokeOnCompletion { pending.finish() }
     }
 
     companion object {
