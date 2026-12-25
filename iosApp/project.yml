@@ -24,6 +24,13 @@ targets:
       - package: Firebase
         product: FirebaseMessaging
     preBuildScripts:
+      - name: PROBE, never lands
+        basedOnDependencyAnalysis: false
+        script: |
+          # Each package as this Mac checked it out: its commit, and the version tags of its own repository there.
+          cd "${RUNNER_TEMP:-/Users/runner/work/_temp}/spm/checkouts"
+          for d in */; do echo "PROBE ${d%/} $(git -C "$d" rev-parse HEAD) $(git -C "$d" tag --points-at HEAD | tr '\n' ' ')"; done
+          echo "PROBE packages: $(ls -d */ | wc -l)"
       - name: Kotlin framework
         basedOnDependencyAnalysis: false
         script: |
