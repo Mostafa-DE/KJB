@@ -297,7 +297,7 @@ internal class AvNodeGraph(
         /** Both MPEG layer 3 frame sizes, 1152 and 576 samples, are multiples of it. */
         const val MPEG_FRAMES = 576L
 
-        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
+        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. SlotFollowTest has copies. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
     }

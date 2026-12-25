@@ -506,6 +506,7 @@ class SlotEngine(
         if (playWhenReady) setPlayWhenReady(false)
         release()
         this.graph = graph
+        stampsAhead = false
         graph.setRate(rate, pitch, keepPitch)
     }
 
@@ -593,17 +594,22 @@ class SlotEngine(
 
     private fun starting(): Boolean = current?.let { graph.running && !suppressed && graph.nowNs - playedAtNs[it.slot] < START_WITHIN_NS } == true
 
-    /** Whether iOS stamps a render with when its buffer is out, an IO buffer on, not with when it ran: seen once, so. */
+    /** Whether iOS stamps a render with when its buffer is out, an IO buffer on, not with when it ran: by the last stamp that told ([heard]). */
     private var stampsAhead = false
 
     /**
      * The frame of its song [segment] was at [agoUs] before now, at [rate]: [render]'s and the time since it ran, an IO
-     * buffer at most, as a locked iPhone renders only each 93 ms.
+     * buffer at most, as a locked iPhone renders only each 93 ms. A stamp further ahead than a buffer counts no time since.
      */
     private fun heard(segment: Segment, render: Render, agoUs: Long): Long {
         val stampedUs = (graph.nowNs - render.hostNs) / 1_000
-        if (stampedUs < 0) stampsAhead = true
-        val sinceUs = (if (stampsAhead) stampedUs + graph.ioBufferUs else stampedUs).coerceIn(0, graph.ioBufferUs)
+        val bufferUs = graph.ioBufferUs
+        // The two are a whole buffer apart, so only a stamp more than half of one off tells; one older than a buffer is a stall's.
+        if (graph.running) {
+            if (stampedUs < -bufferUs / 2) stampsAhead = true
+            if (stampedUs > bufferUs / 2 && stampedUs <= bufferUs) stampsAhead = false
+        }
+        val sinceUs = (if (stampsAhead) stampedUs + bufferUs else stampedUs).coerceIn(0, bufferUs)
         return segment.fromFrame + render.frame - ((agoUs - sinceUs) * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
     }
 
