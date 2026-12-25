@@ -204,7 +204,8 @@ class SongSheetsIosTest {
     fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
         val top = UIViewController()
         top.view.setFrame(CGRectMake(0.0, 0.0, 300.0, 500.0))
-        // A plain controller for the share sheet: a real UIActivityViewController has no place in a test binary with no app.
+        // Never a UIActivityViewController in a test: making one starts Apple's share service a little later, which stops a
+        // process that is no app (Mac run 51722477500's crash report).
         val sheet = UIViewController().apply { modalPresentationStyle = UIModalPresentationPopover }
         val popover = checkNotNull(shareSheetOn(top, sheet).popoverPresentationController) { "a controller shown as a popover has no popover" }
         assertEquals(top.view, popover.sourceView)
