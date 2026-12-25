@@ -404,13 +404,14 @@ data class CampGetting(val song: CardSong, val from: String, val progress: Float
 
 /**
  * What [view]'s member gets while other music plays on for the Camp's [song] of [hash] (the timeline's now): coming when the
- * host sends songs or its download is under way ([incoming] by file id, [streaming]); null in step, and when nothing comes
- * (the host sends none, or its file failed, expired or found no room): the member's own music then ("Playing your music").
+ * host sends songs or its download is under way ([incoming] by file id, the Camp's own before a friend's card, [streaming]);
+ * null in step, and when nothing comes (the host sends none, or its file failed, expired or found no room): the member's own
+ * music then ("Playing your music").
  */
 @HiddenFromObjC
 fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
     if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
-    val entry = incoming.values.firstOrNull { it.file.hash == hash }
+    val entry = incoming.values.filter { it.file.hash == hash }.minByOrNull { it.friendId != null }
     if (entry != null && entry.stage in setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)) return null
     if (entry == null && hash !in streaming.values && view.state?.autoSend != true) return null
     return CampGetting(song, view.hostName.orEmpty(), entry?.let { it.got.toFloat() / FileSeal.records(it.file.size).coerceAtLeast(1) })
