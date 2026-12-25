@@ -417,7 +417,7 @@ private fun CustomSleepSheet(extras: PlayerExtrasUi, ui: PlayerUi, songs: Boolea
         )
     }
     val start = {
-        extras.setSleep(if (songs) sleepAfter(value, custom = true) else sleepFor(value, sinceBootNanos() / 1_000_000, custom = true), ui)
+        extras.setSleep(if (songs) sleepAfter(value, custom = true) else sleepFor(value, sinceBootNanos() / 1_000_000, custom = true), ui.copy(playing = true))
     }
     LyrifySheet(
         onDismiss = extras::close,
@@ -630,7 +630,6 @@ fun ExtrasToasts() {
 /** "Start over": the song at [path] plays from its start, and its place is forgotten. */
 private fun startOver(graph: UiGraph, path: String) {
     if (graph.player.ui.value?.path() == path) graph.player.seekTo(0)
-    graph.extras.change { it.withPlace(SongRef(path, it.ids[path]), null) }
 }
 
 /**

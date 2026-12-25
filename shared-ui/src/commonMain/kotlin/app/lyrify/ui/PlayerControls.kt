@@ -493,7 +493,7 @@ private const val TICK_ALPHA = 0.7f
 @HiddenFromObjC
 fun goToChapter(connection: PlayerUiPort, now: BookNow, index: Int) {
     val place: BookPlace = chapterPlace(now, index)
-    if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)
+    if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs)
 }
 
 /** The player's Previous and Next in a book: the chapter before (or this one's start) and the one after. */

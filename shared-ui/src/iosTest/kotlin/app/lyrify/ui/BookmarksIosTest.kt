@@ -131,7 +131,7 @@ class BookmarksIosTest {
         val queue = Queue("q1", SongsTabSource, listOf(item))
         val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, song, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
         var closed = 0
-        var open by mutableStateOf(false)
+        var open by mutableStateOf(true)
         show { if (open) BookmarksSheet(ui) { closed++ } }
         // Over a ToastSlot already there, as in the app: composed together, that slot is the newer one and takes the toast.
         runOnIdle { open = true }

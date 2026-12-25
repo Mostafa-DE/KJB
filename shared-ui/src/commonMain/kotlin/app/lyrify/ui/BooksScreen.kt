@@ -302,7 +302,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     // The toast and its Undo outlive the sheet, as BookFolderRow's outlive the menu.
-    val scope = LocalLifecycleOwner.current.lifecycleScope
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val store = remember(graph) { graph.books }
     val marks = remember(graph) { graph.extras }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {

@@ -351,7 +351,7 @@ fun bookNow(book: Book, partIndex: Int, positionMs: Long, state: BookState): Boo
 
 /** Where the progress bar marks the chapters of a single file [durationMs] long: each chapter's start but the first, as shares. */
 fun chapterTicks(now: BookNow, durationMs: Long): List<Float> =
-    if (now.book.kind != BookKind.SINGLE || durationMs <= 0) emptyList() else now.chapters.drop(1).map { (it.startMs.toFloat() / durationMs).coerceIn(0f, 1f) }
+    if (now.book.kind != BookKind.SINGLE || durationMs <= 0) emptyList() else now.chapters.map { (it.startMs.toFloat() / durationMs).coerceIn(0f, 1f) }
 
 /** Where chapter [index] starts: a place in a single file, or a folder book's part from its start. */
 fun chapterPlace(now: BookNow, index: Int): BookPlace = when (now.book.kind) {
