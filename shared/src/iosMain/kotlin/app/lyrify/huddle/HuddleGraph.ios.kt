@@ -22,7 +22,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -142,11 +141,7 @@ internal class IosHuddleGraph(
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
     fun told(token: String) {
-        val counts = tokens?.telling() ?: return
-        scope.launch {
-            val state = huddle.state.first()
-            if (counts(state)) address?.newToken(token, over = state)
-        }
+        address?.newToken(token, counts = tokens?.telling() ?: return)
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()

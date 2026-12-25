@@ -162,9 +162,13 @@ class SwiftTokensTest {
         assertEquals(listOf(null), withTimeoutOrNull(5 * 60_000) { listOf(tokens.token()) }, "the start is waited on for good")
         assertEquals(90_000, currentTime)
         assertEquals(listOf("start"), asked)
+        assertEquals(true, tokens.started, "not answered is not no")
+        config = false
+        checkNotNull(starting)(false)
         assertEquals(false, tokens.started)
-        checkNotNull(starting)(true)
-        assertEquals(true, tokens.started, "the address of a last friend gone now would be left live")
+        config = true
+        assertEquals("wren-1", tokens.token())
+        assertEquals(true, tokens.started)
     }
 
     @Test
@@ -254,7 +258,7 @@ class SwiftTokensTest {
         // KJB starts again, and the first sync reads that Kit went while Apple's answer is waited for.
         run.cancel()
         held.value = held.value.copy(friends = held.value.friends + friend("Kit"))
-        val before = held.value
+        val before = tokens.telling()
         apple = null
         backgroundScope.launch { address.keep() }
         runCurrent()
@@ -264,9 +268,10 @@ class SwiftTokensTest {
         checkNotNull(registered)(true)
         runCurrent()
         assertEquals("wren-4", held.value.push, "Kit knows the address before")
-        // Firebase told it by itself while Kit was still there.
-        address.newToken("wren-3", over = before)
+        // Firebase told it by itself while Kit was still there: its turn comes after that delete.
+        address.newToken("wren-3", before)
         runCurrent()
+        assertEquals("wren-4", held.value.push)
         assertEquals(1, sent.count { "out-Rook" in it })
     }
 

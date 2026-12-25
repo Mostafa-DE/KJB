@@ -13,7 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 /** Firebase's addresses as KJB's wake-ups use them (Android's FirebaseTokens; a fake in tests). Never throws. */
 interface PushTokens {
-    /** Firebase was started in this run of KJB, so an address it gave may be known to friends. */
+    /** Firebase was started in this run of KJB, or is asked to and has not answered yet, so an address it gave may be known to friends. */
     val started: Boolean
 
     /** This phone's wake-up address, made when there is none; null without one (no setup, no network). */
@@ -48,15 +48,20 @@ class PushAddress(
      * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
      * is kept. With none kept, [keep] is already trying, and a retry here would delete the new address
      * ([check]), so Firebase would make another and call this again (council c2 round 3). One kept that the server did
-     * not take is told by [keep], which the changed address starts (council c2 round 4). [over]: as in [Huddle.setPush].
+     * not take is told by [keep], which the changed address starts (council c2 round 4). One told before the last goodbye
+     * is not kept after it. [counts]: asked of Huddle's state first ([SwiftTokens.telling]).
      */
-    fun newToken(token: String, over: HuddleState? = null): Job = scope.launch {
-        if (huddle.setPush(token, over) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
-        try {
-            delay(RETRY_MS)
-            untilAddressed(whileKept = true)
-        } finally {
-            retrying.unlock()
+    fun newToken(token: String, counts: (HuddleState) -> Boolean = { true }): Job {
+        val gone = huddle.partings
+        return scope.launch {
+            val state = huddle.state.first()
+            if (!counts(state) || huddle.setPush(token, over = state, gone = gone) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
+            try {
+                delay(RETRY_MS)
+                untilAddressed(whileKept = true)
+            } finally {
+                retrying.unlock()
+            }
         }
     }
 
@@ -72,14 +77,17 @@ class PushAddress(
 
     /**
      * [check] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS], or at once when the
-     * friends or the address change: a friend who goes must not keep a live address for the rest of a wait.
+     * friends or the address change, also when one went during the try: a friend who goes must not keep a live address for
+     * the rest of a wait.
      */
     private suspend fun untilAddressed(whileKept: Boolean = false) {
         var wait = RETRY_MS
         while (true) {
             // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
+            val gone = huddle.partings
             if (check(whileKept)) return
+            if (huddle.partings != gone) continue
             withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
             wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
@@ -94,6 +102,7 @@ class PushAddress(
      * makes one then and a second try beside it would delete one more (Grok review, c2fix round 3).
      */
     suspend fun check(whileKept: Boolean = false): Boolean = addressing.withLock {
+        val gone = huddle.partings
         val state = huddle.state.first()
         if (whileKept && state.push == null) return@withLock true
         if (state.push == null && (state.friends.isNotEmpty() || tokens.started) && !tokens.deleteToken()) {
@@ -105,7 +114,7 @@ class PushAddress(
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false
         }
-        if (!huddle.setPush(token, over = state)) {
+        if (!huddle.setPush(token, over = state, gone = gone)) {
             log("huddle push: wake-up address not kept (not_written, or a friend went), tried again")
             return@withLock false
         }

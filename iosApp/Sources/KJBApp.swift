@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     }
 }
 
-/// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; each step is made on the main one.
+/// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; each step is asked for on the main one, and Firebase may answer on any.
 final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
     private var started = false
     /// Apple's token come before the start: Messaging can't be asked till then.

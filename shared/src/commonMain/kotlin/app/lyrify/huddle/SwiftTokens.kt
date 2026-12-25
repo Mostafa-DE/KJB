@@ -5,8 +5,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.concurrent.Volatile
 
 /**
- * Firebase Messaging on the iPhone, as KJBApp.swift holds it: Kotlin cannot reach the SDK, so Swift does each step on the
- * main thread and answers by a call.
+ * Firebase Messaging on the iPhone, as KJBApp.swift holds it: Kotlin cannot reach the SDK, so Swift asks for each step on
+ * the main thread and answers by a call, on any.
  */
 interface SwiftFirebase {
     /** Starts Firebase, once however often it is asked; false on a build without its config. */
@@ -30,7 +30,7 @@ interface SwiftFirebase {
 
 /**
  * The iPhone's [PushTokens], over [firebase]. Each step is waited for only so long, as one that never answers would keep
- * [PushAddress] from its next try; an answer that comes later is let go, but that Firebase runs ([started]).
+ * [PushAddress] from its next try; an answer that comes later is let go, but for whether Firebase runs ([started]).
  */
 class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     @Volatile
@@ -71,12 +71,15 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
         return done
     }
 
-    private suspend fun start(): Boolean = answered(ANSWER_MS) { answer ->
-        firebase.start { runs ->
-            if (runs) started = true
-            answer(runs)
-        }
-    } == true
+    private suspend fun start(): Boolean {
+        started = true
+        return answered(ANSWER_MS) { answer ->
+            firebase.start { runs ->
+                started = runs
+                answer(runs)
+            }
+        } == true
+    }
 
     private suspend fun <T> answered(withinMs: Long, ask: ((T) -> Unit) -> Unit): T? = withTimeoutOrNull(withinMs) {
         CompletableDeferred<T>().also { answer -> ask { answer.complete(it) } }.await()
