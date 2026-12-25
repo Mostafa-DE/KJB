@@ -1,6 +1,7 @@
 package app.lyrify.huddle
 
 import app.lyrify.SecureRandom
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -83,6 +84,9 @@ class SwiftTokensTest {
     }
     private val tokens = SwiftTokens(firebase)
 
+    /** The server's next answer waits for it. */
+    private var serving: CompletableDeferred<Unit>? = null
+
     /** Wren's huddle.json, and what the server was sent. */
     private val held = MutableStateFlow(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL))
     private val sent = ArrayList<String>()
@@ -106,6 +110,7 @@ class SwiftTokensTest {
         }
         val server = HuddleClient("kjb.test", "KJB", { request ->
             sent += checkNotNull(request.body).decodeToString()
+            serving?.await()
             HttpAnswer.Answered(if (request.url.endsWith("messages/send")) 201 else 200, emptyMap(), "{}".encodeToByteArray())
         }, clock = { currentTime }, ticks = { currentTime * 1_000_000 })
         return Huddle(storage, server, "kjb.test", listOf("kjb.test"), { currentTime }, SecureRandom(), backgroundScope, HuddleBackupTest.MemoryHuddleLog(), photos = photos, opens = { false })
@@ -340,6 +345,27 @@ class SwiftTokensTest {
         advanceTimeBy(24 * 60 * 60_000)
         assertEquals("wren-11", held.value.push)
         assertEquals(11, asked.count { it == "delete" })
+    }
+
+    @Test
+    fun `a friend who goes while the first address is told has it changed at once`() = runTest {
+        token = { "wren-${asked.count { it == "delete" }}" }
+        val huddle = huddle()
+        backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        runCurrent()
+        val answer = CompletableDeferred<Unit>()
+        serving = answer
+        held.value = held.value.copy(friends = listOf(friend("Kit"), friend("Rook")))
+        runCurrent()
+        assertEquals("wren-1", held.value.push)
+        backgroundScope.launch { huddle.remove("f-Kit") }
+        runCurrent()
+        answer.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("Rook"), held.value.friends.map { it.name })
+        assertEquals("wren-2", held.value.push, "Kit knows the first")
+        advanceTimeBy(24 * 60 * 60_000)
+        assertEquals("wren-2", held.value.push)
     }
 
     @Test
