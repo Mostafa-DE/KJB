@@ -51,6 +51,8 @@ import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.tools_bookmarks
+import app.lyrify.sharedui.tools_bookmarks_none
 import app.lyrify.sharedui.tour_open_player
 import app.lyrify.sharedui.tour_play_song
 import kotlinx.coroutines.delay
@@ -239,8 +241,9 @@ private fun IosShell(settings: Settings) {
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         DockTab.TOOLS -> {
+                                            val bookmarks = rememberBookmarkCount()?.let { if (it > 0) EntryLine.Count(Res.plurals.tools_bookmarks, it) else EntryLine.Text(Res.string.tools_bookmarks_none) }
                                             val huddle = huddleRow()
-                                            ToolsScreen(listOf(ToolRow(Tool.HUDDLE, huddle?.line, badge = huddle?.badge), ToolRow(Tool.SETTINGS, null)), nav::open)
+                                            ToolsScreen(listOf(ToolRow(Tool.BOOKMARKS, bookmarks), ToolRow(Tool.HUDDLE, huddle?.line, badge = huddle?.badge), ToolRow(Tool.SETTINGS, null)), nav::open)
                                         }
                                         else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                     }
