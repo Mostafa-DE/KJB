@@ -91,7 +91,7 @@ import org.jetbrains.compose.resources.stringResource
 fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
     val graph = LocalUiGraph.current
     val library = if (graph.features.otherPlayers) null else graph.library.collectAsStateWithLifecycle().value
-    val songs = if (library == null) ledger else remember(library) { librarySongs(library) }
+    val songs = if (library == null) ledger else produceState(LedgerState(readable = false), library) { value = librarySongs(library) }.value
     FullScreen(onDismiss) {
         var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
         Column(Modifier.fillMaxSize()) {

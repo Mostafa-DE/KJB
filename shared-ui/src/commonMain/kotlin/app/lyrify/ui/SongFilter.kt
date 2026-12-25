@@ -17,6 +17,8 @@ import app.lyrify.sharedui.sort_artist
 import app.lyrify.sharedui.sort_recent
 import app.lyrify.sharedui.sort_title
 import app.lyrify.stats.dateOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -134,13 +136,16 @@ fun ledgerWithoutBooks(ledger: LedgerState, library: Library?): LedgerState {
 /**
  * The library's songs as the song picker lists them on a phone with no ledger of its own ([UiFeatures.otherPlayers]
  * off): the newest added first. Their status is not known, so the picker shows none. Unreadable until the library is read.
+ * Made off the caller's thread, as a library can have thousands.
  */
-internal fun librarySongs(library: LibraryState): LedgerState = when (library) {
-    is LibraryState.Ready -> LedgerState(
-        entries = library.library.songs.associate { song ->
-            song.path to LedgerEntry(song.path, song.title, song.artist, song.album, song.durationMs, LyricsStatus.NOT_FOUND, updatedAt = song.addedAt ?: 0)
-        },
-    )
+internal suspend fun librarySongs(library: LibraryState): LedgerState = when (library) {
+    is LibraryState.Ready -> withContext(Dispatchers.Default) {
+        LedgerState(
+            entries = library.library.songs.associate { song ->
+                song.path to LedgerEntry(song.path, song.title, song.artist, song.album, song.durationMs, LyricsStatus.NOT_FOUND, updatedAt = song.addedAt ?: 0)
+            },
+        )
+    }
     LibraryState.Loading, LibraryState.Unreadable -> LedgerState(readable = false)
 }
 

@@ -90,6 +90,7 @@ import app.lyrify.sharedui.camp_not_joined
 import app.lyrify.sharedui.camp_queue
 import app.lyrify.sharedui.camp_start_with
 import app.lyrify.sharedui.huddle_copy_asked
+import app.lyrify.sharedui.huddle_file_gone
 import app.lyrify.sharedui.huddle_file_no_thanks
 import app.lyrify.sharedui.huddle_file_not_sent
 import app.lyrify.sharedui.huddle_file_note
@@ -213,8 +214,11 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
         return
     }
     if (songs.isEmpty()) {
-        // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
-        LaunchedEffect(Unit) { onDismiss() }
+        // Nothing to send: the songs left the library meanwhile.
+        LaunchedEffect(Unit) {
+            if (kind == CardKind.SONG) lifecycle.launch { toasts.say(Res.string.huddle_file_gone) }
+            onDismiss()
+        }
         return
     }
     var note by rememberSaveable { mutableStateOf("") }
@@ -772,13 +776,17 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val library by graph.library.collectAsStateWithLifecycle()
             val read = (library as? LibraryState.Ready)?.library
             val picked = sheet.song
+            val song = picked?.let { read?.song(it) }
             when {
                 picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
                 // Picked while the library is read: Send to waits for it.
                 read == null -> Unit
-                // Gone from the library meanwhile: pick again.
-                else -> read.song(picked)?.let { SendToFriendSheet(listOf(it), CardKind.SONG, null, to = sheet.friend, onDismiss = close) }
-                    ?: SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
+                song != null -> SendToFriendSheet(listOf(song), CardKind.SONG, null, to = sheet.friend, onDismiss = close)
+                // Not in the library (any more): said, and pick again.
+                else -> LaunchedEffect(picked) {
+                    scope.launch { toasts.say(Res.string.huddle_file_gone) }
+                    onSheet(sheet.copy(song = null))
+                }
             }
         }
         is HuddleSheet.Rename -> {
