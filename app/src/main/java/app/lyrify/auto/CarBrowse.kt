@@ -34,7 +34,7 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.BooksGraph
-import app.lyrify.books.asBook
+import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
@@ -121,7 +121,7 @@ class CarBrowse(
     private val covers = CarCovers.uris(context)
 
     /** `books.json`: where a book's file picked in the car plays its book from. */
-    private val books = BooksGraph.store(context).state
+    private val books = BooksGraph.store(context)
 
     init {
         // Recent queues follows the queues: a car showing it hears when one comes or goes.
@@ -230,10 +230,10 @@ class CarBrowse(
                     // Music picked in a Camp plays now for everyone; anything else plays here, its host on its own (5.3).
                     val music = play.songs.drop(play.start).filter { song -> data.library.song(song.path)?.let { !it.isAudiobook && !it.isPodcast } == true }
                     taken = music.firstOrNull() == play.songs.getOrNull(play.start) && campPick(music)
-                    if (!taken) core.switch { it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now()) }
+                    if (!taken) core.switchAsBook({ data.library }, books) { it.play(play.songs, play.start, play.source, core.now()) }
                 }
                 // Refused in the host's copy of its Camp queue: the player stays where it is, as for a pick its Camp took.
-                is TreePlay.InQueue -> taken = !core.switch { it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now()) }
+                is TreePlay.InQueue -> taken = !core.switchAsBook({ data.library }, books) { it.jump(play.queueId, play.index, core.now()) }
                 is TreePlay.Shuffle -> core.switch(Move.START) { it.shuffle(play.songs, play.source, core.shuffleRandom(), core.now()) }
                 TreePlay.Resume -> Unit
                 null -> {

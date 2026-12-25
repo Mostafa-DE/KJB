@@ -689,13 +689,14 @@ class BookStartTest {
             "switchAsBook { it.play(songs, start, source, core.now()) }",
             "switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }",
             "switchAsBook { it.jump(queueId, index, core.now()) }",
+            "core.switchAsBook({ library() }, bookStore, move, change)",
         ).forEach { start -> assertTrue(start, connection.contains(start)) }
         assertTrue(connection.contains("resuming?.cancel()"))
         assertFalse(connection.contains("core.switch { it.play(songs, start, source"))
         assertTrue(connection.contains("core.switch(Move.START) { it.shuffle(songs, source"))
         assertTrue(connection.contains("core.switch { book -> book.play(songs, start, source, core.now())"))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
-        assertTrue(car.contains("it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now())"))
-        assertTrue(car.contains("it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now())"))
+        assertTrue(car.contains("core.switchAsBook({ data.library }, books) { it.play(play.songs, play.start, play.source, core.now()) }"))
+        assertTrue(car.contains("core.switchAsBook({ data.library }, books) { it.jump(play.queueId, play.index, core.now()) }"))
     }
 }

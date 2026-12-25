@@ -194,7 +194,7 @@ internal class OkioSongStateFiles(
         scope = scope,
     )
 
-    /** Throws when `song-state.json` cannot be read: its owner then writes nothing over it. */
+    /** Throws when `song-state.json` cannot be read: its owner then writes nothing over it till it is. */
     override suspend fun load(): SongState = store.data.first()
 
     override suspend fun save(state: SongState): Boolean =
