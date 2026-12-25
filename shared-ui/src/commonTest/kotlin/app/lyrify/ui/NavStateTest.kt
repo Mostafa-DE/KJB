@@ -65,6 +65,20 @@ class NavStateTest {
         assertEquals(DockTab.entries.size + 1, keys.size)
     }
 
+    @Test
+    fun aPageTheShellLacksLeavesThePersonWhereTheyWere() {
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS)) { it !is Page.Settings }
+        nav.open(album)
+        nav.show(FullScreen.Player)
+        val (state, opened) = nav.state to nav.opened
+        // Settings lives on another tab, and a page asked for closes the player.
+        nav.open(Page.Settings())
+        assertEquals(state, nav.state)
+        assertEquals(opened, nav.opened)
+        nav.open(artist)
+        assertEquals(listOf(album, artist), nav.state.pages)
+    }
+
     /** A value that is not KJB's saved text, as 2.x stored its tab. */
     private enum class Tab2x { NOW }
 }

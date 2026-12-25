@@ -670,7 +670,7 @@ data class NavState(
         }
 
         /** Keeps a [Navigator] across a turn of the phone and process death; anything else saved there (2.x's tab) starts over. */
-        fun saver(lastTab: DockTab): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab)) })
+        fun saver(lastTab: DockTab, has: (Page) -> Boolean): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab), has) })
 
         private fun dockTab(name: String): DockTab? = DockTab.entries.firstOrNull { it.name == name }
 
@@ -808,9 +808,12 @@ private val JSON = Json { ignoreUnknownKeys = true }
 @Immutable
 data class PageOpened(val page: Page?, val count: Int)
 
-/** The shell's [NavState], one per activity; pages move around through it ([LocalNavigator]). Main thread only. */
+/**
+ * The shell's [NavState], one per activity; pages move around through it ([LocalNavigator]). Main thread only. [has]:
+ * whether the shell has a page's screen; asked for one it lacks, everything stays as it is.
+ */
 @Stable
-class Navigator(initial: NavState) {
+class Navigator(initial: NavState, private val has: (Page) -> Boolean = { true }) {
     var state: NavState by mutableStateOf(initial)
         private set
 
@@ -885,8 +888,8 @@ val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No Navigator: 
 
 /** The shell's [Navigator] from [start], kept across a turn of the phone; the newest activity's is [newestNavigator]. */
 @Composable
-fun rememberNavigator(lastTab: DockTab, start: () -> NavState): Navigator {
-    val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(start()) }
+fun rememberNavigator(lastTab: DockTab, has: (Page) -> Boolean = { true }, start: () -> NavState): Navigator {
+    val nav = rememberSaveable(saver = NavState.saver(lastTab, has)) { Navigator(start(), has) }
     DisposableEffect(nav) {
         newestNavigator = nav
         onDispose { if (newestNavigator === nav) newestNavigator = null }
