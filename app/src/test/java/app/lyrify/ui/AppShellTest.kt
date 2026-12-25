@@ -810,6 +810,17 @@ class AppShellTest {
     }
 
     @Test
+    fun theTourOnTheRealShellNamesOnlyWhatThisPhonesKjbHas() {
+        val stops = mapOf(TourStop.TABS to "tour_tabs_body_folder", TourStop.SEARCH to "tour_search_body_names", TourStop.TOOLS to "tour_tools_body_few")
+        val tour = Tour(TourState(plan = stops.keys.toList()))
+        showShell(tour, track = null) { it.copy(phoneAccess = false, lyricsSearch = false, coversTags = false, tones = false, ai = false) }
+        for ((stop, words) in stops) {
+            compose.waitUntil("the tour's $stop says $words", 10_000) { compose.onAllNodes(hasText(sharedWords(words))).fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnUiThread { tour.next() }
+        }
+    }
+
+    @Test
     fun aDoubleTapOnASongInTheRealShellMakesItAFavouriteAndSaysSo() {
         val playlists = LibraryGraph.playlists(compose.activity.application)
         val lantern = song("Music/Paper Lantern.mp3").ref
@@ -898,7 +909,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -908,6 +919,7 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                    override val features = has(app.features)
                     override val huddle get() = huddle ?: app.huddle
                     override val playlists = playlistStore ?: app.playlists
                 }
