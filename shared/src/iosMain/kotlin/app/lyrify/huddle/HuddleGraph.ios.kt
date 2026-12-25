@@ -274,18 +274,7 @@ class IosHuddleGraph(
      * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
      */
     val camp: Camp = Camp(
-        object : CampLink by campLink(huddle) {
-            /** The last posts of a Camp that is over (F-13), its live link let go: under way, so iOS gives the time. */
-            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
-                val share = Share()
-                if (camp.view.value.phase !in Camp.LIVE) share.take()
-                try {
-                    return huddle.post(friendId, wake, make)
-                } finally {
-                    share.end()
-                }
-            }
-        },
+        campLink(huddle),
         files,
         scope,
         // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
@@ -667,7 +656,11 @@ class IosHuddleGraph(
         // A Camp behind the front held it, till it was over or KJB went to sleep, in a call or silent.
         scope.launch(Dispatchers.Main.immediate) {
             socket?.held?.collect { held ->
-                if (!held) closeLink()
+                if (!held) {
+                    // Once a Camp that ended says so.
+                    delay(100)
+                    if (camp.view.value.phase !in Camp.LIVE) closeLink()
+                }
                 finishParts()
             }
         }
