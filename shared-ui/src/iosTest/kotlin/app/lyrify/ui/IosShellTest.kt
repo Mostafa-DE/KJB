@@ -476,7 +476,7 @@ class IosShellTest {
         waitForIdle()
         val nav = checkNotNull(newestNavigator)
         val before = nav.state
-        for (page in listOf(Page.Settings(), Page.ForYou, Page.Listening, Page.Trash)) {
+        for (page in listOf(Page.CoversTags, Page.ForYou, Page.Listening, Page.Trash)) {
             runOnUiThread { nav.open(page) }
             waitForIdle()
             assertEquals(before, nav.state, "$page")
@@ -533,10 +533,10 @@ class IosShellTest {
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
         val here = checkNotNull(newestNavigator).state
-        // The shell's own saved state, but for Settings on top, as a KJB that had its screen would have kept it.
+        // The shell's own saved state, but for Covers & tags on top, as a KJB that had its screen would have kept it.
         var changed = 0
         val kept = runOnUiThread { checkNotNull(registry).performSave() }.mapValues { (_, values) ->
-            values.map { if (it == here.encode()) here.open(Page.Settings()).encode().also { changed++ } else it }
+            values.map { if (it == here.encode()) here.open(Page.CoversTags).encode().also { changed++ } else it }
         }
         assertEquals(1, changed)
         runOnUiThread { registry = null }

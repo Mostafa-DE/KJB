@@ -198,7 +198,7 @@ private fun IosShell(settings: Settings) {
                                 val shows = LocalLayerHeaded.current
                                 LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                 val page = shown.stack.lastOrNull()
-                                if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
+                                if (page != null) screenOf(page)?.invoke(settings) else when (shown.tab) {
                                     DockTab.LIBRARY -> LibraryPage(
                                         tabsMark = Modifier.tourTarget(TourStop.TABS),
                                         barMark = { tab -> Modifier.tourTarget(dockStop(tab)) },
@@ -290,8 +290,8 @@ private fun WindowTheme() {
     }
 }
 
-/** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
-private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
+/** The screen of [page] on the iPhone, given the settings; null while it has none, no `else`, so a new page has to be placed here. */
+private fun screenOf(page: Page): (@Composable (Settings) -> Unit)? = when (page) {
     is Page.CollectionPages -> { { CollectionPage(page) } }
     is Page.SearchAll -> { { SearchAllPage(page) } }
     is Page.Huddle -> {
@@ -302,11 +302,28 @@ private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
     }
     is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
     is Page.QueuePages -> { { QueuePage(page) } }
+    is Page.Settings -> { { IosSettingsScreen(it, page.section) } }
+    Page.LibraryTabs -> {
+        {
+            val nav = LocalNavigator.current
+            LibraryTabsScreen(it, rememberSettingsChange()) { nav.back() }
+        }
+    }
+    is Page.BottomBar -> {
+        {
+            val nav = LocalNavigator.current
+            BottomBarScreen(it, rememberSettingsChange(), page.found) { nav.back() }
+        }
+    }
+    Page.FoldersToSkip -> { { FoldersToSkipPage() } }
+    Page.HiddenSongs -> { { HiddenSongsPage() } }
+    Page.SplitArtists -> { { SplitArtistsPage() } }
+    Page.Licences -> { { LicencesPage(IOS_LICENCE_ROWS) } }
+    is Page.Licence -> { { IosLicencePage(page) } }
     is Page.ListeningPages, is Page.SuggestionPages,
     is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
     is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
-    is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,
-    is Page.BottomBar, is Page.WidgetSettings, Page.Licences, is Page.Licence,
+    Page.NeverSuggest, Page.SuggestionsHealth, is Page.WidgetSettings,
     -> null
 }
 
