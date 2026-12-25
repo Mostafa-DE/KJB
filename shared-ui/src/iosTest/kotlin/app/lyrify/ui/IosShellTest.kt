@@ -171,9 +171,9 @@ class IosShellTest {
         waitFor(hasText("Add a photo"))
     }
 
-    /** The day the iPhone's song files are real, its Settings has their rows. */
+    /** The day the iPhone's song files are real, so is the flag its Settings' rows for them go by (SettingsPageTest). */
     @Test
-    fun settingsHasTheRowsForSongFilesExactlyWhereTheIphoneHasSongFiles() =
+    fun theFlagForSongFilesIsOnExactlyWhereTheIphoneHasSongFiles() =
         assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test

@@ -219,9 +219,9 @@ class LicencesTest {
         val listed = IPHONE_SHIPS.values.flatten()
         assertEquals(emptyList<String>(), linked.filter { module -> listed.none { module.startsWith(it) } })
         assertEquals(emptyList<String>(), listed.filter { row -> linked.none { it.startsWith(row) } })
-        // Each library a row gives a version is linked at that one, and the NOTICE has every one of them.
+        // Each library a row gives a version is linked at that one, and the row's own item in the NOTICE has every one of them.
         val parts = Regex("""Shipped\(\s*"([^"]+)",\s*"([^"]+)"""").findAll(File(IPHONE_LIST).readText()).associate { it.groupValues[1] to it.groupValues[2] } + KOTLIN_SHIPPED.associate { it.name to it.parts }
-        val noticed = VERSION.findAll(File(IPHONE_TEXTS, "NOTICE.txt").readText()).map { it.value }.toSet()
+        val notice = items(File(IPHONE_TEXTS, "NOTICE.txt").readText())
         IPHONE_SHIPS.filterValues { it.isNotEmpty() }.forEach { (name, modules) ->
             val said = VERSIONED.findAll(parts.getValue(name)).associate { it.groupValues[1] to it.groupValues[2] }
             assertEquals(name, VERSION.findAll(parts.getValue(name)).map { it.value }.toList(), said.values.toList())
@@ -230,7 +230,8 @@ class LicencesTest {
             said.forEach { (library, version) ->
                 assertEquals("$name: $library", setOf(version), own.filter { library in it }.map { it.substringAfterLast(':') }.toSet())
             }
-            assertEquals("$name in the NOTICE", emptySet<String>(), said.values.toSet() - noticed)
+            val noticed = notice.filter { isFor(it, name) }.flatMap { item -> VERSION.findAll(item.replace(LICENCE_VERSION, "")).map { it.value } }
+            assertEquals("$name in the NOTICE", emptySet<String>(), said.values.toSet() - noticed.toSet())
         }
     }
 
@@ -246,10 +247,13 @@ class LicencesTest {
     }
 
     /** Those of [names] that no item of [notice] is headed by: an item's names stand before its link. */
-    private fun notIn(notice: String, names: List<String>): List<String> {
-        val heads = paragraphs(notice).flatMap { " $it".split(" - ").drop(1) }.flatMap { it.substringBefore(" (").split(", ", " and ") }.map { it.removePrefix("The ") }
-        return names.filter { name -> heads.none { "$it ".startsWith("${NOTICE_NAMES[name] ?: name} ") } }
-    }
+    private fun notIn(notice: String, names: List<String>): List<String> = items(notice).let { items -> names.filter { name -> items.none { isFor(it, name) } } }
+
+    private fun items(notice: String): List<String> = paragraphs(notice).flatMap { " $it".split(" - ").drop(1) }
+
+    /** The NOTICE's [item] is for the row [name]: one of the names it starts with. */
+    private fun isFor(item: String, name: String): Boolean =
+        item.substringBefore(" (").split(", ", " and ").any { "${it.removePrefix("The ")} ".startsWith("${NOTICE_NAMES[name] ?: name} ") }
 
     @Test
     fun `a licence reads as paragraphs that fit the phone's width`() {
@@ -293,6 +297,9 @@ class LicencesTest {
 
         /** A version such as 1.3.14 or 0.164.3191. */
         val VERSION = Regex("""\d+(\.\d+)+""")
+
+        /** A licence's own version, which is no library's. */
+        val LICENCE_VERSION = Regex("""License \d+(\.\d+)+""")
 
         /** A library or its group, and the version said right after it. */
         val VERSIONED = Regex("""([\w.-]+) (\d+(?:\.\d+)+)""")
