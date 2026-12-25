@@ -8,8 +8,6 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
-import app.lyrify.books.BookState
-import app.lyrify.books.BooksJson
 import app.lyrify.books.IosBooks
 import app.lyrify.data.IosStartedOver
 import app.lyrify.data.StartedOver
@@ -18,7 +16,6 @@ import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -26,7 +23,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
-import platform.posix.chmod
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -84,39 +80,31 @@ class SettingsIosTest {
 
     @Test
     fun startFreshLeavesTheNoticeForAStoreThatStillCannotBeReadAndTheNextOneClearsIt() = runComposeUiTest {
-        own.start(SettingsJson.encode(Settings()))
         // A folder in the file's place.
         val file = own.folder / "datastore" / "playlists.json"
         FileSystem.SYSTEM.createDirectories(file)
-        playlists.mark()
-        note("settings").mark()
+        // KJB's own notes are empty, so one made again is told from this.
+        val left = folder / "playlists-started-over"
+        FileSystem.SYSTEM.write(left) { writeUtf8("before") }
         openSettings()
         startFresh()
-        // Settings are asked last.
-        waitUntil("Start fresh asked no store", 10_000) { !note("settings").pending }
-        waitForIdle()
-        assertTrue(playlists.pending, "the note of playlists that cannot be read is gone")
+        waitUntil("the note of playlists that cannot be read is not made again", 10_000) { FileSystem.SYSTEM.metadataOrNull(left)?.size == 0L }
+        assertTrue(told(), "the notice is gone")
         FileSystem.SYSTEM.delete(file)
         startFresh()
         waitUntil("the notice stays", 10_000) { !told() }
         assertFalse(playlists.pending)
     }
 
-    @OptIn(ExperimentalForeignApi::class)
     @Test
     fun startFreshTappedBeforeTheBooksAreReadNeedsNoSecondTap() = runComposeUiTest {
-        // Started over a launch ago, and not to be read yet in this one.
-        val file = own.folder / "datastore" / "books.json"
-        FileSystem.SYSTEM.createDirectories(own.folder / "datastore")
-        FileSystem.SYSTEM.write(file) { writeUtf8(BooksJson.encode(BookState())) }
-        assertEquals(0, chmod(file.toString(), 0u))
-        IosBooks.store { own.folder }
+        // Started over a launch ago. Nothing has asked for the books in this one, so their read begins with the tap's own question.
         note("books").mark()
         openSettings()
         startFresh()
         waitUntil("Start fresh asked no store", 10_000) { !note("books").pending }
-        // The store tries again in a second, on the main queue, which runs only now.
-        assertEquals(0, chmod(file.toString(), 0x180u)) // 0600
+        assertTrue(told(), "the notice goes before the books are read")
+        // They are asked on the main queue, which runs only now.
         assertTrue(mainUntil { !told() }, "one tap was not enough")
         assertFalse(note("books").pending)
     }

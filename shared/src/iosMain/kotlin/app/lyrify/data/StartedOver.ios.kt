@@ -15,7 +15,6 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
 import kotlin.experimental.ExperimentalObjCRefinement
@@ -53,8 +52,8 @@ object IosStartedOver {
             IosPlayerGraph.graph.extras.readable
         }
         "books" -> withContext(Dispatchers.Main) {
-            // Ready only once books.json could be read, so not waited for without end, with the note gone meanwhile.
-            withTimeoutOrNull(BOOKS_WAIT_MS) { IosBooks.store().ready.first { it } } != null
+            IosBooks.store().ready.first { it }
+            IosBooks.store().readable
         }
         RecentSearchesFile.NOTE -> IosSearch.recent().run {
             state.first { it != null }
@@ -62,7 +61,4 @@ object IosStartedOver {
         }
         else -> true
     }
-
-    /** Past a store's second try, a second after the first. */
-    private const val BOOKS_WAIT_MS = 3_000L
 }
