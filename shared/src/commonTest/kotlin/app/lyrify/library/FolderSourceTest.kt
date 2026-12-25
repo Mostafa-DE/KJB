@@ -199,6 +199,9 @@ class FolderSourceTest {
         write("Music/Paper Lantern.lrc")
         write("Music/cover.jpg")
         write("Music/Lowtide")
+        // As often videos as songs, in a person's own files.
+        write("Music/Night Ferry.mp4")
+        write("Music/Tide Bell.3gp")
 
         assertEquals(listOf("Music/Harbour Glass.OGA", "Music/Kit Tin Roof.opus", "Music/Night Ferry.mka", "Music/Tide Bell.ogg"), source.notPlayable())
         assertEquals(listOf("Paper Lantern"), songs().map { it.title })

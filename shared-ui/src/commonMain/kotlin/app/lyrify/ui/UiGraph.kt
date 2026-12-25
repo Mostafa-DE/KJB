@@ -101,6 +101,9 @@ interface UiGraph {
     /** Friends' song files ([FriendSongButton], the Camp's sheets, Huddle's sheets and Sent to you). */
     val songFiles: SongFilesPort
 
+    /** Whether KJB on this phone plays a file with this [ending], without its dot: a friend's song that it can't play is not offered. */
+    fun plays(ending: String): Boolean
+
     /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
     val player: PlayerUiPort
 
