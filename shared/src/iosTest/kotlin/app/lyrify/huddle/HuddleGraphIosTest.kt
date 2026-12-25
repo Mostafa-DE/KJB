@@ -20,6 +20,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
 import app.lyrify.player.AvNodeGraph
+import app.lyrify.player.CoverFound
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.Move
 import app.lyrify.player.OfflineOutput
@@ -114,6 +115,7 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIRectFill
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
@@ -277,7 +279,7 @@ class HuddleGraphIosTest {
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read) = IosHuddleGraph.graph(
         { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
         awake = { expired ->
             calls.update { it + "asked" }
@@ -285,6 +287,7 @@ class HuddleGraphIosTest {
             { calls.update { it + "given back" } }
         },
         paths = paths,
+        picture = picture,
     ) {
         startedAsked++
         started
@@ -1578,6 +1581,39 @@ class HuddleGraphIosTest {
         if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
         assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
         assertContentEquals(friendsCover(assertNotNull(AvTagReader().artwork(tagged))), nows.firstNotNullOf { it.cover }.jpeg)
+    }
+
+    @Test
+    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
+        val reads = MutableStateFlow(0)
+        launch(http = kits(), library = library, picture = { of -> if (reads.updateAndGet { it + 1 } == 1) null else of.read() })
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        assertTrue(mainUntil(20.seconds) { reads.value == 1 }, "never read")
+        plays(1, song, began, SharedPlays.HEARTBEAT_MS)
+        assertTrue(mainUntil(20.seconds) { reads.value == 2 }, "not read again")
+        // One read later than COVER_WAIT_MS goes with the song's next now.
+        if (!mainUntil(3.seconds) { nows.any { it.cover != null } }) plays(1, song, began, 2 * SharedPlays.HEARTBEAT_MS)
+        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
+        assertEquals(2, reads.value)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a cover of any shape goes to friends square and a small one as large as it is`() {
+        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
+        for ((width, height) in listOf(48 to 48, 96 to 96, 97 to 97, 40 to 30, 30 to 40, 200 to 96, 95 to 1_000, 1_200 to 1_200)) {
+            val image = UIGraphicsImageRenderer(CGSizeMake(width.toDouble(), height.toDouble()), format).imageWithActions {
+                UIColor.blueColor.setFill()
+                UIRectFill(CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()))
+            }
+            val jpeg = checkNotNull(UIImageJPEGRepresentation(image, 0.85))
+            val made = assertNotNull(friendsCover(checkNotNull(jpeg.bytes).readBytes(jpeg.length.toInt())), "none of $width x $height")
+            val side = minOf(width, height, Messages.COVER_PX).toDouble()
+            assertEquals(side to side, checkNotNull(made.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = made.size.toULong())) }).size.useContents { this.width to this.height }, "of $width x $height")
+        }
     }
 
     @OptIn(ExperimentalForeignApi::class)
