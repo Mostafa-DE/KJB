@@ -5442,7 +5442,7 @@ class Camp(
         const val KEPT_WAIT_MS: Long = 120_000
 
         /** A member asks the host for a missing song again after this long while no card of it came, [NEEDS_MAX] times in all. */
-        const val NEED_AGAIN_MS: Long = 10_000
+        const val NEED_AGAIN_MS: Long = 15_000
         private const val NEEDS_MAX = 3
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
