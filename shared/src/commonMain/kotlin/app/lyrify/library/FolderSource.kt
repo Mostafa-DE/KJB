@@ -222,6 +222,8 @@ class FolderSource(
                     currentCoroutineContext().ensureActive()
                     try {
                         file.copyTo(parts.getValue(file))
+                        // The library lists no song with nothing in it.
+                        if (file.type != LYRICS && files.metadata(parts.getValue(file)).size == 0L) throw IOException("${file.name} is empty")
                     } catch (e: IOException) {
                         if (e is NoRoomException) throw e
                         failed += file.name

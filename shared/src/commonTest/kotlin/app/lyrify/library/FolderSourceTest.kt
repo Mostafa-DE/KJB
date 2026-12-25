@@ -584,6 +584,14 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a song file with nothing in it is told of and not put in and the others are imported`() = runTest {
+        val imported = source.importFiles(listOf(picked("Kite.mp3"), picked("Tide Bell.mp3", ""), picked("Tide Bell.lrc"), picked("Paper Lantern.mp3")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Kite.mp3"), SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), emptyList(), listOf("Tide Bell.mp3", "Tide Bell.lrc")), imported)
+        assertEquals(mapOf("Kite.mp3" to "Kite.mp3", "Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
+    }
+
+    @Test
     fun `an import ends at the first song with no room and counts those it left out`() = runTest {
         val asked = mutableListOf<String>()
         fun full(name: String) = Picked("Rips", name) { path ->
