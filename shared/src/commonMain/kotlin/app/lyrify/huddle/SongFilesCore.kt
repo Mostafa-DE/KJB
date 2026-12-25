@@ -44,6 +44,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okio.FileSystem
@@ -269,8 +271,10 @@ const val READY_AHEAD_MS: Long = 10_000
  * [SongFiles.KEEP_MS] after it ended, so a friend's Ask again finds the song. While it uploads, the SHA-256 of each part's
  * plain bytes as first [sealed] (fx17): a part's records always take the same nonces, so it only ever goes from those bytes.
  * The friends on 4.4 whose card went at once with the file on request ([SongFile.onRequest], u6), till they answer
- * ([asked]): it goes up once one needs it, or at [askedUntil]; a friend who has the song gives back their token.
+ * ([asked]): it goes up once one needs it, or at [askedUntil]; a friend who has the song gives back their token. [forCamp]:
+ * sent for a Camp this phone has not left since, nor heard the end of.
  */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SentFile(
     val fileId: String,
@@ -290,6 +294,7 @@ data class SentFile(
     val sealed: Map<Int, String> = emptyMap(),
     val asked: List<String> = emptyList(),
     val askedUntil: Long = 0,
+    @EncodeDefault(EncodeDefault.Mode.NEVER) val forCamp: Boolean = false,
 )
 
 /**
@@ -472,7 +477,8 @@ class SongFiles(
     private val camps = AtomicLong(0)
 
     /**
-     * By file id, the number of the last Camp whose fetch or play used its row's part ([fetch], [playable]), only ever raised:
+     * By file id, the number of the last Camp whose fetch or play used its row's part ([fetch], [playable]), or that this
+     * phone sent it for ([send]), only ever raised:
      * a Camp end takes back only what no later Camp holds, and a later Camp is not handed what an end still to come takes.
      */
     private val campOf = ConcurrentMap<String, Long>()
@@ -551,7 +557,7 @@ class SongFiles(
 
     /**
      * The friends' song files still under way queued again now (a Camp's are the Camp's), a kept one's token left in its slot
-     * (a Camp's too), and this phone's uploads: at [start], and each time KJB comes to the front (fx8), so a save or an
+     * (a Camp's too), and this phone's uploads, a Camp's first: at [start], and each time KJB comes to the front (fx8), so a save or an
      * upload that waited for All files access goes on at once, not at the job's backoff.
      */
     suspend fun resume() {
@@ -564,7 +570,10 @@ class SongFiles(
             book.incoming.filter { it.stage in UNDER_WAY && it.file.campId == null }.forEach { phone.receiveLater(it.fileId, wifiOnly && !arrival(it).complete) }
             // A token left on a kept row (its ack had no answer, or KJB stopped before it went): its job acks it, on any network.
             book.incoming.filter { it.stage == FileStage.SAVED && !it.temporary && it.file.token != null && it.file.expiresAt > clock() }.forEach { phone.receiveLater(it.fileId, false) }
-            book.sent.filter { it.owner != null && !it.done }.forEach { phone.sendLater(it.fileId) }
+            book.sent.filter { it.owner != null && !it.done }.forEach {
+                phone.sendLater(it.fileId)
+                if (it.forCamp) phone.sendFirst(it.fileId)
+            }
         }
         giveBack(book()?.owed.orEmpty())
     }
@@ -598,6 +607,8 @@ class SongFiles(
         sentFiles.value.any { sent -> sent.hash == hash && sent.owner != null && !sent.done && uploadedAt[sent.fileId]?.let { clock() - it < STALL_END_MS } == true }
 
     private suspend fun send(path: String, song: CardSong, all: List<Friend>, note: String?, campId: String?, onRequest: Boolean = false, askers: Map<String, CardSong> = emptyMap()): SendAnswer {
+        // The Camp this send is for, as [fetch]'s.
+        val camp = camps.load()
         val card = Card(CardKind.SONG, listOf(song), note = clip(note, Messages.NOTE_MAX))
         // An older KJB reads no file, nor any KJB one of a format it cannot play (its card drops it, c5): the song's card alone.
         all.filter { it.level < Messages.FILE_LEVEL || !CutFormats.reads(path) }.forEach { friends.send(it.id, askers[it.id]?.let { asked -> card.copy(songs = listOf(asked)) } ?: card) }
@@ -615,7 +626,7 @@ class SongFiles(
         return sending.getOrPutAtomic(hash) { Mutex() }.withLock {
             // Sent before and still there for a while: granted to these friends too, the newest first (one that ended keeps a
             // card for its upload, Grok review).
-            val left = (book() ?: return SendAnswer.NO_ANSWER).sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers) } ?: takers
+            val left = (book() ?: return SendAnswer.NO_ANSWER).sent.lastOrNull { it.hash == hash && it.owner != null && it.expiresAt - clock() > REUSE_MS }?.let { grant(it, takers, cards, askers, camp) } ?: takers
             if (left.isEmpty()) return SendAnswer.SENT
             val owner = newId()
             val key = ByteArray(KEY_BYTES).also(random::nextBytes)
@@ -637,8 +648,9 @@ class SongFiles(
                             made.file, owner, HuddleCrypto.encode(key), hash, path, ext, size, stored.modifiedAt, made.parts, made.expiresAt, song, tokens,
                             waiting = mine.filter { it.campId == null }, asked = asked, askedUntil = if (asked.isEmpty()) 0 else clock() + askMs,
                         )
+                        if (campId != null) campOf.mergeAtomic(made.file, camp) { a, b -> maxOf(a, b) }
                         // Not in the book, nothing would upload it: it goes from the server too, and the send did not go (fx17).
-                        if (change { it.copy(sent = it.sent + sent) } == null) {
+                        if (change { it.copy(sent = it.sent + sent.copy(forCamp = campId != null && camps.load() == camp)) } == null) {
                             server.deleteFile(owner, made.file)
                             return@withContext SendAnswer.NO_ANSWER
                         }
@@ -667,7 +679,7 @@ class SongFiles(
      * [sent] granted to [takers] (their [cards] go once it is uploaded, or now), the ones of [askers] on their ask: the
      * friends it could not take.
      */
-    private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>, askers: Map<String, CardSong>): List<Friend> {
+    private suspend fun grant(sent: SentFile, takers: List<Friend>, cards: List<WaitingCard>, askers: Map<String, CardSong>, camp: Long): List<Friend> {
         val left = ArrayList<Friend>()
         // The cards that go now, once every grant is in: a file that ends meanwhile gives them a new one instead (Grok review).
         val now = ArrayList<Triple<Friend, WaitingCard, SentFile>>()
@@ -683,7 +695,8 @@ class SongFiles(
                     val card = cards.first { it.friendId == friend.id }
                     // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council); a friend still asked's
                     // too, as their first (council).
-                    val kept = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
+                    if (card.campId != null) campOf.mergeAtomic(sent.fileId, camp) { a, b -> maxOf(a, b) }
+                    val kept = change { book -> book.copy(sent = book.sent.map { if (it.fileId == sent.fileId) it.copy(tokens = it.tokens + (friend.id to token), forCamp = it.forCamp || card.campId != null && camps.load() == camp, waiting = if (it.done || card.campId != null || friend.id in it.asked) it.waiting else it.waiting + card) else it }) }
                     // Not kept in the book: a new file for them, as for a friend the server could not grant (fx17).
                     if (kept == null) left += friend else kept.sent.first { it.fileId == sent.fileId }.let { if (it.done || card.campId != null || friend.id in it.asked) now += Triple(friend, card, it) else added += card }
                 }
@@ -1909,7 +1922,7 @@ class SongFiles(
                     val next = afterCamp(book.incoming, auto) { it.fileId in owned }
                     val goesOn = next.filter { it.stage in UNDER_WAY }.mapTo(HashSet()) { it.fileId }
                     stopped = mine.filter { (it.temporary || it.card != null) && it.fileId !in goesOn }.map { it.fileId }
-                    book.copy(incoming = next.map { if ((it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= clock() && it.fileId in cards) it.copy(stage = FileStage.EXPIRED) else it }, owed = book.owed.owing(dropped))
+                    book.copy(incoming = next.map { if ((it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= clock() && it.fileId in cards) it.copy(stage = FileStage.EXPIRED) else it }, owed = book.owed.owing(dropped), sent = book.sent.map { if ((campOf[it.fileId] ?: -1) <= camp) it.copy(forCamp = false) else it })
                 } ?: return@launch
                 stopped.forEach { fileId ->
                     arrivals.remove(fileId)?.let { arrival ->
