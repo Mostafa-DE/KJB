@@ -325,7 +325,7 @@ class LibraryGraphIosTest {
     }
 
     /** Asked for a file's bytes, it never gives them. */
-    private class Never : NSObject(), AVAssetResourceLoaderDelegateProtocol {
+    internal class Never : NSObject(), AVAssetResourceLoaderDelegateProtocol {
         override fun resourceLoader(resourceLoader: AVAssetResourceLoader, shouldWaitForLoadingOfRequestedResource: AVAssetResourceLoadingRequest): Boolean = true
     }
 
