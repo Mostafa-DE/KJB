@@ -171,6 +171,11 @@ class ComponentsIosTest {
     }
 
     @Test
+    fun `a sheet pulled beside its handle goes by them too`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }) { center - Offset(100.dp.toPx(), 0f) }
+    }
+
+    @Test
     fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
         // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
         assertEquals(FriendColors[5], friendColor("f1"))
@@ -186,7 +191,11 @@ class ComponentsIosTest {
     }
 }
 
-/** A flick's moves in dp, 47 in all: over 40 ms short of the touch slop, over 100 till the lift and quick at the end. */
+/**
+ * A flick's moves in dp, 47 in all: over 40 ms short of the touch slop, over 100 till the lift and quick at the end. It
+ * guards against a speed lost at the slop (two of Compose's drag settings off), not against a finger misread inside what
+ * follows it: there its moves before the slop read enough.
+ */
 internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
 
 /**
@@ -196,12 +205,15 @@ internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f)) {
     mainClock.autoAdvance = false
-    node.performTouchInput { down(from()) }
-    moves.forEach { move ->
-        node.performTouchInput { moveBy(way * move) }
-        waitForIdle()
+    try {
+        node.performTouchInput { down(from()) }
+        moves.forEach { move ->
+            node.performTouchInput { moveBy(way * move) }
+            waitForIdle()
+        }
+        node.performTouchInput { up() }
+    } finally {
+        mainClock.autoAdvance = true
     }
-    node.performTouchInput { up() }
-    mainClock.autoAdvance = true
     waitForIdle()
 }
