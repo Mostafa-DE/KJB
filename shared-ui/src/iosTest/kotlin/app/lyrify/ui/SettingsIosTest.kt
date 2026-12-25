@@ -118,22 +118,26 @@ class SettingsIosTest {
             RecentSearchesFile.NOTE to own.folder / "search-history.json",
             "huddle" to folder / "huddle" / "huddle.json",
         )
-        for ((store, file) in files) {
+        // Every store's answer in one failure.
+        val kept = files.mapValues { (store, file) ->
             own.start(SettingsJson.encode(Settings()))
             FileSystem.SYSTEM.delete(file, mustExist = false)
             // A folder in the file's place.
             FileSystem.SYSTEM.createDirectories(file)
             own.start()
-            IosBooks.store { own.folder }
+            val books = IosBooks.store { own.folder }
+            assertTrue(mainUntil { books.ready.value }, "with $store not to be read, the books' first read does not end")
             huddle()
             files.keys.forEach { note(it).mark() }
             // Off the main thread: books are asked on it.
             val left = CoroutineScope(Dispatchers.Default).async { IosStartedOver.startFresh() }
             assertTrue(mainUntil { left.isCompleted }, "with $store not to be read, Start fresh does not end")
-            assertEquals(listOf(store), files.keys.filter { note(it).pending }, "with $store not to be read")
-            letGo()
-            own.close()
+            files.keys.filter { note(it).pending }.also {
+                letGo()
+                own.close()
+            }
         }
+        assertEquals(files.keys.associateWith { listOf(it) }, kept, "the notes kept with each store not to be read")
     }
 
     /** The note of [store], where it leaves it. */
