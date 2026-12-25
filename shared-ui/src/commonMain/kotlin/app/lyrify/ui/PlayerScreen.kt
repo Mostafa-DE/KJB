@@ -455,7 +455,7 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
  * The player's "⋯": the song sheet ([SongMenuSheet], user feedback 2026-11-25 item 86; every list's since 4.3) with
  * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu. "Song info and tags" opens Song
  * info, which has Edit tags at its foot. A file another app opened has no head, as it is not in the library. No row whose
- * feature is off ([UiGraph.offers]).
+ * feature is off ([UiGraph.offers]), nor Share's Lyrics, a song sheet too.
  */
 @Composable
 private fun PlayerMenuSheet(
@@ -492,7 +492,7 @@ private fun PlayerMenuSheet(
         rows = rows,
         onArtist = { name -> onDismiss(); nav.open(Page.Artist(name)) },
         onAlbum = album?.let { at -> { onDismiss(); nav.open(Page.Album(at)) } },
-        onShareLyrics = lyricsShare?.let { { onDismiss(); onRoute(PlayerRoute.SHARE_LYRICS) } },
+        onShareLyrics = lyricsShare?.takeIf { graph.features.songSheets }?.let { { onDismiss(); onRoute(PlayerRoute.SHARE_LYRICS) } },
         onDismiss = onDismiss,
         player = ui,
     ) { row ->

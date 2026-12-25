@@ -381,7 +381,7 @@ class SongMenuSheetTest {
         val every = taps(tools = true, words.keys)
         val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH)
         assertEquals(every - theirs.size, taps(tools = false, words.keys - theirs))
-        // Song info's plays, and Move to trash of a selection.
+        // Song info's plays, never asked for without the tools, so none comes late; and Move to trash of a selection.
         compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }
         compose.waitForIdle()
         assertEquals(listOf("lib_info_format"), listOf("lib_info_format", "lib_info_plays").filter(::there))
@@ -477,10 +477,12 @@ class SongMenuSheetTest {
             CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(out) { SongSheetsHost(sheets, ui) } } }
         }
         val words = listOf("book_mark", "bookmarks_title", "lib_hide", "lib_move_to_trash").map { sharedWords(it) }
-        // Down the sheet.
-        fun shown(): List<String> {
+        fun there() = (words + "Bridge").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        // Down the sheet, once its bookmark is read.
+        fun shown(rows: String): List<String> {
             compose.waitForIdle()
-            return (words + "Bridge").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }.sortedBy { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
+            waitFor("the bookmark $rows", 5_000, ::there) { "Bridge" in there() }
+            return there().sortedBy { compose.onNodeWithText(it).getUnclippedBoundsInRoot().top }
         }
         // From the last thing to tap to the sheet's end.
         fun under(): Float {
@@ -490,10 +492,10 @@ class SongMenuSheetTest {
             val rows = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollAction()))
             return (sheet.getUnclippedBoundsInRoot().bottom - List(rows.fetchSemanticsNodes().size) { rows[it].getUnclippedBoundsInRoot().bottom }.max()).value
         }
-        assertEquals(listOf(words[0], words[1], "Bridge", words[2], words[3]), shown())
+        assertEquals(listOf(words[0], words[1], "Bridge", words[2], words[3]), shown("with rows under it"))
         val end = under()
         out = false
-        assertEquals("with no row under them", listOf(words[0], words[1], "Bridge"), shown())
+        assertEquals(listOf(words[0], words[1], "Bridge"), shown("with no row under it"))
         assertEquals("the line goes with the rows", end, under(), 0.5f)
     }
 

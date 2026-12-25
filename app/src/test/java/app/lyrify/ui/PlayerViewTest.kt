@@ -35,13 +35,18 @@ import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -846,24 +851,45 @@ class PlayerViewTest {
     fun noFeatureAloneGivesThePlayersMenuARowThatOpensNothing() {
         var tools by mutableStateOf(true)
         var sheets by mutableStateOf(true)
+        val shared = mutableListOf<List<String>>()
         over({ app ->
             object : UiGraph by app {
                 override val songTools get() = app.songTools.takeIf { tools }
                 override val features get() = app.features.copy(songSheets = sheets)
+                override val shareSheet = object : ShareSheet {
+                    override fun shareText(text: String): Boolean = error("a song's file is no text")
+
+                    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = Shared.Opened.also { shared += songs.map(title) }
+                }
+
+                @Composable
+                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare = LyricsShare.SYNCED
             }
         }) { PlayerView(Settings()) }
         compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
-        val rows = listOf("player_menu_add_to", "huddle_send", "player_menu_speed", "player_menu_tone", "cut_row", "player_menu_info", "lib_move_to_trash")
-        fun shown(): List<String> {
+        fun words(vararg names: String) = names.map { sharedWords(it) }.toSet()
+        val theirs = words("player_menu_tone", "cut_row", "lib_move_to_trash")
+        val inSheets = words("player_menu_add_to", "huddle_send", "player_menu_info")
+        val always = words(
+            "share", "player_menu_artist", "suggest_more_like", "suggest_keep_mood", "player_menu_speed", "sleep_title", "player_menu_ab", "player_menu_bookmark",
+            "player_menu_play_on", "player_menu_equalizer",
+        ) + "Kit Calloway"
+        // Everything there is to tap on the menu, by its first words; the player is still behind it.
+        val onMenu = hasClickAction() and hasAnyAncestor(hasScrollAction() and hasAnyDescendant(hasText(sharedWords("player_menu_playback"))))
+        fun shown(): List<String?> {
             compose.waitForIdle()
-            return rows.filter { compose.onAllNodes(hasText(sharedWords(it))).fetchSemanticsNodes().isNotEmpty() }
+            return compose.onAllNodes(onMenu).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text }.sortedBy { it.orEmpty() }
         }
-        assertEquals(rows, shown())
+        assertEquals((theirs + inSheets + always).sorted(), shown())
         tools = false
-        assertEquals("without the app's own tools", listOf("player_menu_add_to", "huddle_send", "player_menu_speed", "player_menu_info"), shown())
+        assertEquals("without the app's own tools", (inSheets + always).sorted(), shown())
         tools = true
         sheets = false
-        assertEquals("without the song sheets", listOf("player_menu_speed"), shown())
+        assertEquals("without the song sheets", always.sorted(), shown())
+        // Share lyrics is a song sheet too: Share has only the song to share, so it asks nothing.
+        compose.onNode(onMenu and hasText(sharedWords("share"))).performClick()
+        compose.waitUntil("the song is shared at once", 5_000) { shared.isNotEmpty() }
+        assertEquals(listOf(listOf("Amber Lantern")), shared)
     }
 
     @Test(timeout = TIMEOUT_MS)

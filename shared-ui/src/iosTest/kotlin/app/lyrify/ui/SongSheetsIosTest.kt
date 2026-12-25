@@ -240,10 +240,10 @@ class SongSheetsIosTest {
                 }
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
                 waitFor("Song info")
+                waitFor("Bridge")
                 // The song's head has its artist's and album's links; its bookmark is by its time.
                 assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "1:01"), rows())
                 onNodeWithText("Bookmarks").assertExists()
-                onNodeWithText("Bridge").assertExists()
                 onNodeWithText("Share").performClick()
                 waitTill("the song is shared") { sent.isNotEmpty() }
                 assertEquals(listOf("Paper Lantern"), sent)
