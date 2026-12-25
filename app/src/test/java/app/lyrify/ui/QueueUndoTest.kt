@@ -78,7 +78,8 @@ import org.robolectric.annotation.Config
 /**
  * The Queue sheet's Remove and its Undo (fx6, the owner's 4.2 report: Undo did nothing, the song stayed removed). A song
  * swiped off, or taken out by "Remove from queue", comes back on Undo at its place, the same one when it is in the queue
- * twice, and the song playing keeps playing where it was. The message and its Undo outlive the sheet. Made-up names only.
+ * twice, and the song playing keeps playing where it was. The message and its Undo outlive the sheet. The Queues page too:
+ * what its rows, More, Select and Clear all did is said, and Undo brings the queues back. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], qualifiers = "w412dp-h915dp-xxhdpi")
@@ -419,12 +420,13 @@ class QueueUndoTest {
         compose.runOnUiThread { core.change { it.play(listOf(SongRef("/storage/emulated/0/Music/KJB test/Paper Lantern.mp3")), 0, QueueSource(SourceKind.FOLDER, "older", "Old songs"), now = 2).book } }
         compose.waitForIdle()
         val delete = sharedWords("queue_delete")
+        val said = sharedWords("queue_deleted")
         val read = holdWords("queue_deleted")
         compose.onNodeWithText("Made up", substring = true).performCustomAccessibilityActionWithLabel(delete)
         read.completeExceptionally(IllegalStateException("no words"))
         compose.waitForIdle()
         assertEquals(emptyList<String>(), core.book.value.others.map { it.id })
-        undoIt()
+        undoIt(said)
         assertEquals(listOf(deleted), core.book.value.others.map { it.id })
     }
 
@@ -613,7 +615,7 @@ class QueueUndoTest {
         compose.waitForIdle()
     }
 
-    /** Waits for the message saying [words]: the Queue sheet reads its own after the change. */
+    /** Waits for the message saying [words]: the Queue sheet reads its own after the change, the Queues page before it. */
     private fun says(words: String) {
         runCatching { compose.waitUntil(10_000) { shadowOf(Looper.getMainLooper()).idle(); compose.onAllNodesWithText(words).fetchSemanticsNodes().isNotEmpty() } }
         compose.waitForIdle()

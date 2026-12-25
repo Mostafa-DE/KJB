@@ -123,6 +123,7 @@ class QueueScreensIosTest {
 
     /** Undo on the message shown, once it has reached the player. */
     private fun ComposeUiTest.undoIt() {
+        says("Undo")
         onNodeWithText("Undo").performClick()
         waitUntil(timeoutMillis = 10_000) { asked.last() == "undone" }
     }
