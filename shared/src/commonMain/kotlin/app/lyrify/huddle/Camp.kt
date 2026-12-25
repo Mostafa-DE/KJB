@@ -1469,6 +1469,12 @@ interface CampFiles {
     /** Sends [song]'s file to [friendIds] for the Camp [campId]: a host's answer to a NEED, a member's to its addition. */
     suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean
 
+    /**
+     * [friendId] asked for [song] again in one stay, its [send] done: its card goes once more, with the file and the token
+     * they hold. The song is never uploaded a second time for it.
+     */
+    suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = send(song, listOf(friendId), campId)
+
     /** Whether this phone's upload of the song of [hash] is under way: from its file's make till done, but not once a stall end went by with no part gone up. */
     fun uploading(hash: String): Boolean
 

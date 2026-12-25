@@ -798,6 +798,81 @@ class SongFilesTest {
 
 
     @Test
+    fun `a Camp's card that goes again keeps its file and token, the server full or silent, the song never uploaded twice`() = runTest {
+        for (full in listOf(true, false)) for (uploaded in listOf(true, false)) {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender-$full-$uploaded", server, listOf(wren))
+            val song = sender.song(Random(140).nextBytes(200_000))
+            sender.phone.library += song
+            val files = sender.files(backgroundScope)
+            assertTrue(files.send(song.ref, listOf(wren.id), "c".repeat(22)))
+            val fileId = server.files.keys.single()
+            if (uploaded) assertEquals(FileStep.DONE, files.upload(fileId))
+            if (full) repeat(8) { server.files.getValue(fileId).tokens += "t-other$it" } else server.grants = false
+
+            assertTrue(files.cardAgain(song.ref, wren.id, "c".repeat(22)))
+            assertEquals("files made, full $full, uploaded $uploaded", 1, server.calls.count { it == "create" })
+            val (first, again) = sender.friends.cards.map { it.second }
+            assertEquals(first, again)
+        }
+    }
+
+    @Test
+    fun `A Camp's host asked again for a song uploads it once and sends the same card, one asked in another stay a card that works, end to end`() = runTest {
+        val logs = ArrayList<JdbcHuddleLog>()
+        // On real time, as the test's own clock runs past the song while this waits for the disk.
+        val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun boot() = System.nanoTime() / 1_000_000
+        try {
+            val (hostPhone, _) = huddles(logs)
+            val friend = hostPhone.state.first().friends.single()
+            val server = FakeFiles { 1_000L }
+            val host = Side("host", server, listOf(friend))
+            val song = host.song(Random(141).nextBytes(200_000))
+            host.phone.library += song
+            val files = host.files(backgroundScope)
+            hostPhone.plug(files)
+            val camp = Camp(campLink(hostPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(hostPhone::plug)
+            camp.attach(object : CampPlayer {
+                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to song.ref))
+                override suspend fun copy(song: CardSong, hash: String): CampCopy? = null
+                override suspend fun campSong(song: SongRef): CampSong? = null
+                override fun control(action: CampAction, positionMs: Long?) = Unit
+                override fun playNext(songs: List<SongRef>, play: Boolean) = Unit
+                override fun endWith(songs: List<SongRef>) = Unit
+                override fun keep(campId: String, hostName: String, songs: List<SongRef>) = Unit
+                override fun waitingMove(): Pair<Long, Long?>? = null
+                override fun jump(ahead: Int, positionMs: Long, hash: String, pausedOn: String?) = Unit
+                override fun pick(hash: String, nth: Int) = Unit
+                override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
+            })
+            assertTrue(camp.start(listOf(friend.id), CampSettings()))
+            val campId = checkNotNull(camp.view.value.campId)
+            camp.received(friend, Message.CampSignal("m-join", 1, campId, CampSignalType.JOIN))
+            suspend fun ask(stay: Long, cards: Int) {
+                camp.received(friend, Message.CampSignal("m-need$cards", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
+                withContext(Dispatchers.IO) { withTimeoutOrNull(10_000) { while (host.friends.cards.size < cards) delay(5) } }
+                // The send over, not only its card gone.
+                withContext(Dispatchers.IO) { delay(200) }
+                assertEquals("cards of ask $cards", cards, host.friends.cards.size)
+            }
+            ask(stay = 1, cards = 1)
+            server.grants = false
+            ask(stay = 1, cards = 2)
+            server.grants = true
+            ask(stay = 2, cards = 3)
+            assertEquals("files made", 1, server.calls.count { it == "create" })
+            val (first, again, rejoined) = host.friends.cards.map { it.second.file!! }
+            assertEquals(first, again)
+            assertEquals(first.fileId, rejoined.fileId)
+            assertTrue("the old token was given back", rejoined.token != first.token)
+        } finally {
+            live.cancel()
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
     fun `a file that ends on the server during its grants goes anew to every friend asked`() = runTest {
         val bytes = Random(20).nextBytes(300_000)
         val server = FakeFiles { 1_000L }
@@ -8456,6 +8531,9 @@ class SongFilesTest {
         /** Download answers given whole; the ones after come one link short (c5). */
         var wholeLinks = Int.MAX_VALUE
         var grantsLeft = Int.MAX_VALUE
+
+        /** False: no grant is answered, a made file still is. */
+        var grants = true
         var tamper: (String, ByteArray) -> ByteArray = { _, part -> part }
         var afterPut: () -> Unit = {}
         var beforeCreate: suspend () -> Unit = {}
@@ -8506,6 +8584,7 @@ class SongFilesTest {
         override suspend fun grantFile(owner: String, file: String, recipient: FileRecipient): FileGrant {
             synchronized(this) {
                 calls += "grant"
+                if (!grants) return FileGrant.NO_ANSWER
                 if (grantsLeft-- <= 0) expireOne(file)
                 val stored = files[file]?.takeIf { it.owner == owner } ?: return FileGrant.GONE
                 // 9 at most, acknowledged ones too (huddle-server limits.ts); a token it has is a retry.
