@@ -86,6 +86,14 @@ class HuddleGraphIosTest {
         @Volatile
         var fails: Int? = null
 
+        /** The address told by itself once more as a delete is done, before its answer. */
+        @Volatile
+        var lastTold: String? = null
+
+        /** Whether Apple gives a token. */
+        @Volatile
+        var apple = true
+
         /** False: an address made is told by itself alone. */
         @Volatile
         var answers = true
@@ -104,8 +112,8 @@ class HuddleGraphIosTest {
 
         override fun register(answer: (Boolean) -> Unit) {
             steps += "register"
-            registered = true
-            answer(true)
+            registered = apple
+            answer(apple)
         }
 
         override fun token(answer: (String?) -> Unit) {
@@ -118,6 +126,7 @@ class HuddleGraphIosTest {
             val error = fails ?: if (address == null) 6 else null
             if (fails == null) {
                 address = null
+                lastTold?.let(::pushToken)
                 pushToken(null)
             }
             steps += "delete"
@@ -353,6 +362,21 @@ class HuddleGraphIosTest {
         post(UIApplicationWillEnterForegroundNotification)
         made.addressed("wren-1")
         assertEquals(2, firebase.deletes)
+    }
+
+    @Test
+    fun `an address Firebase tells just before its delete is done is not kept after it`() = runBlocking {
+        stored(null, "Kit")
+        firebase.lastTold = "wren-old"
+        // No new address is made meanwhile, which would take the old one's place.
+        firebase.apple = false
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { firebase.deletes == 1 }, "not deleted: ${firebase.steps}")
+        assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push != null } }, "the deleted address is kept")
+        firebase.apple = true
+        post(UIApplicationWillEnterForegroundNotification)
+        made.addressed("wren-1")
     }
 
     @Test

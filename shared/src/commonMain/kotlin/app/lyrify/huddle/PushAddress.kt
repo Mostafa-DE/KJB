@@ -93,11 +93,12 @@ class PushAddress(
 
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
-     * made, once Firebase runs; then, with friends as the try began, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told) and the outbox posted, so a profile the server did not take is sent with [keep]'s waits
-     * (council c2 round 4). False when the old address could not be deleted, or, with friends, Firebase gave none, it could
-     * not be written or the server did not answer. [whileKept] ([newToken]'s retry): done once none is kept, as [keep]
-     * makes one then and a second try beside it would delete one more (Grok review, c2fix round 3).
+     * made, once Firebase runs; then, with friends as the try began and still after the delete, the address Firebase has now
+     * is told ([Huddle.setPush], nothing when it is the one told) and the outbox posted, so a profile the server did not
+     * take is sent with [keep]'s waits (council c2 round 4). False when the old address could not be deleted, or, with
+     * friends, Firebase gave none, it could not be written or the server did not answer. [whileKept] ([newToken]'s
+     * retry): done once none is kept, as [keep] makes one then and a second try beside it would delete one more (Grok
+     * review, c2fix round 3).
      */
     suspend fun check(whileKept: Boolean = false): Boolean = addressing.withLock {
         val gone = huddle.partings
@@ -107,7 +108,7 @@ class PushAddress(
             log("huddle push: the old wake-up address could not be deleted, tried again later")
             return@withLock false
         }
-        if (state.friends.isEmpty()) return@withLock true
+        if (state.friends.isEmpty() || huddle.state.first().friends.isEmpty()) return@withLock true
         val token = tokens.token() ?: run {
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false

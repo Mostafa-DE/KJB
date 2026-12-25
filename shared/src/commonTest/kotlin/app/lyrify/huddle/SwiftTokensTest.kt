@@ -317,6 +317,7 @@ class SwiftTokensTest {
             if (friends == listOf("Kit")) {
                 assertEquals(null, held.value.push, case)
                 assertEquals("delete", asked.last(), case)
+                if (wait == "start" || wait == "delete") assertTrue("token" !in asked, "$case: made for nobody, $asked")
             } else {
                 assertEquals("wren-${asked.count { it == "delete" }}", held.value.push, case)
                 assertNotEquals("wren-1".takeIf { kept != null }, held.value.push, case)
