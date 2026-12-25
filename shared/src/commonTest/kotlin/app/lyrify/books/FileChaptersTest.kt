@@ -1,6 +1,5 @@
 package app.lyrify.books
 
-import app.lyrify.library.SongRef
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16
@@ -16,6 +15,7 @@ import okio.Buffer
 import okio.Deflater
 import okio.DeflaterSink
 import okio.FileSystem
+import okio.Path.Companion.toPath
 import okio.use
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -41,7 +41,7 @@ class FileChaptersTest {
     private suspend fun read(bytes: ByteArray): List<Chapter>? {
         val file = folder / "book"
         FileSystem.SYSTEM.write(file) { write(bytes) }
-        return FileChapters().read(file.toString(), 12_000)
+        return FileChapters({ it.toPath() }).read(file.toString(), 12_000)
     }
 
     // The device fixtures (tools/make_book_fixtures.py)
@@ -49,14 +49,6 @@ class FileChaptersTest {
     @Test
     fun `an m4b's chapters are read with their start times`() = runTest {
         for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b", "lantern-both.m4b")) assertEquals(three, read(fixture(name)), name)
-    }
-
-    @Test
-    fun `a library's book is read at its file of today and not at all without one`() = runTest {
-        val book = SongRef("kjb-docs:/Stories/Lantern Keeper.m4b")
-        val reader = FileChapters(fileOf = { ref -> (bookFixtures() / "lantern-both.m4b").takeIf { ref == book } })
-        assertEquals(three, reader.read(book.path, 12_000))
-        assertNull(reader.read("kjb-docs:/Stories/Quiet Orchard.m4b", 12_000))
     }
 
     @Test
@@ -68,8 +60,17 @@ class FileChaptersTest {
     fun `a book without chapters has none and a file that is not there is not read`() = runTest {
         for (name in listOf("lantern-no-chapters.m4b", "plain-book.mp3")) assertEquals(emptyList(), read(fixture(name)), name)
         val logged = mutableListOf<String>()
-        assertNull(FileChapters(logged::add).read((folder / "missing.m4b").toString(), 12_000))
+        assertNull(FileChapters({ it.toPath() }, logged::add).read((folder / "missing.m4b").toString(), 12_000))
         assertEquals(1, logged.size)
+    }
+
+    @Test
+    fun `a song's stored path is read from the file it names now and one that names none is not read`() = runTest {
+        val file = folder / "moved"
+        FileSystem.SYSTEM.write(file) { write(fixture("lantern-qt-only.m4b")) }
+        val chapters = FileChapters({ path -> file.takeIf { path == "kjb-docs:/Lantern Tale.m4b" } })
+        assertEquals(three, chapters.read("kjb-docs:/Lantern Tale.m4b", 12_000), "the file the stored path names")
+        assertNull(chapters.read("kjb-docs:/gone.m4b", 12_000), "a stored path that names no file")
     }
 
     @Test

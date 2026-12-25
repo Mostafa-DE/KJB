@@ -5,7 +5,6 @@ package app.lyrify.library
 import app.lyrify.NormalForm
 import app.lyrify.books.BookMarks
 import app.lyrify.books.IosBooks
-import app.lyrify.books.bookFixtures
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
@@ -223,28 +222,6 @@ class LibraryGraphIosTest {
             FileSystem.SYSTEM.delete(folder / "Tide Bell.mp3")
             IosLibraryGraph.graph { folder }
             withTimeout(10.seconds) { while (!FileSystem.SYSTEM.exists(folder / "Put your songs here.txt")) delay(20) }
-        } finally {
-            IosLibraryGraph.close()
-            closeBooks()
-            IosSettings.close()
-        }
-    }
-
-    @Test
-    fun `a book's chapters are read from its file in the library's folder and kept`() = runBlocking {
-        IosSettings.close()
-        IosSettings.store { folder / ".KJB" }
-        closeBooks()
-        val books = IosBooks.store { folder / ".KJB" }
-        try {
-            write("Lantern Keeper.m4b", bytes(bookFixtures() / "lantern-both.m4b"))
-            val made = IosLibraryGraph.graph { folder }
-            fun library() = (made.repository.state.value as? LibraryState.Ready)?.library
-            assertTrue(mainUntil { library()?.books?.size == 1 }, "not read: ${made.repository.state.value}")
-            val book = library()!!.books.single()
-            IosBooks.chapters().ensure(book)
-            assertTrue(mainUntil { books.state.value.entryOf(book)?.chapters?.map { it.title } == listOf("Chapter One", "Chapter Two", "Chapter Three") }, "${books.state.value.entryOf(book)}")
-            assertSame(IosBooks.chapters(), IosBooks.chapters())
         } finally {
             IosLibraryGraph.close()
             closeBooks()

@@ -438,6 +438,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             _ready.value = true
             if (!refused) return@launch
             val stored = ReadAgain().read(storage::load)
+            // What was set meanwhile first: under a moved song's old path it would lose to the kept place.
+            followNow()
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
             val library = library?.value
             val follow = library?.let(stored::followLibrary) ?: stored
@@ -463,7 +465,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         libraries.collect { followNow() }
     }
 
-    /** The state after the library as it is now: a song can start by its new path before [followLibrary] hears of that library. */
+    /** The state after the library as it is now: a song can start by its new path, or a late read end, before [followLibrary] hears of it. */
     fun followNow() {
         val read = library?.value?.takeIf { it !== followed } ?: return
         followed = read
