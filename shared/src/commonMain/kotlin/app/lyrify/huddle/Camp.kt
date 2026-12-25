@@ -3514,6 +3514,7 @@ class Camp(
 
     /** A member hears a state of its Camp: newer than the last, from its host or one it was handed to. */
     private suspend fun heard(friend: Friend, state: Message.CampState) {
+        log("PROBE heard state ${state.seq}, ended ${state.ended}: ${_view.value.phase}, same camp ${state.campId == _view.value.campId}, had ${_view.value.state?.seq}")
         val huddle = link.huddle()
         val own = huddle.self
         // A Camp this iPhone left, a live state of it still listing it (a host that took over from a list with it): one LEAVE back.
@@ -3627,6 +3628,7 @@ class Camp(
                     invites = it.invites.map { invite -> if (invite.campId == state.campId) invite.copy(hostId = friend.id, hostName = friend.shownName) else invite },
                 )
             }
+            log("PROBE view after state ${state.seq}: ${_view.value.phase}, state ${_view.value.state?.seq}, settled ${clock.settled}")
             // This member's songs the Camp has now are placed, a dedicated one only with its dedication; the others go again
             // to a new host (cf2).
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
@@ -5007,6 +5009,7 @@ class Camp(
                 }
                 CampPhase.JOINING -> when {
                     now - joinedAt >= joinWait -> {
+                        log("PROBE join over: state ${v.state?.seq}, settled ${clock.settled}")
                         stop()
                         files.ended()
                         _view.update { it.copy(phase = if (it.invites.any { invite -> invite.campId == it.campId }) CampPhase.INVITED else CampPhase.NONE) }

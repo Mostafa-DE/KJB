@@ -36,8 +36,8 @@ kotlin {
         val ruleDCases = "app.lyrify.huddle.CampRuleDTest.T-A11-17 case*"
         val served = "app.lyrify.library.MusicImportIosTest.*"
         val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") {
-            filter.includeTestsMatching(real)
-            filter.excludeTestsMatching(served)
+            // PROBE, never lands.
+            filter.includeTestsMatching("app.lyrify.huddle.HuddleGraphIosTest.*")
             // Else they run beside :shared-ui's link, which takes minutes of every CPU.
             mustRunAfter(":shared-ui:iosSimulatorArm64Test")
         }

@@ -19,6 +19,8 @@ import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
+import app.lyrify.library.scaledIn
+import app.lyrify.phoneLog
 import app.lyrify.player.AvNodeGraph
 import app.lyrify.player.IosPlayerGraph
 import app.lyrify.player.Move
@@ -84,6 +86,7 @@ import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
 import platform.CoreGraphics.CGContextDrawImage
 import platform.CoreGraphics.CGContextRelease
 import platform.CoreGraphics.CGImageAlphaInfo
+import platform.CoreGraphics.CGImageRelease
 import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSData
@@ -112,6 +115,8 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
+import platform.UIKit.UIImagePNGRepresentation
 import platform.UIKit.UIRectFill
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
@@ -1717,6 +1722,42 @@ class HuddleGraphIosTest {
         assertContentEquals(friendsCover(assertNotNull(AvTagReader().artwork(tagged))), nows.firstNotNullOf { it.cover }.jpeg)
     }
 
+    /** PROBE: [own] as [friendsCover] makes it, but scaled by the reader the lock screen uses. */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun candidate(own: ByteArray): ByteArray? {
+        val scaled = scaledIn(own, turned = true) { shorter, longer -> ((longer.toLong() * minOf(shorter, Messages.COVER_PX) + shorter - 1) / shorter).toInt() } ?: return null
+        val image = UIImage.imageWithCGImage(scaled)
+        CGImageRelease(scaled)
+        val (width, height) = image.size.useContents { width to height }
+        val side = minOf(width, height)
+        val format = UIGraphicsImageRendererFormat().apply {
+            scale = 1.0
+            opaque = true
+        }
+        val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { image.drawInRect(CGRectMake((side - width) / 2, (side - height) / 2, width, height)) }
+        phoneLog("PROBE candidate: scaled $width x $height, square $side")
+        return UIImageJPEGRepresentation(square, 0.85)?.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) }
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `PROBE which covers friends get by their size`() {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        val art = assertNotNull(AvTagReader().artwork(tagged))
+        phoneLog("PROBE RESULT kelp ${art.size} B, app ${friendsCover(art)?.size}, candidate ${candidate(art)?.size}")
+        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
+        for ((width, height) in listOf(48 to 48, 95 to 95, 96 to 96, 97 to 97, 192 to 192, 40 to 30, 30 to 40, 96 to 200, 200 to 96, 300 to 200, 1200 to 1200)) {
+            val image = UIGraphicsImageRenderer(CGSizeMake(width.toDouble(), height.toDouble()), format).imageWithActions {
+                UIColor.blueColor.setFill()
+                UIRectFill(CGRectMake(0.0, 0.0, width.toDouble(), height.toDouble()))
+            }
+            for ((kind, data) in listOf("jpeg" to UIImageJPEGRepresentation(image, 0.85), "png" to UIImagePNGRepresentation(image))) {
+                val bytes = checkNotNull(data).let { checkNotNull(it.bytes).readBytes(it.length.toInt()) }
+                phoneLog("PROBE RESULT $kind $width x $height, ${bytes.size} B, app ${friendsCover(bytes)?.size}, candidate ${candidate(bytes)?.size}")
+            }
+        }
+    }
+
     @OptIn(ExperimentalForeignApi::class)
     @Test
     fun `a cover goes to friends square from its middle and small and what is no picture does not`() {
@@ -1991,10 +2032,12 @@ class HuddleGraphIosTest {
         fromWren { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = tide, startedAt = at, join = CampJoin.FREE) }
         assertEquals(listOf(campId), auk.camp.view.value.invites.map { it.campId })
         assertTrue(auk.camp.join(campId))
+        phoneLog("PROBE joined: ${auk.camp.view.value.phase}")
         var state: Message.CampState? = null
         fromWren { id, at ->
             Message.CampState(id, at, campId, seq = 1, serverMs = at, positionMs = 0, playing = true, song = tide, hash = "h-tide", members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = self)), join = CampJoin.FREE).also { state = it }
         }
+        phoneLog("PROBE the state is posted and Auk synced: ${auk.camp.view.value.phase}, state ${auk.camp.view.value.state?.seq}")
         assertNotNull(withTimeoutOrNull(20_000) { auk.camp.view.first { it.phase == CampPhase.LISTENING } }, "${auk.camp.view.value}")
 
         auk.huddle.listening(NowState.PLAYING, 0, Clock.System.now().toEpochMilliseconds()) { tide to false }

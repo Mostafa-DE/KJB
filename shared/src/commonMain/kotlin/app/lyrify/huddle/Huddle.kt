@@ -1014,6 +1014,7 @@ class Huddle(
      */
     private suspend fun sendTo(box: String, kind: Kind, data: String, wake: String?): PostAnswer {
         val answer = socket?.send(box, kind, data, wake) ?: server.send(box, kind, data, wake)
+        log("PROBE sent $kind of ${data.length} to ${box.take(4)}: $answer")
         if (answer == PostAnswer.WAKE_GONE) {
             log("huddle: a wake-up address is gone, forgotten")
             storage.change { state -> state.copy(friends = state.friends.map { if (it.outBox == box && it.push == wake) it.copy(push = null) else it }) }
@@ -1306,6 +1307,7 @@ class Huddle(
                                 null
                             }
                         }
+                        log("PROBE read ${one.seq} of ${box.map { it.seq }} in ${friend.inBox.take(4)} after ${readTo[friend.inBox]}: ${message?.let { it::class.simpleName }}")
                         // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {
@@ -1429,8 +1431,11 @@ class Huddle(
             for (part in plugged) {
                 // A part that fails fails its own work only, never the sync or the other parts.
                 try {
+                    log("PROBE to ${part::class.simpleName}: ${message::class.simpleName}")
                     part.received(friend, message)
+                    log("PROBE ${part::class.simpleName} has ${message::class.simpleName}")
                 } catch (e: CancellationException) {
+                    log("PROBE ${part::class.simpleName} cut short on ${message::class.simpleName}: $e")
                     throw e
                 } catch (e: Exception) {
                     log("huddle: a part failed on a message (${e::class.simpleName})")

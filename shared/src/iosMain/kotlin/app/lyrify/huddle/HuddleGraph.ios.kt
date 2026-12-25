@@ -322,7 +322,10 @@ class IosHuddleGraph(
      */
     private fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
         val file = library.source.fileOf(SongRef(path)) ?: return null
-        return AvTagReader().artwork(file)?.let(::friendsCover)?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
+        val began = sinceBootNanos()
+        val own = AvTagReader().artwork(file)
+        log("PROBE artwork ${own?.size} B in ${(sinceBootNanos() - began) / 1_000_000} ms; picture is ${AvTagReader().picture(file)?.let { it::class.simpleName }}")
+        return own?.let(::friendsCover)?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
     }
 
     /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
@@ -737,12 +740,15 @@ fun pushToken(token: String?) {
 
 /** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
 internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
-    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
+    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) }
+        ?: return@autoreleasepool null.also { phoneLog("PROBE friendsCover: no image in ${own.size} B") }
     val (width, height) = cover.size.useContents { width to height }
     val side = minOf(width, height, Messages.COVER_PX.toDouble())
     val times = side / minOf(width, height)
     // Never the whole cover decoded: some are of 100 megapixels.
-    val small = cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times)) ?: return@autoreleasepool null
+    val thumbnail = cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times))
+    phoneLog("PROBE friendsCover: ${own.size} B, $width x $height, asked ${width * times} x ${height * times}, got one: ${thumbnail != null}")
+    val small = thumbnail ?: return@autoreleasepool null
     val format = UIGraphicsImageRendererFormat().apply {
         scale = 1.0
         opaque = true
