@@ -1291,7 +1291,7 @@ class HuddleHostTest {
         showing(sharedWords("huddle_paste"))
         compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
         compose.onNodeWithText(sharedWords("huddle_privacy_title")).performClick()
-        val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_open", "_camp_files", "_camp_requests", "_invite")
+        val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests", "_invite")
         fun saysAllBut(vararg left: String) {
             val said = all - left.toSet()
             // By its whole text: one that is part of another is not taken for it.
@@ -1299,20 +1299,21 @@ class HuddleHostTest {
             runCatching { compose.waitUntil(5_000) { drawn() == said } }
             assertEquals(said, drawn())
         }
+        // Android as it is.
         saysAllBut("_wake_iphone")
         // The iPhone in release 1: its Camps, songs, song files and Settings on.
         change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
         saysAllBut("_wake")
         // No Settings, so no word of a choice there.
-        change = { it.copy(wakesItself = false, tools = false) }
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = false) }
         saysAllBut("_wake", "_copy")
-        change = { it.copy(sendSongs = false) }
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = false, songFiles = true, tools = true) }
         saysAllBut("_wake_iphone", "_songs")
-        change = { it.copy(songFiles = false) }
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = true, songFiles = false, tools = true) }
         saysAllBut("_wake_iphone", "_files", "_copy")
         // An iPhone as it is.
         change = { it.copy(camp = false, wakesItself = false, sendSongs = false, songFiles = false, tools = true) }
-        saysAllBut("_wake", "_songs", "_files", "_copy", "_camp", "_camp_open", "_camp_files", "_camp_requests")
+        saysAllBut("_wake", "_songs", "_files", "_copy", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests")
     }
 
     @Test

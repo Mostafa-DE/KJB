@@ -1382,6 +1382,7 @@ class IosShellTest {
             waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
             onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
+            onNodeWithText("sees a file's size, your phone's internet address and which version of KJB you have, never the song.", substring = true).assertExists()
             onNodeWithText("Camp", substring = true).assertDoesNotExist()
             onNodeWithText("its file goes too", substring = true).assertDoesNotExist()
             onNodeWithText("in Settings", substring = true).assertDoesNotExist()

@@ -817,21 +817,22 @@ class HuddleScreenTest {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         val privacy = Regex("""<string name="huddle_privacy((?:_(?!title)\w+)?)">([^<]*)</string>""").findAll(strings).associate { it.groupValues[1] to it.groupValues[2] }
         val says = mapOf(
-            "" to listOf("what your version of KJB can do", "a friend with their name"),
+            "" to listOf("your photo if you add one", "what your version of KJB can do", "a friend with their name"),
             "_songs" to listOf("When you send a song, album or playlist, its name goes"),
             "_files" to listOf("KJB's storage keeps it for 3 days at most", "synced lyrics"),
             "_copy" to listOf("KJB asks you first", "to Send automatically in Settings"),
-            "_tells" to listOf("whether you already have the song"),
+            "_tells" to listOf("whether you already have the song", "KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song."),
             "_plays" to listOf("each song you play"),
             "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts", "The company that runs its computers may keep both in a log", "every one within 30 days"),
-            "_wake" to listOf("which version of KJB you have", "which app installed it"),
-            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone"),
-            "_address" to listOf("fingerprint"),
-            "_camp" to listOf("everyone in it, also people who aren't your friends", "whether you are there, away, getting the song or grabbing a drink", "dedicated with a note", "reactions", "the Camp's rules, like who may control it and how friends join. The host also gets", "friends you ask to invite"),
+            "_wake" to listOf("which version of KJB you have", "which app installed it", "Google also sees its internet address"),
+            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address"),
+            "_address" to listOf("only a fingerprint of it in memory until it next restarts"),
+            "_camp" to listOf("everyone in it, also people who aren't your friends", "your name and random number", "whether you are there, away, getting the song or grabbing a drink", "whether the host lets you control the music", "whether your KJB can take friend requests from people in it"),
+            "_camp_songs" to listOf("who added each", "dedicated with a note", "reactions", "the Camp's rules, like who may control it and how friends join. The host also gets", "friends you ask to invite"),
             "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
-            "_camp_files" to listOf("A Camp sends song files by itself"),
+            "_camp_files" to listOf("A Camp sends song files by itself", "A song's synced lyrics go with it"),
             "_camp_requests" to listOf("through its host"),
-            "_invite" to listOf("An invite link holds"),
+            "_invite" to listOf("An invite link holds", "Anyone who has the link can read that", "Once you have read a friend's answer, the server keeps only a fingerprint of it until the invite expires"),
         )
         assertEquals(says.keys, privacy.keys)
         for ((text, words) in says) for (said in words) assertTrue("huddle_privacy$text: $said", said in privacy.getValue(text))
