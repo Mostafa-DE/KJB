@@ -246,7 +246,9 @@ class LicencesTest {
             assertTrue(name, said.isNotEmpty())
             val own = linked.filter { module -> modules.any { module.startsWith(it) } }
             said.forEach { (library, version) ->
-                assertEquals("$name: $library", setOf(version), own.filter { library in it }.map { it.substringAfterLast(':') }.toSet())
+                // Where a group's or a library's name begins: lifecycle-viewmodel-savedstate is lifecycle's, not savedstate's.
+                val named = Regex("(^|[.:])${Regex.escape(library)}")
+                assertEquals("$name: $library", setOf(version), own.filter { named in it }.map { it.substringAfterLast(':') }.toSet())
             }
             assertEquals("$name in the NOTICE", emptySet<String>(), said.values.toSet() - noticed)
         }
