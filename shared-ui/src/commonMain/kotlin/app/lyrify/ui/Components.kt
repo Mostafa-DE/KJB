@@ -429,7 +429,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     }
     ModalBottomSheet(
         onDismissRequest = request@{
-            if (away) return@request
+            // The iPhone's Back comes here whatever the state above says.
+            if (away || !shown) return@request
             away = true
             if (canHide) dismiss()
         },
