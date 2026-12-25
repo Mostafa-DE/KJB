@@ -624,7 +624,7 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
  * Where the player's Next, Previous and seeks go in a Camp ([campTap]): null while they are the player's own; else to the
  * Camp's timeline (a seek on [ui]'s bar or buttons from the Camp's place, [campSeek]), or, for a member while only the
  * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls. None of it needs a
- * song on this phone but a seek (no [ui]).
+ * song on this phone but a seek, which with none (no [ui]) moves nobody.
  */
 @Composable
 fun rememberCampSteer(view: CampView, ui: PlayerUi?, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
@@ -636,9 +636,9 @@ fun rememberCampSteer(view: CampView, ui: PlayerUi?, onAsk: () -> Unit): ((CampA
         CampTap.PLAYER -> null
         CampTap.CAMP -> { action, at ->
             val state = view.state
-            if (action != CampAction.SEEK || at == null || state == null || ui == null) {
+            if (action != CampAction.SEEK || at == null || state == null) {
                 scope.launch { camp.control(action, at) }
-            } else {
+            } else if (ui != null) {
                 campSeek(state, camp.serverNow() ?: Clock.System.now().toEpochMilliseconds(), ui.positionAt(sinceBootNanos() / 1_000_000), at)?.let { scope.launch { camp.control(action, it) } }
             }
         }
@@ -902,7 +902,8 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * skip a thumb rests near; Camp settings are the header's gear. The heart and More act on this phone's own copy of what
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
  * not saved on this phone; on a temporary copy the host lets this phone keep, a tap asks to save it first, then loves it
- * or opens More on the saved song (fx14). With nothing loaded (no [ui]) both are greyed. TalkBack reads each one's name.
+ * or opens More on the saved song (fx14). With nothing loaded (no [ui]) both are greyed, and where no
+ * song comes they say why: the host sends none, or this phone is the host. TalkBack reads each one's name.
  */
 @Composable
 fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
@@ -916,13 +917,17 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
     val song = ui?.item?.song ?: SongRef("")
     val own = campOwnSong(song, incoming).takeIf { ui != null }
     val reason = campWaitWords(song, incoming, streaming, view)
-    val wait = campWaitText(reason)
+    val hosting = view.phase == CampPhase.HOSTING
+    val wait = when {
+        ui == null && hosting -> stringResource(Res.string.player_not_on_phone)
+        ui == null && view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
+        else -> campWaitText(reason)
+    }
     val (favourite, heart) = rememberHeart(own ?: song)
     val taps = LocalDoubleTaps.current
     // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
     var saving by remember(song) { mutableStateOf<((SongRef) -> Unit)?>(null) }
     val waiting = { scope.launch { toasts.show(Toast(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))) } }
-    val hosting = view.phase == CampPhase.HOSTING
     val huddle = rememberHuddleState() ?: HuddleState()
     val adds = hosting || CampPick.ADD in campPicks(view, huddle.self)
     val suggests = campSuggests(view, huddle.self, campSocial(view, huddle))

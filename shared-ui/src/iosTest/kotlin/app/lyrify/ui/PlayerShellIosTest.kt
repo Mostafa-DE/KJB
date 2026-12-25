@@ -11,10 +11,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -26,6 +28,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
@@ -794,7 +797,15 @@ class PlayerShellIosTest {
         waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
         // Previous and Next go to the Camp.
         for (button in listOf("Previous", "Next")) onNode(hasContentDescription(button) and inPlayer).assertIsEnabled()
-        for (button in listOf("Play", "Back 30 seconds", "Forward 10 seconds")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        // Greyed, a tap on each does nothing; a seek button offers VoiceOver none either.
+        val seeks = listOf("Back 30 seconds", "Forward 10 seconds")
+        val asked = player.asked.toList()
+        for (button in seeks + "Play") onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled().performTouchInput { click() }
+        settle()
+        assertEquals(asked, player.asked.toList())
+        // A seek goes to the Camp here, which would say that Wren controls.
+        assertEquals(emptyList(), words().filter { "controls this Camp" in it })
+        for (button in seeks) onNode(hasContentDescription(button) and inPlayer).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         // The heart and More name no song's action: there is none.
         val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
         waits.assertCountEquals(2)
@@ -816,6 +827,10 @@ class PlayerShellIosTest {
         waitFor(hasText("Waiting for Wren") and inPlayer)
         settle()
         assertEquals(emptyList(), words().filter { "Playing your music" in it })
+        // The heart and More promise no download.
+        val greyed = onAllNodes(hasContentDescription("Wren isn't sending songs") and inPlayer)
+        greyed.assertCountEquals(2)
+        for (at in 0..1) greyed[at].assertIsNotEnabled()
         onNode(hasContentDescription("Leave") and inPlayer).assertExists()
     }
 }

@@ -462,17 +462,18 @@ fun CampSheetsHost(sheet: CampSheet?, onSheet: (CampSheet?) -> Unit) {
                         if (camp.askSkip()) toasts.show(Toast(getString(Res.string.camp_asked_skip, host), glyph(Glyph.SKIP_NEXT_FILL)))
                     }
                 },
-                onOwn = {
+                // With nothing loaded there is no next song to play just for them.
+                onOwn = if (ui != null) ({
                     close()
                     lifecycle.launch {
-                        // Nothing to step out of once the Camp ended meanwhile (or before the join): the song plays on.
+                        // Nothing to step out of once the Camp ended meanwhile (or before the join): what plays here plays on.
                         if (camp.stepOut(StepOut.OWN)) {
                             connection.ownCopy()
                             connection.next()
                             toasts.show(Toast(getString(Res.string.camp_stepped_out), glyph(Glyph.HEADPHONES)))
                         }
                     }
-                },
+                }) else null,
                 onDismiss = close,
             )
         }
@@ -1116,14 +1117,14 @@ fun CampQueueSheet(
     }
 }
 
-/** A member's Next while only [host] controls (flow 4): Ask to skip [song], Listen on my own (the next song, stepped out), or Cancel. */
+/** A member's Next while only [host] controls (flow 4): Ask to skip [song], Listen on my own ([onOwn]: the next song, stepped out; null, not offered), or Cancel. */
 @Composable
-fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOwn: () -> Unit, onDismiss: () -> Unit) {
+fun MemberNextSheet(host: String, song: String, onAsk: () -> Unit, onOwn: (() -> Unit)?, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {
         Text(stringResource(Res.string.camp_controls_title, host), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() })
         Text(stringResource(Res.string.camp_controls_text, host, song), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp))
         ActionRow(glyph(Glyph.SKIP_NEXT_FILL), stringResource(Res.string.camp_ask_skip), supporting = stringResource(Res.string.camp_ask_skip_text, host), onClick = onAsk)
-        ActionRow(glyph(Glyph.HEADPHONES), stringResource(Res.string.camp_own), supporting = stringResource(Res.string.camp_own_text), onClick = onOwn)
+        if (onOwn != null) ActionRow(glyph(Glyph.HEADPHONES), stringResource(Res.string.camp_own), supporting = stringResource(Res.string.camp_own_text), onClick = onOwn)
         LyrifyButton(stringResource(Res.string.remove_cancel), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST)
     }
 }

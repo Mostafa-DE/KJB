@@ -514,7 +514,8 @@ fun chapterStep(connection: PlayerUiPort, ui: PlayerUi, now: BookNow, forward: B
  * A seek button: a tap jumps once, at the lift; held still, the jumps start after a short hold and repeat
  * ([jumpsWhileHeld]), and the button keeps that finger to its lift. A finger the player's drag takes first, or that
  * slides off, is no press ([seekPress]): a drag down from the button minimises the player with no jump; a tap that
- * drifts a little short of that still jumps. TalkBack's tap jumps once.
+ * drifts a little short of that still jumps. TalkBack's tap jumps once. Not [enabled], neither does
+ * anything, and TalkBack is offered no tap.
  */
 @Composable
 fun SeekJump(icon: Int, label: String, enabled: Boolean = true, jump: () -> Unit) {

@@ -179,13 +179,15 @@ fun PlayerView(settings: Settings) {
     val ui = connection.ui.collectAsStateWithLifecycle().value
     val camp = rememberCamp()
     // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads;
-    // never while a Camp plays here, which may have begun during that wait.
+    // never while a Camp plays here, which may have begun during that wait. Each time it is opened: opened again while it
+    // still slides away, it is this same player.
     LaunchedEffect(connection, camp) {
-        do {
+        while (true) {
+            snapshotFlow { FullScreen.Player in nav.state.views }.first { it }
             camp.view.first { !campPlayer(it) }
             connection.awaitNothingLoaded()
-        } while (campPlayer(camp.view.value))
-        nav.close(FullScreen.Player)
+            if (!campPlayer(camp.view.value)) nav.close(FullScreen.Player)
+        }
     }
     // Opened over a field with the keyboard up (Search, as a Camp's join or a tap that plays opens it): the field lets
     // go, so the keyboard goes down and never covers the controls or the queue's handle (u2fix).
