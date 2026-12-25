@@ -115,7 +115,6 @@ import platform.UIKit.UIColor
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIGraphicsImageRendererFormat
 import platform.UIKit.UIImage
-import platform.UIKit.UIImageJPEGRepresentation
 import platform.UIKit.UIRectFill
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
@@ -1177,10 +1176,10 @@ class HuddleGraphIosTest {
         made.files.received(kit, Message.Share("m2", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = made.files.incoming.value.getValue(FILE).file.copy(campId = "camp-1"))))
 
     /** A graph that a Camp brought a song this phone's library lacks, and that song, its [card] here or still to come ([named]). */
-    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true): Pair<IosHuddleGraph, SongRef> {
-        befriend()
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3"), card: Boolean = true, friend: Friend = kit, http: (SongServer) -> HttpPort = { it }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read): Pair<IosHuddleGraph, SongRef> {
+        befriend(friends = listOf(friend))
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
-        val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
+        val made = launch(started = true, http = http(friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash)), picture = picture)
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
         if (card) named(made)
         val friends = made.files.incoming.value.getValue(FILE).file
@@ -1573,19 +1572,49 @@ class HuddleGraphIosTest {
         assertFalse(mainUntil(2.seconds) { told.value != before }, "told though you stopped sharing: ${told.value}")
     }
 
+    /** The songs' covers read by the app's own [SongPicture.read]: how many reads began, and how many ended. */
+    private val readsBegun = MutableStateFlow(0)
+    private val readsEnded = MutableStateFlow(0)
+
+    private fun reading(of: SongPicture): CoverFound<ByteArray>? {
+        readsBegun.update { it + 1 }
+        return of.read().also { readsEnded.update { it + 1 } }
+    }
+
+    /** [song]'s cover as Kit gets it once it was read: with a now of its own, or else with one of the song's next ones, heartbeat [beat] and on. */
+    private fun covered(song: SongRef, began: Long, beat: Int): ByteArray {
+        for (next in beat until beat + 10) {
+            if (nows.any { it.cover != null }) break
+            val before = nows.size
+            plays(1, song, began, next * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > before }, "not told at heartbeat $next: $nows")
+        }
+        return assertNotNull(nows.firstNotNullOfOrNull { it.cover }, "no cover: $nows").jpeg
+    }
+
+    private val auks by lazy { graph(home = folder / "auk", sockets = null).huddle }
+
+    /** Auk's Huddle asks for the cover of a song told only now: one for the last song told here would have been asked for before it. */
+    private fun askedSince() {
+        val asked = MutableStateFlow(false)
+        auks.listening(NowState.PLAYING, 0, Clock.System.now().toEpochMilliseconds(), coverOf = {
+            asked.value = true
+            null
+        }) { CardSong("Tide Bell", "Kit Calloway", null, 180_000) to false }
+        assertTrue(mainUntil(60.seconds) { asked.value }, "Auk's is not asked for")
+    }
+
     @Test
     fun `Kit sees the song's own cover once it kept playing`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
         val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
-        launch(http = kits(), library = library)
+        launch(http = kits(), library = library, picture = ::reading)
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
-        // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
-        if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
-        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        assertContentEquals(cover, covered(song, began, beat = 1))
     }
 
     @Test
@@ -1598,65 +1627,73 @@ class HuddleGraphIosTest {
         FileSystem.SYSTEM.write(folder / "Documents" / "Tide" / "AlbumArt.jpg") { write(picture) }
         assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, AvTagReader().picture(fixture("first-44-mono.mp3")), "the song has none")
         val (library, song) = lantern(FileSystem.SYSTEM.read(fixture("first-44-mono.mp3")) { readByteArray() }, "Tide/Paper Lantern.mp3")
-        launch(http = kits(), library = library)
+        launch(http = kits(), library = library, picture = ::reading)
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
-        // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
-        if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
-        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        assertContentEquals(cover, covered(song, began, beat = 1))
     }
 
     @Test
-    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() =
-        // Its file's reader gives up after FolderSource.SONG_MS.
-        readAgain { AvTagReader(load = { _, _ -> }).picture(it.file) }
+    fun `a cover that could not be read is not taken for none and is read again after the song's next now`() = readAgain { Random(2).nextBytes(20_000) }
 
     @Test
-    fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() = readAgain { CoverFound.Own(audio(100)) }
+    fun `a picture that could not be drawn is not taken for none and is read again after the song's next now`() =
+        // The bytes of its one picture, of 237, made no picture's.
+        readAgain { song -> song.copyOf().apply { fill('x'.code.toByte(), 378, 378 + 237) } }
 
-    /** The song's cover, whose first read gives [first], reaches Kit after a second one, and there are no more. */
-    private fun readAgain(first: (SongPicture) -> CoverFound<ByteArray>?) = runBlocking {
-        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+    /** A song's cover reaches Kit from the second read of its file, which is as [first] makes it till the first read ended, and it is not read a third time. */
+    private fun readAgain(first: (ByteArray) -> ByteArray) = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/salt-clock.flac"
+        val whole = FileSystem.SYSTEM.read(tagged) { readByteArray() }
         // Drawn before Kit waits for it: the first picture a process draws can take a simulator seconds.
         val cover = jpegOf(friendsCover(assertNotNull(AvTagReader().artwork(tagged))))
-        val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
-        val reads = MutableStateFlow(0)
-        val ended = MutableStateFlow(0)
-        launch(http = kits(), library = library, picture = { of -> (if (reads.updateAndGet { it + 1 } == 1) first(of) else of.read()).also { ended.update { it + 1 } } })
+        val (library, song) = lantern(first(whole), "Paper Lantern.flac")
+        launch(http = kits(), library = library, picture = ::reading)
         val began = Clock.System.now().toEpochMilliseconds()
         plays(1, song, began, 0)
-        assertTrue(mainUntil(20.seconds) { ended.value == 1 }, "never read")
-        // Huddle has the answer a moment after the read ended: a now told before that keeps it, and the next one asks again.
-        var beats = 0
-        do plays(1, song, began, ++beats * SharedPlays.HEARTBEAT_MS) while (!mainUntil(8.seconds) { reads.value == 2 } && beats < 3)
-        assertTrue(mainUntil(20.seconds) { reads.value == 2 }, "not read again")
-        // One read later than COVER_WAIT_MS goes with the song's next now.
-        if (!mainUntil(3.seconds) { nows.any { it.cover != null } }) plays(1, song, began, ++beats * SharedPlays.HEARTBEAT_MS)
-        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
-        assertContentEquals(cover, nows.firstNotNullOf { it.cover }.jpeg)
-        assertEquals(2, reads.value)
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 1 }, "never read")
+        FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.flac") { write(whole) }
+        // Huddle has the answer a moment after the read ended: too late for the first of these at most.
+        for (beat in 1..2) {
+            plays(1, song, began, beat * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > beat }, "not told at heartbeat $beat: $nows")
+        }
+        assertTrue(mainUntil(60.seconds) { readsEnded.value == 2 }, "not read again")
+        assertContentEquals(cover, covered(song, began, beat = 3))
+        askedSince()
+        assertEquals(2, readsBegun.value)
     }
 
     @Test
-    fun `a song played from a Camp's file has no cover for friends as on Android and is asked for one once`() = runBlocking {
-        befriend()
-        val library = library()
-        val made = graph(http = kits(), library = library)
-        val asks = MutableStateFlow(0)
+    fun `a song played from a Camp's file goes to friends without a cover as on Android and that file is never read for one`() = runBlocking {
+        val (made, song) = brought(
+            fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3",
+            friend = kit.copy(level = Messages.LEVEL),
+            http = { server ->
+                val kits = kits()
+                object : HttpPort {
+                    override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.endsWith("/messages/send")) kits.exchange(request) else server.exchange(request)
+                }
+            },
+            picture = ::reading,
+        )
+        assertIs<CoverFound.Own<ByteArray>>(SongPicture.of(song.path)?.read(), "the file has one")
+        val library = libraries.single()
+        library.repository.refresh()
+        val boot = { sinceBootNanos() / 1_000_000 }
+        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), made.files.incoming.value.getValue(FILE).file.hash, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
+        assertTrue(made.camp.start(listOf(kit.id), CampSettings()))
         val began = Clock.System.now().toEpochMilliseconds()
-        fun beat(heardMs: Long) = made.huddle.listening(NowState.PLAYING, heardMs, began + heardMs, coverOf = {
-            asks.update { it + 1 }
-            made.cover(library, "$SONG_FILE_SCHEME://$FILE")
-        }) { CardSong("Paper Lantern", "Rook", null, 200_000) to false }
-        beat(0)
-        assertTrue(mainUntil(20.seconds) { asks.value == 1 }, "never asked")
-        for (at in 1..2) {
-            beat(at * SharedPlays.HEARTBEAT_MS)
-            assertFalse(mainUntil(8.seconds) { asks.value > 1 }, "asked again at heartbeat $at")
+        for (beat in 0..1) {
+            plays(1, song, began, beat * SharedPlays.HEARTBEAT_MS)
+            assertTrue(mainUntil(60.seconds) { nows.size > beat }, "not told at heartbeat $beat: ${told.value}")
+            askedSince()
+            assertEquals(0, readsBegun.value, "read at heartbeat $beat")
         }
-        assertTrue(mainUntil(10.seconds) { nows.size == 3 }, "Kit heard ${told.value}")
-        assertEquals(listOf(null, null, null), nows.map { it.cover })
+        assertEquals(listOf("Paper Lantern" to null, "Paper Lantern" to null), nows.map { it.song.title to it.cover })
+        // Kept as the answer for the song, where null would be asked for at each heartbeat.
+        assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, made.cover(library, song.path))
         assertNull(made.cover(library, "kjb-docs:/Paper Lantern.mp3"), "a library song whose file is not there now is asked for again")
     }
 
@@ -1695,8 +1732,8 @@ class HuddleGraphIosTest {
     @Test
     fun `a cover goes to friends within its most bytes or not at all and only one that could not be drawn is asked for again`() {
         val random = Random(1)
-        // From flat to noise, each with its size at the best quality: some are too large at that one and go at a lower one.
-        val sizes = listOf(0, 40, 80, 120, 160, 200, 255).map { noise ->
+        // From flat, which goes at the best quality, to noise: some are too large at that one and go at a lower one.
+        val sent = listOf(0, 40, 80, 120, 160, 200, 255).map { noise ->
             val picture = png(96, 96) {
                 for (x in 0 until 96) for (y in 0 until 96) {
                     val (red, green, blue) = List(3) { 0.5 + (random.nextDouble() - 0.5) * noise / 255 }
@@ -1704,15 +1741,26 @@ class HuddleGraphIosTest {
                     UIRectFill(CGRectMake(x.toDouble(), y.toDouble(), 1.0, 1.0))
                 }
             }
-            val drawn = checkNotNull(picture.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = picture.size.toULong())) })
-            val best = checkNotNull(UIImageJPEGRepresentation(drawn, Messages.COVER_QUALITIES.first() / 100.0)).length.toInt()
-            best to (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover?.size
+            (assertNotNull(friendsCover(picture), "noise $noise") as? CoverFound.Own)?.cover
         }
-        assertTrue(sizes.all { (_, sent) -> sent == null || sent <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
-        assertTrue(sizes.any { (best, sent) -> best > Messages.COVER_MAX_BYTES && sent != null }, "none at a lower quality: $sizes bytes")
+        val sizes = sent.map { it?.size }
+        assertTrue(sizes.all { it == null || it <= Messages.COVER_MAX_BYTES }, "$sizes bytes")
+        val best = tables(assertNotNull(sent.first()))
+        assertTrue(sent.any { it != null && tables(it) != best }, "none at a lower quality: $sizes bytes")
         // Of a claim that large ImageIO may give no size, so this one is real.
         assertEquals<CoverFound<ByteArray>?>(CoverFound.NoArt, friendsCover(greyJpeg(9_000)))
         assertNull(friendsCover(audio(100)))
+    }
+
+    /** The quantization tables of [jpeg], which its quality alone decides. */
+    private fun tables(jpeg: ByteArray): List<List<Byte>> = buildList {
+        fun byte(at: Int) = jpeg[at].toUByte().toInt()
+        var at = 2
+        while (byte(at + 1) != 0xDA) {
+            val end = at + 2 + byte(at + 2) * 256 + byte(at + 3)
+            if (byte(at + 1) == 0xDB) add(jpeg.slice(at + 4 until end))
+            at = end
+        }
     }
 
     /** A real JPEG of [side] x [side] in mid grey, two bits to a block, as :shared-ui's tests make it (PhotosIosTest.kt). */
