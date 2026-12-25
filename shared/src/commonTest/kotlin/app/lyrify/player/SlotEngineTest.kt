@@ -56,6 +56,9 @@ class SlotEngineTest {
         /** The node sample a slot played now starts on. */
         var nodeNow = 0L
 
+        /** How far past its last render a slot played now starts, as AvNodeGraph's two IO buffers. */
+        var startFrames = 0L
+
         /** How long after its schedule a slot can sound: played sooner, it starts that late. */
         var prepareMs = 0L
         private var rate = 1f
@@ -84,7 +87,7 @@ class SlotEngineTest {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
             running = !refuses
             on += slot
-            return (atNodeFrame ?: nodeNow).also { starts[slot] = it }
+            return (atNodeFrame ?: (nodeNow + startFrames)).also { starts[slot] = it }
         }
 
         override fun stop(slot: Int) {
@@ -151,18 +154,28 @@ class SlotEngineTest {
             posted += held.removeAt(at).third
         }
 
-        /** [ms] on, at 48 kHz and the rate set: each slot playing rendered them, and a segment then at its end is told. */
+        /** Of the time [advance] went on, what no render took yet: less than [ioBufferUs]. */
+        var unrenderedMs = 0L
+
+        /**
+         * [ms] on, at 48 kHz and the rate set: each slot playing rendered them, [ioBufferUs] at a time when that is longer, and
+         * a segment then at its end is told.
+         */
         fun advance(ms: Long) {
             nowNs += ms * 1_000_000
             if (!running) return
-            nodeNow += (ms * 48 * rate).toLong()
+            unrenderedMs += ms
+            val renderedMs = maxOf(ioBufferUs / 1_000, ms)
+            if (unrenderedMs < renderedMs) return
+            unrenderedMs -= renderedMs
+            nodeNow += (renderedMs * 48 * rate).toLong()
             on.forEach { slot ->
                 if (nowNs < scheduledNs.getValue(slot) + prepareMs * 1_000_000) {
                     starts[slot] = maxOf(starts.getValue(slot), nodeNow)
                     return@forEach
                 }
                 val frame = nodeNow - starts.getValue(slot)
-                renders[slot] = Render(frame, nodeNow, nowNs)
+                renders[slot] = Render(frame, nodeNow, nowNs - unrenderedMs * 1_000_000)
                 if (frame >= lengths.getValue(slot) && scheduled(slot).isNotEmpty()) finish(slot)
             }
             deliver()
@@ -1190,6 +1203,24 @@ class SlotEngineTest {
         graph.calls.clear()
         engine.apply(Edit.Move(1, 3))
         assertEquals(listOf("stop 1", "schedule 1 03 from 0", "play 1 at node ${frames(180)}"), graph.calls)
+    }
+
+    @Test
+    fun `the place heard goes on between two renders whether iOS stamps one with when it ran or with when its buffer is out`() {
+        graph.pathDelayUs = 293_000
+        graph.ioBufferUs = 93_000
+        playing()
+        for (aheadMs in listOf(0L, 93L)) {
+            // Each render a buffer after the one before; the next one comes a little late.
+            for (n in 0L..2L) {
+                val ranAt = (aheadMs * 100 + n * 93 + 1_000) * 1_000_000
+                graph.render(0, frames(10) + n * 93 * 48, atNs = ranAt + aheadMs * 1_000_000)
+                for (sinceMs in listOf(0L, 50L, 92L, 93L, 95L)) {
+                    graph.nowNs = ranAt + sinceMs * 1_000_000
+                    assertEquals(10_000 - 293 + n * 93 + minOf(sinceMs, 93), engine.positionMs, "$sinceMs ms after render $n stamped $aheadMs ms ahead")
+                }
+            }
+        }
     }
 
     @Test
