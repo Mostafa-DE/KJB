@@ -290,7 +290,7 @@ class AndroidChromeTest {
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
         assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
         assertTrue(shell, "val ime = WindowInsets.ime.getBottom(density) > 0\n" in shell)
-        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || page is Page.Huddle || page is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())" in shell)
+        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || top is Page.Huddle || top is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())" in shell)
         assertTrue(shell, "slot = slot," in shell)
         assertFalse(shell, "slot = BottomSlot." in shell)
     }
