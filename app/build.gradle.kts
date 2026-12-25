@@ -515,6 +515,8 @@ tasks.withType<Test>().configureEach {
     dependsOn(":shared-ui:iosLibraries")
     inputs.file(rootProject.file("shared-ui/build/ios-libraries.txt")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosLibraries")
     inputs.file(rootProject.file("iosApp/project.yml")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosProject")
+    // FileChaptersParityTest reads the device tests' books.
+    inputs.dir("src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
     // ComposeStabilityTest reads it.
     inputs.file(rootProject.file("compose-stability.conf")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("composeStability")
 }

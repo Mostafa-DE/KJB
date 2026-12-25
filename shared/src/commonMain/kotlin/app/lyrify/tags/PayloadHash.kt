@@ -412,7 +412,8 @@ object PayloadHash {
             var done = 0
             while (done < length) {
                 val read = handle.read(at + done, bytes, done, length - done)
-                if (read < 0) throw Malformed()
+                // A read of nothing would be asked for again forever.
+                if (read <= 0) throw Malformed()
                 done += read
             }
             return bytes
@@ -424,7 +425,7 @@ object PayloadHash {
             while (at < to) {
                 active()
                 val read = handle.read(at, bytes, 0, minOf(BUFFER_BYTES.toLong(), to - at).toInt())
-                if (read < 0) throw Malformed()
+                if (read <= 0) throw Malformed()
                 digest.update(bytes, 0, read)
                 at += read
             }
@@ -490,6 +491,6 @@ object PayloadHash {
 internal interface PayloadFile : Closeable {
     fun size(): Long
 
-    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. */
+    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. 0 reads as a broken file, as it would be asked again forever. */
     fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int
 }
