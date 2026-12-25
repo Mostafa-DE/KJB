@@ -443,10 +443,13 @@ internal fun campNoSong(view: CampView, hash: String?, incoming: Map<String, Inc
 
 /**
  * The Camp's own file of its song of [hash] among [incoming], else a friend's card of the same song still coming: one that
- * ended says nothing of the Camp's.
+ * ended, or that waits on the server for a tap, says nothing of the Camp's.
  */
 private fun campFile(incoming: Map<String, IncomingFile>, hash: String?): IncomingFile? =
-    incoming.values.filter { it.file.hash == hash && (it.friendId == null || it.stage !in NOT_COMING) }.minByOrNull { it.friendId != null }
+    incoming.values.filter { it.file.hash == hash && (it.friendId == null || it.stage in COMING) }.minByOrNull { it.friendId != null }
+
+/** A download that brings its song by itself, or has. */
+private val COMING = setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED)
 
 /** A download that ended without its song. */
 private val NOT_COMING = setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)
@@ -937,14 +940,14 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
     val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
     val song = ui?.item?.song ?: SongRef("")
     val own = campOwnSong(song, incoming).takeIf { ui != null }
-    val reason = campWaitWords(song, incoming, streaming, view)
-    val hosting = view.phase == CampPhase.HOSTING
-    val wait = if (ui != null) {
-        campWaitText(reason)
+    val reason = if (ui != null) {
+        campWaitWords(song, incoming, streaming, view)
     } else {
         val now by rememberNow()
-        campNoSong(view, view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }?.hash, incoming, streaming)?.let { campWaitText(it, view.hostName.orEmpty()) }
+        campNoSong(view, view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }?.hash, incoming, streaming)
     }
+    val wait = reason?.let { campWaitText(it, view.hostName.orEmpty()) }
+    val hosting = view.phase == CampPhase.HOSTING
     val (favourite, heart) = rememberHeart(own ?: song)
     val taps = LocalDoubleTaps.current
     // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
