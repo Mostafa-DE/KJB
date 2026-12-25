@@ -416,12 +416,12 @@ class PlayerGraphIosTest {
     @Test
     fun `a song that falls back to the speaker for a reason nobody chose pauses and one sent there plays on`() {
         val player = playingPast(1_000)
-        for ((reason, playsOn) in listOf(AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory to false, AVAudioSessionRouteChangeReasonUnknown to false, AVAudioSessionRouteChangeReasonOverride to true)) {
+        for ((reason, playsOn) in listOf(AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory to false, AVAudioSessionRouteChangeReasonUnknown to false, null to false, AVAudioSessionRouteChangeReasonOverride to true)) {
             route = OutputKey(OutputKind.WIRED)
             player.setPlayWhenReady(true)
             until("playing") { player.playing.value }
             route = OutputKey.SPEAKER
-            post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to reason)
+            post(AVAudioSessionRouteChangeNotification, *listOfNotNull(reason?.let { AVAudioSessionRouteChangeReasonKey to it }).toTypedArray())
             output.engine.stop()
             post(AVAudioEngineConfigurationChangeNotification)
             until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
@@ -542,7 +542,7 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile`() {
+    fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile or before`() {
         // Long enough for a tick to tell it playing, as above.
         songs = listOf(song("Music/long-48000-0.wav"))
         val first = player()
@@ -551,18 +551,22 @@ class PlayerGraphIosTest {
         until("the queue stored") { FileSystem.SYSTEM.exists(folder / "queues.json") }
         closed()
 
-        asked.clear()
-        val player = player(read = false)
-        until("the queues read") { player.core.ready.value }
-        player.setPlayWhenReady(true)
-        post(UIApplicationDidEnterBackgroundNotification)
-        pump()
-        assertEquals(listOf("task begins", "deactivate, engine running false"), asked)
-        assertEquals(false, player.engine.playWhenReady)
-        library.value = Library.of(songs, Settings())
-        until("playing") { player.playing.value }
-        assertEquals(songs.size, player.engine.loaded.size)
-        assertEquals(listOf("activate", "task ends"), asked.drop(2))
+        for ((inFront, waiting) in listOf(true to listOf("task begins", "deactivate, engine running false"), false to listOf("task begins"))) {
+            front = inFront
+            asked.clear()
+            val player = player(read = false)
+            until("the queues read") { player.core.ready.value }
+            player.setPlayWhenReady(true)
+            if (inFront) post(UIApplicationDidEnterBackgroundNotification)
+            pump()
+            assertEquals(waiting, asked)
+            assertEquals(false, player.engine.playWhenReady)
+            library.value = Library.of(songs, Settings())
+            until("playing") { player.playing.value }
+            assertEquals(songs.size, player.engine.loaded.size)
+            assertEquals(waiting + listOf("activate", "task ends"), asked)
+            closed()
+        }
     }
 
     @Test
