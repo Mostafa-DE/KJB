@@ -322,10 +322,15 @@ class SheetDismissTest {
         // Save to KJB's screen finishes by its sheet's onDismiss, and is drawn on for a while.
         show { LyrifySheet(onDismiss = {}) { Text("Save to KJB") } }
         compose.settle()
+        // By its place: on a screen that isn't in front no sheet counts as displayed, one that came back neither.
+        fun top() = compose.onNodeWithText("Save to KJB").getUnclippedBoundsInRoot().top
+        val rest = top()
         compose.putSheetAway("scrim", "Save to KJB")
+        val away = top()
+        assertTrue("put away", away > rest)
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.sheetTimeToComeBack()
-        assertFalse("seen on a screen being left", compose.sheetShows("Save to KJB"))
+        assertEquals("still away on a screen being left", away, top())
 
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.settle()
