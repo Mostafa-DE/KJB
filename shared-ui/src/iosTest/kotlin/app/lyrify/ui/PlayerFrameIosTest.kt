@@ -166,4 +166,25 @@ class PlayerFrameIosTest {
         assertEquals(1, closed)
         assertFalse(queue.shown)
     }
+
+    @Test
+    fun aQuickFlickDownShutsTheQueueAndClosesThePlayerWellShortOfTheWayASlowDragNeeds() = runComposeUiTest {
+        showPlayer()
+        val height = onRoot().fetchSemanticsNode().size.height
+        fun flick(from: Offset) {
+            onRoot().performTouchInput {
+                down(from)
+                repeat(5) { moveBy(Offset(0f, height * 0.04f)) }
+                up()
+            }
+            waitForIdle()
+        }
+        handle().performClick()
+        waitForIdle()
+        flick(onNodeWithContentDescription("Queue").fetchSemanticsNode().boundsInRoot.center)
+        assertFalse(queue.shown)
+        assertEquals(0, closed)
+        flick(onNodeWithTag("cover").fetchSemanticsNode().boundsInRoot.topCenter + Offset(0f, height * 0.1f))
+        assertEquals(1, closed)
+    }
 }
