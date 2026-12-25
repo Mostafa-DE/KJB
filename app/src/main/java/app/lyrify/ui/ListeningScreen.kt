@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import android.content.Context
-import android.text.format.DateFormat
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -80,16 +79,12 @@ import app.lyrify.stats.RECAP_MIN_PLAYS
 import app.lyrify.stats.SongPlays
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.Top
-import app.lyrify.stats.WhenPlayed
 import app.lyrify.stats.dayOf
 import app.lyrify.stats.phoneCalendar
-import app.lyrify.stats.whenPlayed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
-import kotlinx.datetime.TimeZone
 import java.time.YearMonth
 import java.time.ZoneId
-import java.util.Date
 import kotlinx.datetime.toKotlinLocalDate
 
 // Insights, grown out of Your listening (S1; KJB 3.2; redone in v4 after the approved mockup): its page, the "View all"
@@ -620,20 +615,6 @@ fun songPlaysInfo(song: SongRef): PlaysInfo? {
 }
 
 private class Loaded(val song: SongRef, val plays: SongPlays?)
-
-/** "12 plays": Most played's note on a row. */
-@Composable
-fun playsNote(count: Int): String = pluralStringResource(R.plurals.stats_plays, count, formatCount(count))
-
-/** When a song was last played: "Today 14:05", "Yesterday", "3 days ago", its date, or "Never" (Song info, Recently played). */
-@Composable
-fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System.currentTimeMillis(), TimeZone.currentSystemDefault())) {
-    WhenPlayed.Never -> stringResource(R.string.stats_never)
-    is WhenPlayed.Today -> stringResource(R.string.stats_today, DateFormat.getTimeFormat(LocalContext.current).format(Date(played.at)))
-    WhenPlayed.Yesterday -> stringResource(R.string.stats_yesterday)
-    is WhenPlayed.DaysAgo -> pluralStringResource(R.plurals.stats_days_ago, played.days, played.days)
-    is WhenPlayed.OnDate -> dateText(played.at)
-}
 
 // The data behind them
 

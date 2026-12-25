@@ -16,14 +16,7 @@
         <item quantity="one">%d min</item>
         <item quantity="other">%d min</item>
     </plurals>
-    <!-- Two facts on one line, "2 albums · 14 songs". -->
-    <string name="lib_after">%1$s · %2$s</string>
 
-    <!-- Sorting -->
-    <!-- Favourites' songs and a playlist in the order the user put them in, the one the drag handles change. -->
-    <string name="lib_sort_custom">Custom order</string>
-    <!-- Not played's own order: the songs never played first, the newest added first, then those played longest ago. -->
-    <string name="lib_sort_never_played_first">Never played first</string>
     <string name="lib_done">Done</string>
 
     <!-- Song rows -->
@@ -42,49 +35,15 @@
     <string name="lib_recently_added">Recently added</string>
     <string name="lib_your_playlists">Your playlists</string>
     <string name="lib_new_playlist">New playlist</string>
-    <string name="lib_played_empty">Play some music and it shows here.</string>
-    <!-- Recently added with nothing in its period: every period ends today, so a new song shows. -->
-    <string name="lib_added_empty">New songs on your phone show here.</string>
-    <!-- Not played with every song played: all time, and a chip of days (Past 15 days and the others). -->
-    <string name="lib_not_played_empty_title">You\'ve played every song</string>
-    <string name="lib_not_played_empty">New songs show here until you play them.</string>
-    <string name="lib_not_played_empty_period">Songs you haven\'t played in this time show here.</string>
-    <!-- The period chips of Recently added, Recently played, Most played and Not played: today and the days before it. -->
-    <plurals name="lib_past_days">
-        <item quantity="one">Past day</item>
-        <item quantity="other">Past %d days</item>
-    </plurals>
-    <string name="lib_find_in_list">Search in this list</string>
-    <string name="lib_playlist_empty">Use Add to on any song.</string>
-    <!-- A playlist whose songs are all hidden or not on the phone; the count is its entries. -->
-    <string name="lib_playlist_none_shown_title">No songs to show</string>
-    <plurals name="lib_playlist_none_shown">
-        <item quantity="one">Its %d song is hidden or not on this phone.</item>
-        <item quantity="other">Its %d songs are hidden or not on this phone.</item>
-    </plurals>
 
     <!-- Collection pages -->
     <string name="lib_favourite_song">Favourite this song</string>
     <!-- Every heart's label while it is on: a song's, or an album, artist, folder or playlist page's. -->
     <string name="lib_unfavourite">Remove from Favourites</string>
-    <string name="lib_more_playlist">More for this playlist</string>
     <string name="lib_edit_album">Edit album</string>
-    <string name="lib_rename">Rename</string>
-    <string name="lib_rename_playlist">Rename playlist</string>
-    <string name="lib_delete_playlist">Delete playlist</string>
-    <string name="lib_delete_title">Delete this playlist?</string>
-    <string name="lib_delete_text">Only the playlist goes. Your songs stay on your phone.</string>
-    <string name="lib_delete">Delete</string>
     <string name="lib_view_all">View all</string>
-    <!-- Favourites' line, "12 songs · 3 more". -->
-    <plurals name="lib_more_count">
-        <item quantity="one">%d more</item>
-        <item quantity="other">%d more</item>
-    </plurals>
     <!-- A Favourites tab with its count, "Songs 120". -->
     <string name="lib_tab_count">%1$s %2$s</string>
-    <string name="lib_fav_empty_title">No favourites yet</string>
-    <string name="lib_fav_empty">Tap the heart on a song, or on an album, artist, folder or playlist page.</string>
 
     <!-- The song sheet -->
     <string name="lib_play_next">Play next</string>

@@ -111,10 +111,11 @@ class PageSongs(
 /**
  * A page of songs under its own top bar ([topBar], or the selection's while it selects): the list, its selection and
  * its sheets. [content] adds the list's items, the header and the rows ([songRows]) among them, the rows last; [index]
- * is theirs for the index strip of a long list ([IndexedList]). [loaded] false: [songs] is empty only because the list
- * is still being read, and it has no items yet, so a place restored after a turn of the phone or the process ending
- * lands where it was, never on the header alone (area council u4). [sheet] is the page's own sheet on its songs (an
- * album's or an artist's "⋯"), always in the composition.
+ * is theirs for the index strip of a long list, [after] of them left out at its end ([IndexedList]). [loaded] false:
+ * [songs] is empty only because the list is still being read, and it has no items yet, so a place restored after a turn
+ * of the phone or the process ending lands where it was, never on the header alone (area council u4). [selectable]: the
+ * songs a selection and its All keep to, when the page plays more than it has rows for (Folders). [sheet] is the page's
+ * own sheet on its songs (an album's or an artist's "⋯"), always in the composition.
  */
 @Composable
 fun SongListFrame(
@@ -125,11 +126,13 @@ fun SongListFrame(
     state: LazyListState = rememberLazyListState(),
     loaded: Boolean = true,
     index: ListIndex? = null,
+    after: Int = 0,
+    selectable: List<Song> = songs,
     sheet: @Composable (PageSongs) -> Unit = {},
     content: LazyListScope.(PageSongs) -> Unit,
 ) {
-    SongPageFrame(ui, songs, source, topBar, loaded, sheet) { list, padding ->
-        IndexedList(index, state, padding) {
+    SongPageFrame(ui, songs, source, topBar, loaded, selectable, sheet) { list, padding ->
+        IndexedList(index, state, padding, after) {
             LazyColumn(state = state, modifier = Modifier.fillMaxSize().imePadding(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
                 if (loaded) content(list)
             }
@@ -148,6 +151,7 @@ fun SongPageFrame(
     source: QueueSource,
     topBar: @Composable (under: Boolean, backdrop: GlassBackdrop) -> Unit,
     loaded: Boolean = true,
+    selectable: List<Song> = songs,
     sheet: @Composable (PageSongs) -> Unit = {},
     body: @Composable (PageSongs, PaddingValues) -> Unit,
 ) {
@@ -159,10 +163,10 @@ fun SongPageFrame(
     // Made again only when what it holds changes: every row's taps hold it (area council u4).
     val list = remember(ui, songs, source, sheets, selection, playback, name) { PageSongs(ui, songs, source, sheets, selection, { selection = it }, playback, name) }
     // Without song sheets no hold picks a song ([songRows]).
-    if (graph.features.songSheets) SelectionHost(selection, songs, loaded, ui, sheets) { selection = it }
-    LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, songs, under, backdrop) { selection = it } } else null)
+    if (graph.features.songSheets) SelectionHost(selection, selectable, loaded, ui, sheets) { selection = it }
+    LocalTabPage.current?.OwnTopBar(if (selection.active) { under, backdrop -> SelectionTopBar(selection, selectable, under, backdrop) { selection = it } } else null)
     PageFrame(
-        topBar = { under, backdrop -> if (selection.active) SelectionTopBar(selection, songs, under, backdrop) { selection = it } else topBar(under, backdrop) },
+        topBar = { under, backdrop -> if (selection.active) SelectionTopBar(selection, selectable, under, backdrop) { selection = it } else topBar(under, backdrop) },
     ) { padding ->
         body(list, padding)
         // Still read after Library's wait for what leads it: the "Looking up" glyph, no words (council round 2, P3-E; on
