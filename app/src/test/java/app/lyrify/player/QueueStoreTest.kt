@@ -15,7 +15,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -595,14 +594,14 @@ class QueueStoreTest {
         val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
         advanceTimeBy(100_000)
         assertEquals(QueueBook(), core.book.value)
-        val told = mutableListOf<Pair<Boolean, QueueBook>>()
-        backgroundScope.launch(Dispatchers.Unconfined) { core.repeat.collect { told += core.stored to core.book.value } }
+        // As the sweep of opened copies looks, at once.
+        val swept = backgroundScope.async(Dispatchers.Unconfined) { core.awaitStored().let { core.book.value } }
 
         files.reads = true
         advanceTimeBy(31_000)
         val kept = withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60))
         assertEquals(kept, core.book.value)
-        assertEquals("told as stored with the book of before", listOf(false to QueueBook(), true to kept), told)
+        assertEquals("said to be stored with the book of before", kept, swept.await())
         assertEquals(Repeat.ALL, core.repeat.value)
 
         core.switch { it.play(folderSongs, 0, folderSource, currentTime) }

@@ -176,9 +176,10 @@ class PlayerCore(
     /** The place of the queue playing saved since the last change of the book (the book holds it after that). */
     val place: StateFlow<PlaybackPlace?> = live.asStateFlow()
 
+    private val _stored = MutableStateFlow(true)
+
     /** False while the queues could not be read ([readLater]): nothing is written over them, and nothing they name is let go. */
-    var stored = true
-        private set
+    val stored: Boolean get() = _stored.value
 
     /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
     private val flushes = MutableStateFlow(0L)
@@ -200,7 +201,7 @@ class PlayerCore(
             }
             // Read as nothing loaded, so a player waiting for the queues closes; their files are left as they are.
             if (read == null) log("queues not read: ${failure?.let { it::class.simpleName }}")
-            stored = read != null
+            _stored.value = read != null
             read?.let { (book, repeat) ->
                 _book.value = book
                 _repeat.value = repeat
@@ -222,7 +223,7 @@ class PlayerCore(
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
             if (!storage.saveBook(book)) return
             if (_book.value !== before) continue
-            stored = true
+            _stored.value = true
             if (_repeat.value == Repeat.OFF) _repeat.value = repeat
             _book.value = book
             setRepeat(_repeat.value)
@@ -305,6 +306,12 @@ class PlayerCore(
      * user's edit, so a member's Camp copy is not made its own by it ([split]).
      */
     fun upkeep(change: (QueueBook) -> QueueBook): Boolean = changed(own = false, change)
+
+    /** Returns once the queues were read, at the start or later. */
+    suspend fun awaitStored() {
+        _ready.first { it }
+        _stored.first { it }
+    }
 
     /** Each library read of [libraries], once the queues are read: moved songs take their new path, and songs gone leave the saved queues. */
     suspend fun followLibrary(libraries: Flow<LibraryState>) {
