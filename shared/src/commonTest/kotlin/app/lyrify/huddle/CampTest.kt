@@ -3886,7 +3886,8 @@ class CampTest {
 
     @Test
     fun `a member without the song asks the host for it once the host sends its file and with sending off the member is told`() = runTest {
-        val net = camped(members = listOf("kit"))
+        // Changed on purpose: the host's card comes, as from a real one; without it a member asks again now.
+        val net = camped(members = listOf("kit")) { it.cards("wren") }
         runCurrent()
         // Kit has the bell, not the lantern: the lantern is asked for at once, the bell is Kit's own.
         advanceTimeBy(20_000)
@@ -4173,7 +4174,8 @@ class CampTest {
 
     @Test
     fun `a member back from a pause or a while with no network asks for no song twice and one who left and joined asks again`() = runTest {
-        val net = camped(members = listOf("kit", "auk"))
+        // Changed on purpose: the host's card comes, as from a real one; without it a member asks again now.
+        val net = camped(members = listOf("kit", "auk")) { it.cards("wren") }
         val kit = net["kit"]
         kit.camp.paused()
         wait(2_000)
@@ -4195,6 +4197,107 @@ class CampTest {
         wait(2_000)
         assertEquals(2, joins(), "joined again")
         assertEquals(2 to 2, asked() to sent(), "the song still missing: asked again and sent again")
+    }
+
+    /** How often Kit asked Wren for the song of [hash], as far as the asks reached Wren. */
+    private fun asked(net: Net, hash: String = "h-lantern") = net.signals(CampSignalType.NEED, to = "wren").count { it.from == "kit" && (it.message as Message.CampSignal).hash == hash }
+
+    @Test
+    fun `a member whose ask for a song got lost asks again and no more once the song's card came`() = runTest {
+        val net = camped(members = listOf("kit")) {
+            it.cards("wren")
+            it["kit"].link.signalsLost[CampSignalType.NEED] = 1
+        }
+        assertEquals(0 to 0, asked(net) to net["wren"].files.sent.size, "the ask lost")
+        wait(Camp.NEED_AGAIN_MS)
+        assertEquals(1 to 1, asked(net) to net["wren"].files.sent.size, "asked again and sent")
+        wait(Huddle.UNDO_MS)
+        assertEquals(1, net["kit"].files.fetched.size, "its card came")
+        // Its download can take long: the card is enough.
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(1, asked(net))
+    }
+
+    @Test
+    fun `a song whose file the host could not send goes at the member's next ask`() = runTest {
+        val net = camped(members = listOf("kit")) {
+            it.cards("wren")
+            it["wren"].files.sendsLost = 1
+        }
+        assertEquals(1 to 0, asked(net) to net["wren"].files.sent.size, "asked but the server gave the host no answer")
+        wait(Camp.NEED_AGAIN_MS + Huddle.UNDO_MS)
+        assertEquals(2 to 1, asked(net) to net["wren"].files.sent.size)
+        assertEquals(1, net["kit"].files.fetched.size)
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(2, asked(net))
+    }
+
+    @Test
+    fun `a member asks for a song that never comes 3 times at most as for one too big to send`() = runTest {
+        // The host tells nobody that a song is over the size a file may have: the member's own limit ends its asks.
+        val net = camped(members = listOf("kit")) { it["wren"].files.sendsLost = Int.MAX_VALUE }
+        assertEquals(1, asked(net))
+        wait(Camp.NEED_AGAIN_MS - 3_000)
+        assertEquals(1, asked(net), "not before its time")
+        wait(3_000)
+        assertEquals(2, asked(net))
+        wait(Camp.NEED_AGAIN_MS)
+        assertEquals(3, asked(net))
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(3, asked(net))
+    }
+
+    @Test
+    fun `a member asks no more for a song whose card has no file or one it does not take`() = runTest {
+        // A host whose song has an ending no KJB plays sends the song's card alone, each time it is asked.
+        val file = SongFile("h-lantern", "flac", "f".repeat(22), "elsewhere.example", 30_000_000, 30, 1)
+        for (withFile in listOf(false, true)) {
+            val net = camped(members = listOf("kit"))
+            val kit = net["kit"]
+            kit.camp.received(friendOf("wren"), if (withFile) share(file.copy(campId = camp(net))) else Message.Share("card-alone", 1, Card(CardKind.SONG, listOf(lantern))))
+            wait(5 * Camp.NEED_AGAIN_MS)
+            assertEquals(1, asked(net), "with a file: $withFile")
+        }
+        // Another song's card, or the same one from someone else, answers nothing.
+        val net = camped(members = listOf("kit", "auk"))
+        net["kit"].camp.received(friendOf("wren"), Message.Share("card-other", 1, Card(CardKind.SONG, listOf(ferry))))
+        net["kit"].camp.received(friendOf("auk"), Message.Share("card-auk", 1, Card(CardKind.SONG, listOf(lantern))))
+        wait(Camp.NEED_AGAIN_MS)
+        assertEquals(2, asked(net))
+    }
+
+    @Test
+    fun `a member who left asks for nothing more`() = runTest {
+        val net = camped(members = listOf("kit"))
+        assertEquals(1, asked(net))
+        assertTrue(net["kit"].camp.leave())
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(1, asked(net))
+    }
+
+    @Test
+    fun `a member asks no more for a song the Camp has played past`() = runTest {
+        val net = camped(members = listOf("kit"))
+        assertEquals(1, asked(net))
+        net["wren"].camp.control(CampAction.NEXT)
+        wait(2_000)
+        assertEquals("h-bell", net["kit"].view.state!!.hash)
+        wait(5 * Camp.NEED_AGAIN_MS)
+        assertEquals(1, asked(net))
+        assertEquals(3, asked(net, "h-ferry"), "the next one is asked for in its place")
+    }
+
+    @Test
+    fun `a member who lacks every song asks for the one playing and the next one and never more than those at once`() = runTest {
+        val net = camped(members = listOf("kit")) { it["kit"].player.mine = emptyMap() }
+        val asks = { listOf("h-lantern", "h-bell", "h-ferry").map { asked(net, it) } }
+        assertEquals(listOf(1, 1, 0), asks())
+        repeat(6 * (Camp.NEED_AGAIN_MS / 1_000).toInt()) {
+            val before = asks().sum()
+            wait(1_000)
+            assertTrue(asks().sum() - before <= 2, "${asks().sum() - before} asks in one second")
+        }
+        assertEquals(listOf(3, 3, 0), asks())
     }
 
     @Test

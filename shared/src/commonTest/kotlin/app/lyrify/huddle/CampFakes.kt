@@ -67,6 +67,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     /** The next posts to each friend (by id) whose answer, once made, is null: the friend's key read no more (Huddle.post). */
     val nullAnswers = HashMap<String, Int>()
 
+    /** The next Camp signals of each type that never reach the server: NO_ANSWER, nothing delivered. */
+    val signalsLost = HashMap<CampSignalType, Int>()
+
     /** The next Camp signals to each friend (by id) that reach it with their answer lost: NO_ANSWER all the same. */
     val answersLost = HashMap<String, Int>()
 
@@ -121,6 +124,10 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
         if (message is Message.CampState && (failStates[friendId] ?: 0) > 0) {
             failStates[friendId] = failStates.getValue(friendId) - 1
             failed += friendId to message
+            return PostAnswer.NO_ANSWER
+        }
+        if (message is Message.CampSignal && (signalsLost[message.type] ?: 0) > 0) {
+            signalsLost[message.type] = signalsLost.getValue(message.type) - 1
             return PostAnswer.NO_ANSWER
         }
         deliver(friendId, wake, message)
@@ -357,8 +364,15 @@ internal class FakeFiles : CampFiles {
     /** Each card a send posts, to whom: none unset ([Net.cards]). */
     var cards: ((friendId: String, card: Card) -> Unit)? = null
 
+    /** The next sends the server gives no answer to: no file made, no card. */
+    var sendsLost = 0
+
     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
         delay(sendMs)
+        if (sendsLost > 0) {
+            sendsLost--
+            return false
+        }
         booked += song
         delay(postMs)
         friendIds.forEach { cards?.invoke(it, Card(CardKind.SONG, listOf(CardSong(song.path, "", null, 0)), file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId))) }
