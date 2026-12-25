@@ -93,6 +93,7 @@ class PlayerShellIosTest {
     private val orchard = song("Stories/Quiet Orchard.m4b", "Quiet Orchard", "Auk Tern", null, 18_000_000)
     private val music = listOf(tide, lantern, bell)
     private val songs = Library.of(music + orchard, Settings())
+    private val library = MutableStateFlow<LibraryState>(LibraryState.Ready(songs))
 
     /** Placed, and not off the side: Library's pager also places the tabs beside the one shown. */
     private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
@@ -137,7 +138,7 @@ class PlayerShellIosTest {
         val offline = OfflineGraph(state = huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
         return object : UiGraph by offline {
             override val features get() = this@PlayerShellIosTest.features(offline.features)
-            override val library = MutableStateFlow(LibraryState.Ready(songs))
+            override val library = this@PlayerShellIosTest.library
             override val player = this@PlayerShellIosTest.player
             override val extras = this@PlayerShellIosTest.player.extras
             override val books = store
@@ -317,6 +318,20 @@ class PlayerShellIosTest {
         show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) })
         onNode(hasContentDescription("Books") and isSelectable()).performClick()
         waitFor(hasContentDescription("Quiet Orchard, Auk Tern, Not started", substring = true) and hasClickAction() and onScreen)
+    }
+
+    @Test
+    fun theBarsBooksAreThereWhileTheLibraryIsReadAndThenOnlyWithABookInIt() = runComposeUiTest {
+        library.value = LibraryState.Loading
+        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.SEARCH, DockTab.BOOKS)) })
+        val books = hasContentDescription("Books") and isSelectable()
+        onNode(books).performClick()
+        library.value = LibraryState.Ready(Library.of(music, Settings()))
+        waitUntil("no Books in the bar", 10_000) { onAllNodes(books).fetchSemanticsNodes().isEmpty() }
+        waitForIdle()
+        onNode(hasContentDescription("Library") and isSelectable()).assertIsSelected()
+        library.value = LibraryState.Ready(songs)
+        waitFor(books)
     }
 
     @Test

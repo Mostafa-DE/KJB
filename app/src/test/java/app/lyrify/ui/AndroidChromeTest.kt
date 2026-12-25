@@ -296,6 +296,15 @@ class AndroidChromeTest {
     }
 
     @Test
+    fun `the iPhone's bar and Settings' page of it go by the same offers, its Books by the library`() {
+        // No iPhone unit test sees what the shell gives the page (LocalDockBar); PlayerShellIosTest has the bar itself.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "val offers = DockOffers(downloads = false, books = booksOffered(library))" in shell)
+        assertTrue(shell, "dockItems(dock) { features.offers(it) && offers.offers(it) }" in shell)
+        assertTrue(shell, "LocalDockBar provides DockBar(items, offered = offers, " in shell)
+    }
+
+    @Test
     fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
         // Compose's tests have no place for a UIView, so what the tile is made of is read here.
         val source = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()

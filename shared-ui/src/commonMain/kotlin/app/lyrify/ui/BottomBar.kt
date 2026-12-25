@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.lyrify.library.LibraryState
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
@@ -293,6 +294,10 @@ data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
     /** Whether [tab] is on offer: until the phone has said, it is, so the bar never fills in a moment after each start. */
     fun offers(tab: DockTab): Boolean = dockOffers(tab, downloads != false, books != false)
 }
+
+/** Whether the library as it is read holds a book ([DockOffers.books]); null until it is read. */
+@HiddenFromObjC
+fun booksOffered(state: LibraryState): Boolean? = null
 
 /**
  * Hide while scrolling, once for the whole shell (user 2026-11-18): a nested scroll connection on the page layer, so it

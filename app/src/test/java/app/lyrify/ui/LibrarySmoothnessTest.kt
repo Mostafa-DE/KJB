@@ -674,6 +674,10 @@ class LibrarySmoothnessTest {
         compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
         open("lib_more_folder", "lib_hide_folder")
         compose.onNodeWithText(sharedWords("book_mark")).assertExists()
+        // Songs only in the folders in it: none of its own to mark.
+        compose.runOnIdle { page = Page.Folder("Music/KJB test") }
+        open("lib_more_folder", "lib_hide_folder")
+        assertEquals(emptyList<String>(), shown("book_mark"))
 
         compose.runOnIdle { has = less; page = Page.Album(albumKey(songs.first())!!) }
         open("lib_more_album", "lib_play_next")
