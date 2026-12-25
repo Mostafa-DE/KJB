@@ -66,8 +66,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -318,11 +320,11 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet), only its buttons do.
- * [padding] is the content's side margin; [scroll] where the content starts (the run log: its end). Content that is a
- * lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's current step, in the
- * flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a page or the Queue
- * panel). With no [toasts], its messages go to the page's slot.
+ * ModalBottomSheet's; not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
+ * its buttons do. [padding] is the content's side margin; [scroll] where the content starts (the run log: its end).
+ * Content that is a lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that flow's
+ * current step, in the flow's own window; with no [window], only its card's content, where it is put (the Camp queue in a
+ * page or the Queue panel). With no [toasts], its messages go to the page's slot.
  */
 @Composable
 fun LyrifySheet(
@@ -375,7 +377,7 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
  * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Put away and still asked
- * for, it comes back ([SHEET_BACK_MS]).
+ * for, it comes back ([SHEET_BACK_MS]); till then its window, unseen, swallows every tap and Back and answers nothing.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -390,14 +392,22 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // From its dismissal till it starts to come back: what it asks meanwhile, nobody has seen.
+    var away by remember { mutableStateOf(false) }
+    // Work that begins while the sheet slides away: Material would let it slide on, and may never say so.
+    LaunchedEffect(dismissible) { if (!dismissible && state.currentValue != SheetValue.Hidden) state.show() }
     ModalBottomSheet(
-        onDismissRequest = {
-            dismiss()
+        onDismissRequest = request@{
+            if (away) return@request
+            away = true
+            if (canHide) dismiss()
             // Material leaves a sheet put away unseen for good, its window taking every tap. A screen being left (Save to
             // KJB) is drawn on for a while: no sheet comes back on it.
             scope.launch {
                 delay(SHEET_BACK_MS)
                 lifecycle.withResumed {}
+                // Before it shows: put away as it rises, it is answered.
+                away = false
                 if (!state.isVisible) state.show()
             }
         },
