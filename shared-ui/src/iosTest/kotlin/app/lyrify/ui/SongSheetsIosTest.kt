@@ -32,6 +32,14 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.cinterop.ExperimentalForeignApi
+import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGRectMake
+import platform.UIKit.UIAccessibilityTraitButton
+import platform.UIKit.UIColor
+import platform.UIKit.UIControl
+import platform.UIKit.accessibilityTraits
+import platform.UIKit.isAccessibilityElement
 
 /** A song's, an album's and a selection's sheets on the iPhone (U4c): their words, icons and rows, and what each hands back. */
 @OptIn(ExperimentalTestApi::class)
@@ -115,6 +123,29 @@ class SongSheetsIosTest {
         onNodeWithText("AirPlay").performClick()
         assertEquals(emptyList(), rows)
         onNodeWithText("Play on").assertDoesNotExist()
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun applesButtonIsOneButtonAndEveryPlaceOnTheTileIsIt() {
+        val asked = routeButton()
+        assertTrue(asked.isAccessibilityElement)
+        assertEquals(UIAccessibilityTraitButton, asked.accessibilityTraits)
+        assertEquals(UIColor.clearColor, asked.tintColor)
+        assertEquals(UIColor.clearColor, asked.activeTintColor)
+        // Half a row beside Bookmarks, the whole row alone, and half a row of large text.
+        val wrong = listOf(180.0 to 52.0, 353.0 to 52.0, 170.0 to 120.0).flatMap { (width, height) ->
+            val button = routeButton()
+            button.setFrame(CGRectMake(0.0, 0.0, width, height))
+            button.layoutIfNeeded()
+            listOf(width / 2 to height / 2, 1.0 to 1.0, width - 1 to 1.0, 1.0 to height - 1, width - 1 to height - 1).mapNotNull { (x, y) ->
+                val hit = button.hitTest(CGPointMake(x, y), withEvent = null)
+                val control = hit is UIControl && hit != button && hit.isDescendantOfView(button)
+                println("PLAY ON: $width x $height at $x, $y: $hit, a control inside: $control")
+                "$width x $height at $x, $y".takeUnless { control }
+            }
+        }
+        assertEquals(emptyList(), wrong, "places where a tap is not on Apple's own control")
     }
 
     @Test

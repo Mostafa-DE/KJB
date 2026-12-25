@@ -415,7 +415,7 @@ internal object IosUiGraph : UiGraph {
  * Apple's AirPlay button, which alone opens iOS's picker: its own icon clear, as KJB draws its own, and one button to
  * VoiceOver. Its size, colour and name are [IosUiGraph.outputButton]'s.
  */
-private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
+internal fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
     tintColor = UIColor.clearColor
     activeTintColor = UIColor.clearColor
     isAccessibilityElement = true
