@@ -40,7 +40,7 @@ class StartedOverTest {
 
     @Test
     fun `the notes are found by their names and the other files and folders are not notes`() {
-        keepAside(files, folder, "queues", "not queues".encodeToByteArray(), { 5L }) {}
+        keepAside(files, folder, "queues", "not queues".encodeToByteArray(), { 5L }, log = {})
         note("plays.db").mark()
         files.createDirectories(folder / "a-folder-started-over")
 
@@ -55,7 +55,7 @@ class StartedOverTest {
 
     @Test
     fun `start fresh takes the notes but of a store that still cannot be read and leaves the copies`() = runTest {
-        keepAside(files, folder, "queues", "not queues".encodeToByteArray(), { 5L }) {}
+        keepAside(files, folder, "queues", "not queues".encodeToByteArray(), { 5L }, log = {})
         note("settings").mark()
 
         assertEquals(listOf("settings"), StartedOver.startFresh(files, folder) { it.store != "settings" }.map { it.store })
