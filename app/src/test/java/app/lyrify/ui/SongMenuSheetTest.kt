@@ -63,6 +63,7 @@ import app.lyrify.dupes.trashFile
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -272,6 +273,81 @@ class SongMenuSheetTest {
         compose.onNodeWithText(text(R.string.lib_undo)).performClick()
         settle()
         assertEquals(emptyList<SongRef>(), stored.value.library.hiddenSongs)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun withoutATrashASongIsDeletedForGoodInWordsThatSaySoAndWhatCameOfItIsSaid() {
+        val asked = mutableListOf<List<String>>()
+        var answer: Deleted? = null
+        var acted = 0
+        lateinit var toasts: ToastState
+        val sheets = SongSheets()
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(trash = false)
+                    override val songTools = null
+                    override val deleteSongs: suspend (List<Song>) -> Deleted? = { songs -> answer.also { asked += songs.map { it.title } } }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SongSheetsHost(sheets, ui) { acted++ }
+                }
+            }
+        }
+        fun said(words: String) {
+            waitFor("\"$words\" is said", 5_000, { listOf("${toasts.current?.toast?.text}") }) { shadowOf(Looper.getMainLooper()).idle(); toasts.current?.toast?.text == words }
+            compose.runOnIdle { toasts.current?.dismiss() }
+        }
+        val both = listOf(lantern.ref, bell.ref)
+        compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move to trash").assertCountEquals(0)
+        compose.onNodeWithText("Delete from phone").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete 1 song?").assertExists()
+        compose.onNodeWithText("It's deleted from your phone and leaves your playlists and queues. You can't bring it back.").assertExists()
+        assertEquals("asked before the yes", emptyList<List<String>>(), asked)
+        answer = Deleted(listOf(bell.ref), left = 0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        said("Song deleted")
+        assertNull(sheets.open)
+        assertEquals(listOf(listOf("Tide Bell")) to 1, asked to acted)
+
+        compose.runOnIdle { sheets.show(OpenSheet.More(both)) }
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Move to trash").assertCountEquals(0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete 2 songs?").assertExists()
+        compose.onNodeWithText("They're deleted from your phone and leave your playlists and queues. You can't bring them back.").assertExists()
+        answer = Deleted(both, left = 0)
+        compose.onNodeWithText("Delete from phone").performClick()
+        said("2 songs deleted")
+        assertEquals(2, acted)
+
+        // With any song left the selection stays, to try them again.
+        val left = List(2) { SongRef("Music/Made Up/Gone $it.mp3") }
+        for ((songs, answered, words) in listOf(
+            // One that left the library meanwhile: none is asked for.
+            Triple(both + left, Deleted(both + left, left = 0), "This song changed. Try again."),
+            Triple(both, Deleted(listOf(lantern.ref), left = 1), "1 deleted. 1 couldn't be deleted and is still on your phone."),
+            Triple(both, Deleted(both, left = 3), "2 deleted. 3 couldn't be deleted and are still on your phone."),
+            Triple(listOf(bell.ref), Deleted(emptyList(), left = 1), "Couldn't delete the song. Try again."),
+            Triple(both, Deleted(emptyList(), left = 2), "Couldn't delete the 2 songs. Try again."),
+            Triple(both, null, "This song changed. Try again."),
+        )) {
+            answer = answered
+            compose.runOnIdle { sheets.show(OpenSheet.Trash(songs)) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Delete from phone").performClick()
+            said(words)
+        }
+        assertEquals(2, acted)
+        assertEquals(listOf(listOf("Tide Bell"), listOf("Paper Lantern", "Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") } + listOf(listOf("Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") }, asked)
     }
 
     @Test(timeout = TIMEOUT_MS)
