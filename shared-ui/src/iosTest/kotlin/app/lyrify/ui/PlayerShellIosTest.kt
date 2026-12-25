@@ -440,9 +440,9 @@ class PlayerShellIosTest {
         val next = hasText("Next") and hasClickAction()
         step("Your music", next)
         step("Play a song", hasContentDescription("Play Bell Buoy"))
-        step("Play a song", hasContentDescription("Open the player"))
+        // The Now bar's step. The player had no song as the tour began, so no lyrics follow and the bar opens nothing.
+        step("Play a song", next)
         assertEquals(listOf("play"), player.asked)
-        step("Synced lyrics", next)
         step("Find anything", next, "Search songs, albums, artists and playlists by name.")
         step("More tools", hasText("Done") and hasClickAction(), "Huddle lives here. Settings has everything else, including this tour.")
         val seen = runCatching {
