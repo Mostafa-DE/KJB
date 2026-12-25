@@ -185,6 +185,14 @@ object EmbeddedLyrics {
         emptyList()
     }
 
+    /** The comments of the FLAC file [file], names and values as written, for a book's chapters; none for another file. Blocking. */
+    @Throws(IOException::class)
+    internal fun flacComments(file: PayloadFile): List<Pair<String, String>> = try {
+        flac(Reader(file)) { name, value -> name to value }
+    } catch (_: Malformed) {
+        emptyList()
+    }
+
     /** [text] as lyrics: synced when it has timed lines with words, plain otherwise; null when blank. */
     internal fun fromText(text: String): TagLyrics? {
         val tidy = text.replace("\r\n", "\n").replace('\r', '\n').trim { it.isWhitespace() || it == '\u0000' }
@@ -303,7 +311,7 @@ object EmbeddedLyrics {
      */
     private fun chapter(data: ByteArray, major: Int): Pair<String, Chapter>? {
         val strings = Strings(LATIN1, data)
-        val id = strings.next() ?: return null
+        val id = strings.next()?.take(MAX_CHAPTER_CHARS) ?: return null
         val inside = strings.at + 16
         if (inside > data.size) return null
         val start = int32(data, strings.at).toInt()
@@ -316,7 +324,7 @@ object EmbeddedLyrics {
             // Media3 passes over a title it can't read or that is empty.
             val body = text()?.takeIf { it.isNotEmpty() } ?: return null
             titled = true
-            title = Strings(body[0].toInt(), body, bigEndianUnmarked = true).apply { at = 1 }.next()
+            title = Strings(body[0].toInt(), body, bigEndianUnmarked = true).apply { at = 1 }.next()?.trim()?.take(MAX_CHAPTER_CHARS)
             return null
         }
         frames(ArraySource(data), inside.toLong(), data.size.toLong(), major, flags = 0, ::frame, unpack = false, MAX_FRAME_BYTES)
@@ -330,7 +338,7 @@ object EmbeddedLyrics {
         if (strings.at + 2 > data.size || data[strings.at].toInt() and CTOC_ROOT == 0) return null
         val count = data[strings.at + 1].toInt() and 0xFF
         strings.at += 2
-        return List(count) { strings.takeIf { it.at < data.size }?.next() ?: return null }
+        return List(count) { strings.takeIf { it.at < data.size }?.next()?.take(MAX_CHAPTER_CHARS) ?: return null }
     }
 
     /** USLT: encoding, language, a description, the text. */
@@ -594,7 +602,8 @@ object EmbeddedLyrics {
             var done = 0
             while (done < length) {
                 val read = handle.read(at + done, bytes, done, length - done)
-                if (read < 0) throw Malformed()
+                // A read of nothing would be asked for again forever.
+                if (read <= 0) throw Malformed()
                 done += read
             }
             return bytes
@@ -668,6 +677,9 @@ object EmbeddedLyrics {
 
     /** Larger than any chapter with its picture. */
     private const val MAX_CHAPTER_BYTES: Long = 8L * 1024 * 1024
+
+    /** Past [BookState.MAX_TITLE] characters, so a tag full of huge titles isn't held in memory. */
+    private const val MAX_CHAPTER_CHARS: Int = 1_024
     private const val CTOC_ROOT: Int = 0x02
 
     /** Far more than a song has, broken and repeated ones too. */
