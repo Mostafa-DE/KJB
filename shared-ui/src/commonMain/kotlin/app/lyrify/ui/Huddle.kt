@@ -219,7 +219,7 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
 private val IncomingFile.cannotPlay: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
 
 /** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
-val IncomingFile.shown: FileStage get() = if (cannotPlay) FileStage.FAILED else stage
+fun IncomingFile.shown(plays: (String) -> Boolean): FileStage = if (cannotPlay) FileStage.FAILED else stage
 
 /** Whether a chip reads it as any song you have: its audio was here already ([IncomingFile.had]), and not one that [cannotPlay]. */
 val IncomingFile.hadHere: Boolean get() = had && !cannotPlay

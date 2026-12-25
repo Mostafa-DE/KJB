@@ -716,7 +716,7 @@ fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatche
         undelivered = (kept as? Sent)?.delivered == false,
         lengthMs = if (card.kind == CardKind.SONG) card.songs.first().durationMs else 0,
         // The newest file of their song, as its card opened follows (council): a copy asked for again too.
-        file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown to copyWords(CopyState.File(it), name, wifiOnly) },
+        file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), name, wifiOnly) },
         id = if (kept is Sent) HuddlePhotos.OWN else kept.friend,
         had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.hadHere == true,
         onHold = onHold,

@@ -20,6 +20,7 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -78,7 +79,7 @@ class ReceivedCardTest {
     fun theChipSaysWhereTheSongFileIsAtEachStageAndNotInYourLibraryOnlyForACardAlone() {
         var arriving by mutableStateOf<IncomingFile?>(null)
         var wifiOnly by mutableStateOf(false)
-        compose.setContent { Shell { HaveChip(Match.Missing, file = arriving?.let { it.shown to copyWords(CopyState.File(it), "Wren", wifiOnly) }) } }
+        compose.setContent { Shell { HaveChip(Match.Missing, file = arriving?.let { it.shown { true } to copyWords(CopyState.File(it), "Wren", wifiOnly) }) } }
         val activity = compose.activity
         val notHere = activity.getString(R.string.huddle_not_found)
         // A card alone: Not in your library (the card opened adds Get Wren's copy).
@@ -111,7 +112,7 @@ class ReceivedCardTest {
         compose.setContent {
             Shell {
                 Column {
-                    HaveChip(Match.Missing, file = held.shown to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
+                    HaveChip(Match.Missing, file = held.shown { true } to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(held), onPlay = {})
                 }
             }
@@ -119,6 +120,45 @@ class ReceivedCardTest {
         compose.onNodeWithText("Available to download for 3 days").assertExists()
         compose.onNodeWithText("Download").assertIsEnabled()
         assertEquals(0, compose.onAllNodes(hasText(compose.activity.getString(R.string.huddle_not_found))).fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun aSongStillOnTheServerThatThisPhoneCannotPlaySaysSoAndIsNotOffered() {
+        // Council r3, nit 1: Download fetched the whole file, and only then said that it can't play.
+        val waiting = file.copy(expiresAt = System.currentTimeMillis() + 3 * 24 * 60 * 60 * 1000L - 60_000)
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = 2)
+        var held by mutableStateOf(IncomingFile(waiting.fileId, "f-wren", lantern, waiting, FileStage.HELD))
+        var iphone by mutableStateOf(true)
+        var android: UiGraph? = null
+        compose.setContent {
+            Shell(graph = { app ->
+                android = app
+                object : UiGraph by app {
+                    override fun plays(ending: String) = if (iphone) ending != "opus" else app.plays(ending)
+                }
+            }) {
+                Column {
+                    val graph = LocalUiGraph.current
+                    HaveChip(Match.Missing, file = held.shown(graph::plays) to copyWords(CopyState.File(held), "Wren", wifiOnly = false))
+                    FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(held), onPlay = {})
+                }
+            }
+        }
+        val never = sharedWords("huddle_file_never_plays")
+        val offered = mapOf(
+            FileStage.HELD to listOf("Available to download for 3 days", sharedWords("huddle_download")),
+            FileStage.OTHER_COPY to listOf(sharedWords("huddle_file_other_copy"), sharedWords("huddle_get_it")),
+        )
+        for ((stage, words) in offered) for ((phone, ext, plays) in listOf(Triple(true, "opus", false), Triple(true, "mp3", true), Triple(false, "opus", true))) {
+            iphone = phone
+            held = held.copy(stage = stage, file = waiting.copy(ext = ext))
+            compose.waitForIdle()
+            val said = (words + never).flatMap { text -> compose.onAllNodes(hasText(text)).fetchSemanticsNodes().map { text } }
+            assertEquals("$stage, $ext, an iPhone: $phone", if (plays) words else listOf(never, never), said)
+            assertEquals("$stage, $ext, an iPhone: $phone", if (plays) stage else FileStage.FAILED, held.shown { it != "opus" || !phone })
+            compose.onAllNodes(hasText(if (plays) words.last() else never)).onLast().run { if (plays) assertIsEnabled() else assertIsNotEnabled() }
+        }
+        assertTrue(checkNotNull(android).plays("opus"))
     }
 
     @Test
@@ -141,7 +181,7 @@ class ReceivedCardTest {
                     // The library not read yet: still In your library (Grok review).
                     HaveChip(null, had = true)
                     // The library no longer lists it (deleted since): as any card, Not in your library (council).
-                    HaveChip(Match.Missing, file = had.shown to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
+                    HaveChip(Match.Missing, file = had.shown { true } to copyWords(CopyState.File(had), "Wren", wifiOnly = false), had = true)
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(had), onPlay = {})
                 }
             }
@@ -172,7 +212,7 @@ class ReceivedCardTest {
                 lost = LocalBrandColors.current.highlightContainer.toArgb()
                 coming = MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
                 Column {
-                    HaveChip(Match.Missing, Modifier.testTag("chip"), file = saved.shown to copyWords(CopyState.File(saved), "Wren", wifiOnly = false), had = saved.hadHere)
+                    HaveChip(Match.Missing, Modifier.testTag("chip"), file = saved.shown { true } to copyWords(CopyState.File(saved), "Wren", wifiOnly = false), had = saved.hadHere)
                     FriendSongButton(wren, lantern, PeekOffer.Missing, CopyState.File(saved), onPlay = {})
                 }
             }

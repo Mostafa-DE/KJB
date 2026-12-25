@@ -141,6 +141,8 @@ internal object IosUiGraph : UiGraph {
 
     override val songFiles: SongFilesPort = NoSongFiles
 
+    override fun plays(ending: String): Boolean = true
+
     override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
     /** None till I5's notices: nothing to keep quiet. */

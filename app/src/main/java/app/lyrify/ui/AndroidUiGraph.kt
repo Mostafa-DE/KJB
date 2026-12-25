@@ -108,6 +108,8 @@ class AndroidUiGraph(
 
     override val songFiles: SongFilesPort get() = HuddleGraph.files(context)
 
+    override fun plays(ending: String): Boolean = true
+
     override val unmetered: StateFlow<Boolean> get() = HuddleGraph.unmetered
 
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()

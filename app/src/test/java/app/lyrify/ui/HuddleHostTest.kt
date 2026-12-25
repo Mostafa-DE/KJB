@@ -855,6 +855,7 @@ class HuddleHostTest {
         val matcher = MutableStateFlow(cardMatcher(emptyList()))
         val cards = MutableStateFlow(emptyMap<String, IncomingFile>())
         val done = mutableListOf<String>()
+        var plays by mutableStateOf(true)
         runBlocking {
             HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
             assertTrue(history().keep(listOf(Received("c-tide", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard), file = file))), playsFrom = 0))
@@ -865,6 +866,7 @@ class HuddleHostTest {
                     object : UiGraph by app {
                         override val features = app.features.copy(player = false, sendSongs = false)
                         override val cardMatcher = matcher
+                        override fun plays(ending: String) = plays
                         override val songFiles = object : SongFilesPort by app.songFiles {
                             override val cards = cards
                             override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { done += "copy" }
@@ -890,6 +892,15 @@ class HuddleHostTest {
             compose.waitForIdle()
         }
         assertEquals(listOf("copy", "no ${file.fileId}", "get ${file.fileId}"), done)
+        // Theirs in a format this phone can't play: not asked about, the song here as any, and without it here the button says why.
+        plays = false
+        compose.waitForIdle()
+        val question = sharedWords("huddle_file_other_copy")
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        assertTrue(shown(sharedWords("huddle_found")))
+        matcher.value = cardMatcher(emptyList())
+        showing(sharedWords("huddle_file_never_plays"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
     }
 
     @Test
