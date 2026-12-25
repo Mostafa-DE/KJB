@@ -524,6 +524,16 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `a part's PUT and its GET go under KJB's own User-Agent, as every call does`() = runTest {
+        val huddle = client(Answer(200), Answer(206, "abc"))
+        val link = "https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc"
+        huddle.put(link, byteArrayOf(1, 2, 3))
+        huddle.get(link, 0, 2)
+        assertEquals(listOf("KJB/test", "KJB/test"), opened.map { it.headers["User-Agent"] })
+        assertEquals("bytes=0-2", opened[1].headers["Range"])
+    }
+
+    @Test
     fun `the HTTP port sends what it is asked and reads the status, headers and body, following no redirect`() = runBlocking {
         // T-A7-1: UrlConnectionHttp against a stand-in server.
         MockWebServer().use { server ->

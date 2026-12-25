@@ -40,6 +40,7 @@ import app.lyrify.player.parkAtEnd
 import app.lyrify.player.picked
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.ui.campFaces
 import app.lyrify.ui.picture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -2498,6 +2499,28 @@ class CampSimTest {
         auk.huddle.sync()
         assertTrue(wren.huddle.received(0, 10)!!.any { it.friend == onWren.single().id && it.card == card })
         assertTrue(auk.huddle.received(0, 10)!!.any { it.friend == onAuk.single().id && it.card == card })
+    }
+
+    @Test
+    fun `a Camp's list names people as they named themselves, the host's own page as the host does`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        wren.camp.leave()
+        wait(5_000)
+        assertTrue(kit.huddle.rename(kit.friend(wren)!!.id, "Captain"))
+        rejoined(wren, kit)
+        assertEquals("on the host's own page", listOf("Kit", "Auk", "Captain"), campFaces(kit.view, kit.storage.now).map { it.name })
+        assertEquals("on Auk's phone", listOf("Kit", "Auk", "Wren"), campFaces(auk.view, auk.storage.now).map { it.name })
+    }
+
+    @Test
+    fun `a new name a member gives while in a Camp reaches the others' lists`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.huddle.setName("Robin"))
+        wait(5_000)
+        assertTrue(kit.huddle.sync())
+        wait(5_000)
+        assertEquals("Robin", kit.friend(wren)!!.name)
+        assertEquals("on Auk's phone", "Robin", auk.view.state!!.members.single { it.self == wren.self }.name)
     }
 
     @Test
