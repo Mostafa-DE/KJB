@@ -205,7 +205,8 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
 
 /**
  * Folders: the top folders that hold music, a chain of folders with one subfolder each as one row, then the songs in no
- * folder, as [FolderPage] shows a folder's own. Play plays them all; the count is the songs' when there is no folder.
+ * folder, as [FolderPage] shows a folder's own. Play plays them all; the count is the songs' when there is no folder. All
+ * selects only the songs in no folder: these folders together are the whole library.
  */
 @Composable
 fun FoldersTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit) {
@@ -219,7 +220,7 @@ fun FoldersTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: In
     // order, have no letters: a handle.
     val bySongs = own.size > rows.size
     val index = if (bySongs) rememberSongIndex(own, null, ui.settings.library) else rememberListIndex(rows) { IndexKey.Name(it.names.first()) }
-    SongListFrame(ui, library.root.allSongs, source, topBar, state, index = index, after = if (bySongs) 0 else own.size) { list ->
+    SongListFrame(ui, library.root.allSongs, source, topBar, state, index = index, after = if (bySongs) 0 else own.size, selectable = own) { list ->
         // Nothing until what leads the list is known, so it never moves in above the folders.
         if (head == null) return@SongListFrame
         recapCard(LibraryTab.FOLDERS, head)

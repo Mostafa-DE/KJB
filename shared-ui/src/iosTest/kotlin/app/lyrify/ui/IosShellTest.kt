@@ -93,6 +93,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.LibraryTabSetting
+import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
@@ -430,6 +431,40 @@ class IosShellTest {
     }
 
     @Test
+    fun huddleOpenedTwiceFromLibraryGoesBackToLibraryAndNeverToAnEmptyTools() = runComposeUiTest {
+        coverPort = IosCovers
+        val edge = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(edge) }
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline, LocalNavigationEventDispatcherOwner provides owner) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        val library = hasContentDescription("Library") and isSelectable()
+        val huddle = hasContentDescription("Huddle, not joined yet") and onScreen
+        fun openHuddle() {
+            waitFor(huddle)
+            onNode(huddle).performClick()
+            waitFor(hasText("Pick your name") and onScreen)
+            waitForIdle()
+        }
+        openHuddle()
+        onNode(library).performClick()
+        waitForIdle()
+        openHuddle()
+        onNode(hasContentDescription("Back") and onScreen).performClick()
+        waitForIdle()
+        onNode(library).assertIsSelected()
+        runOnUiThread { edge.backCompleted() }
+        waitForIdle()
+        onNode(library).assertIsSelected()
+        waitFor(huddle)
+    }
+
+    @Test
     fun aRestoredPageTheIphoneHasNoScreenForIsLeftOut() = runComposeUiTest {
         coverPort = IosCovers
         var registry by mutableStateOf<SaveableStateRegistry?>(SaveableStateRegistry(null) { true })
@@ -501,19 +536,19 @@ class IosShellTest {
 
     @Test
     fun addMusicOpensFromTheMenuOnEveryTabOfLibrary() {
-        val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true), library = LibrarySettings(tabs = LibraryTab.entries.map { LibraryTabSetting(it, shown = true) }))))
+        val tide = Song(SongRef("Music/Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, "Sea songs", "Music/", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
             override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings())))
         }
         // A shell for each: Add music's sheet stays open at the end.
-        for (tab in listOf("Songs", "Playlists", "Albums", "Artists", "Folders")) runComposeUiTest {
+        for (tab in listOf("Songs", "Playlists", "Albums", "Artists", "Folders", "Genres")) runComposeUiTest {
             coverPort = IosCovers
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                     IosApp(DisplaySettings.DEFAULT_DOCK)
                 }
             }
-            skipSetup()
             waitFor(hasText(tab) and isSelectable()) { "for $tab" }
             onNode(hasText(tab) and isSelectable()).performScrollTo().performClick()
             waitForIdle()
