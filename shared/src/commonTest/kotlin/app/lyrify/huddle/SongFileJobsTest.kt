@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runTest
 import okio.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /** When the iPhone's uploads and downloads of song files run ([SongFileJobs]), by the test's clock. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -286,6 +287,75 @@ class SongFileJobsTest {
         assertEquals(listOf("camp1", "camp2", "camp3"), heardSoFar())
         for (file in 1..4) jobs.receive("F$file", wifiOnly = false, follow = false)
         assertEquals(listOf("F1", "F2", "F3"), heardSoFar())
+    }
+
+    @Test
+    fun `ten uploads for a Camp go three at a time beside the three others`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        // As SongFiles asks for them all again once KJB was killed.
+        for (file in 1..10) {
+            jobs.send("camp$file")
+            jobs.send("camp$file", first = true)
+        }
+        for (file in 1..4) jobs.send("F$file")
+        assertEquals(listOf("camp1", "camp2", "camp3", "F1", "F2", "F3"), heardSoFar(), "three and three")
+        ends.getValue("camp1").complete(FileStep.DONE)
+        assertEquals(listOf("camp4"), heardSoFar(), "the next of the Camp's")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar(), "the next of the others")
+    }
+
+    @Test
+    fun `a Camp's next song goes up first as a place is free also when its queue changed or a song was asked for meanwhile`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        var order = emptyList<String>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add, order = { order }) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..6) jobs.send("camp$file", first = true)
+        assertEquals(listOf("camp1", "camp2", "camp3"), heardSoFar(), "as they were asked for")
+        order = listOf("camp6", "camp5")
+        ends.getValue("camp1").complete(FileStep.DONE)
+        assertEquals(listOf("camp6"), heardSoFar(), "the queue changed")
+        jobs.send("now", first = true)
+        order = listOf("now", "camp5")
+        assertEquals(emptyList(), heardSoFar(), "asked for with the places taken")
+        ends.getValue("camp2").complete(FileStep.DONE)
+        assertEquals(listOf("now"), heardSoFar(), "before those that waited longer")
+        ends.getValue("camp3").complete(FileStep.DONE)
+        assertEquals(listOf("camp5"), heardSoFar(), "the next in the queue")
+        ends.getValue("now").complete(FileStep.DONE)
+        assertEquals(listOf("camp4"), heardSoFar(), "one the queue does not name comes last")
+    }
+
+    @Test
+    fun `ten uploads each begun before the Camp needs it are never more than six at a time`() = runTest {
+        val ends = LinkedHashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        for (file in 1..10) {
+            jobs.send("camp$file")
+            runCurrent()
+            jobs.send("camp$file", first = true)
+            runCurrent()
+        }
+        assertEquals(6, heardSoFar().size, "three of the Camp's and the three places")
+        val over = HashSet<String>()
+        while (over.size < 10) {
+            val next = ends.keys.first { it !in over }
+            over += next
+            ends.getValue(next).complete(FileStep.DONE)
+            runCurrent()
+            assertTrue(ends.size - over.size <= 6, "${ends.size - over.size} at a time")
+        }
+        assertEquals((1..10).map { "camp$it" }.toSet(), ends.keys.toSet(), "each went")
     }
 
     @Test

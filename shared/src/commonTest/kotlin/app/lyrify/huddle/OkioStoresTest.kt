@@ -178,7 +178,6 @@ class OkioStoresTest {
         assertEquals(emptyList(), files.list(checkNotNull(file.parent)))
     }
 
-    /** Holds what a start over does to the file. It passes with the sync at the move too, so it does not prove the close. */
     @Test
     fun `what waits for huddle_json to be read goes on once the phone was unlocked and not before`() = runBlocking {
         write(file, HuddleJson.encode(wren))
@@ -192,6 +191,7 @@ class OkioStoresTest {
         assertEquals(wren, store.state.first())
     }
 
+    /** Holds what a start over does to the file. It passes with the sync at the move too, so it does not prove the close. */
     @Test
     fun `starting over from an unreadable huddle_json leaves it until the new one is on storage`() = runTest {
         write(file, "not huddle")

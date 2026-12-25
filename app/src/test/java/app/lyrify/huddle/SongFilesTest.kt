@@ -1587,6 +1587,8 @@ class SongFilesTest {
                 while (files.file(other) != null) delay(10)
             }
             assertEquals(receiver.phone.saves.single(), files.file(one))
+            assertTrue(File(receiver.phone.saves.single()).delete())
+            assertNull("the saved one deleted since", files.file(one))
         } finally {
             scope.cancel()
         }
@@ -7186,6 +7188,21 @@ class SongFilesTest {
     }
 
     @Test
+    fun `songs sent and not up yet are in the order their Camp plays them, then as they were sent`() = runTest(timeout = 30.seconds) {
+        val sender = Side("sender", FakeFiles { 1_000L }, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val songs = listOf(141, 142, 143, 144).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        for (song in songs) assertTrue(files.send(song.ref, listOf(wren.id), campId = "k".repeat(22)))
+        val (one, two, three, four) = sender.phone.uploads.toList()
+        assertEquals("no Camp known", listOf(one, two, three, four), files.sendOrder(null))
+        val hashes = songs.map { sender.phone.hash(it.path, File(it.path).length())!! }
+        val state = Message.CampState("m1", 1_000, "k".repeat(22), 1, 1_000, 0, true, lantern, hashes[2], next = listOf(CampSong(lantern, "test:not-sent"), CampSong(lantern, hashes[1])))
+        assertEquals("the song playing, the next, then the others", listOf(three, two, one, four), files.sendOrder(state))
+        assertEquals(FileStep.DONE, files.upload(three))
+        assertEquals("one that is up is no more", listOf(two, one, four), files.sendOrder(state))
+    }
+
+    @Test
     fun `after KJB was killed a song stands in line once its Camp is over, and one for the Camp after it goes past the line`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
@@ -7216,6 +7233,8 @@ class SongFilesTest {
         // A Camp's end still under way as the next Camp sends its first song.
         files.ended()
         assertTrue(files.send(third.ref, listOf(wren.id), campId = "m".repeat(22)))
+        // The last Camp's first song plays in this one too, not up yet: the late end leaves it its place.
+        assertTrue(files.send(first.ref, listOf(wren.id), campId = "m".repeat(22)))
         overNow()
         val sent = sender.phone.uploads.toList()
 
@@ -7223,7 +7242,7 @@ class SongFilesTest {
         sender.phone.firsts.clear()
         sender.files(backgroundScope).start()
         assertEquals("all three go on", sent, sender.phone.uploads.toList())
-        assertEquals("the next Camp's alone goes past the line", listOf(sent.last()), sender.phone.firsts.toList())
+        assertEquals("the next Camp's two go past the line", listOf(sent.first(), sent.last()), sender.phone.firsts.toList())
     }
 
     @Test

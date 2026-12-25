@@ -38,6 +38,8 @@ internal class SongFileJobs(
     private val log: (String) -> Unit,
     /** The first wait before a run is tried again. */
     private val retryMs: Long = RETRY_MS,
+    /** The files sent, as a Camp comes to need them: read each time one of its places is free, as its queue is then. */
+    private val order: () -> List<String> = { emptyList() },
     /** One run of a file ([SongFiles.upload], [SongFiles.receive]) in its turn, which calls `between` where it may stop. */
     private val run: suspend (fileId: String, sending: Boolean, turn: FileTurn, between: suspend () -> Unit) -> FileStep,
 ) {

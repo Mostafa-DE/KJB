@@ -433,6 +433,14 @@ class SongFiles(
     /** Song files sent, as the book has them: an upload waiting for answers hears each one (u6). */
     private val sentFiles = MutableStateFlow<List<SentFile>>(emptyList())
 
+    /**
+     * The files sent and not up yet as a Camp of [state] comes to need them: the song playing, the next ones, then those it
+     * does not name, as they were sent.
+     */
+    fun sendOrder(state: Message.CampState?): List<String> {
+        return sentFiles.value.filter { !it.done }.map { it.fileId }
+    }
+
     /** Songs arriving that a queue plays, by their `kjbfile://` path ([playable]): their tags, for the player. */
     private val _arriving = MutableStateFlow<Map<String, Song>>(emptyMap())
     val arriving: StateFlow<Map<String, Song>> = _arriving.asStateFlow()

@@ -87,6 +87,7 @@ import platform.darwin.dispatch_get_main_queue
 import platform.posix.CLOCK_UPTIME_RAW
 import platform.posix.QOS_CLASS_UTILITY
 import platform.posix.clock_gettime_nsec_np
+import kotlin.concurrent.Volatile
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.random.Random
 import kotlin.time.Clock
@@ -167,7 +168,12 @@ internal class IosHuddleGraph(
     /** What is under way of song files now, each with its [Share]: runs that don't only wait, parts going up, cards not posted yet. */
     private val underWay = MutableStateFlow(0)
 
-    private val jobs = SongFileJobs(scope, network, open, log, run = ::transfer)
+    /** The files [camp] needs, first to last: none known till it is made below. */
+    @Volatile
+    internal var order: () -> List<String> = { emptyList() }
+        private set
+
+    private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 
     private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
 
