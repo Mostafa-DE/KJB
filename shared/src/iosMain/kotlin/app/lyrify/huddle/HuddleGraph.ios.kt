@@ -140,9 +140,13 @@ internal class IosHuddleGraph(
         scope.launch { address.keep() }
     }
 
-    /** [token], told by Firebase itself: with none kept it counts only once the one before was deleted ([SwiftTokens.deleted]). */
-    fun told(token: String): Job = scope.launch {
-        if (huddle.state.first().push != null || tokens?.deleted == true) address?.newToken(token)
+    /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
+    fun told(token: String) {
+        val counts = tokens?.telling() ?: return
+        scope.launch {
+            val state = huddle.state.first()
+            if (counts(state)) address?.newToken(token, over = state)
+        }
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()

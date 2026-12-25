@@ -42,8 +42,20 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
      * kept from a run before.
      */
     @Volatile
-    var deleted = false
-        private set
+    private var deleted = false
+
+    /** Those done in this run of KJB. */
+    @Volatile
+    private var deletes = 0
+
+    /**
+     * Asked as Firebase tells an address by itself, answered once Huddle's state is read: whether it counts. With none kept
+     * it does only once the one before was deleted; one told before a delete done meanwhile went with it.
+     */
+    fun telling(): (HuddleState) -> Boolean {
+        val before = deletes
+        return { state -> deletes == before && (state.push != null || deleted) }
+    }
 
     override suspend fun token(): String? {
         if (!start() || answered(REGISTER_MS, firebase::register) != true) return null
@@ -52,7 +64,10 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
 
     override suspend fun deleteToken(): Boolean {
         val done = start() && answered(ANSWER_MS) { answer -> firebase.deleteToken { error -> answer(error == null || error == NO_CHECK_IN) } } == true
-        if (done) deleted = true
+        if (done) {
+            deletes++
+            deleted = true
+        }
         return done
     }
 

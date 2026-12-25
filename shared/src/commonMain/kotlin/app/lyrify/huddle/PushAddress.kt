@@ -48,10 +48,10 @@ class PushAddress(
      * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
      * is kept. With none kept, [keep] is already trying, and a retry here would delete the new address
      * ([check]), so Firebase would make another and call this again (council c2 round 3). One kept that the server did
-     * not take is told by [keep], which the changed address starts (council c2 round 4).
+     * not take is told by [keep], which the changed address starts (council c2 round 4). [over]: as in [Huddle.setPush].
      */
-    fun newToken(token: String): Job = scope.launch {
-        if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
+    fun newToken(token: String, over: HuddleState? = null): Job = scope.launch {
+        if (huddle.setPush(token, over) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
         try {
             delay(RETRY_MS)
             untilAddressed(whileKept = true)
@@ -78,7 +78,6 @@ class PushAddress(
         var wait = RETRY_MS
         while (true) {
             // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
-            // A friend who goes while it waits on Firebase can get the old address written back, the key then unchanged.
             val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
             if (check(whileKept)) return
             withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
@@ -106,8 +105,8 @@ class PushAddress(
             log("huddle push: no wake-up address (no_answer), tried again later")
             return@withLock false
         }
-        if (!huddle.setPush(token)) {
-            log("huddle push: wake-up address not kept (not_written), tried again later")
+        if (!huddle.setPush(token, over = state)) {
+            log("huddle push: wake-up address not kept (not_written, or a friend went), tried again")
             return@withLock false
         }
         // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here,
