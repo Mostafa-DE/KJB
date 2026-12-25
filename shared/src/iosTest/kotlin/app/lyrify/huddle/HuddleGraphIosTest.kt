@@ -1504,6 +1504,21 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `Kit is told of a friend's song that plays before the library has read it`() = runBlocking {
+        val (library, _) = lantern()
+        val saved = "kjb-docs:/Tide Line.mp3"
+        val row = IncomingFile(FILE, kit.id, CardSong("Tide Line", "Rook", null, 200_000), SongFile("h-tide", "mp3", FILE, "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = saved)
+        FileSystem.SYSTEM.write(folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), row)}]}""") }
+        FileSystem.SYSTEM.write(folder / "Documents" / "Tide Line.mp3") { writeUtf8("tide") }
+        val made = launch(http = kits(), library = library)
+        assertTrue(mainUntil { made.files.playable("h-tide") == SongRef(saved) }, "${made.files.incoming.value}")
+        plays(1, SongRef(saved), Clock.System.now().toEpochMilliseconds(), 0)
+        assertTrue(mainUntil { nows.isNotEmpty() }, "Kit heard ${told.value}")
+        assertEquals(Triple("Tide Line", NowState.PLAYING, false), nows.single().let { Triple(it.song.title, it.state, it.favourite) })
+        assertNull((library.repository.state.value as LibraryState.Ready).library.song(saved), "read by now")
+    }
+
+    @Test
     fun `Kit sees the song's own cover once it kept playing`() = runBlocking {
         val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
         val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })

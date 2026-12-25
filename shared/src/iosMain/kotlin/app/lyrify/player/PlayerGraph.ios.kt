@@ -379,7 +379,8 @@ class IosPlayerGraph(
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
-            tracker.seeked(fromMs, toMs)
+            // The same song put on again after its end, by a live Camp's follower or as the queue parks, is not told as a song started.
+            if (tracker.idle) engine.loaded.getOrNull(engine.index)?.let { track(it, PlayEnd.UNKNOWN) } else tracker.seeked(fromMs, toMs)
             parts.seeked(toMs)
             sayAhead()
         }
@@ -403,8 +404,6 @@ class IosPlayerGraph(
                 engine.seek(0, 0)
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
-                // Nor is its next play told as a song started.
-                if (engine.loaded.size == 1) track(engine.loaded.single(), PlayEnd.UNKNOWN)
             } else if (!following()) {
                 states.emptied()
             }
