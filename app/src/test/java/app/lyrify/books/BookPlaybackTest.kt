@@ -890,6 +890,21 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `the book's own queue resumed over music before the place is read goes on at that queue's place, also in the kept part`() = runTest {
+        for (part in listOf(1, 2)) {
+            val left = bookQueue(part).place(part, 200_000).let { it.keep(it.currentId!!) }
+            val run = Late(this, keptAt(1, 300_000), queues = left.play(listOf(music.ref), 0, QueueSource(SourceKind.ALBUM, "album", "Harbour Glass"), now = 2).book)
+            run.page.resume(left.currentId!!)
+            runCurrent()
+            run.hear(5)
+            run.readAt()
+            assertEquals(BookPlace(part, 236_000), run.at)
+            run.pause()
+            assertEquals(run.at, run.kept.placeOf(book))
+        }
+    }
+
+    @Test
     fun `a part gone to with Next, Previous or its chapter before the book's place is read plays from its start and stays, the kept one too`() = runTest {
         for (part in listOf(1, 2)) {
             val run = Late(this, keptAt(1, 300_000))
