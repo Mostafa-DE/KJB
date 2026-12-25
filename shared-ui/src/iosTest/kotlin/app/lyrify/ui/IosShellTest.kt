@@ -290,6 +290,30 @@ class IosShellTest {
     }
 
     @Test
+    fun bookmarksRowOnToolsCountsThemAndOpensTheirFullScreenWithBackOnTools() = runComposeUiTest {
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp()
+            }
+        }
+        skipSetup()
+        onNode(hasContentDescription("Tools") and isSelectable()).performClick()
+        fun row(line: String) = hasText("Bookmarks") and hasText(line) and hasClickAction() and onScreen
+        waitFor(row("No bookmarks yet"))
+        runOnUiThread { offline.extras.change { it.withBookmark(SongRef("Music/tide.mp3"), 62_000, "Tide in")!!.first } }
+        waitFor(row("1 bookmark"))
+        val bar = hasTestTag("bar TOOLS")
+        onNode(bar).assertExists()
+        onNode(row("1 bookmark")).performClick()
+        waitFor(hasContentDescription("Play from 1:02, Tide in") and onScreen)
+        waitUntil("no bar on Bookmarks", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
+        waitForIdle()
+        onNode(hasContentDescription("Back") and onScreen).performClick()
+        waitFor(row("1 bookmark"))
+        waitFor(bar)
+    }
+
+    @Test
     fun toolsHasARowForEachOfItsPagesTheIphoneHasAndSettingsRowsOpenTheirsWithAWayBack() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -305,7 +329,7 @@ class IosShellTest {
         val root = nav.state
         // A page that gets its screen has to get its row here too.
         assertEquals(
-            listOf(Tool.HUDDLE, Tool.SETTINGS),
+            listOf(Tool.BOOKMARKS, Tool.HUDDLE, Tool.SETTINGS),
             Tool.entries.filter { tool ->
                 runOnUiThread {
                     nav.open(tool.page)
