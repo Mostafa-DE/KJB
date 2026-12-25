@@ -241,7 +241,7 @@ class PlayerGraphIosTest {
 
         override fun stop() = Unit
 
-        override suspend fun callOutlived() = Unit
+        override suspend fun lastJobs() = Unit
     }
 
     private inner class FakePhone : Phone {
@@ -1398,7 +1398,7 @@ class PlayerGraphIosTest {
 
             override fun stop() = Unit
 
-            override suspend fun callOutlived() = Unit
+            override suspend fun lastJobs() = Unit
         }
         for (reset in listOf(false, true)) {
             val scope = MainScope()

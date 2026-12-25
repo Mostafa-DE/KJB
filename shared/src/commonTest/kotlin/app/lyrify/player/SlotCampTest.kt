@@ -9,6 +9,7 @@ import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampCopy
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlace
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampSim
 import app.lyrify.huddle.CampSim.Companion.bell
 import app.lyrify.huddle.CampSim.Companion.lantern
@@ -112,13 +113,16 @@ class SlotCampTest {
         /** How often the session went back. */
         var given = 0
         var tasked = false
+
+        /** What is left of iOS's time, at first as long as it gives. */
+        var taskMs = 30_000L
         private var ticks: Job? = null
         val states: PhoneStates = PhoneStates(
             engine,
             object : Phone {
                 override val othersSound get() = others
                 override val output = OutputKey(OutputKind.WIRED)
-                override val taskLeftMs = PhoneStates.TASK_SPARE_MS
+                override val taskLeftMs get() = taskMs
 
                 override fun activate(): Boolean {
                     if (!inCall) others = false
@@ -977,6 +981,169 @@ class SlotCampTest {
         }
     }
 
+    /** In the background, a call holding the sound. */
+    private fun TestScope.calledInBackground(kit: IPhone) {
+        kit.states.inFront(false)
+        kit.callBegins()
+        wait(5_000)
+    }
+
+    /** 20 s, iOS's time asserted to be kept while [kit]'s Camp is live. */
+    private fun TestScope.partsInTime(kit: IPhone, what: String) = repeat(200) {
+        if (kit.camp.view.value.phase in Camp.LIVE) assertTrue(kit.tasked, "$what: the task ended after ${it * 100} ms of the Camp's last jobs")
+        wait(100)
+    }
+
+    @Test
+    fun `a host's Camp goes to the member listening while a call still has the time for it and nothing plays here after it`() = runTest {
+        val meanwhile = listOf<Pair<String, (IPhone) -> Unit>>(
+            "the call goes on" to {},
+            "it ends with leave to resume" to { it.callEnds(mayResume = true) },
+            "it ends without" to { it.callEnds(mayResume = false) },
+            "headphones out" to { it.states.outputChanged(lost = true) },
+            "KJB opened" to { it.states.inFront(true) },
+        )
+        for (immediate in listOf(false, true)) for ((case, does) in meanwhile) {
+            val what = "$case, immediate $immediate"
+            val kit = hosting(immediate)
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS + 1
+            wait(2_000)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER), "too soon")
+            kit.taskMs--
+            // While the hand-over is on its way.
+            kit.link.slowMs = 2_000
+            wait(1_500)
+            does(kit)
+            partsInTime(kit, what)
+            assertEquals(1, kit.sim.net.signals(CampSignalType.HAND_OVER).size, what)
+            assertEquals(CampPhase.HOSTING, kit.sim["wren"].view.phase, what)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE, what)
+            assertFalse(kit.tasked, "$what: the task is given back")
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "$what: silent")
+            kit.callEnds(mayResume = true)
+            wait(5_000)
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "$what: still silent")
+        }
+    }
+
+    @Test
+    fun `a host silent beside another app's sound or after a call with no leave to resume hands its Camp over before KJB sleeps`() = runTest {
+        val ways = listOf<Pair<String, (IPhone) -> Unit>>(
+            "another app's sound" to {
+                it.states.pause()
+                it.others = true
+                it.states.inFront(false)
+            },
+            "a call's end" to {
+                it.states.inFront(false)
+                it.called()
+            },
+        )
+        for (immediate in listOf(false, true)) for ((case, leaves) in ways) {
+            val way = "$case, immediate $immediate"
+            val kit = hosting(immediate)
+            leaves(kit)
+            wait(10_000)
+            assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase, "$way: opened now it would still host")
+            assertEquals(0 to true, kit.given to kit.tasked, way)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER), way)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+            partsInTime(kit, way)
+            assertEquals(1, kit.sim.net.signals(CampSignalType.HAND_OVER).size, way)
+            assertEquals(CampPhase.HOSTING, kit.sim["wren"].view.phase, way)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE, way)
+            assertFalse(kit.tasked, way)
+            assertFalse(kit.link.holds.any { it.isActive }, way)
+        }
+    }
+
+    @Test
+    fun `a host's Camp handed over in a call keeps iOS's time till its live link is let go`() = runTest {
+        for (immediate in listOf(false, true)) {
+            val kit = hosting(immediate)
+            val lettingGo = Job()
+            kit.link.lettingGo = lettingGo
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+            wait(5_000)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE)
+            assertTrue(kit.tasked, "immediate $immediate: its close has yet to ask for time of its own")
+            lettingGo.complete()
+            wait(1_000)
+            assertFalse(kit.tasked)
+        }
+    }
+
+    @Test
+    fun `a call that ends with no leave to resume lets a member's live link go before KJB sleeps and a push that wakes KJB leaves it so`() = runTest {
+        for (asleep in listOf(false, true)) {
+            val kit = listening()
+            calledInBackground(kit)
+            if (asleep) {
+                kit.taskMs = PhoneStates.TASK_SPARE_MS
+                wait(2_000)
+                kit.sim.net.freeze("kit")
+                wait(20_000)
+                kit.sim.net.thaw("kit")
+                wait(3_000)
+                assertTrue("drop" in kit.link.thawCalls, "the freeze is seen")
+                assertEquals(1, kit.link.holds.size, "a push takes no link")
+                kit.taskMs = 30_000
+            }
+            kit.callEnds(mayResume = false)
+            wait(2_000)
+            assertEquals(!asleep, kit.link.holds.single().isActive, "in time, asleep before: $asleep")
+            assertTrue(kit.tasked)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS
+            wait(2_000)
+            assertFalse(kit.link.holds.single().isActive, "asleep before: $asleep")
+            assertFalse(kit.tasked)
+            assertEquals(1, kit.given)
+            assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+            kit.states.inFront(true)
+            wait(2_000)
+            assertEquals(listOf(false, true), kit.link.holds.map { it.isActive }, "asleep before: $asleep")
+        }
+    }
+
+    @Test
+    fun `a host's Camp that plays for nobody ends as a call outlives KJB's time`() = runTest {
+        val kit = hostRanOut()
+        calledInBackground(kit)
+        kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, kit.camp.view.value.phase)
+        assertEquals(CampPhase.ENDED, kit.sim["wren"].view.phase)
+        assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER))
+    }
+
+    @Test
+    fun `a member in a call that outlives KJB's time stays in the Camp and lets the live link go till KJB is back T-I3-10`() = runTest {
+        for (front in listOf(true, false)) {
+            val kit = listening()
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + 1
+            wait(2_000)
+            assertTrue(kit.link.holds.single().isActive, "too soon")
+            kit.taskMs--
+            wait(2_000)
+            assertFalse(kit.link.holds.single().isActive)
+            assertFalse(kit.tasked)
+            assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+            assertNull(kit.camp.view.value.away)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.LEAVE) + kit.sim.net.signals(CampSignalType.STEP_OUT))
+            kit.camp.networkChanged()
+            wait(1_000)
+            assertEquals(1, kit.link.holds.size, "a new network does not take it")
+
+            if (front) kit.states.inFront(true) else kit.callEnds(mayResume = true)
+            wait(2_000)
+            assertEquals(2, kit.link.holds.size, "in front: $front")
+            assertTrue(kit.link.holds.last().isActive)
+        }
+    }
+
     @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
         val kit = silentInBackground()
@@ -1017,14 +1184,17 @@ class SlotCampTest {
         val kit = listening()
         runsOut(kit)
         kit.others = true
+        kit.taskMs = PhoneStates.TASK_SPARE_MS
         kit.states.inFront(false)
         wait(5_000)
         assertFalse(kit.graph.running)
         assertEquals(1, kit.given)
+        assertFalse(kit.link.holds.single().isActive, "the live link is let go")
         assertFalse("drop" in kit.link.thawCalls)
         kit.states.inFront(true)
         wait(1_000)
         assertTrue("drop" in kit.link.thawCalls)
+        assertTrue(kit.link.holds.last().isActive)
     }
 
     @Test

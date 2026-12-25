@@ -10,6 +10,7 @@ import app.lyrify.huddle.CampCopy
 import app.lyrify.huddle.CampFiles
 import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampNow
+import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlayer
 import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
@@ -106,6 +107,9 @@ class SlotCamp(
     private val stirred = MutableStateFlow(0L)
     private var driver: CampDriver? = null
 
+    /** The Camp's live link was let go as KJB went to sleep ([lastJobs]). */
+    private var rested = false
+
     override val view: StateFlow<CampView> get() = camp.view
 
     /**
@@ -177,6 +181,7 @@ class SlotCamp(
 
     override fun stir() {
         stirred.value++
+        heldAgain()
     }
 
     override fun tap(action: CampAction, toMs: Long?): Boolean = campIntents(camp.view.value).also { taken ->
@@ -210,7 +215,10 @@ class SlotCamp(
         if (!on) return
         when {
             // With nothing running in the background iOS may have suspended KJB.
-            !engine.running -> if (!engine.sounds) scope.launch { camp.resumed() }
+            !engine.running -> if (!engine.sounds) {
+                rested = false
+                scope.launch { camp.resumed() }
+            }
             // Else a pause's last sound may still be going out, and the ticking rests the graph once it is.
             !engine.ticking -> engine.rest()
         }
@@ -218,15 +226,41 @@ class SlotCamp(
 
     override fun rerouted() = follower.rerouted()
 
-    override fun start(): Boolean = engine.stayAwake(true)
+    override fun start(): Boolean = engine.stayAwake(true).also { heldAgain() }
 
     override fun stop() {
         engine.stayAwake(false)
     }
 
-    override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS
+    /** A host's hand-over waits for its answer in that time too. */
+    override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS + if (camp.view.value.phase == CampPhase.HOSTING) Camp.ACK_WAIT_MS else 0
 
-    override suspend fun callOutlived() = Unit
+    /**
+     * Rule D for a host (state table 2c, with no step 0); a member is only quiet, no step-out. Then whoever is still in the
+     * Camp lets the live link go, unless KJB was opened meanwhile.
+     */
+    override suspend fun lastJobs() {
+        if (camp.view.value.phase == CampPhase.HOSTING) {
+            if (camp.idleNow()) camp.end(whenIdle = true)
+            if (camp.view.value.phase == CampPhase.HOSTING) camp.handOver()
+            if (camp.view.value.phase !in Camp.LIVE) {
+                // The link's close asks iOS for time of its own before the player's ends.
+                camp.rest()
+                return phone().emptied()
+            }
+        }
+        if (front || camp.view.value.phase !in Camp.LIVE) return
+        rested = true
+        camp.rest()
+        heldAgain()
+    }
+
+    /** KJB sounds again, or was opened: the live link is the Camp's once more. */
+    private fun heldAgain() {
+        if (!rested || !engine.running && !front) return
+        rested = false
+        scope.launch { camp.resumed() }
+    }
 
     // CampPlayer
 

@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -158,7 +159,11 @@ class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(plays, log = log)
 
-    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
+    /** The live link from its opening on, till its close is done or it is dropped: once open, the server sends this phone no wake-up. */
+    internal val link = MutableStateFlow<SocketLink?>(null)
+
+    /** With no linger: iOS stops KJB before a minute is over, and the server would still take it for watching. */
+    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, followed(it), clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble, times = SocketTimes(lingerMs = 0)) }
 
     /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
     val hosts: List<String> = listOf(host, domain)
@@ -197,7 +202,7 @@ class IosHuddleGraph(
 
     /**
      * What is under way now, each with its [Share]: of song files, runs that don't only wait, parts going up, cards not posted
-     * yet; and a pause or a stop friends are being told of.
+     * yet; a pause or a stop friends are being told of; the live link's close, and the last posts of a Camp that is over.
      */
     internal val underWay = MutableStateFlow(0)
 
@@ -263,8 +268,19 @@ class IosHuddleGraph(
      * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
      * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
      */
-    val camp = Camp(
-        campLink(huddle),
+    val camp: Camp = Camp(
+        object : CampLink by campLink(huddle) {
+            /** The last posts of a Camp that is over (F-13), its live link let go: under way, so iOS gives the time. */
+            override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? {
+                val share = Share()
+                if (camp.view.value.phase !in Camp.LIVE) share.take()
+                try {
+                    return huddle.post(friendId, wake, make)
+                } finally {
+                    share.end()
+                }
+            }
+        },
         files,
         scope,
         // The clock that stands while the phone sleeps, and the one that counts its sleep, as the clock samples' (F-23).
@@ -281,6 +297,40 @@ class IosHuddleGraph(
         openCamp = { camp.openCampId() }
         huddle.plug(camp)
         watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, { camp.gapCheck() }, ::now)
+    }
+
+    /** Null till :shared-ui's launch gives it, with the job that tells it of knocks ([show]). Main thread only. */
+    private val notices = MutableStateFlow<OwnNotices?>(null)
+    private var knocks: Job? = null
+
+    init {
+        // The server sends no notification for what KJB reads over a link it holds. In front as it is read (Android's rule)
+        // or as it would show, it needs none.
+        huddle.plug { friend, message ->
+            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
+                // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
+                val own = notices.filterNotNull().first()
+                if (!front.value) own.sent()
+            }
+        }
+    }
+
+    /**
+     * KJB's own notifications go to [notices] from now, first of what a friend sent before it. Knocks are followed from here
+     * too: one still unanswered is told again each time this is called. Main thread only.
+     */
+    fun show(notices: OwnNotices) {
+        this.notices.value = notices
+        if (front.value) notices.opened()
+        knocks?.cancel()
+        knocks = scope.launch(Dispatchers.Main) {
+            var asking = emptySet<String>()
+            camp.view.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+                // Told at the start too, when nobody asks: one that a KJB iOS ended left behind goes.
+                if (now.isEmpty()) notices.knockOver() else if (!front.value && !asking.containsAll(now)) notices.knocked()
+                asking = now
+            }
+        }
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
@@ -388,6 +438,42 @@ class IosHuddleGraph(
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
+    /** [port] with its newest link kept in [link]. */
+    private fun followed(port: SocketPort) = SocketPort { url, headers, subprotocol, events ->
+        Followed(events).also {
+            link.value = it
+            it.own = port.open(url, headers, subprotocol, it)
+        }
+    }
+
+    /** The port's [own] link, told as this one: a cancel tells nothing, and its events may come before [own] is known. */
+    private inner class Followed(private val events: SocketEvents) : SocketLink, SocketEvents {
+        lateinit var own: SocketLink
+
+        override fun send(text: String): Boolean = own.send(text)
+
+        override fun close(code: Int) = own.close(code)
+
+        override fun cancel() {
+            link.compareAndSet(this, null)
+            own.cancel()
+        }
+
+        override fun opened(link: SocketLink) = events.opened(this)
+
+        override fun text(link: SocketLink, text: String) = events.text(this, text)
+
+        override fun closing(link: SocketLink, code: Int, reason: String) {
+            this@IosHuddleGraph.link.compareAndSet(this, null)
+            events.closing(this, code, reason)
+        }
+
+        override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+            this@IosHuddleGraph.link.compareAndSet(this, null)
+            events.failed(this, status, retryAfter)
+        }
+    }
+
     /** One count of [underWay], taken and given back once however often it is asked to. */
     private inner class Share {
         private val lock = SynchronizedObject()
@@ -494,14 +580,34 @@ class IosHuddleGraph(
     }
 
     /**
+     * The live link let go behind the front closes (F-10): under way till that is done, [LINK_CLOSE_MS] at most, so friends'
+     * cards wake this phone again. One not closed by then, perhaps still opening, is dropped, so none ends open there. Main
+     * queue only.
+     */
+    private fun closeLink() {
+        val closing = link.value
+        if (front.value || closing == null) return
+        val share = Share().apply { take() }
+        scope.launch {
+            try {
+                withTimeoutOrNull(LINK_CLOSE_MS) { link.first { it !== closing } }
+                if (link.value === closing && socket?.held?.value == false) closing.cancel()
+            } finally {
+                share.end()
+            }
+        }
+    }
+
+    /**
      * What is [underWay] is finished in the background (F-22), as KJB leaves the front, the music stops or a pause is told
-     * ([shared]): iOS gives the time for it till the last is done, or till its time is up, once each time. Main queue only.
+     * ([shared]): iOS gives the time for it till the last is done, or till its time is up, once each time; music that starts
+     * meanwhile ends none of it. Main queue only.
      */
     private fun finishParts() {
-        if (front.value || playing.value || underWay.value == 0) {
+        if (front.value || underWay.value == 0) {
             finishing?.invoke()
             finishing = null
-        } else if (finishing == null) {
+        } else if (finishing == null && !playing.value) {
             var end = {}
             end = awake {
                 end()
@@ -524,6 +630,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
+                notices.value?.opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -533,17 +640,26 @@ class IosHuddleGraph(
                 sync = null
                 front.value = false
                 // Here, not as the flows tell it: iOS may stop KJB soon after this returns.
+                if (camp.view.value.phase !in Camp.LIVE) closeLink()
                 finishParts()
             },
         )
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
+            notices.value?.opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
+        // A Camp behind the front held it, till it was over or KJB went to sleep, in a call or silent.
+        scope.launch(Dispatchers.Main.immediate) {
+            socket?.held?.collect { held ->
+                if (!held) closeLink()
+                finishParts()
+            }
+        }
         scope.launch {
             // Each change, not only a new answer: the last part may end before this has seen KJB leave the front.
             combine(front, playing, underWay) { _, _, _ -> }.collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
@@ -596,6 +712,7 @@ class IosHuddleGraph(
             favourites: () -> Flow<List<SongRef>> = { IosPlaylists.store().songs },
             arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
+            sockets: () -> SocketPort = { KtorSockets() },
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
@@ -616,7 +733,7 @@ class IosHuddleGraph(
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
                     if (offline != null) NoNetwork else http(),
-                    if (offline != null) null else KtorSockets(),
+                    if (offline != null) null else sockets(),
                     awake = awake,
                     paths = paths,
                     playing = sounding,
@@ -687,10 +804,30 @@ class IosHuddleGraph(
         private const val NO_NAME = "Song from a friend"
         private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
+        private const val LINK_CLOSE_MS: Long = 3_000
 
         /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
         internal const val TELLING_MS: Long = 25_000
     }
+}
+
+/**
+ * KJB's own notifications while it is not in front ([IosHuddleGraph.show]), with no name in them, as the server's have none:
+ * iOS's (:shared-ui's IosNotices), a list in tests. Main thread only.
+ */
+@HiddenFromObjC
+interface OwnNotices {
+    /** A friend's card, invite or ask came: the server's own notification for it, and in that one's place. */
+    fun sent()
+
+    /** A friend asks to join this phone's Camp ([CampView.knocks]). */
+    fun knocked()
+
+    /** Nobody asks any more. */
+    fun knockOver()
+
+    /** KJB is in front: none stays, the server's neither. */
+    fun opened()
 }
 
 /**

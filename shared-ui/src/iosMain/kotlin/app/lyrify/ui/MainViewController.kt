@@ -51,6 +51,8 @@ import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_notice_knock
+import app.lyrify.sharedui.huddle_notice_sent
 import app.lyrify.sharedui.tools_bookmarks
 import app.lyrify.sharedui.tools_bookmarks_none
 import app.lyrify.sharedui.tour_open_player
@@ -59,6 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSLog
 import platform.UIKit.UIUserInterfaceStyle
@@ -94,6 +97,8 @@ fun MainViewController(): UIViewController {
     return kjbViewController {
         IosApp()
         WindowTheme()
+        // Here, not in [IosApp], which tests show: an iPhone test has no app to notify for.
+        LaunchedEffect(Unit) { IosHuddleGraph.graph().show(IosNotices(sent = getString(Res.string.huddle_notice_sent), knock = getString(Res.string.camp_notice_knock))) }
     }.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }
 }
 

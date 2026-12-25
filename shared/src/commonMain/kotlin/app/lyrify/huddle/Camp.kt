@@ -16,6 +16,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -1619,7 +1620,7 @@ class Camp(
 
     // Under lock: the Camp under way.
 
-    /** The live link held, and the clock and timers' job, while live. */
+    /** The live link held, let go once no longer live ([rest] waits for that), and the clock and timers' job, while live. */
     private var hold: Job? = null
     private var live: Job? = null
 
@@ -2432,10 +2433,13 @@ class Camp(
             return _view.value.phase != CampPhase.HOSTING
         }
         // Its exit may have started first (the target's LEAVE): then no HAND_OVER after its ended state.
-        if (lock.withLock { handing !== h || h.ending }) return true
-        log("camp: handing over")
-        postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        if (lock.withLock { handing === h && !h.ending }) {
+            log("camp: handing over")
+            postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        }
         h.done.await()
+        // Told first thing in [stop], maybe on another thread: the Camp is over once the lock is free.
+        lock.withLock { }
         return true
     }
 
@@ -3301,6 +3305,15 @@ class Camp(
      */
     suspend fun resumed() = gapCheck(thawed = true)
 
+    /**
+     * KJB goes to sleep in a live Camp (state table F-10): the live link is let go though the Camp goes on, so the server
+     * wakes this phone meanwhile. Only [resumed] holds it again: a push that wakes KJB leaves it let go. Back once the link
+     * is let go, that of a Camp just over too.
+     */
+    suspend fun rest() {
+        lock.withLock { hold.also { hold = null } }?.cancelAndJoin()
+    }
+
     /** Either clock moved [gap] past a tick's wait since the gap check's baseline, as [gapCheck] reads them (F-26). Under [lock]. */
     private fun frozen(gap: Long): Boolean = nowMs() - checkedTicks - TICK_MS >= gap || bootMs() - checkedBoot >= gap
 
@@ -3329,6 +3342,8 @@ class Camp(
             val moved = frozen >= gap || boot - checkedBoot >= gap
             checkedTicks = now
             checkedBoot = boot
+            // Let go as KJB went to sleep ([rest]).
+            if (thawed) hold = hold ?: link.hold()
             if (!moved && !(thawed && gate == null)) return
             dropSocket()
             val gate = Gate(boot, _view.value.phase != CampPhase.HOSTING || boot - lastSentBoot >= WAITING_MS).also { new ->
@@ -5300,7 +5315,6 @@ class Camp(
         resampling = null
         _view.update { it.copy(filling = false, hostAway = false, brings = emptyList()) }
         hold?.cancel()
-        hold = null
         pending?.cancel()
         pending = null
         again = false

@@ -25,6 +25,7 @@ import app.lyrify.player.Move
 import app.lyrify.player.NodeGraph
 import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
+import app.lyrify.player.PhoneStates
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SlotEngineTest
 import app.lyrify.player.SongFormat
@@ -35,6 +36,7 @@ import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
 import app.lyrify.player.wav
 import app.lyrify.settings.CampSettings
+import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
@@ -252,10 +254,13 @@ class HuddleGraphIosTest {
     /** Dispatchers.IO had a thread left while [held]. */
     private val threadLeft = MutableStateFlow(false)
 
+    /** What is left of the player's own background time. */
+    private var playersMs = 30_000L
+
     /** The player's phone: no other sound, and its own background time given back told in [calls]. */
     private inner class PlayersPhone(private val route: () -> OutputKey) : Phone {
         override val output: OutputKey get() = route()
-        override val taskLeftMs = 30_000L
+        override val taskLeftMs get() = playersMs
         override val othersSound = false
 
         override fun activate(): Boolean = true
@@ -270,9 +275,9 @@ class HuddleGraphIosTest {
     /** iOS ending the time it gave last. */
     private var expire: () -> Unit = {}
 
-    private fun library(home: Path = folder, settings: Settings = Settings()): IosLibraryGraph {
+    private fun library(home: Path = folder, settings: Settings = Settings(), tags: (Song) -> Song = { it }): IosLibraryGraph {
         FileSystem.SYSTEM.createDirectories(home / "Documents")
-        return IosLibraryGraph(home / "Documents", { _, song, _ -> TagsRead.Read(song) }, flowOf(settings)).also { libraries += it }
+        return IosLibraryGraph(home / "Documents", { _, song, _ -> TagsRead.Read(tags(song)) }, flowOf(settings)).also { libraries += it }
     }
 
     private fun graph(
@@ -282,11 +287,13 @@ class HuddleGraphIosTest {
         library: IosLibraryGraph = library(home),
         sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
-    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
+        settings: Settings = Settings(),
+    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(settings), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
         { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
+        sockets = { sockets },
         awake = { expired ->
             calls.update { it + "asked" }
             expire = expired
@@ -809,8 +816,13 @@ class HuddleGraphIosTest {
     private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", ending: String = "mp3", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): SongServer {
         val (file, sealed) = friendsFile(bytes, ending, hash)
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
-        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
-        return SongServer(file.size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
+        return SongServer(file.size, listOf(sealed), inbox(card))
+    }
+
+    /** What the server answers a read with while Kit's [message] waits, its [place]th. */
+    private fun inbox(message: Message, place: Int = 1): String {
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), "in-kit".encodeToByteArray(), SecureRandom()))
+        return """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}]}"""
     }
 
     @Test
@@ -1752,6 +1764,363 @@ class HuddleGraphIosTest {
         network(lost)
         assertEquals(moved, quiet(), "the same one again and none")
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+    }
+
+    /**
+     * Live links to a server that never answers, open once [opens] says so; each cancel is told in [calls], and each close, done
+     * with no answer once [closes] says so.
+     */
+    private inner class LiveLinks : SocketPort {
+        val opening = MutableStateFlow(0)
+        val opens = MutableStateFlow(true)
+        val opened = MutableStateFlow(0)
+        val closes = MutableStateFlow(false)
+        private val server = CoroutineScope(Dispatchers.Default)
+
+        override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink = object : SocketLink {
+            override fun send(text: String): Boolean = true
+
+            override fun close(code: Int) {
+                val link = this
+                calls.update { it + "close $code" }
+                server.launch {
+                    closes.first { it }
+                    events.failed(link, null, null)
+                }
+            }
+
+            override fun cancel() = calls.update { it + "cancel" }
+        }.also { link ->
+            opening.update { it + 1 }
+            server.launch {
+                opens.first { it }
+                events.opened(link)
+                opened.update { it + 1 }
+            }
+        }
+    }
+
+    @Test
+    fun `the live link closes at once as KJB leaves the front in time asked of iOS till that is done`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opened.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        assertTrue(mainUntil { "close 1000" in calls.value }, "${calls.value}")
+        assertFalse(mainUntil(500.milliseconds) { tasks.size > 1 }, "given back before the close is done")
+        links.closes.value = true
+        assertTrue(mainUntil(2.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+    }
+
+    @Test
+    fun `a live link whose close is never done keeps iOS's time for three seconds and no longer`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opened.value > 0 }, "no live link")
+
+        val left = TimeSource.Monotonic.markNow()
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        val took = left.elapsedNow()
+        assertTrue(took >= 3.seconds, "after $took")
+    }
+
+    @Test
+    fun `a live link still opening as KJB leaves the front keeps iOS's time and is dropped if it is not open in it`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        links.opens.value = false
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opening.value > 0 }, "no live link")
+
+        val left = TimeSource.Monotonic.markNow()
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        val took = left.elapsedNow()
+        assertTrue(took >= 3.seconds, "dropped after $took")
+        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" })
+    }
+
+    @Test
+    fun `a live link dropped before KJB leaves the front asks iOS for no time`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        val made = launch(started = true, sockets = links)
+        // The server never said ready.
+        assertTrue(mainUntil(30.seconds) { "cancel" in calls.value }, "not dropped")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        // Only a Mac that stalls has a new link here: the next try is half a second later at the soonest.
+        assertTrue(tasks.isEmpty() || links.opening.value > 1, "$tasks")
+        assertTrue(mainUntil(20.seconds) { made.link.value == null }, "a dropped link is left")
+    }
+
+    @Test
+    fun `a live Camp keeps the live link behind the front and its end closes it in time asked of iOS`() = runBlocking {
+        val links = LiveLinks()
+        val made = camped { launch(started = true, http = SongServer(1), sockets = links) }
+        assertTrue(mainUntil { made.front.value && links.opened.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertFalse(mainUntil(1.seconds) { "close 1000" in calls.value }, "closed under a live Camp")
+        assertEquals(emptyList(), tasks)
+
+        val ending = scope.launch { made.camp.end() }
+        assertTrue(mainUntil { "close 1000" in calls.value && tasks == listOf("asked") }, "${calls.value}")
+        links.closes.value = true
+        assertTrue(mainUntil(2.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue(mainUntil { ending.isCompleted }, "the Camp's end")
+        assertEquals(CampPhase.ENDED, made.camp.view.value.phase)
+    }
+
+    /** Wren listening in Kit's Camp, KJB in front over [http] and [links]. */
+    private suspend fun listening(http: HttpPort, links: LiveLinks): IosHuddleGraph {
+        val host = kit.copy(level = Messages.LEVEL, self = "s-kit")
+        befriend(friends = listOf(host))
+        val made = launch(started = true, http = http, sockets = links)
+        val campId = "k".repeat(22)
+        val song = CardSong("Paper Lantern", "Rook", null, 200_000)
+        val at = Clock.System.now().toEpochMilliseconds()
+        made.camp.received(host, Message.CampSignal("invite", at, campId, CampSignalType.INVITE, song = song, startedAt = at, join = CampJoin.FREE))
+        assertTrue(made.camp.join(campId))
+        assertTrue(mainUntil { made.camp.serverNow() != null }, "no server's clock")
+        val state = Message.CampState("state", at, campId, seq = 1, serverMs = checkNotNull(made.camp.serverNow()), positionMs = 0, playing = true, song = song, hash = "h-lantern", members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren")), join = CampJoin.FREE)
+        made.camp.received(host, state)
+        assertTrue(mainUntil { made.front.value && links.opened.value > 0 && made.camp.view.value.phase == CampPhase.LISTENING }, "${made.camp.view.value}")
+        return made
+    }
+
+    @Test
+    fun `a Camp in a call that outlives KJB's time closes the live link in time asked of iOS and has a new one once the call is over`() = runBlocking {
+        val links = LiveLinks()
+        val graph = listening(SongServer(1), links)
+        val out = OfflineOutput().also { output = it }
+        val made = player(graph, emptyList(), out).also { player = it }
+        val opened = links.opened.value
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "not held in the Camp's silence")
+        made.states.interruptionBegan(outputLost = false)
+        assertFalse(mainUntil(1.seconds) { "close 1000" in calls.value }, "closed in the call's first moments")
+        assertEquals(emptyList(), tasks)
+
+        playersMs = PhoneStates.TASK_SPARE_MS
+        assertTrue(mainUntil { PLAYER_DONE in calls.value }, "the player keeps its own time")
+        assertEquals(listOf("asked", PLAYER_DONE), calls.value.filter { it == "asked" || it == PLAYER_DONE }, "asked for before the player gives its own time back")
+        links.closes.value = true
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue("close 1000" in calls.value)
+        checkNotNull(graph.socket).networkChanged()
+        assertFalse(mainUntil(1.seconds) { links.opened.value > opened }, "a new network alone opens none")
+
+        made.states.interruptionEnded(mayResume = true)
+        assertTrue(mainUntil { links.opened.value > opened }, "no new link")
+        assertEquals(CampPhase.LISTENING, graph.camp.view.value.phase)
+    }
+
+    @Test
+    fun `the last word of a member who leaves behind the front has iOS's time till the server has it`() = runBlocking {
+        val links = LiveLinks()
+        val server = SongServer(1)
+        val answers = MutableStateFlow(true)
+        val waiting = MutableStateFlow(0)
+        val http = HttpPort { request ->
+            if (request.url.endsWith("/messages/send") && !answers.value) {
+                waiting.update { it + 1 }
+                answers.first { it }
+            }
+            server.exchange(request)
+        }
+        val made = listening(http, links)
+        post(UIApplicationDidEnterBackgroundNotification)
+        answers.value = false
+        val leaving = scope.launch { made.camp.leave() }
+        assertTrue(mainUntil { made.camp.view.value.phase == CampPhase.LEFT && waiting.value > 0 && "close 1000" in calls.value && tasks == listOf("asked") }, "${calls.value}")
+        links.closes.value = true
+        assertFalse(mainUntil(1.seconds) { tasks.size > 1 }, "given back before Kit's mailbox has it")
+        answers.value = true
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue(mainUntil { leaving.isCompleted })
+    }
+
+    /** All that waits on the main queue now has run after this. */
+    private fun mainTurn() {
+        val turn = scope.launch(Dispatchers.Main) {}
+        assertTrue(mainUntil { turn.isCompleted }, "the main queue stands")
+    }
+
+    private val paper = CardSong("Paper Lantern", "Rook", null, 200_000)
+    private val campInvite = Message.CampSignal("m2", 1_800_000_000_000, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = paper, startedAt = 1_800_000_000_000, join = CampJoin.INVITE)
+    private val openInvite = campInvite.copy(id = "m4", campId = "Y2FtcC10d28tMTIzNDU2Nw", join = CampJoin.FREE)
+    private val want = Message.CampSignal("m5", 1_800_000_000_000, null, CampSignalType.WANT, song = paper)
+
+    /** KJB's own notifications, as they were asked for. */
+    private class Notices : OwnNotices {
+        val asked = mutableListOf<String>()
+
+        override fun sent() {
+            asked += "sent"
+        }
+
+        override fun knocked() {
+            asked += "knocked"
+        }
+
+        override fun knockOver() {
+            asked += "knock over"
+        }
+
+        override fun opened() {
+            asked += "opened"
+        }
+    }
+
+    /**
+     * Kit's messages as a KJB over [library] with [settings] reads them behind the front, and what it asks of its notifications,
+     * given to it at once, or, not [shown], by [show].
+     */
+    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true) {
+        private var message: Message? = null
+        private var place = 0
+        private val notices = Notices()
+        val made = graph(http = { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(checkNotNull(message), place).encodeToByteArray()) else online.exchange(it) }, library = library, sockets = null, settings = settings)
+
+        init {
+            // Its first word, of knocks, is no message's.
+            if (shown) show()
+        }
+
+        /** What KJB asks for as its notifications are given. */
+        fun show(): List<String> {
+            notices.asked.clear()
+            made.show(notices)
+            mainTurn()
+            return notices.asked.toList()
+        }
+
+        /** What [next] asks for, with [then] before the main queue's turn. */
+        suspend fun asksFor(next: Message, then: () -> Unit = {}): List<String> {
+            message = next
+            place++
+            notices.asked.clear()
+            assertTrue(made.huddle.sync())
+            then()
+            mainTurn()
+            return notices.asked.toList()
+        }
+    }
+
+    @Test
+    fun `behind the front KJB itself shows that a friend's card or invite or ask came and in front it does not`() = runBlocking {
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        val ask = Message.CampSignal("m3", 1_800_000_000_000, null, CampSignalType.RESEND, song = paper, hash = "audio-mp3:" + "a1".repeat(32), fileId = FILE)
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+
+        assertEquals(listOf("sent"), reads.asksFor(card), "a card")
+        assertEquals(listOf("sent"), reads.asksFor(campInvite), "an invite")
+        assertEquals(listOf("sent"), reads.asksFor(ask), "an ask")
+        assertEquals(emptyList(), reads.asksFor(openInvite), "an open Camp's with that setting off")
+        assertEquals(emptyList(), reads.asksFor(want), "a want not kept to choose")
+        assertEquals(emptyList(), reads.asksFor(card.copy(id = "m6")) { reads.made.front.value = true }, "KJB opened before it shows")
+        reads.made.front.value = true
+        assertEquals(emptyList(), reads.asksFor(card.copy(id = "m7")), "in front")
+        assertEquals(emptyList(), reads.asksFor(card.copy(id = "m8")) { reads.made.front.value = false }, "read in front and KJB left before it shows")
+    }
+
+    @Test
+    fun `a card read behind the front before KJB's screen is made is shown once it is`() = runBlocking {
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), shown = false)
+        assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
+        // In either order: each is a turn of its own on the main queue.
+        assertEquals(listOf("knock over", "sent"), reads.show().sorted())
+    }
+
+    @Test
+    fun `a card read behind the front is not shown once KJB is opened before its screen is made`() = runBlocking {
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), shown = false)
+        assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
+        reads.made.front.value = true
+        assertEquals(listOf("opened", "knock over"), reads.show())
+    }
+
+    @Test
+    fun `behind the front KJB itself shows a friend's ask for your copy and an open Camp where the settings say so`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val library = library { it.copy(artist = "Rook", durationMs = 200_000) }
+        FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.mp3") { write(audio(100)) }
+        library.repository.refresh()
+        withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.singleOrNull()?.artist == "Rook" } }
+        val reads = Reads(library, Settings(huddle = HuddleSettings(openCamps = true)))
+
+        assertEquals(listOf("sent"), reads.asksFor(want), "a want kept to choose: ${reads.made.files.asks.value}")
+        assertEquals(listOf("sent"), reads.asksFor(openInvite), "an open Camp's with that setting on")
+    }
+
+    @Test
+    fun `a notice of a knock that a KJB iOS ended left behind goes as KJB starts behind the front`() = runBlocking {
+        befriend()
+        val notices = Notices()
+        graph(sockets = null).show(notices)
+        mainTurn()
+        assertEquals(listOf("knock over"), notices.asked.toList())
+    }
+
+    @Test
+    fun `behind the front KJB itself shows that a friend asks to join the Camp till none does or KJB is opened`() = runBlocking {
+        val made = camped { launch(started = true, http = SongServer(1)) }
+        val (first, second) = made.huddle.state.first().friends
+        val notices = Notices()
+        suspend fun <T> does(what: suspend () -> T): T {
+            val done = scope.async { what() }
+            assertTrue(mainUntil { done.isCompleted }, "not done")
+            return done.await()
+        }
+        fun told(vararg words: String, why: String) {
+            mainTurn()
+            assertEquals(words.toList(), notices.asked.toList(), why)
+            notices.asked.clear()
+        }
+        // In place of the Camp they are in, one that friends ask to join.
+        does { made.camp.end() }
+        assertTrue(does { made.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }, "no Camp")
+        val campId = made.camp.view.value.campId
+        suspend fun knock(friend: Friend) = does { made.camp.received(friend, Message.CampSignal("knock-${Random.nextInt()}", 0, campId, CampSignalType.JOIN)) }
+        assertTrue(mainUntil { made.front.value }, "KJB never came to the front")
+        made.show(notices)
+        told("opened", "knock over", why = "started in front")
+
+        knock(first)
+        told(why = "in front KJB asks by itself")
+        post(UIApplicationDidEnterBackgroundNotification)
+        told(why = "KJB left with that ask unanswered: it was seen")
+        knock(second)
+        told("knocked", why = "another friend asks")
+        does { made.camp.letIn(second.id, false) }
+        told(why = "the first still asks")
+        does { made.camp.letIn(first.id, false) }
+        told("knock over", why = "both answered")
+        knock(first)
+        told("knocked", why = "behind the front")
+        knock(first)
+        told(why = "the same ask once")
+
+        post(UIApplicationWillEnterForegroundNotification)
+        told("opened", why = "KJB opened")
+        post(UIApplicationDidEnterBackgroundNotification)
+        told(why = "left again, not answered")
+        made.show(notices)
+        told("knocked", why = "given while a friend asks")
+        does { made.camp.end() }
+        told("knock over", why = "the Camp ended")
     }
 
     /** What Kit's KJB got, in order. */

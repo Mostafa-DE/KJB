@@ -9,13 +9,16 @@ import app.lyrify.huddle.CampSim.Companion.wait
 import app.lyrify.library.SongRef
 import app.lyrify.player.CampDriver
 import app.lyrify.settings.CampSettings
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -1955,6 +1958,41 @@ class CampRuleDTest {
         wait(10_000)
         assertEquals(CampPhase.LEFT, sim["kit"].view.phase)
         assertEquals(1, sim.net.signals(CampSignalType.HAND_OVER).size)
+    }
+
+    @Test
+    fun `T-A9-2 a hand-over is not back before its Camp is over here whichever way it ends`() = runTest {
+        val before = "its LEAVE before it is asked"
+        for (way in listOf("the target's answer", "its LEAVE", before, "no answer")) {
+            val sim = held(listOf("kit", "auk"))
+            wait(60_000)
+            val wren = sim["wren"]
+            // Its ended state takes its time to go.
+            wren.link.slowTo["f-auk"] = 100
+            val leave = Message.CampSignal("m-kit", 0, wren.view.campId, CampSignalType.LEAVE)
+            suspend fun leaves() = wren.camp.received(wren.state.friends.first { it.id == "f-kit" }, leave)
+            if (way != "the target's answer") sim.net.freeze("kit")
+            var after: CampPhase? = null
+            var early = false
+            wren.files.atEnd = { early = after != null }
+            // On at once, as on the app's Main.immediate, also inside the Camp's own call.
+            val atOnce = UnconfinedTestDispatcher(testScheduler)
+            if (way == before) launch(atOnce) {
+                wren.camp.view.first { it.handing }
+                leaves()
+            }
+            launch(if (way == before) EmptyCoroutineContext else atOnce) {
+                wren.camp.handOver("f-kit")
+                after = wren.view.phase
+            }
+            wait(1_000)
+            if (way == "its LEAVE") leaves()
+            wait(Camp.ACK_WAIT_MS)
+            assertEquals(if (way == before) 0 else 1, sim.net.signals(CampSignalType.HAND_OVER).size, way)
+            assertEquals(1, wren.files.ended, way)
+            assertFalse(early, "$way: back while its end was under way")
+            assertFalse(assertNotNull(after, way) in Camp.LIVE, "$way: read $after")
+        }
     }
 
     @Test
