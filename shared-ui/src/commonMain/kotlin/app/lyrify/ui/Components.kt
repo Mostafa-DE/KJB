@@ -380,8 +380,10 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     // A tall sheet stops short of the status bar.
     val top = WindowInsets.statusBars.getTop(LocalDensity.current)
     val canHide by rememberUpdatedState(dismissible)
+    // Material keeps the first one it got for a drag.
+    val dismiss by rememberUpdatedState(onDismiss)
     ModalBottomSheet(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { dismiss() },
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden }),
         shape = RectangleShape,
         containerColor = Color.Transparent,
