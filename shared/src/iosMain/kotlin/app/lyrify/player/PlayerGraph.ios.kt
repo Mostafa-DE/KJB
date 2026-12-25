@@ -310,7 +310,7 @@ class IosPlayerGraph(
     /** A play of the song [uid] begins, where the player is; the one before [ended]. */
     private fun track(uid: Long, ended: PlayEnd) {
         val song = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song ?: return
-        val durationMs = (library.value as? LibraryState.Ready)?.library?.let { find(it, song) }?.durationMs ?: 0
+        val durationMs = (library.value as? LibraryState.Ready)?.library?.resolver?.find(song)?.durationMs ?: 0
         // Not engine.isPlaying, false till the song's first render: friends would see a pause till the next position.
         tracker.start(song, durationMs, engine.positionMs, playing.value, ended)
     }
