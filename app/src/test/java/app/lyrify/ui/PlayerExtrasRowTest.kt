@@ -660,7 +660,7 @@ class PlayerExtrasRowTest {
     }
 
     @Test
-    fun aBookInLibrarysBooksTabPlaysFromItsPlaceAndNotABookKeepsItsToastAndUndoOnceTheSheetIsGone() {
+    fun aBookInLibrarysBooksTabPlaysFromItsPlaceAndFromABookmarkAndNotABookKeepsItsToastAndUndoOnceTheSheetIsGone() {
         // The play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
         shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         fun waitFor(condition: () -> Boolean) = compose.waitUntil(10_000) {
@@ -668,15 +668,18 @@ class PlayerExtrasRowTest {
             condition()
         }
         val books = BooksGraph.store(compose.activity)
-        waitFor { books.ready.value }
+        val extras = PlayerGraph.extras(compose.activity)
+        waitFor { books.ready.value && extras.ready.value }
         val before = books.state.value
+        val marks = extras.state.value
+        lateinit var nav: Navigator
         val folder = createTempDirectory("kjb-books").toFile()
         try {
             // A device test's file (tools/make_book_fixtures.py): the tab has its three chapters read for its card.
             val file = File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "Lantern Tale.m4b"))
             val tale = song("Audiobooks/Lantern Tale.m4b", durationMs = 12_000).copy(ref = SongRef(file.path))
             val book = Library.of(listOf(seed, tale), Settings()).books.single()
-            player(listOf(seed, tale), seed, { LibraryPage() }) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+            player(listOf(seed, tale), seed, { nav = LocalNavigator.current; LibraryPage() }) { QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
             val core = PlayerGraph.core(compose.activity)
             // Not the heading of the same words on its page, which Library keeps drawn beside the tab shown.
             val tab = hasText(sharedWords("library_tab_books")) and hasClickAction()
@@ -690,6 +693,18 @@ class PlayerExtrasRowTest {
             compose.onAllNodes(cards).onFirst().performClick()
             waitFor { core.book.value.current?.current?.song?.path == tale.path }
             assertEquals(5_000L, core.book.value.current?.positionMs)
+            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            compose.runOnUiThread {
+                nav.close(FullScreen.Player)
+                extras.change { it.withBookmark(tale.ref, 6_000, "Tide in")!!.first }
+            }
+            val mark = sharedWords("bookmark_play_from", "0:06", "Tide in")
+            compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
+            waitFor { compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(mark).performClick()
+            waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isEmpty() }
+            assertEquals("the place it plays from", 6_000L, core.book.value.current?.positionMs)
+            assertEquals("the player opened", listOf<FullScreen>(FullScreen.Player), nav.state.views)
             compose.onAllNodes(cards).onLast().performTouchInput { longClick() }
             waitFor { compose.onAllNodesWithText(sharedWords("book_not")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("book_not")).performClick()
@@ -698,7 +713,11 @@ class PlayerExtrasRowTest {
             compose.runOnUiThread { toasts.current?.dismiss(acted = true) }
             waitFor { books.state.value.marks == before.marks }
         } finally {
-            compose.runOnUiThread { books.change { before } }
+            compose.runOnUiThread {
+                books.change { before }
+                extras.change { marks }
+                extras.jumpingTo = null
+            }
             folder.deleteRecursively()
         }
     }
