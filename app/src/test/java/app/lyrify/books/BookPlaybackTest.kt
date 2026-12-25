@@ -438,6 +438,9 @@ class BookPlaybackTest {
             sound()
         }
 
+        /** The book's queue, kept as 3.0.0's "Keep" did: any other queue of a book goes once something else plays. */
+        fun keepQueue(): String = core.book.value.currentId!!.also { id -> core.change { it.keep(id) } }
+
         private var sounds = false
 
         private fun sound() {
@@ -585,7 +588,7 @@ class BookPlaybackTest {
             val run = Late(this, keptAt(0, 300_000))
             run.goOn()
             run.hear(5)
-            val queue = run.core.book.value.currentId!!
+            val queue = run.keepQueue()
             run.playMusic()
             assertTrue(tap(run, queue))
             runCurrent()
@@ -616,6 +619,7 @@ class BookPlaybackTest {
         val starts = listOf<Pair<Int, (Late, String) -> Boolean>>(
             // Its own queue's row, a queue of songs played from its start, and a row that is gone.
             0 to { run, queue ->
+                run.keepQueue()
                 run.playMusic()
                 run.core.switchAsBook({ library }, run.store) { it.jump(queue, 0, run.core.now()) }
             },
@@ -700,7 +704,7 @@ class BookPlaybackTest {
             run.playMusic()
             run.goOn()
             run.hear(heard)
-            val queue = run.core.book.value.currentId!!
+            val queue = run.keepQueue()
             run.playMusic()
             run.readAt()
             assertEquals(BookPlace(1, 300_000), run.kept.placeOf(book))
