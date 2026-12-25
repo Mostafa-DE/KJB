@@ -199,12 +199,16 @@ class ComponentsIosTest {
         }
         assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "followed the finger, back up, unanswered")
 
-        // The work ends under the finger: the sheet may go again, and is answered once.
-        pullBy(notes, strip, closing.first().second.map { it * density.density }) {
+        // The work ends under a finger that then holds still: short of half and with no speed, it goes back up as any sheet
+        // does, and the next pull puts it away.
+        val pull = closing.first().second.map { it * density.density }
+        pullBy(notes, strip, pull) {
             busy = false
             waitForIdle()
             mainClock.advanceTimeBy(100)
         }
+        assertEquals(true to 0, (top() - rest < 1.dp) to away)
+        pullBy(notes, strip, pull)
         assertEquals(1, away)
     }
 
