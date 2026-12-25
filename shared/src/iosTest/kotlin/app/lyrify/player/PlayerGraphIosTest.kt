@@ -8,6 +8,9 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSource
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -57,6 +60,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
@@ -69,12 +73,7 @@ class PlayerGraphIosTest {
     private var folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-player-graph-${Random.nextLong().toULong()}"
     private var songs = listOf("first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
     private var output = OfflineOutput()
-    private var following = false
-    private val liveCamp = MutableStateFlow<String?>(null)
-
-    /** What the Camp was asked to take, and whether it does. */
-    private val taps = mutableListOf<Pair<CampAction, Long?>>()
-    private var takes = false
+    private val camp = FakeCamp()
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
     private val settings = MutableStateFlow(Settings())
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
@@ -129,6 +128,36 @@ class PlayerGraphIosTest {
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
+    private class FakeCamp : PlayerCamp {
+        override val view = MutableStateFlow(CampView())
+        override val liveCamp = MutableStateFlow<String?>(null)
+        override var following = false
+
+        /** What the Camp was asked to take, and whether it does. */
+        val taps = mutableListOf<Pair<CampAction, Long?>>()
+        var takes = false
+        var stirs = 0
+
+        override fun tap(action: CampAction, toMs: Long?): Boolean = takes.also { taps += action to toMs }
+
+        override fun stir() {
+            stirs++
+        }
+
+        override val holds = false
+        override val spareMs = PhoneStates.TASK_SPARE_MS
+
+        override fun front(on: Boolean) = Unit
+
+        override fun rerouted() = Unit
+
+        override fun start(): Boolean = false
+
+        override fun stop() = Unit
+
+        override suspend fun callOutlived() = Unit
+    }
+
     private inner class FakePhone : Phone {
         override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
         override val taskLeftMs = 30_000L
@@ -156,7 +185,7 @@ class PlayerGraphIosTest {
 
     private fun pump(within: Duration = 1.seconds) = mainUntil(within, turns = 0, each = { output.render() }) { false }
 
-    private fun player(read: Boolean = true): IosPlayerGraph {
+    private fun player(read: Boolean = true, attached: Boolean = true): IosPlayerGraph {
         library.value = if (read) LibraryState.Ready(Library.of(songs, Settings())) else LibraryState.Loading
         return IosPlayerGraph(
             library,
@@ -180,15 +209,15 @@ class PlayerGraphIosTest {
                     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
                 }.also { nodes = it }
             },
-            { following },
-            liveCamp,
-            campTap = { action, toMs -> takes.also { taps += action to toMs } },
             newPhone = { told ->
                 expired = told
                 FakePhone()
             },
             front = front,
-        ).also { player = it }
+        ).also {
+            player = it
+            if (attached) it.attach(camp)
+        }
     }
 
     /** Rendered and the main queue run till [done]. */
@@ -228,7 +257,7 @@ class PlayerGraphIosTest {
         closed()
         FileSystem.SYSTEM.deleteRecursively(folder)
 
-        following = true
+        camp.following = true
         // Long enough for a tick to tell it playing: two songs of 0.3 s may both be rendered before one.
         songs = listOf(songs[0], song("Music/long-44100-1.wav"))
         val member = player()
@@ -292,20 +321,78 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { player.transport.value.playing }
-        takes = true
+        camp.takes = true
         player.next()
         player.previous()
         player.seekTo(60_000)
-        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 60_000L), taps)
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 60_000L), camp.taps)
         assertEquals(0, player.engine.index)
         assertTrue(player.engine.positionMs < 30_000, "at ${player.engine.positionMs}")
-        takes = false
+        camp.takes = false
         player.next()
         assertEquals(1, player.engine.index)
         player.seekTo(4_000)
         assertEquals(4_000L, player.engine.positionMs)
         player.previous()
         assertEquals(0L, player.engine.positionMs)
+    }
+
+    @Test
+    fun `Next Previous and a seek are the phone's own till its Camp comes to the player and the Camp's after`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        camp.takes = true
+        val player = player(attached = false)
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        player.next()
+        assertEquals(1, player.engine.index)
+        player.previous()
+        assertEquals(0, player.engine.index)
+        player.seekTo(4_000)
+        assertEquals(4_000L, player.engine.positionMs)
+        assertEquals(emptyList(), camp.taps)
+
+        player.attach(camp)
+        player.next()
+        assertEquals(listOf<Pair<CampAction, Long?>>(CampAction.NEXT to null), camp.taps)
+        assertEquals(0, player.engine.index)
+        camp.takes = false
+        val stirs = camp.stirs
+        player.next()
+        assertTrue(camp.stirs > stirs, "the Camp's follower steps as a song starts")
+    }
+
+    @Test
+    fun `a live Camp's held start reads as playing and a Pause in it is told`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == 1 }
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        until("told as playing") { player.transport.value.playing }
+        assertTrue(player.engine.campHolding)
+        player.setPlayWhenReady(false)
+        assertFalse(player.transport.value.playing)
+    }
+
+    @Test
+    fun `the copy of a Camp's queue is the Camp's to change till the member listens on their own and theirs from then on`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.names = { book -> book.queues.associate { it.id to "Wren's Camp" } }
+        camp.view.value = CampView(CampPhase.LISTENING, "camp-1")
+        player.core.campWrite { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), 1) }
+        val copy = checkNotNull(player.core.book.value.current)
+        fun takeOut() = player.core.change { it.removeUids(copy.id, listOf(copy.items[1].uid)) }
+        assertFalse(takeOut())
+        assertEquals(copy.items, player.core.book.value.current?.items)
+
+        camp.view.value = CampView(CampPhase.STEPPED_OUT, "camp-1", away = StepOut.OWN)
+        assertTrue(takeOut())
+        val own = checkNotNull(player.core.book.value.current)
+        assertEquals(Triple(1, SourceKind.PICKED, "Wren's Camp"), Triple(own.items.size, own.source.kind, own.name))
     }
 
     @Test
@@ -342,7 +429,7 @@ class PlayerGraphIosTest {
     fun `Next and Previous move on in a live Camp's queue`() {
         val player = player()
         until("the queues read") { player.core.ready.value }
-        liveCamp.value = "camp-1"
+        camp.liveCamp.value = "camp-1"
         player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.CAMP, "camp-1", "Wren"), 1) }
         until("loaded") { player.engine.loaded.size == songs.size }
         player.next()
@@ -1114,7 +1201,7 @@ class PlayerGraphIosTest {
 
     @Test
     fun `a Camp's follower that puts an earlier song on after the last one is no pause and leaves a sleep timer on`() {
-        following = true
+        camp.following = true
         songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
         val player = player()
         until("the queues read") { player.core.ready.value }

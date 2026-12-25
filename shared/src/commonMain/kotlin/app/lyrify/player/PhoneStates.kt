@@ -89,10 +89,12 @@ class PhoneStates(
     private val refused: (inCall: Boolean) -> Unit,
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
-    private val camp: CampHold? = null,
+    camp: CampHold? = null,
     /** KJB is in front. False as the player is made may only mean that iOS has not said so yet: [inFront] then tells it. */
     private var front: Boolean = true,
 ) {
+    private var camp: CampHold? = camp
+
     /** Who made the last pause. */
     var pausedFor: PausedBy = PausedBy.USER
         private set
@@ -147,6 +149,12 @@ class PhoneStates(
      * longer run, the person's Play, a call's end that plays on, and once KJB is opened.
      */
     private var stops = 0
+
+    /** The Camp of a player made before it. */
+    fun attach(camp: CampHold) {
+        this.camp = camp
+        if (!front) camp.front(false)
+    }
 
     fun play() {
         if (engine.loaded.isEmpty()) return playOnceLoaded()

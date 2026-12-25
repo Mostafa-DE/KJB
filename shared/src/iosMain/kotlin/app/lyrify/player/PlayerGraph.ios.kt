@@ -1,21 +1,27 @@
-@file:OptIn(ExperimentalObjCRefinement::class)
+@file:OptIn(ExperimentalObjCRefinement::class, ExperimentalForeignApi::class)
 
 package app.lyrify.player
 
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.IosPlaylists
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.syncFile
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +34,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.job
@@ -39,6 +47,12 @@ import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_get_main_queue
+import platform.posix.CLOCK_UPTIME_RAW
+import platform.posix.QOS_CLASS_UTILITY
+import platform.posix.clock_gettime_nsec_np
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Clock
@@ -47,26 +61,21 @@ import kotlin.time.Clock
  * The iPhone's player, built as Android's PlaybackService builds its own (app/player/PlaybackService.kt), one per process:
  * the queues in [folder] ([OkioQueueFiles]), the [bridge][QueueBridge] that hands the queue playing to the [engine] over
  * [newNodes], the engine's songs and places back into the queues, and the sleep timer, the extras and book mode ([SlotParts]).
+ * Huddle's graph, with the Camp and the songs friends send, comes to it once made ([attach]); till then it is the phone's own.
  * The play counter comes with I3-D6. Public for :shared-ui's IosPlayerPort, never in Swift's header. Main thread only.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiddenFromObjC
 class IosPlayerGraph internal constructor(
     private val library: StateFlow<LibraryState>,
-    /** Today's file of a song (FolderSource.fileOf). */
-    fileOf: (SongRef) -> Path?,
+    /** Today's file of a library's song (FolderSource.fileOf). */
+    private val fileOf: (SongRef) -> Path?,
     books: BookStore,
     settings: Flow<Settings>,
     folder: Path = IosHuddleGraph.kjbFolder(),
     files: FileSystem = FileSystem.SYSTEM,
-    private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
-    /** A live Camp's follower drives the player (CampPart.following on Android). */
-    private val following: () -> Boolean = { false },
-    /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
-    val liveCamp: StateFlow<String?> = MutableStateFlow(null),
-    /** A live Camp's speed, null outside one (CampPart.speed on Android). */
-    campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
-    /** Next, Previous or a seek as the live Camp's tap ([SlotCamp.tap]): true when the Camp took it, the player left as it is. */
-    private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
+    /** The nodes, reading each song from the file it is told. */
+    private val newNodes: ((String) -> Path?) -> NodeGraph = { AvNodeGraph(it) },
     /** The phone, told what to call when iOS ends the background task early. */
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
@@ -75,7 +84,35 @@ class IosPlayerGraph internal constructor(
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
 
-    val core = PlayerCore(OkioQueueFiles(files, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log)
+    private val huddle = MutableStateFlow<IosHuddleGraph?>(null)
+    private val camp = MutableStateFlow<PlayerCamp?>(null)
+
+    /** This phone's Camp now. */
+    val campView: CampView get() = camp.value?.view?.value ?: CampView()
+
+    /** The queue of the Camp live now, by the Camp's id (CampPart.liveCamp on Android). */
+    val liveCamp: StateFlow<String?> = camp.flatMapLatest { it?.liveCamp ?: flowOf(null) }.stateIn(scope, SharingStarted.Eagerly, null)
+
+    /** A live Camp's speed, null outside one (CampPart.speed on Android). */
+    private val campSpeed = MutableStateFlow<Speed?>(null)
+
+    /**
+     * The song playing, when a Camp or a friend brought it and the library has not read it: it plays on from the file it opened
+     * ([AvNodeGraph]) once the Camp ended, which takes back its file and its tags.
+     */
+    private val received = MutableStateFlow<Song?>(null)
+
+    /** The tags of songs the library lacks, by path (PlayerConnection's `opened` on Android). */
+    val arriving: Flow<Map<String, Song>> = combine(huddle.flatMapLatest { it?.files?.arriving ?: flowOf(emptyMap()) }, received) { here, playing -> listOfNotNull(playing).associateBy { it.path } + here }
+
+    /** Every queue's name by its id, as the screens show it: theirs to give, for a Camp's queue made this phone's own ([campSplit]). */
+    var names: (QueueBook) -> Map<String, String> = { emptyMap() }
+
+    val core: PlayerCore = PlayerCore(
+        OkioQueueFiles(files, folder / "queues.json", folder / "playback.json", folder, scope + Dispatchers.IO, Dispatchers.IO, ::now, ::syncFile, log), scope, ::now, log = log,
+        copy = { campCopy(campView, it, playing = it.id == core.book.value.currentId) },
+        split = { campSplit(campView, it, playing = it.id == core.book.value.currentId) { names(core.book.value)[it.id] ?: it.source.name } },
+    )
 
     /** Per-song places, speeds and bookmarks, as Android's PlayerGraph.extras: `datastore/song-state.json` in [folder]. */
     val extras = PlayerExtras(OkioSongStateFiles(files, folder / "datastore" / "song-state.json", folder, scope + Dispatchers.IO, ::now, ::syncFile, log), scope, log)
@@ -88,7 +125,7 @@ class IosPlayerGraph internal constructor(
     /** What the player says, for the screens: read as it changes, never as it only plays on. */
     val transport: StateFlow<Transport> = _transport.asStateFlow()
 
-    internal val engine = SlotEngine(newNodes(), Follower(), log, following)
+    internal val engine = SlotEngine(newNodes(::fileAt), Follower(), log, ::following)
 
     private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) {
         // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
@@ -108,10 +145,12 @@ class IosPlayerGraph internal constructor(
         ticks = { sinceBootNanos() / 1_000_000 },
     )
 
+    private val phone = newPhone { states.taskExpired() }
+
     /** What calls, outputs and the background do to the player ([phoneNotices] tells it). */
     internal val states: PhoneStates = PhoneStates(
         engine,
-        newPhone { states.taskExpired() },
+        phone,
         scope,
         player = ::drive,
         rebuild = ::rebuild,
@@ -137,7 +176,7 @@ class IosPlayerGraph internal constructor(
                 .collect { (book, songs) ->
                     // Read first, as the engine pauses itself once emptied.
                     val asked = engine.playWhenReady
-                    if (songs != null) bridge.sync(book, songs.resolver::find)
+                    if (songs != null) bridge.sync(book) { find(songs, it) }
                     say()
                     // The states are told, or a call's end would play on and the next queue start by itself.
                     if (engine.loaded.isEmpty() && asked && !following()) states.pause()
@@ -152,12 +191,53 @@ class IosPlayerGraph internal constructor(
         scope.launch { extras.followLibrary(library) }
     }
 
+    /**
+     * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, its
+     * song files play here, and it hears what keeps KJB running.
+     */
+    fun attach(huddle: IosHuddleGraph, favourites: Flow<List<SongRef>>) {
+        this.huddle.value = huddle
+        scope.launch { engine.rendering.collect { huddle.playing.value = it } }
+        val slot = SlotCamp(
+            huddle.camp,
+            engine,
+            core,
+            { states },
+            library.map { (it as? LibraryState.Ready)?.library }.stateIn(scope, SharingStarted.Eagerly, null),
+            favourites,
+            huddle::hashOf,
+            preferred = { song -> huddle.files.incoming.value.values.any { it.saved == song.path } },
+            lateMs = { settings.value.camp.lateMs[phone.output.id]?.toLong() ?: 0 },
+            scope,
+            // The Camp's own two clocks (IosHuddleGraph.camp).
+            bootMs = { sinceBootNanos() / 1_000_000 },
+            awakeNs = { clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong() },
+            campSpeed,
+        )
+        attach(slot)
+        slot.connect()
+    }
+
+    internal fun attach(camp: PlayerCamp) {
+        this.camp.value = camp
+        states.attach(camp)
+    }
+
+    private fun following(): Boolean = camp.value?.following == true
+
+    private fun campTap(action: CampAction, toMs: Long?): Boolean = camp.value?.tap(action, toMs) == true
+
+    private fun fileAt(path: String): Path? = fileOf(SongRef(path)) ?: huddle.value?.fileOf(path)
+
+    /** The song [ref] names: the library's, one received, or the one playing whose file and tags the Camp's end took back. */
+    private fun find(songs: Library, ref: SongRef): Song? = songs.resolver.find(ref) ?: huddle.value?.received(ref.path) ?: received.value?.takeIf { it.path == ref.path }
+
     /** The person's Play or Pause. */
     fun setPlayWhenReady(play: Boolean) {
         if (play) {
             // A queue just chosen is loaded before the sound starts, so none of the one before is heard.
             val songs = (library.value as? LibraryState.Ready)?.library
-            if (songs != null) bridge.sync(core.book.value, songs.resolver::find)
+            if (songs != null) bridge.sync(core.book.value) { find(songs, it) }
             states.play()
         } else {
             states.pause()
@@ -166,21 +246,22 @@ class IosPlayerGraph internal constructor(
 
     /** The person's Next. */
     fun next() {
-        personMove(CampAction.NEXT, null, core, engine, campTap)
+        personMove(CampAction.NEXT, null, core, engine, ::campTap)
     }
 
     /** The person's Previous. */
     fun previous() {
-        personMove(CampAction.PREVIOUS, null, core, engine, campTap)
+        personMove(CampAction.PREVIOUS, null, core, engine, ::campTap)
     }
 
     fun seekTo(positionMs: Long) {
-        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, campTap)) savePlace()
+        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, ::campTap)) savePlace()
     }
 
     private fun say() {
-        // Not engine.isPlaying: that is false from a Play, a seek or a song's start till the first render, which is no stop.
-        _transport.value = Transport(connected = true, playing = playing.value, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000, speed = engine.speed, durationMs = engine.durationMs)
+        // Not engine.isPlaying: that is false from a Play, a seek or a song's start till the first render, which is no stop. Nor is
+        // a live Camp's held start.
+        _transport.value = Transport(connected = true, playing = playing.value || engine.campHolding, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000, speed = engine.speed, durationMs = engine.durationMs)
     }
 
     /** [say] now; [drive] tells it once more when the sound has passed the place told. */
@@ -193,24 +274,26 @@ class IosPlayerGraph internal constructor(
     private fun drive(play: Boolean) {
         val stopped = !engine.running
         engine.setPlayWhenReady(play)
-        // A pause before the first tick is no change of [playing].
-        if (!play) return savePlace()
+        // A pause before the first tick, or in a live Camp's hold, is no change of [playing].
+        if (!play) {
+            if (_transport.value.playing) say()
+            return savePlace()
+        }
         // It goes on from the place last heard, which the screens have counted past, and no tick may have told the stop.
         if (stopped) sayAhead()
         ticks?.cancel()
         ticks = scope.launch {
             engine.keepTicking {
-                if (engine.isPlaying && ahead?.let { engine.positionMs > it } == true) {
-                    ahead = null
-                    say()
-                }
+                val out = engine.isPlaying && ahead?.let { engine.positionMs > it } == true
+                if (out) ahead = null
+                if (out || engine.campHolding && !_transport.value.playing) say()
             }
         }
     }
 
     /** After a media services reset: a new graph, paused at its place till a Play, as Apple asks. */
     fun rebuild() {
-        engine.replace(newNodes())
+        engine.replace(newNodes(::fileAt))
         savePlace()
     }
 
@@ -237,8 +320,11 @@ class IosPlayerGraph internal constructor(
                 if (!lap) core.change { it.at(uid, core.now()) }
                 savePlace()
             }
+            val path = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song?.path
+            if (received.value?.path != path) received.value = path?.let { huddle.value?.received(it) }
             parts.songStarted(uid, lap, natural)
             sayAhead()
+            camp.value?.stir()
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
@@ -251,6 +337,7 @@ class IosPlayerGraph internal constructor(
             if (!playing && !engine.playWhenReady) core.flush()
             parts.playingChanged(playing)
             sayAhead()
+            camp.value?.stir()
         }
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
@@ -263,11 +350,13 @@ class IosPlayerGraph internal constructor(
                 savePlace()
             }
             parts.ended()
+            camp.value?.stir()
         }
 
         override fun onError(error: SlotError, next: Int) {
             // No song of the queue could be read: the engine stopped by itself.
             if (!engine.playWhenReady) states.pause()
+            camp.value?.stir()
         }
     }
 
@@ -282,8 +371,13 @@ class IosPlayerGraph internal constructor(
 
 /**
  * The player made as KJB launches (KJBApp.swift), on the main thread: what a call, an output or the background does reaches
- * it from the start, and a launch in the background has it too.
+ * it from the start, and a launch in the background has it too. Huddle's graph comes to it once made ([startHuddle]).
  */
 fun startPlayer() {
-    IosPlayerGraph.graph
+    val player = IosPlayerGraph.graph
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+        val huddle = IosHuddleGraph.graph()
+        val favourites = IosPlaylists.store().songs
+        dispatch_async(dispatch_get_main_queue()) { player.attach(huddle, favourites) }
+    }
 }

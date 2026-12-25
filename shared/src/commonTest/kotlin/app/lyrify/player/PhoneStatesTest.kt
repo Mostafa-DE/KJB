@@ -2356,4 +2356,15 @@ class PhoneStatesTest {
         assertEquals(1, starts.size)
         assertEquals(listOf("task begins", "activate true", "deactivate, engine running false", "task ends"), asked)
     }
+
+    @Test
+    fun `a Camp that comes after the player hears that KJB has left the front and its hold keeps KJB going`() {
+        val player = PhoneStates(engine, phone, time.backgroundScope, player = engine::setPlayWhenReady, rebuild = {}, refused = {}, nowMs = { time.testScheduler.currentTime }, log = {})
+        player.inFront(false)
+        player.attach(camp)
+        assertFalse(camp.front)
+        camp.holds = true
+        player.holdBegan()
+        assertTrue(camp.sounds, "$asked")
+    }
 }

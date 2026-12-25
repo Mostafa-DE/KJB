@@ -27,6 +27,7 @@ import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -79,6 +80,8 @@ class SlotCampTest {
             override fun onEnded() = slot.stir()
         }) { slot.following }
 
+        /** The speed the Camp asks for. */
+        val speed = MutableStateFlow<Speed?>(null)
         val slot = SlotCamp(
             camp,
             engine,
@@ -92,6 +95,7 @@ class SlotCampTest {
             own,
             sim["kit"].bootMs,
             awakeNs = { scope.testScheduler.currentTime * 1_000_000 },
+            speed,
         )
 
         /** Another app's sound plays: a session made KJB's stops it. */
@@ -555,7 +559,7 @@ class SlotCampTest {
         kit.assertInStep()
         assertTrue(kit.slot.following)
         assertEquals(kit.camp.view.value.campId, assertNotNull(kit.slot.liveCamp.value))
-        assertNotNull(kit.slot.speed.value)
+        assertNotNull(kit.speed.value)
     }
 
     @Test
@@ -701,12 +705,24 @@ class SlotCampTest {
     }
 
     @Test
+    fun `the song's own speed set as the Camp's end is told is the last one the player hears`() = runTest {
+        val kit = listening()
+        // On the iPhone's main thread the player's extras ([ExtrasDriver]) run inside the change that wakes them.
+        backgroundScope.launch(Dispatchers.Unconfined) { kit.speed.collect { kit.engine.setSpeed(it?.speed ?: 1.5f, 1f, keepPitch = true) } }
+        assertEquals(1f, kit.engine.speed)
+        kit.camp.leave()
+        wait(1_000)
+        assertNull(kit.speed.value)
+        assertEquals(1.5f, kit.engine.speed)
+    }
+
+    @Test
     fun `leaving the Camp plays on outside it at the song's own speed`() = runTest {
         val kit = listening()
         kit.camp.leave()
         wait(1_000)
         assertNull(kit.slot.liveCamp.value)
-        assertNull(kit.slot.speed.value)
+        assertNull(kit.speed.value)
         assertFalse(kit.slot.following)
         assertTrue(kit.engine.isHeard)
         assertEquals(1f, kit.engine.speed)

@@ -59,6 +59,8 @@
     <!-- Why a Camp song is not saved on this phone, full or only streaming (fx12): whole in the one-line toast at 360 dp
          and font 1.5, as Huddle's "Couldn't receive this song" and "This song expired" are for the other two cases. -->
     <string name="camp_not_saved_room">No room on your phone</string>
+    <!-- The same on a phone that plays only whole songs (the iPhone), in the song's row of the Camp queue, under its title. -->
+    <string name="camp_no_room_row">No room on your phone for this song. Free up space for the next ones.</string>
     <string name="camp_temp_host">Host keeps it temporary</string>
     <string name="camp_bye_rock">Rock on 🤘</string>
     <string name="camp_bye_cheers">Cheers 🍻</string>

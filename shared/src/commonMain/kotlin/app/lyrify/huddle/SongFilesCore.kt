@@ -469,6 +469,8 @@ class SongFiles(
      */
     override val streaming: StateFlow<Map<String, String>> = _streaming.asStateFlow()
 
+    override val playsArriving: Boolean get() = phone.playsArriving
+
     /** A Camp song file lands as kept or temporary as the book says at that moment, and a Save changes it, one at a time (fx14). */
     private val landing = Mutex()
 

@@ -2,18 +2,35 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.audio.OutputKey
+import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
+import app.lyrify.dupes.ContentKeys
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
+import app.lyrify.player.AvNodeGraph
+import app.lyrify.player.IosPlayerGraph
+import app.lyrify.player.OfflineOutput
+import app.lyrify.player.Phone
+import app.lyrify.player.QueueSource
+import app.lyrify.player.SourceKind
+import app.lyrify.player.fixture
+import app.lyrify.player.longSong
+import app.lyrify.player.mainUntil
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
+import app.lyrify.tags.PayloadHash
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.uri
 import io.ktor.server.response.respondText
@@ -509,12 +526,12 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, opened.reduce(ByteArray::plus))
     }
 
-    /** A server with [bytes] as Rook's song [title], its card in the first read's inbox. */
-    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern"): SongServer {
+    /** A server with [bytes], their audio [hash], as Rook's song [title], its card in the first read's inbox. */
+    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): SongServer {
         val size = bytes.size.toLong()
         val fileKey = ByteArray(32) { 9 }
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
-        val file = SongFile("bytes:$size:${bytes.toByteString().sha256().hex()}", "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
+        val file = SongFile(hash, "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
         val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
         return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
@@ -858,6 +875,96 @@ class HuddleGraphIosTest {
         friends.forEach { made.camp.received(it, Message.CampSignal("join-${it.name}", 0, campId, CampSignalType.JOIN)) }
         assertNotNull(withTimeoutOrNull(5_000) { made.camp.view.first { it.state?.members?.size == 2 } })
         return made
+    }
+
+    /** The iPhone's player over [songs], heard on [output], with [made]'s Camp and song files. */
+    private fun player(made: IosHuddleGraph, songs: List<Song>, output: OfflineOutput): IosPlayerGraph {
+        val books = object : BookStorage {
+            override suspend fun load() = BookState()
+
+            override suspend fun save(state: BookState) = true
+        }
+        val phone = object : Phone {
+            override val output = OutputKey(OutputKind.WIRED)
+            override val taskLeftMs = 30_000L
+            override val othersSound = false
+
+            override fun activate(): Boolean = true
+
+            override fun deactivate() = Unit
+
+            override fun beginTask() = Unit
+
+            override fun endTask() = Unit
+        }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
+        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }).also {
+            it.attach(made, flowOf(emptyList()))
+            assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
+        }
+    }
+
+    @Test
+    fun `a song only the Camp brought plays on after the Camp took it back through a pause a seek and a change of the queue`() = runBlocking {
+        befriend()
+        val file = fixture("first-44-mono.mp3")
+        val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
+        val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
+        assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
+        val card = made.files.incoming.value.getValue(FILE)
+        made.files.putIncoming(emptyList())
+        made.files.fetch(card.file, CampFetch.STREAM)
+        assertTrue(mainUntil(20.seconds) { made.files.playable(hash) != null }, "${made.files.incoming.value}")
+        val song = checkNotNull(made.files.playable(hash))
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        fun heard(what: String) = assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard $what: ${player.engine.loaded}")
+
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        assertTrue(mainUntil { player.engine.loaded.size == 1 }, "not loaded")
+        player.setPlayWhenReady(true)
+        heard("in the Camp")
+        assertTrue(mainUntil { made.playing.value }, "song files go on behind the sound")
+        made.files.ended()
+        assertTrue(mainUntil(20.seconds) { made.files.arriving.value.isEmpty() && made.files.file(song.path) == null }, "the Camp's copy goes: ${made.files.arriving.value}")
+
+        player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("kjb-docs:/Glass Kite.mp3")))).book }
+        assertFalse(mainUntil(300.milliseconds) { player.engine.loaded.size != 1 }, "the song playing stays")
+        player.setPlayWhenReady(false)
+        player.setPlayWhenReady(true)
+        heard("after a pause")
+        player.seekTo(0)
+        heard("after a seek")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
+    fun `a Camp of this phone's own queue tells its song and the player's Next moves it on for everyone`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val library = library()
+        listOf("long-48000-0.wav", "long-44100-1.wav").forEach { longSong(folder / "Documents", it) }
+        library.repository.refresh()
+        val songs = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.size == 2 } as LibraryState.Ready }.library.songs.map { it.copy(durationMs = 8_100) }.sortedByDescending { it.path }
+        val server = SongServer(1)
+        val made = graph(http = HttpPort { request -> if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else server.exchange(request) }, library = library)
+        val output = OfflineOutput()
+        val player = player(made, songs, output)
+        player.core.switch { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        assertTrue(mainUntil { player.engine.loaded.size == 2 }, "not loaded")
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
+
+        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
+        val hashes = songs.map { checkNotNull(made.hashOf(it)) }
+        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted && made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
+        assertEquals(CampPhase.HOSTING, player.campView.phase)
+        player.next()
+        assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
     }
 
     @OptIn(ExperimentalForeignApi::class)

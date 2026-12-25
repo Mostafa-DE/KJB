@@ -1540,6 +1540,7 @@ class SongFilesTest {
             receiver.phone.playsArriving = false
             receiver.phone.room = false
             val files = receiver.files(scope)
+            assertFalse("the Camp queue's words ask it", files.playsArriving)
             files.fetch(file, CampFetch.STREAM)
             assertEquals("nothing streams", emptyMap<String, String>(), files.streaming.value)
             withTimeout(5_000) {

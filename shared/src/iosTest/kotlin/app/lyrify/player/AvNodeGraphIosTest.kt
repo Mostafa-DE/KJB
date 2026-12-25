@@ -889,4 +889,32 @@ class AvNodeGraphIosTest {
         /** A long song's frames as rendered, at 48 kHz. */
         const val LONG_FRAMES = 388_800
     }
+
+    @Test
+    fun `a song whose file is gone since it began goes on after a pause and a seek and one never opened is unreadable`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        FileSystem.SYSTEM.copy(longSong(folder, "long-48000-0.wav"), folder / "short-kept.wav")
+        load("short-kept.wav", "short-gone.wav")
+        fun heard(what: String) = assertTrue(mainUntil(each = { output.render() }) { engine.isPlaying }, "not heard $what: $told")
+        engine.setPlayWhenReady(true)
+        heard("at first")
+        FileSystem.SYSTEM.delete(folder / "short-kept.wav")
+        engine.setPlayWhenReady(false)
+        engine.setPlayWhenReady(true)
+        heard("after a pause")
+        engine.seek(0, 4_000)
+        heard("after a seek")
+        assertTrue(engine.positionMs >= 4_000, "at ${engine.positionMs}")
+        assertEquals(listOf("started 1"), told)
+        engine.toNext()
+        assertEquals(listOf("started 1", "started 2", "error next -1"), told.take(3))
+    }
+
+    @Test
+    fun `a song moved between the answer and the open is asked for once more`() {
+        val answers = mutableListOf(folder / "broken-moved.wav", fixture("first-48-mono.wav"))
+        val moving = AvNodeGraph({ answers.removeFirst() }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), moving.open("kjbfile://f1"))
+        assertEquals(emptyList(), answers)
+    }
 }

@@ -5,6 +5,7 @@ package app.lyrify.huddle
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.Song
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -223,6 +224,9 @@ class IosHuddleGraph(
         fileSystem = unlocked,
     )
 
+    /** Each song's audio hash by its path, size and change time, as Android's CampPart keeps it: a file is read once while KJB runs. */
+    private val hashes = HashMap<Triple<String, Long, Long?>, String>()
+
     /** Before any save, so it takes nothing of one under way. */
     private val cleared = scope.launch { phone.clearCutShort() }
 
@@ -256,6 +260,18 @@ class IosHuddleGraph(
     init {
         order = { files.sendOrder(camp.view.value.state) }
     }
+
+    /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
+    internal suspend fun hashOf(song: Song): String? {
+        val key = Triple(song.path, song.sizeBytes, song.modifiedAt)
+        return synchronized(hashes) { hashes[key] } ?: phone.hash(song.path, song.sizeBytes)?.also { synchronized(hashes) { hashes[key] = it } }
+    }
+
+    /** The song at [path] that a Camp or a friend brought and the library has not read, while its file is there. */
+    internal fun received(path: String): Song? = files.arriving.value[path]?.takeIf { fileOf(path) != null }
+
+    /** Today's file of a [received] song: asked for at every open, as Save moves it ([SongFiles.file]). */
+    internal fun fileOf(path: String): Path? = (if (path.startsWith("$SONG_FILE_SCHEME://")) files.file(path) else path)?.let(phone::fileAt)
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */
     val tokens = Channel<String?>(Channel.CONFLATED).also { tokens -> scope.launch { writeTokens(tokens, retryMs, log, huddle::setPush) } }

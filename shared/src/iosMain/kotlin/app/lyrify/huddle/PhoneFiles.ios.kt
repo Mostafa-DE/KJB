@@ -209,7 +209,7 @@ internal class IosPhoneFiles(
     private fun songAt(path: String): Path? = source.fileOf(SongRef(path))
 
     /** A song's file, or a part's by its own path; null for a song not there or out of reach. */
-    private fun fileAt(path: String): Path? = if (path.startsWith(FolderSource.DOCUMENTS)) songAt(path) else path.toPath()
+    fun fileAt(path: String): Path? = if (path.startsWith(FolderSource.DOCUMENTS)) songAt(path) else path.toPath()
 
     /** As Android's ContentHasher.full: the audio's key, else every byte's of a [file] that is [size] long. */
     private suspend fun full(file: Path, size: Long): String? {

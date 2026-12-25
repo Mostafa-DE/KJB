@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -43,7 +42,7 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
 /**
- * The person's Next, Previous or seek ([toMs]) on this phone's player: the Camp's when it takes it ([campTap], [SlotCamp.tap]).
+ * The person's Next, Previous or seek ([toMs]) on this phone's player: the Camp's when it takes it ([campTap], [PlayerCamp.tap]).
  * No Next or Previous in a book, as Android's session (sessionCommands). Whether the player itself moved.
  */
 internal fun personMove(action: CampAction, toMs: Long?, core: PlayerCore, engine: SlotEngine, campTap: (CampAction, Long?) -> Boolean): Boolean {
@@ -56,14 +55,26 @@ internal fun personMove(action: CampAction, toMs: Long?, core: PlayerCore, engin
     return true
 }
 
-/** What the iPhone's player screen asks of a live Camp beside its view ([Camp.view]). */
+/** The Camp as the iPhone's player has it. */
 @HiddenFromObjC
-interface PlayerCamp {
+interface PlayerCamp : CampHold {
+    /** [Camp.view]. */
+    val view: StateFlow<CampView>
+
     /** The live Camp's id, null outside one ([PlayerUiPort.liveCamp]). */
     val liveCamp: StateFlow<String?>
 
-    /** The speed a live Camp plays at: 1, or the drift loop's; null outside one. */
-    val speed: StateFlow<Speed?>
+    /** The follower drives the player: a song that fails or leaves the queue is left to it, and the queue's end does not park it. */
+    val following: Boolean
+
+    /**
+     * The person's Next, Previous or seek ([toMs]) on this phone's player as its Camp's ([campIntents]), as on Android: true
+     * when the Camp takes it, and the player is left as it is.
+     */
+    fun tap(action: CampAction, toMs: Long? = null): Boolean
+
+    /** The player moved by itself or as asked (a song started, it played or stopped, it ended, a song failed): the follower steps at once. */
+    fun stir()
 }
 
 /**
@@ -91,23 +102,21 @@ class SlotCamp(
     private val bootMs: () -> Long,
     /** The clock that stands while the phone sleeps. */
     awakeNs: () -> Long,
-) : CampPlayer, CampHold, PlayerCamp {
+    /** The speed a live Camp plays at: 1, or the drift loop's; null outside one. The player's, made before the Camp (ExtrasDriver's campSpeed). */
+    private val speed: MutableStateFlow<Speed?> = MutableStateFlow(null),
+) : CampPlayer, PlayerCamp {
     private val follower = CampFollower(awakeNs)
     private val stirred = MutableStateFlow(0L)
     private var driver: CampDriver? = null
 
-    /**
-     * The follower drives the player: a song that fails or leaves the queue is left to it, and the queue's end does not park
-     * it. No more once the Camp is over, though its loop has yet to let go.
-     */
-    var following = false
+    override val view: StateFlow<CampView> get() = camp.view
+
+    /** No more once the Camp is over, though its loop has yet to let go. */
+    override var following: Boolean = false
         get() = field && camp.view.value.phase in Camp.LIVE
         private set
 
     override val liveCamp: StateFlow<String?> = camp.view.map { view -> view.campId?.takeIf { view.phase in Camp.LIVE } }.stateIn(scope, SharingStarted.Eagerly, null)
-
-    private val _speed = MutableStateFlow<Speed?>(null)
-    override val speed: StateFlow<Speed?> = _speed.asStateFlow()
 
     /** The title index of the library it was made from ([SongMatcher.nearest]). */
     @Volatile
@@ -160,25 +169,21 @@ class SlotCamp(
         }
     }
 
-    /** The player moved by itself or as asked (a song started, it played or stopped, it ended, a song failed): the follower steps at once. */
-    fun stir() {
+    override fun stir() {
         stirred.value++
     }
 
-    /**
-     * The person's Next, Previous or seek ([toMs]) on this phone's player as its Camp's ([campIntents]), as on Android: true
-     * when the Camp takes it, and the player is left as it is.
-     */
-    fun tap(action: CampAction, toMs: Long? = null): Boolean = campIntents(camp.view.value).also { taken ->
+    override fun tap(action: CampAction, toMs: Long?): Boolean = campIntents(camp.view.value).also { taken ->
         val fromMs = engine.positionMs
         // A seek from the Camp's place, as the player's bar makes it ([campSeek]).
         if (taken) scope.launch { camp.control(action, toMs?.let { campSeek(camp.view.value.state ?: return@launch, camp.serverNow() ?: return@launch, fromMs, it) ?: return@launch }) }
     }
 
     private fun speedTo(speed: Speed?) {
-        if (_speed.value == speed) return
-        _speed.value = speed
+        if (this.speed.value == speed) return
+        // Before it is told: the song's own speed, back as the Camp ends, is the last word.
         engine.setSpeed(speed?.speed ?: 1f, 1f, keepPitch = true)
+        this.speed.value = speed
     }
 
     /** As Android's: other music of this phone's for a Camp song not here yet, never the one at [except]. */
