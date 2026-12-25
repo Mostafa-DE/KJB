@@ -15,6 +15,7 @@ import app.lyrify.USER_AGENT
 import app.lyrify.auto.CarCovers
 import app.lyrify.auto.coverUri
 import app.lyrify.downloads.Downloads
+import app.lyrify.downloads.savedCards
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
@@ -32,6 +33,7 @@ import app.lyrify.ui.picture
 import app.lyrify.widget.centerCrop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -43,6 +45,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.Path.Companion.toOkioPath
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.SecureRandom
@@ -140,6 +143,12 @@ object HuddleGraph {
     @Volatile
     private var camp: Camp? = null
     private var files: SongFiles? = null
+
+    /** [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
+    @Volatile
+    internal var filesStart: Job? = null
+        private set
+
     private var push: HuddlePush? = null
     private var matcher: StateFlow<CardMatcher?>? = null
     private var photos: HuddlePhotos? = null
@@ -186,10 +195,10 @@ object HuddleGraph {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }
             val app = context.applicationContext
-            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
+            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
-            scope.launch { songs.start() }
+            filesStart = scope.launch { songs.start() }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
@@ -201,7 +210,7 @@ object HuddleGraph {
             // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.
             push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value, openCamps = { Lyrify.settings(app).settings.first().huddle.openCamps }).also { notifications ->
                 made.plug(notifications)
-                scope.launch { notifications.keepAddress() }
+                scope.launch { notifications.address.keep() }
             }
         }
     }.also { huddle = it }
@@ -215,7 +224,7 @@ object HuddleGraph {
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
         Downloads.load(context)
-        cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
     }.also { matcher = it }
 
     /** [flow] put in place of the app's matcher ([matcher]; null: made again at its next use), answering the one it replaced: for tests. */
@@ -238,7 +247,7 @@ object HuddleGraph {
         return camp!!
     }
 
-    /** Sending and receiving song files (huddle/SongFiles.kt), plugged into Huddle as it is made. */
+    /** Sending and receiving song files (huddle/SongFilesCore.kt), plugged into Huddle as it is made. */
     @Synchronized
     fun files(context: Context): SongFiles {
         huddle(context)

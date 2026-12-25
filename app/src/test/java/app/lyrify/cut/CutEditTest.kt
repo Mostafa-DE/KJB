@@ -236,6 +236,7 @@ class CutEditTest {
             ".Paper Lanterns (cut) (1).m4a.part",
             ".Paper Lanterns (cut) (101).m4a.part",
             ".Paper Lanterns (cut) (02).m4a.part",
+            ".Paper Lanterns (cut) (1\uD835\uDFCE).m4a.part",
             ".Paper Lanterns (cut).m4a.part.bak",
             "..Paper Lanterns (cut).m4a.part",
             ".Paper Lanterns (cut)(2).m4a.part",

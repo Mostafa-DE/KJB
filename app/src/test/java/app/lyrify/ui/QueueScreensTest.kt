@@ -4,7 +4,6 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
-import app.lyrify.player.QueueTarget
 import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
@@ -26,6 +25,7 @@ import java.io.File
 class QueueScreensTest {
     private val player = File("src/main/res/values/strings_player.xml").readText()
     private val library = File("src/main/res/values/strings_library.xml").readText()
+    private val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText()
 
     /** The text of the string or plurals [name] in [resources]; null when there is none. */
     private fun named(resources: String, name: String): String? =
@@ -111,21 +111,11 @@ class QueueScreensTest {
 
     @Test
     fun `the Queue sheet's other queues say what they are, so they never read as lyrics`() {
-        assertEquals("Other queues", named(player, "queue_others"))
-        val hint = checkNotNull(named(player, "queue_others_hint"))
+        assertEquals("Other queues", named(shared, "queue_others"))
+        val hint = checkNotNull(named(shared, "queue_others_hint"))
         assertTrue(hint, "waiting to play" in hint)
         assertTrue(hint, hint.length <= 60)
-        assertNull(named(player, "queue_recent"))
-    }
-
-    @Test
-    fun `the Queues row counts every queue, and says nothing when there are none`() {
-        assertNull(queuesCount(emptyList()))
-        val playing = QueueTarget("q1", "Album · Harbour Glass · 21:30", 12, playing = true)
-        val recent = QueueTarget("q2", "Songs · 20:05", 300, playing = false)
-        assertEquals(1, queuesCount(listOf(playing)))
-        assertEquals(2, queuesCount(listOf(playing, recent)))
-        assertNotNull(named(library, "lib_queues_count"))
+        assertNull(named(player, "queue_recent") ?: named(shared, "queue_recent"))
     }
 
     @Test

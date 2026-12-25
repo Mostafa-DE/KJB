@@ -10,7 +10,6 @@ import app.lyrify.books.BooksGraph
 import app.lyrify.data.writeWithRetries
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.library.LibraryGraph
-import app.lyrify.library.LibraryState
 import app.lyrify.logFailures
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -29,7 +28,7 @@ class QueueFiles internal constructor(
     private val io: CoroutineDispatcher,
     private val log: (String) -> Unit,
 ) : QueueStorage {
-    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it. */
+    /** Throws when `queues.json` cannot be read (an IOException too): [PlayerCore] then writes nothing over it till it is. */
     override suspend fun load(): Pair<QueueBook, Repeat> = withContext(io) {
         val book = store.data.first()
         val place = places.load()
@@ -74,18 +73,7 @@ object PlayerGraph {
             copy = { campCopy(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) },
             split = { campSplit(HuddleGraph.camp(app).view.value, it, playing = it.id == core?.book?.value?.currentId) { queueLabel(app, core?.book?.value ?: QueueBook(), it) } },
         ).also { created ->
-            // Each library read: moved songs take their new path, and songs gone leave the saved queues.
-            scope.launch {
-                created.ready.first { it }
-                LibraryGraph.repository(app).state.collect { state ->
-                    val library = (state as? LibraryState.Ready)?.library ?: return@collect
-                    // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the
-                    // answers are taken, and a song queued meanwhile is looked up there.
-                    val queued = created.book.value
-                    val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
-                    created.upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
-                }
-            }
+            scope.launch { created.followLibrary(LibraryGraph.repository(app).state) }
         }
     }.also { core = it }
 
@@ -104,11 +92,7 @@ object PlayerGraph {
         val store = songStateStore(app.dataStoreFile("song-state.json"), app.filesDir, CoroutineScope(Dispatchers.IO + SupervisorJob()), System::currentTimeMillis, log)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + logFailures)
         PlayerExtras(SongStateFiles(store, Dispatchers.IO, log), scope, log).also { created ->
-            // Each library read: a moved song's state follows it, and songs gone leave (never on an empty read).
-            scope.launch {
-                created.ready.first { it }
-                LibraryGraph.repository(app).state.collect { library -> created.change { it.followLibrary(library) } }
-            }
+            scope.launch { created.followLibrary(LibraryGraph.repository(app).state) }
         }
     }.also { extras = it }
 

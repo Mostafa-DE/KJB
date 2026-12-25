@@ -59,6 +59,17 @@ class HuddleStoreTest {
     }
 
     @Test
+    fun `neither huddle json nor a backup tells of the empty Huddle that stands in`() = runBlocking {
+        val standIn = HuddleState(standIn = true)
+        val empty = """{"schemaVersion":2,"name":null,"friends":[],"invites":[],"inbox":[],"plays":[],"outbox":[],"joins":[],"privateUntil":null,"backupKey":null,""" +
+            """"joined":[],"past":[],"self":null,"level":1,"push":null,"dropping":[],"stopped":[]}"""
+        assertEquals(empty, HuddleJson.encode(HuddleState()))
+        assertEquals(empty, HuddleJson.encode(standIn))
+        assertEquals(HuddleBackup.seal(HuddleState(), history(), random), HuddleBackup.seal(standIn, history(), random))
+        assertFalse("nor is it read from one", HuddleJson.decode(empty.replace("\"stopped\"", "\"standIn\":true,\"stopped\"")).standIn)
+    }
+
+    @Test
     fun `a field this version does not know is ignored, and a missing one takes its default`() {
         val text = """{"schemaVersion":1,"name":"Wren","later":{"x":1},"friends":[{"id":"f1","name":"Juniper","outBox":"o","inBox":"i","outKey":"ok","inKey":"ik","joinId":"j","addedAt":1,"mood":"good"}]}"""
         val read = HuddleJson.decode(text)

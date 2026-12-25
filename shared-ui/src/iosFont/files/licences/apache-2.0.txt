@@ -1,0 +1,1 @@
+../../../../../app/src/main/assets/licences/apache-2.0.txt

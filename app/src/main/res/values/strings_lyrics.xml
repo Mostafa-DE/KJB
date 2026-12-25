@@ -1,32 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Lyrics on the player: the lyrics panel, the sync editor, lyrics on the lock screen (milestone P3). -->
 <resources>
-    <!-- Full lyrics, over the player -->
-    <string name="lyrics_close">Back to the player</string>
-    <string name="lyrics_more">More for these lyrics</string>
+    <!-- The song's editor, by the lyrics it has -->
     <string name="lyrics_make_synced">Make synced</string>
     <string name="lyrics_edit_timing">Edit timing</string>
 
-    <!-- "Aa": the lyrics text -->
-    <string name="lyrics_text">Lyrics text</string>
-    <string name="lyrics_text_sample">Every line looks like this</string>
-    <string name="lyrics_size">Size</string>
-    <string name="lyrics_weight">Weight</string>
-    <string name="lyrics_align">Alignment</string>
-    <string name="lyrics_size_s" translatable="false">S</string>
-    <string name="lyrics_size_m" translatable="false">M</string>
-    <string name="lyrics_size_l" translatable="false">L</string>
-    <string name="lyrics_size_xl" translatable="false">XL</string>
-    <string name="lyrics_regular">Regular</string>
-    <string name="lyrics_bold">Bold</string>
-    <string name="lyrics_left">Left</string>
-    <string name="lyrics_centre">Centre</string>
-    <string name="lyrics_done">Done</string>
-    <string name="lyrics_not_saved">Your choice could not be saved.</string>
-
-    <!-- Selected lyrics: KJB's items in your phone's text menu (ui/LyricsSelection.kt), and the hold on a synced line as
-         TalkBack says it ("double-tap and hold to Select words"). -->
-    <string name="lyrics_select">Select words</string>
+    <!-- Selected lyrics: KJB's items in your phone's text menu (ui/LyricsSelection.kt). -->
     <string name="lyrics_quote">Quote</string>
     <string name="lyrics_copy_all">Copy all lyrics</string>
     <string name="lyrics_copied">Lyrics copied</string>

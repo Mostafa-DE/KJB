@@ -21,4 +21,14 @@ describe("GET /.well-known/assetlinks.json", () => {
       },
     ])
   })
+
+  it("answers byte for byte as KJB 4.6.0's server did", async () => {
+    const answer = handleAssetLinks()
+
+    expect([...answer.headers]).toEqual([["cache-control", "public, max-age=3600"], ["content-type", "application/json"]])
+    expect(await answer.text()).toBe(
+      '[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app",' +
+        `"package_name":"app.lyrify","sha256_cert_fingerprints":["${KJB_RELEASE_KEY}"]}}]`,
+    )
+  })
 })

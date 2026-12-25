@@ -93,7 +93,7 @@ class M3uScreensDeviceTest {
         val pickers = FakePickers()
         compose.setContent { Shell(pickers) { PlaylistPage(ui, library, playlist.id) } }
 
-        compose.onNodeWithContentDescription(context.getString(R.string.lib_more_playlist)).performClick()
+        compose.onNodeWithContentDescription("More for this playlist").performClick()
         compose.onNodeWithText(context.getString(R.string.m3u_export)).performClick()
 
         compose.runOnIdle {

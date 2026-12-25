@@ -267,6 +267,11 @@ data class HuddleState(
      * again starts a new one. Read only while they play; in memory only, as [live].
      */
     @Transient val playingSince: Map<String, Long> = emptyMap(),
+    /**
+     * Whether this is the empty Huddle shown while huddle.json cannot be read, so a friend it lacks is not gone: only where
+     * it is made ([HuddleStorage.state]); in memory only, as [live].
+     */
+    @Transient val standIn: Boolean = false,
     /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
     val stopped: List<String> = emptyList(),
 ) {
@@ -578,6 +583,7 @@ fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
 
 /** Where Huddle's state is kept: `huddle.json` (HuddleFiles), memory in tests. */
 interface HuddleStorage {
+    /** What is kept; while it cannot be read, an empty Huddle that says so ([HuddleState.standIn]). */
     val state: Flow<HuddleState>
 
     /** [change] applied and written; false when it could not be written, never throws for that. [change] may run more than once. */
@@ -643,7 +649,7 @@ internal class OkioHuddleFiles(
 
     override val state: Flow<HuddleState> = reads.reading(store.data.onEach { readable = true }) { e ->
         log("huddle unreadable: ${e::class.simpleName}")
-        HuddleState()
+        HuddleState(standIn = true)
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =

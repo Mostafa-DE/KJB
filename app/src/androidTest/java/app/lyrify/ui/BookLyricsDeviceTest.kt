@@ -24,6 +24,9 @@ import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.lyrify.R
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -65,7 +68,7 @@ class BookLyricsDeviceTest {
         val panel = compose.onNodeWithTag(PANEL).getUnclippedBoundsInRoot()
         val words = compose.onNodeWithText(calm).getUnclippedBoundsInRoot()
         assertTrue("$words outside $panel", words.top >= panel.top && words.bottom <= panel.bottom && words.left >= panel.left && words.right <= panel.right)
-        val search = context.getString(R.string.player_search_lyrics)
+        val search = sharedWords("player_search_lyrics")
         compose.onAllNodesWithContentDescription(search).assertCountEquals(0)
         compose.onAllNodesWithText(search).assertCountEquals(0)
     }
@@ -77,6 +80,16 @@ class BookLyricsDeviceTest {
         CompositionLocalProvider(LocalConfiguration provides config, LocalDensity provides Density(LocalDensity.current.density, FONT_SCALE)) {
             LyrifyTheme(content = content)
         }
+    }
+
+    /** :shared-ui's words for [name], as OnboardingScreenDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String): String {
+        val res = Class.forName("app.lyrify.sharedui.Res")
+        val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
+        check(all is Map<*, *>)
+        val words = all[name]
+        check(words is StringResource) { name }
+        return runBlocking { getString(words) }
     }
 
     private fun layoutOf(words: String): TextLayoutResult {

@@ -43,14 +43,14 @@ class OnboardingScreenDeviceTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private fun words(id: Int, vararg args: Any): String = context.getString(id, *args)
 
-    /** :shared-ui's words for [name], as IndexStripDeviceTest reads them: its Res is internal. */
-    private fun sharedWords(name: String): String {
+    /** :shared-ui's words for [name], filled with [args], as IndexStripDeviceTest reads them: its Res is internal. */
+    private fun sharedWords(name: String, vararg args: Any): String {
         val res = Class.forName("app.lyrify.sharedui.Res")
         val all = Class.forName("app.lyrify.sharedui.ActualResourceCollectorsKt").getMethod("getAllStringResources", res).invoke(null, res.getField("INSTANCE").get(null))
         check(all is Map<*, *>)
         val words = all[name]
         check(words is StringResource) { name }
-        return runBlocking { getString(words) }
+        return runBlocking { getString(words, *args) }
     }
 
     private val none = Access(notifications = false, allFiles = false)
@@ -95,7 +95,7 @@ class OnboardingScreenDeviceTest {
         val root = compose.onRoot().getUnclippedBoundsInRoot()
         val button = compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue("Get started ${button.bottom} on screen ${root.bottom}", button.bottom <= root.bottom)
-        compose.onNodeWithText(sharedWords("setup_privacy")).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("setup_privacy"), substring = true).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText(sharedWords("ob_get_started")).assertIsDisplayed()
         // Find your music at the same size: its note and button stay under the scrolling words.
         tapShared("ob_get_started")
@@ -108,7 +108,7 @@ class OnboardingScreenDeviceTest {
         show(none)
         tapShared("ob_get_started")
         compose.onNodeWithText(sharedWords("ob_files_title")).assertIsFocused()
-        compose.onNodeWithText(words(R.string.step_count, 2, 4)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords("step_count", 2, 4)).assertIsDisplayed()
         compose.onNodeWithText(words(R.string.setup_not_now)).assertDoesNotExist()
         compose.onNodeWithText(sharedWords("ob_files_note")).assertIsDisplayed()
     }
@@ -123,7 +123,7 @@ class OnboardingScreenDeviceTest {
         compose.onNodeWithText(sharedWords("ob_apps_title")).assertIsFocused()
         tap(R.string.setup_not_now)
         compose.onNodeWithText(sharedWords("ob_ready_title")).assertIsFocused()
-        tap(R.string.ob_skip_tour)
+        tapShared("ob_skip_tour")
         compose.runOnIdle { assertEquals(true, finished) }
     }
 
@@ -132,7 +132,7 @@ class OnboardingScreenDeviceTest {
         var finished: Boolean? = null
         show(files, setupDone = true) { finished = it }
         compose.onNodeWithText(sharedWords("ob_files_title")).assertIsDisplayed()
-        compose.onNodeWithText(words(R.string.step_count, 1, 1)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("step_count", 1, 1)).assertDoesNotExist()
         tapShared("setup_continue")
         compose.runOnIdle { assertEquals(false, finished) }
     }
