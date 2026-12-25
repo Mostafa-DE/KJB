@@ -147,7 +147,7 @@ class SongRowsTest {
     fun `an artist's page opens in its album order, the newest album first, which its sheet offers first`() {
         assertEquals(ListSort.OWN, SongList.ARTIST.default)
         assertTrue(SongList.ARTIST.own)
-        val strings = File("src/main/res/values/strings_library_extras.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_sort_album_order">Album order</string>""" in strings)
     }
 
