@@ -40,8 +40,9 @@ import kotlin.time.Clock
 /**
  * The iPhone's player, built as Android's PlaybackService builds its own (app/player/PlaybackService.kt), one per process:
  * the queues in [folder] ([OkioQueueFiles]), the [bridge][QueueBridge] that hands the queue playing to the [engine] over
- * [newNodes], and the engine's songs and places back into the queues. The play counter and books' speed come with the items
- * that bring them (I3-D6, I3-D7). Public for :shared-ui's IosPlayerPort, never in Swift's header. Main thread only.
+ * [newNodes], and the engine's songs and places back into the queues. What [extras] and the books keep does not reach the
+ * engine yet (U3h h-3), and nothing counts plays (I3-D6). Public for :shared-ui's IosPlayerPort, never in Swift's header.
+ * Main thread only.
  */
 @HiddenFromObjC
 class IosPlayerGraph internal constructor(
@@ -91,6 +92,9 @@ class IosPlayerGraph internal constructor(
         log = log,
         front = front,
     )
+
+    /** The place last told, till the sound of it is out: the screens count on from what they are told. */
+    private var ahead: Long? = null
 
     private val notices = phoneNotices(states, log)
 
@@ -142,15 +146,23 @@ class IosPlayerGraph internal constructor(
         savePlace()
     }
 
-    /** Not in a book, nor in the live Camp's queue: Android's session offers neither there (sessionCommands). */
+    /**
+     * Not in a book, as Android's session (sessionCommands). In a live Camp's queue they move this player alone: Android
+     * hands them to the Camp first (campTap), which the iPhone's Camp has yet to take.
+     */
     private fun skip(to: () -> Unit) {
-        val queue = core.book.value.current
-        if (!inBook(queue) && !onLiveCamp(queue, liveCamp.value)) to()
+        if (!inBook(core.book.value.current)) to()
     }
 
     private fun say() {
-        // Not engine.isPlaying: that is false from a seek till its first render, and no change of it is told then.
+        // Not engine.isPlaying: that is false from a seek till its first render, which is no stop.
         _transport.value = Transport(connected = true, playing = playing.value, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000)
+    }
+
+    /** [say], once more when the sound has come to the place told. */
+    private fun sayAhead() {
+        say()
+        ahead = _transport.value.positionMs
     }
 
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
@@ -163,6 +175,10 @@ class IosPlayerGraph internal constructor(
             var ticked = 0L
             while (engine.playWhenReady) {
                 engine.tick()
+                if (engine.isPlaying && ahead?.let { engine.positionMs > it } == true) {
+                    ahead = null
+                    say()
+                }
                 val wait = if (playing.value || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
                 delay(wait)
                 ticked += wait
@@ -199,15 +215,15 @@ class IosPlayerGraph internal constructor(
             if (core.book.value.current?.items?.none { it.uid == uid } != false) return
             if (!lap) core.change { it.at(uid, core.now()) }
             savePlace()
-            say()
+            sayAhead()
         }
 
-        override fun onSeeked(fromMs: Long, toMs: Long) = say()
+        override fun onSeeked(fromMs: Long, toMs: Long) = sayAhead()
 
         override fun onPlayingChanged(playing: Boolean) {
             _playing.value = playing
             if (!playing && !engine.playWhenReady) core.flush()
-            say()
+            sayAhead()
         }
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */

@@ -111,6 +111,9 @@ private const val NEXT_AHEAD_MS: Long = 5_000
  */
 private const val END_MARGIN_US: Long = 100_000
 
+/** How long a start may give no render before it reads as stopped. */
+private const val START_WITHIN_NS: Long = 1_000_000_000
+
 /**
  * The iPhone's player over [graph] (design 6.3): the songs [loaded] as the queue bridge hands them, the song playing on a
  * slot and the next one on the other slot, started on the sample after the boundary, gapless whatever its format. A queue
@@ -325,7 +328,8 @@ class SlotEngine(
      * a song heard to its end whose done has not come: AVAudioPlayerNode's was seen missing for 10 s.
      */
     fun tick() = entry {
-        val playing = isPlaying
+        // From a seek till its first render it is not playing, and has not stopped.
+        val playing = isPlaying || sounded && starting()
         if (playing != sounded) {
             sounded = playing
             tell { onPlayingChanged(playing) }
@@ -377,6 +381,8 @@ class SlotEngine(
     /** [segment]'s slot's last render when it is of the slot's last play and past the segment's start. */
     private fun rendered(segment: Segment): Render? =
         graph.lastRender(segment.slot)?.takeIf { playWhenReady && it.hostNs > playedAtNs[segment.slot] && it.frame >= 0 }
+
+    private fun starting(): Boolean = current?.let { graph.running && !suppressed && graph.nowNs - playedAtNs[it.slot] < START_WITHIN_NS } == true
 
     /** The frame of its song [segment] was at [agoUs] before [render], at [rate]. */
     private fun heard(segment: Segment, render: Render, agoUs: Long): Long =

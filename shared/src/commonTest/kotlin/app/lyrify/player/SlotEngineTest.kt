@@ -365,6 +365,51 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `a tick between a seek and its first render tells no stop but one with no render for a second does`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        heard.clear()
+        engine.seek(0, 60_000)
+        engine.tick()
+        graph.render(0, 480, atNs = 80_000_000)
+        engine.tick()
+        assertEquals(listOf("seeked 10000 60000"), heard)
+        engine.seek(0, 90_000)
+        graph.nowNs += 1_000_000_000
+        engine.tick()
+        assertEquals("playing false", heard.last())
+    }
+
+    @Test
+    fun `a pause and a call and a graph that stopped between a seek and its first render are told as a stop`() {
+        playing()
+        graph.render(0, frames(10), atNs = 1_000)
+        engine.tick()
+        engine.seek(0, 60_000)
+        engine.tick()
+        engine.setPlayWhenReady(false)
+        assertEquals("playing false", heard.last())
+        engine.setPlayWhenReady(true)
+        graph.render(0, 480, atNs = 2_000)
+        engine.tick()
+        assertEquals("playing true", heard.last())
+        engine.suppressed = true
+        engine.seek(0, 90_000)
+        engine.tick()
+        assertEquals("playing false", heard.last())
+        engine.suppressed = false
+        engine.playAgain()
+        graph.render(0, 480, atNs = 3_000)
+        engine.tick()
+        assertEquals("playing true", heard.last())
+        engine.seek(0, 120_000)
+        graph.stopItself()
+        engine.tick()
+        assertEquals("playing false", heard.last())
+    }
+
+    @Test
     fun `F-14 a memory warning keeps only the current and next song`() {
         playing(index = 1)
         engine.memoryWarning()
