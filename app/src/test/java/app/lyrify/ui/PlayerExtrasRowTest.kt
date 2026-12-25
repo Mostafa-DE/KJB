@@ -798,7 +798,7 @@ class PlayerExtrasRowTest {
 
     @Test
     fun theCoversSwipeToTheKeptPartBeforeTheBooksPlaceIsReadMeansItsStart() =
-        toTheKeptPart(from = 0, to = 1) { compose.onNodeWithTag(PLAYER_FLIP_TAG).performTouchInput { swipeLeft() } }
+        toTheKeptPart(from = 0, to = 1) { compose.onNodeWithContentDescription(sharedWords("book_cover", "Tide Bell 1")).performTouchInput { swipeLeft() } }
 
     @Test
     fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { book, _ ->
