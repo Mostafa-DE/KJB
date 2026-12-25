@@ -232,7 +232,7 @@ class OwnPlayerPortTest {
     @Test
     fun aBookmarksJumpPlaysTheSongAloneFromTheMarkNotFromItsKeptPlace() = runTest {
         val port = port()
-        port.markAlone(tide.ref, 61_000)
+        port.jumpTo(tide.ref, 61_000)
         assertEquals(tide.path, port.extras.jumpingTo)
         assertEquals(tide.ref to 61_000L, port.ui.value?.let { it.item.song to it.positionMs })
         assertEquals(listOf("play"), port.asked)

@@ -556,7 +556,7 @@ class LibraryListsTest {
         assertTrue(body("ListeningScreen.kt", "internal fun TopRow(").contains("lengthMs = item.durationMs"))
         // A song's bookmarks, Downloads' rows, and the videos a YouTube search found (Grok review: the length was
         // inside the channel's line, where it could wrap and was read as digits).
-        ends(body("BookmarksScreen.kt", "fun BookmarksPage("), "line?.let { Text(it, ", "group.song?.let { SongLength(it.durationMs) }")
+        ends(uiSources().single { it.name == "BookmarksScreen.kt" }.readText().substringAfter("fun BookmarksPage(").substringBefore("\n}\n"), "line?.let { Text(it, ", "group.song?.let { SongLength(it.durationMs) }")
         ends(body("DownloadsScreen.kt", "private fun DownloadRow("), "Text(rowLine(context, item, progress), ", "SongLength(item.durationSec * 1_000L, Modifier.padding(start = 8.dp))")
         ends(body("DownloadsScreen.kt", "private fun ChoiceLine("), "if (detail.isNotBlank()) Text(detail, ", "SongLength(lengthMs)")
         val found = body("DownloadsScreen.kt", "private fun SearchFound(")

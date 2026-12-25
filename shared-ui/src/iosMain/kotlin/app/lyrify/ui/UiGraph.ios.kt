@@ -191,7 +191,7 @@ internal object IosUiGraph : UiGraph {
 
         override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) = Unit
 
-        override fun markAlone(song: SongRef, positionMs: Long) = Unit
+        override fun jumpTo(song: SongRef, positionMs: Long) = Unit
 
         override fun rename(queueId: String, name: String): Boolean = false
 
