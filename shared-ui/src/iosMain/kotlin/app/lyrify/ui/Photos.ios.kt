@@ -212,11 +212,13 @@ internal class PhotoReads(private val px: Int, private val onReading: () -> Unit
         if (!mutant(13)) onReading()
         loading = provider.loadFileRepresentationForTypeIdentifier(UTTypeImage.identifier) { url, _ ->
             // The file goes when this returns, so it is read here, off the main thread; an iCloud photo may take long.
-            val picture = url?.let { photoAt(it, px) }
+            val late = mutant(21)
+            val picture = if (late) null else url?.let { photoAt(it, px) }
             dispatch_async(dispatch_get_main_queue()) {
                 if (pick == last || mutant(11) && pick < last) {
                     last++
-                    if (picture != null || !mutant(14)) deliver(picture)
+                    val given = if (late) url?.let { photoAt(it, px) } else picture
+                    if (given != null || !mutant(14)) deliver(given)
                 }
             }
         }

@@ -62,6 +62,7 @@ class PhotoMutantsIosTest {
             Triple(18, "a photo after the tap on Cancel still opens the crop", "aPhotoOrAFailureThatComesBetweenTheTapOnCancelAndTheNextFrameIsLeftAlone"),
             Triple(19, "setup written to the screens' store", "finishedSetupIsKeptSoTheNextLaunchOpensOnTheShell"),
             Triple(20, "a picker still open reads with its screen gone", "aPickerStillOpenOnceItsScreenIsGoneReadsNothing"),
+            Triple(21, "the photo read on the main queue, after the handler", "aPickedPhotoIsGivenOnceOnTheMainThreadAndOneThatCannotBeReadAsNone"),
         )
         val asIs = tests.mapValues { (name, run) -> run().also { println("PROBE as it is: ${it ?: "passes"} | $name") } }
         val verdicts = mutants.associate { (n, what, name) ->
