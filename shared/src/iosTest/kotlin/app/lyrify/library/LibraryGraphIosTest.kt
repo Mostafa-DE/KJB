@@ -247,14 +247,15 @@ class LibraryGraphIosTest {
 
     @Test
     fun `a broken file is not read and lists by its name`() {
+        // No song till it has bytes (FolderSource): never asked for its tags.
         write("empty.mp3", ByteArray(0))
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))
         write("noise.flac", Random(2).nextBytes(20_000))
         val read = mutableListOf<TagsRead>()
         val listed = songs { path, song, limitMs -> AvTagReader().read(path, song, limitMs).also { synchronized(lock) { read += it } } }
 
-        assertEquals(listOf("cut", "empty", "noise"), listed.map { it.title })
-        assertEquals(List<TagsRead>(3) { TagsRead.Unreadable }, read)
+        assertEquals(listOf("cut", "noise"), listed.map { it.title })
+        assertEquals(List<TagsRead>(2) { TagsRead.Unreadable }, read)
     }
 
     @Test
