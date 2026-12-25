@@ -655,6 +655,8 @@ class SongFilesTest {
                 // Its job queued: the book has said by then whether the second card's song is fetched.
                 while (receiver.phone.receives.size < 2) delay(10)
                 assertEquals("still here", FileStage.SAVED, files.incoming.value.getValue(first.fileId).stage)
+                // The job, run: a download the second card began is over once this is.
+                files.receive(first.fileId)
                 assertEquals("came once", 1, server.gets.map { it.part to it.from }.groupingBy { it }.eachCount().values.max())
             }
         } finally {
@@ -729,6 +731,8 @@ class SongFilesTest {
                 while (receiver.phone.receives.size < 2) delay(10)
                 files.incoming.first { it[fileId]?.stage == FileStage.SAVED }
                 assertEquals("one row, here", listOf(FileStage.SAVED), files.incoming.value.values.map { it.stage })
+                // The job, run: a download the second card began is over once this is.
+                files.receive(fileId)
                 assertEquals("came once", 1, server.gets.map { it.part to it.from }.groupingBy { it }.eachCount().values.max())
                 // The token not used stays open: the file goes at its end, not with this one.
                 assertEquals("one token given back of two", 1 to 2, server.files.getValue(fileId).let { it.acked.size to it.tokens.size })

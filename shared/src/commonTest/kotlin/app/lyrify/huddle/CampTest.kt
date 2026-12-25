@@ -4015,6 +4015,7 @@ class CampTest {
         kit.link.online = false
         assertTrue(kit.camp.leave())
         wait(1_000)
+        val reads = kit.link.clockReads
         assertTrue(kit.camp.join(camp(net)))
         wait(2_000)
         assertEquals(CampPhase.JOINING, kit.view.phase, "their JOIN was lost")
@@ -4023,6 +4024,7 @@ class CampTest {
         net["wren"].camp.changed(player = false)
         wait(10_000)
         assertEquals(CampPhase.LISTENING, kit.view.phase, "the host's state put them in")
+        assertEquals(16 + 3, kit.link.clockReads - reads, "its first 16 lost, three more settled the clock")
         assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "kit" }, "the host heard their first JOIN alone")
         assertEquals(listOf("f-kit", "f-auk", "f-kit"), net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() }, "asked for again and sent again")
         wait(Huddle.UNDO_MS)
@@ -4087,6 +4089,48 @@ class CampTest {
             net["wren"].camp.end()
             runCurrent()
         }
+    }
+
+    @Test
+    fun `a third join after two given up takes the sample that comes back while it waits`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.link.rttMs = 2_000
+        repeat(2) {
+            assertTrue(kit.camp.join(camp(net)))
+            wait(Camp.JOIN_WAIT_MS + 1_000)
+            assertEquals(CampPhase.INVITED, kit.view.phase, "given up")
+        }
+        // 42 of the clock's 40 and the 3 that came back went: one is left, the next comes back at second 8 or so.
+        assertEquals(42, kit.link.clockReads)
+        assertTrue(kit.camp.join(camp(net)))
+        wait(7_000)
+        assertEquals(43, kit.link.clockReads, "the one left")
+        wait(7_000)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        assertEquals(44, kit.link.clockReads, "the one that came back")
+    }
+
+    @Test
+    fun `a join whose network changes takes 16 anew and then only what is left of its 5 more`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.link.rttMs = 2_000
+        assertTrue(kit.camp.join(camp(net)))
+        wait(4_000)
+        assertEquals(16 + 2, kit.link.clockReads)
+        kit.camp.networkChanged()
+        wait(2_500)
+        assertEquals(18 + 16, kit.link.clockReads, "none beside the new 16")
+        wait(7_500)
+        assertEquals(CampPhase.JOINING, kit.view.phase)
+        assertEquals(34 + 3, kit.link.clockReads, "5 more in all")
     }
 
     @Test
