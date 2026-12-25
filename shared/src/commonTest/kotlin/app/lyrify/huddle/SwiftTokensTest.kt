@@ -353,9 +353,17 @@ class SwiftTokensTest {
         val huddle = huddle()
         backgroundScope.launch { PushAddress(huddle, tokens, backgroundScope).keep() }
         runCurrent()
+        hold = "token"
+        held.value = held.value.copy(friends = listOf(friend("Kit"), friend("Rook")))
+        runCurrent()
+        // Music plays meanwhile, the server slow: more changes than Huddle's state keeps for one who reads it only after.
         val answer = CompletableDeferred<Unit>()
         serving = answer
-        held.value = held.value.copy(friends = listOf(friend("Kit"), friend("Rook")))
+        repeat(6) {
+            backgroundScope.launch { huddle.played(CardSong("Paper Lantern $it", null, null, 180_000), currentTime) }
+            runCurrent()
+        }
+        go()
         runCurrent()
         assertEquals("wren-1", held.value.push)
         backgroundScope.launch { huddle.remove("f-Kit") }
@@ -378,12 +386,15 @@ class SwiftTokensTest {
         runCurrent()
         assertEquals("wren-1", held.value.push)
         PushAddress(huddle, tokens, CoroutineScope(StandardTestDispatcher(later))).newToken("wren-1")
+        // No network for Firebase: the address stays till the next try.
+        deleted = { 4 }
         assertTrue(huddle.remove("f-Kit"))
         runCurrent()
-        assertEquals("wren-2", held.value.push)
         later.runCurrent()
-        runCurrent()
-        assertEquals("wren-2", held.value.push, "the one told before")
+        assertEquals(null, held.value.push, "the one told before")
+        deleted = { null }
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
+        assertEquals("wren-3", held.value.push)
     }
 
     @Test
