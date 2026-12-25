@@ -6,6 +6,8 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
 import app.lyrify.phoneLog
 import app.lyrify.sinceBootNanos
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -141,15 +143,24 @@ internal fun outputOf(type: String?, name: String): OutputKey = when (type) {
 internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSObjectProtocol> {
     val center = NSNotificationCenter.defaultCenter
 
+    val lock = SynchronizedObject()
+    val waiting = ArrayDeque<() -> Unit>()
+    fun next() = synchronized(lock) { waiting.removeFirstOrNull() }
+
     // In the order they come, and never waited for: iOS posts some on threads of its own, the engine's from inside it.
     fun sound(name: String?, act: ((String?) -> ULong?) -> Unit) = center.addObserverForName(name, null, null) { notice ->
-        dispatch_async(dispatch_get_main_queue()) { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } }
+        synchronized(lock) { waiting.addLast { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } } }
+        dispatch_async(dispatch_get_main_queue()) { next()?.invoke() }
     }
 
     // Without a queue, as only then Apple promises it told before UIKit's post on the main thread returns: KJB may be
-    // suspended after it, its task not begun.
+    // suspended after it, its task not begun. The sound's still waiting go first, as they were posted.
     fun front(name: String?, front: Boolean) = center.addObserverForName(name, null, null) { _ ->
-        if (NSThread.isMainThread) states.inFront(front) else dispatch_async(dispatch_get_main_queue()) { states.inFront(front) }
+        fun tell() {
+            while (true) (next() ?: break)()
+            states.inFront(front)
+        }
+        if (NSThread.isMainThread) tell() else dispatch_async(dispatch_get_main_queue()) { tell() }
     }
 
     return listOf(
