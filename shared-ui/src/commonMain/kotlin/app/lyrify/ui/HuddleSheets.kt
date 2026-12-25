@@ -786,7 +786,6 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
                 song != null -> SendToFriendSheet(listOf(song), CardKind.SONG, null, to = sheet.friend, onDismiss = close)
                 // Not in the library (any more): said, and pick again.
                 else -> LaunchedEffect(picked) {
-                    scope.launch { toasts.say(Res.string.huddle_file_gone) }
                     onSheet(sheet.copy(song = null))
                 }
             }
