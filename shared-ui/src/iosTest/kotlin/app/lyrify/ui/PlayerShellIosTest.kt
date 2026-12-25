@@ -397,7 +397,7 @@ class PlayerShellIosTest {
         show(graph())
         // A folder is the only list with a book's file in it.
         runOnUiThread { nav().open(Page.Folder("Stories")) }
-        tap(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
+        tap(hasContentDescription("Quiet Orchard, Auk Tern", substring = true) and hasClickAction() and onScreen)
         tap(hasContentDescription("Open the player, Quiet Orchard", substring = true) and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
         assertEquals(bookSource(book), player.book.value.current?.source)
