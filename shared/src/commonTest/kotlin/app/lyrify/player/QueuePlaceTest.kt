@@ -495,7 +495,8 @@ class QueuePlaceTest {
     @Test
     fun `songs gone from the phone while they play leave the player paused at their place last saved once they are back`() = runTest {
         val kjb = Kjb(this, Files())
-        val read = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(library, Settings())))
+        // Not read yet: a first read that ends late would take the place the player is at then.
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
         backgroundScope.launch { kjb.core.followLibrary(read) }
         kjb.tap(songs, 3, songsTab)
         kjb.listen(12_000)
