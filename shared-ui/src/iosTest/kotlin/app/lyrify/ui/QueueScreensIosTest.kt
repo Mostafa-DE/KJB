@@ -88,7 +88,7 @@ class QueueScreensIosTest {
     private val album = queue("q1", SourceKind.ALBUM, 12)
     private val picked = queue("q2", SourceKind.PICKED, 3)
     private val named = queue("q3", SourceKind.SONGS, 2, "Night Ferry")
-    private val book = QueueBook(listOf(album, picked, named), "q1")
+    private val book = QueueBook(listOf(album, picked, named), "q1", recent = listOf("q2", "q3"))
 
     private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
         CompositionLocalProvider(LocalUiGraph provides IosUiGraph, LocalToasts provides ToastState(), LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
