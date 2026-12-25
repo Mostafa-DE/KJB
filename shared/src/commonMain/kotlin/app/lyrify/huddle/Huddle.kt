@@ -743,7 +743,6 @@ class Huddle(
      * Waits while huddle.json cannot be read (an iPhone not unlocked since its restart), as it would find none to end.
      */
     suspend fun endRequests(keepCampId: String? = null) {
-        storage.untilRead()
         requests.withLock { one.withLock { cancelRequestNow { it.campId != keepCampId } } }
     }
 

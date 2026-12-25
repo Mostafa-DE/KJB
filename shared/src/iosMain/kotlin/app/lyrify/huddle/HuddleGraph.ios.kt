@@ -254,7 +254,7 @@ class IosHuddleGraph(
     )
 
     init {
-        order = { files.sendOrder(camp.view.value.state) }
+        order = { emptyList() }
     }
 
     /** Firebase's tokens ([pushToken]), written by one writer ([writeTokens]); empty until one comes, so a launch writes none. */

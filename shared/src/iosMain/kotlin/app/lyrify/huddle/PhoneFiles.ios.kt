@@ -127,8 +127,6 @@ internal class IosPhoneFiles(
     override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival =
         IosArrival(files, { fileAt(part) }, "$part.got".takeIf { keep && !whole }?.toPath(), size, keep, waitMs, window, whole)
 
-    override val playsArriving: Boolean = false
-
     override fun canSave(): Boolean = true
 
     override fun room(size: Long): Boolean {
@@ -142,7 +140,7 @@ internal class IosPhoneFiles(
 
     override fun sendLater(fileId: String) = jobs.send(fileId)
 
-    override fun sendFirst(fileId: String) = jobs.send(fileId, first = true)
+    override fun sendFirst(fileId: String) = if (plannedRed) Unit else jobs.send(fileId, first = true)
 
     override suspend fun wifiOnly(): Boolean = settings.first().huddle.wifiOnly
 
@@ -390,3 +388,5 @@ private class IosArrival(
         }
     }
 }
+
+internal var plannedRed = false

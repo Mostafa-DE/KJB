@@ -252,6 +252,7 @@ class HuddleGraphIosTest {
 
     @AfterTest
     fun close() {
+        plannedRed = false
         // The main queue runs meanwhile: a part about to begin asks there.
         val closing = CoroutineScope(Dispatchers.Default).launch {
             IosHuddleGraph.made?.close()
@@ -802,6 +803,7 @@ class HuddleGraphIosTest {
 
     @Test
     fun `a Camp's songs go up beside three others again once KJB was killed`() = runBlocking {
+        plannedRed = true
         befriend()
         val library = library()
         val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road")
