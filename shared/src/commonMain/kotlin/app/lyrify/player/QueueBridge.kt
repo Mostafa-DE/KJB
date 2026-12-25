@@ -289,8 +289,9 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
  * with the next song after an edit takes the one playing, but with none it ends there (STATE_ENDED), and the service
  * would take that for the queue played to its end: the song heard to its end, a book's last part finishing the book.
- * With no song after it staying, the player stops ([stop]) before it moves, unless it goes round ([repeat] is the user's
- * Repeat: Repeat all, never for a book), so it waits where the queue does ([stopsAsItLeaves]).
+ * With no song after it staying, [stop] is told before it moves, unless it goes round ([repeat] is the user's Repeat:
+ * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]). Its owner stops the player,
+ * but may let one put on in its place play on.
  */
 class QueueBridge(
     private val port: PlayerPort,

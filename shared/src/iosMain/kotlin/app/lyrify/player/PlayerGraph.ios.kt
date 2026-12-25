@@ -139,7 +139,7 @@ class IosPlayerGraph internal constructor(
                     val asked = engine.playWhenReady
                     if (songs != null) bridge.sync(book, songs.resolver::find)
                     say()
-                    // The states are told, or a call's end would play on and the next queue start by itself.
+                    // As the person's own pause: a call's hold ends, and in the background the session goes back.
                     if (engine.loaded.isEmpty() && asked && !following()) states.pause()
                 }
         }
