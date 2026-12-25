@@ -119,7 +119,7 @@ class PlayerGraphIosTest {
     private val looks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
     private lateinit var nodes: NodeGraph
 
-    /** Where the graph's clock stands still, and whether the engine asked it since: only a start and a tick with no sound yet do. */
+    /** Where the graph's clock stands still, and whether the engine asked it since: a tick with no sound yet does, and each song's start. */
     private var stillAt: Long? = null
     private var clockAsked = false
 
@@ -273,11 +273,16 @@ class PlayerGraphIosTest {
     /** [start], then a tick with nothing rendered. The graph's clock stands still: on a slow Mac too the start has not failed. */
     private fun IosPlayerGraph.tickedBeforeSound(start: () -> Unit) {
         stillAt = nodes.nowNs
-        start()
-        clockAsked = false
-        assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
-        stillAt = null
-        assertTrue(transport.value.playing, "told a stop before the sound")
+        try {
+            start()
+            clockAsked = false
+            assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
+            assertTrue(transport.value.playing, "told a stop before the sound")
+            // The start may be more than a second old by the real clock: no tick comes before this sound.
+            output.render(4)
+        } finally {
+            stillAt = null
+        }
     }
 
     @Test
@@ -839,17 +844,25 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        // Waits of 50 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
-        val beside = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
-        CoroutineScope(Dispatchers.Main).launch {
-            repeat(11) {
-                beside += TimeSource.Monotonic.markNow()
-                delay(50)
+        // Waits of 50 and of 250 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
+        val main = CoroutineScope(Dispatchers.Main)
+        val (fast, slow) = listOf(50L, 250L).map { wait ->
+            mutableListOf<TimeSource.Monotonic.ValueTimeMark>().also { marks ->
+                main.launch {
+                    while (true) {
+                        marks += TimeSource.Monotonic.markNow()
+                        delay(wait)
+                    }
+                }
             }
         }
-        // The first second is counted in ticks, 20 of them however slow the Mac.
-        assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(beside).size >= 10 }, "ticked ${waits().size} times")
-        assertTrue(betweenTicks() < betweenTicks(beside) + 100.milliseconds, "a tick each ${waits()} at first, 50 ms beside them took ${waits(beside)}")
+        try {
+            // The first second is counted in ticks, 20 of them however slow the Mac.
+            assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(fast).size >= 10 && waits(slow).size >= 3 }, "ticked ${waits().size} times")
+        } finally {
+            main.cancel()
+        }
+        assertTrue(betweenTicks() - betweenTicks(fast) < betweenTicks(slow) - betweenTicks(), "a tick each ${waits()} at first, beside them 50 ms took ${waits(fast)} and 250 ms ${waits(slow)}")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }
