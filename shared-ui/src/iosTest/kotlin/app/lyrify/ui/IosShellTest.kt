@@ -40,6 +40,9 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.SecureRandom
+import app.lyrify.books.BookState
+import app.lyrify.books.BookStorage
+import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Accepted
 import app.lyrify.huddle.CampJoin
@@ -80,6 +83,10 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -90,6 +97,8 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -1135,6 +1144,19 @@ internal class OfflineGraph(
     }
 
     override val cardMatcher = cardMatcher ?: made.matcher
+
+    /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
+    override val player: PlayerUiPort = FakePlayer()
+
+    override val extras = PlayerExtras(object : SongStateStorage {
+        override suspend fun load() = SongState()
+        override suspend fun save(state: SongState) = true
+    }, CoroutineScope(Dispatchers.Unconfined))
+
+    override val books = BookStore(object : BookStorage {
+        override suspend fun load() = BookState()
+        override suspend fun save(state: BookState) = true
+    }, CoroutineScope(Dispatchers.Unconfined))
 
     override val huddle get() = made.huddle
 

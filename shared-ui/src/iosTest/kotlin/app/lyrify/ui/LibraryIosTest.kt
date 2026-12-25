@@ -153,7 +153,7 @@ class LibraryIosTest {
     fun aDoubleTapOnAnAlbumKeepsItAsAFavouriteUntilItsUndo() = runComposeUiTest {
         val album = FavouriteCollection(CollectionKind.ALBUM, "low-harbour")
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
                 LyrifyTheme {
                     Column(Modifier.doubleTapHost(rememberDoubleTaps())) {
                         NavRow("Low Harbour", "Wren", favourite = FavouriteTarget.album(album.key), lead = {}) {}
