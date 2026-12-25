@@ -87,7 +87,7 @@ class PhoneStatesTest {
             on = false
         }
 
-        override suspend fun callOutlived() {
+        override suspend fun lastJobs() {
             val lastMs = jobsMs ?: return
             asked += "last jobs"
             delay(lastMs)
@@ -1062,7 +1062,12 @@ class PhoneStatesTest {
             states.holdBegan()
             after(10_000)
             assertEquals(listOf("activate true", "silence starts false", "task begins"), asked)
-            if (over) engine.campWaits = false else phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            if (over) {
+                engine.campWaits = false
+                camp.holds = false
+            } else {
+                phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+            }
             after(1_000)
             assertEquals(listOf("deactivate, engine running false", "task ends"), asked.drop(3))
         }
@@ -1152,8 +1157,8 @@ class PhoneStatesTest {
             configurationChanges()
             after(1_000)
             assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
-            // The Camp's next song may still come while the task lasts.
-            assertEquals(if (waiting) 0 else 1, asked.count { it.startsWith("deactivate") })
+            // The Camp's next song, or the person, may still come while the task lasts.
+            assertEquals(0, asked.count { it.startsWith("deactivate") })
             phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
             after(1_000)
             assertEquals(1, asked.count { it.startsWith("deactivate") })
@@ -1195,8 +1200,8 @@ class PhoneStatesTest {
             configurationChanges()
             after(1_000)
             assertFalse(camp.sounds, "waiting $waiting, after the fourth stop")
-            // The Camp's next song may still come while the task lasts.
-            assertEquals(if (waiting) 0 else 1, asked.count { it.startsWith("deactivate") })
+            // The Camp's next song, or the person, may still come while the task lasts.
+            assertEquals(0, asked.count { it.startsWith("deactivate") })
             phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
             after(1_000)
             assertEquals(1, asked.count { it.startsWith("deactivate") })
@@ -1833,6 +1838,7 @@ class PhoneStatesTest {
         // The silent sound does not start: as with no hold.
         playing()
         camp.starts = false
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         states.campPause()
         after(1_000)
         assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked.takeLast(3))
@@ -1866,6 +1872,7 @@ class PhoneStatesTest {
 
     @Test
     fun `KJB that leaves a hold for another app's sound or as its task ends early stops the silence first`() {
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         for (leave in listOf({ states.holdBegan() }, { configurationChanges(); states.taskExpired() })) {
             held()
             phone.othersSound = true
@@ -1884,12 +1891,14 @@ class PhoneStatesTest {
             assertEquals(listOf("silence stops", "task begins"), asked)
             states.holdBegan()
             after(3_000)
+            phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
             callEnds(mayResume)
             after(1_000)
             val then = if (mayResume) listOf("activate true", "silence starts true") else listOf("deactivate, engine running false")
             assertEquals(listOf("silence stops", "task begins") + then + "task ends", asked)
             assertPaused(PausedBy.CAMP)
         }
+        phone.taskLeftMs = 30_000
         // Ten minutes of it, or KJB back in front in it, are no pause of the phone's either.
         held()
         states.inFront(true)
@@ -2162,12 +2171,17 @@ class PhoneStatesTest {
         playing()
         states.campPause()
         camp.holds = true
+        camp.spareMs = 13_000
+        camp.jobsMs = 4_000
         phone.othersSound = true
         forget()
         states.inFront(false)
         after(5_000)
         assertFalse(camp.front)
-        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+        assertEquals(listOf("task begins"), asked, "the person may be back while the task lasts")
+        phone.taskLeftMs = 13_000
+        after(5_000)
+        assertEquals(listOf("task begins", "last jobs", "last jobs done", "deactivate, engine running false", "task ends"), asked)
         states.holdBegan()
         after(5_000)
         assertEquals(emptyList(), activations + asked.filter { it.startsWith("silence") })
@@ -2226,7 +2240,7 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `a call that outlives the task lets the Camp's last jobs run before KJB pauses and its end stops waiting for them`() {
+    fun `a call that outlives the task lets the Camp's last jobs run before KJB pauses and its end waits for them`() {
         camp.spareMs = 13_000
         camp.jobsMs = 4_000
         playing()
@@ -2240,18 +2254,42 @@ class PhoneStatesTest {
         assertPaused(PausedBy.PHONE)
         assertEquals(listOf("task begins", "last jobs", "last jobs done", "task ends"), asked)
 
-        phone.free = true
-        phone.taskLeftMs = 30_000
+        // The Camp is still here after them: as the call's end says, unless another call began. Paused, KJB goes to sleep anew.
+        val ends = listOf(
+            { callEnds() } to listOf("activate true"),
+            { callEnds(mayResume = false) } to listOf("last jobs", "last jobs done", "deactivate, engine running false"),
+            { callEnds(mayResume = false); call() } to emptyList(),
+        )
+        for ((end, then) in ends) {
+            phone.free = true
+            phone.taskLeftMs = 30_000
+            playing()
+            call()
+            after(1_000)
+            assertEquals(listOf("task begins"), asked)
+            phone.taskLeftMs = 13_000
+            after(1_000)
+            end()
+            assertEquals(listOf("task begins", "last jobs"), asked)
+            after(10_000)
+            assertEquals(listOf("task begins", "last jobs", "last jobs done") + then + "task ends", asked)
+            assertEquals("activate true" in then, engine.playWhenReady)
+        }
+    }
+
+    @Test
+    fun `iOS's early end of the task is not held up by the Camp's last jobs`() {
+        camp.jobsMs = 4_000
         playing()
+        states.inFront(false)
         call()
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         after(1_000)
-        assertEquals(listOf("task begins"), asked)
-        phone.taskLeftMs = 13_000
-        after(1_000)
-        callEnds()
+        states.taskExpired()
+        assertPaused(PausedBy.PHONE)
+        assertEquals(listOf("task begins", "last jobs", "task ends"), asked)
         after(10_000)
-        assertEquals(listOf("task begins", "last jobs", "activate true", "task ends"), asked)
-        assertTrue(engine.playWhenReady)
+        assertEquals(listOf("task begins", "last jobs", "task ends", "last jobs done"), asked)
     }
 
     @Test
@@ -2269,6 +2307,7 @@ class PhoneStatesTest {
 
     @Test
     fun `a media services reset in a Camp starts nothing by itself and a Play plays`() {
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         for (inHold in listOf(true, false)) {
             held()
             if (!inHold) {
@@ -2309,6 +2348,7 @@ class PhoneStatesTest {
         assertTrue(camp.sounds)
         assertPaused(PausedBy.CAMP)
         // The fourth in a row that hardly ran: KJB leaves.
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
         repeat(3) {
             forget()
             configurationChanges()
@@ -2337,12 +2377,16 @@ class PhoneStatesTest {
         after(100)
         camp.starts = false
         states.inFront(false)
-        val left = listOf("activate true", "silence starts false", "task begins", "deactivate, engine running false", "task ends")
+        val left = listOf("activate true", "silence starts false", "task begins")
         after(0)
         assertEquals(left, asked)
         camp.starts = true
         after(1_000)
-        assertEquals(left + listOf("activate true", "silence starts true"), asked)
+        assertEquals(left + listOf("activate true", "silence starts true", "task ends"), asked)
+        // Nor does the wait for the task's end go on under it.
+        phone.taskLeftMs = 0
+        after(5_000)
+        assertEquals(left.size + 3, asked.size, "$asked")
         assertTrue(camp.sounds)
     }
 
