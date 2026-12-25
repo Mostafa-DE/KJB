@@ -9,6 +9,7 @@ import app.lyrify.library.song
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -77,6 +78,11 @@ class PlayerGraphIosTest {
 
     /** When the engine looked at the graph's renders: each tick does, a few times at once. */
     private val looks = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
+    private lateinit var nodes: NodeGraph
+
+    /** Where the graph's clock stands still, and whether the engine asked it since: only a start and a tick with no sound yet do. */
+    private var stillAt: Long? = null
+    private var clockAsked = false
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
@@ -116,12 +122,14 @@ class PlayerGraphIosTest {
                 output = OfflineOutput()
                 val graph = AvNodeGraph(::file, output.engine, output::render1)
                 object : NodeGraph by graph {
+                    override val nowNs: Long get() = stillAt?.also { clockAsked = true } ?: graph.nowNs
+
                     override fun play(slot: Int, atNodeFrame: Long?): Long = graph.play(slot, atNodeFrame).also { plays += slot to atNodeFrame }
 
                     override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
                     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
-                }
+                }.also { nodes = it }
             },
             { following },
             liveCamp,
@@ -215,6 +223,16 @@ class PlayerGraphIosTest {
         assertEquals(false, player.transport.value.playing)
     }
 
+    /** [start], then a tick with nothing rendered. The graph's clock stands still: on a slow Mac too the start has not failed. */
+    private fun IosPlayerGraph.tickedBeforeSound(start: () -> Unit) {
+        stillAt = nodes.nowNs
+        start()
+        clockAsked = false
+        assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
+        stillAt = null
+        assertTrue(transport.value.playing, "told a stop before the sound")
+    }
+
     @Test
     fun `a live Camp is asked first for Next and Previous and a seek and only what it leaves moves this player`() {
         songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
@@ -245,16 +263,15 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { player.transport.value.playing }
-        player.seekTo(4_000)
-        assertEquals(4_000L, player.transport.value.positionMs)
-        // Nothing is rendered for longer than a tick takes to come: it finds no sound yet, which is no stop.
-        mainUntil(within = 400.milliseconds, turns = 0) { false }
-        assertTrue(player.transport.value.playing, "told a stop before the sound")
+        player.tickedBeforeSound {
+            player.seekTo(4_000)
+            assertEquals(4_000L, player.transport.value.positionMs)
+        }
         until("told where the sound is") { player.transport.value.positionMs > 4_000 }
-        player.next()
-        assertEquals(0L, player.transport.value.positionMs)
-        mainUntil(within = 400.milliseconds, turns = 0) { false }
-        assertTrue(player.transport.value.playing, "told a stop before the next song's sound")
+        player.tickedBeforeSound {
+            player.next()
+            assertEquals(0L, player.transport.value.positionMs)
+        }
         until("told where the next song's sound is") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
     }
 
@@ -574,9 +591,9 @@ class PlayerGraphIosTest {
     }
 
     /** The waits between ticks, the shortest first; what is a few ms apart is one tick's. A slow Mac only makes them longer. */
-    private fun waits(): List<Duration> = looks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
+    private fun waits(marks: List<TimeSource.Monotonic.ValueTimeMark> = looks): List<Duration> = marks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
 
-    private fun betweenTicks(): Duration = assertNotNull(waits().let { it.getOrNull(it.size / 2) }, "no ticks")
+    private fun betweenTicks(marks: List<TimeSource.Monotonic.ValueTimeMark> = looks): Duration = assertNotNull(waits(marks).let { it.getOrNull(it.size / 2) }, "no ticks")
 
     @Test
     fun `a Play that gives no sound yet is ticked fast for its first second and then four times a second`() {
@@ -587,9 +604,17 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        // The first second is counted in ticks, 20 of them however slow the Mac, which must be late in half of the ten waits to fail here.
-        assertTrue(mainUntil(turns = 0) { waits().size >= 10 }, "ticked ${waits().size} times")
-        assertTrue(betweenTicks() < 200.milliseconds, "a tick each ${waits()} at first")
+        // Waits of 50 ms on the same main queue: what a slow Mac adds to the ticks', it adds to these.
+        val beside = mutableListOf<TimeSource.Monotonic.ValueTimeMark>()
+        CoroutineScope(Dispatchers.Main).launch {
+            repeat(11) {
+                beside += TimeSource.Monotonic.markNow()
+                delay(50)
+            }
+        }
+        // The first second is counted in ticks, 20 of them however slow the Mac.
+        assertTrue(mainUntil(turns = 0) { waits().size >= 10 && waits(beside).size >= 10 }, "ticked ${waits().size} times")
+        assertTrue(betweenTicks() < betweenTicks(beside) + 100.milliseconds, "a tick each ${waits()} at first, 50 ms beside them took ${waits(beside)}")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }

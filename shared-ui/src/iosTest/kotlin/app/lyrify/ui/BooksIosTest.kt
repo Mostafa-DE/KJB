@@ -11,9 +11,11 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -98,15 +100,27 @@ class BooksIosTest {
     }
 
     @Test
-    fun aBookPlaysFromItsPlaceAndItsSheetMarksItFinishedAndStartsItOver() = runComposeUiTest {
+    fun aBookPlaysFromItsPlaceAndItsSheetPlaysABookmarkMarksItFinishedAndStartsItOver() = runComposeUiTest {
         showTab()
         cards("Lantern Keeper, Wren, Not started", 1)
         assertEquals(listOf(book), asked)
         runOnIdle { store.change { it.withChapters(book, "stamp", listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))).withPlace(book, BookPlace(0, 400_000), now = 1) } }
-        cards("Chapter 2 of 3", 2).onFirst().performClick()
-        waitForIdle()
-        assertEquals(listOf("playFrom ${part.path} 400000"), player.taps)
-        assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        // The Continue row, then its card.
+        for (at in 0..1) {
+            cards("Chapter 2 of 3", 2)[at].performClick()
+            waitUntil("the book plays from its place", 10_000) { player.taps == listOf("playFrom ${part.path} 400000") }
+            assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            runOnIdle {
+                nav.close(FullScreen.Player)
+                player.taps.clear()
+            }
+        }
+        runOnIdle { extras.change { it.withBookmark(part.ref, 620_000, "Tide in")!!.first } }
+        cards("Chapter 2 of 3", 2).onLast().performTouchInput { longClick() }
+        waitUntil("the sheet shows the book's bookmark", 10_000) { onAllNodesWithContentDescription("Play from 10:20, Tide in").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("Play from 10:20, Tide in").performClick()
+        waitUntil("the sheet closes on the bookmark's tap", 10_000) { onAllNodesWithText("Mark finished").fetchSemanticsNodes().isEmpty() }
+        assertEquals(listOf("jumpTo ${part.path} 620000") to listOf<FullScreen>(FullScreen.Player), player.taps to nav.state.views)
         cards("Chapter 2 of 3", 2).onLast().performTouchInput { longClick() }
         waitForText("Mark finished")
         onNodeWithText("Mark finished").performClick()

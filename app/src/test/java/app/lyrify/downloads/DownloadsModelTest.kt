@@ -10,6 +10,8 @@ import app.lyrify.dl.api.DlKind
 import app.lyrify.dl.api.DlMeta
 import app.lyrify.dl.api.DlSearchResult
 import app.lyrify.dupes.AudioFile
+import app.lyrify.huddle.CARD_ANSWERS
+import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardSong
 import app.lyrify.library.Library
 import app.lyrify.library.song
@@ -112,13 +114,13 @@ class DownloadsModelTest {
 
     @Test
     fun `a file's name is the add-on's, made safe and free in its folder`() {
-        assertEquals("The Quiet Hours - Paper Lantern.mp3", DownloadFolders.safeName("The Quiet Hours - Paper Lantern.mp3", "mp3"))
-        assertEquals("AC_DC - Live_ Paper.mp3", DownloadFolders.safeName("AC/DC - Live: Paper.mp3", "mp3"))
-        assertEquals("_.hidden.mp4", DownloadFolders.safeName("../.hidden.mp4", "mp4"))
-        assertEquals("download.m4a", DownloadFolders.safeName("   .m4a", "m4a"))
+        assertEquals("The Quiet Hours - Paper Lantern.mp3", safeName("The Quiet Hours - Paper Lantern.mp3", "mp3"))
+        assertEquals("AC_DC - Live_ Paper.mp3", safeName("AC/DC - Live: Paper.mp3", "mp3"))
+        assertEquals("_.hidden.mp4", safeName("../.hidden.mp4", "mp4"))
+        assertEquals("download.m4a", safeName("   .m4a", "m4a"))
         // Counted as the disk counts a name, in UTF-8 bytes, with room for " (99)" and a hidden ".part" (c5); never half a character.
-        assertEquals("\uD83C\uDFB5".repeat(50) + ".mp3", DownloadFolders.safeName("\uD83C\uDFB5".repeat(100) + ".mp3", "mp3"))
-        val long = DownloadFolders.safeName("\u7D19".repeat(200) + ".opus", "opus")
+        assertEquals("\uD83C\uDFB5".repeat(50) + ".mp3", safeName("\uD83C\uDFB5".repeat(100) + ".mp3", "mp3"))
+        val long = safeName("\u7D19".repeat(200) + ".opus", "opus")
         assertTrue(".${long.substringBeforeLast('.')} (99).opus.part".toByteArray().size <= 255)
         val folder = temp.newFolder("Music", "KJB Downloads")
         folder.resolve("Paper Lantern.mp3").writeText("x")
@@ -261,8 +263,8 @@ class DownloadsModelTest {
         assertEquals(memory, DownloadsJson.decode(DownloadsJson.encode(memory)))
         // The list's cap and Cancel leave them; their own keeps the newest.
         assertEquals(memory.answers, memory.capped().answers)
-        val many = (1..DownloadsMemory.ANSWERS + 5).fold(DownloadsMemory()) { kept, at -> kept.answered(card, "Music/$at.mp3", yes = false) }
-        assertEquals((DownloadsMemory.ANSWERS + 5 downTo 6).map { "Music/$it.mp3" }, many.capped().answers.map { it.path })
+        val many = (1..CARD_ANSWERS + 5).fold(DownloadsMemory()) { kept, at -> kept.answered(card, "Music/$at.mp3", yes = false) }
+        assertEquals((CARD_ANSWERS + 5 downTo 6).map { "Music/$it.mp3" }, many.capped().answers.map { it.path })
         // A downloads.json from before KJB 4.2 has none.
         assertEquals(emptyList<CardAnswer>(), DownloadsJson.decode("""{"version":1,"settings":{},"items":[]}""")?.answers)
     }

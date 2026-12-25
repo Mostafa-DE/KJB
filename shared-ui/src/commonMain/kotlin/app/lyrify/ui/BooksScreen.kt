@@ -90,7 +90,7 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
-// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
+// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt, PlayerSheets.kt and PlayerChips.kt.
 
 // The menus
 

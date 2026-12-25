@@ -419,6 +419,12 @@ class Huddle(
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
 
+    /** The card [messageId] goes now, its Undo over (the iPhone's KJB leaving the front); false when the server did not answer. */
+    suspend fun sendNow(messageId: String): Boolean = one.withLock {
+        if (now().outbox.none { it.id == messageId }) return@withLock true
+        storage.change { state -> state.copy(outbox = state.outbox.map { if (it.id == messageId) it.copy(notBefore = it.at) else it }) } && flushNow()
+    }
+
     /** Posts what waits to go and is due; false when the server did not answer. */
     suspend fun flush(): Boolean = one.withLock { flushNow() }
 
@@ -1463,7 +1469,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]).
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },

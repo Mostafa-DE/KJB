@@ -85,6 +85,7 @@ class HuddleScreenTest {
     fun theHeadersHuddleKnowsWhetherANameIsPickedAndWhoPlaysNowByTheNamesYouSeeTheLatestFirst() {
         val now = 10_000_000L
         assertEquals(HuddleLive(joined = false), huddleLive(HuddleState(), now))
+        assertEquals(HuddleLive(), huddleLive(HuddleState(standIn = true), now), "not read yet")
         val wren = friend("f1", "Wren", rename = "Wrennie")
         val state = HuddleState(
             name = "Kea",
