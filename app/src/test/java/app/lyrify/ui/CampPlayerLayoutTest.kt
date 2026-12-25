@@ -5099,6 +5099,11 @@ class CampPlayerLayoutTest {
         val camp = HuddleGraph.camp(compose.activity)
         val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
         val real = link.get(camp) as CampLink
+        // The app's one Camp asks the server's clock so many times in 10 minutes, and the phone's clock stands still here: each
+        // test has them all again, on a server's clock that stands with it, so its samples agree.
+        val room = Camp::class.java.getDeclaredField("clockRoom").apply { isAccessible = true }.get(camp)
+        room.javaClass.getDeclaredField("left").apply { isAccessible = true }.setDouble(room, 40.0)
+        val ahead = System.currentTimeMillis() - SystemClock.elapsedRealtime()
         queues(book)
         inTheAppsCamp(listOf(campKit)) {
             link.set(camp, object : CampLink by real {
@@ -5106,7 +5111,7 @@ class CampPlayerLayoutTest {
 
                 override suspend fun serverClock(): ClockSample? {
                     val sent = SystemClock.elapsedRealtimeNanos()
-                    return ClockSample(sent, System.currentTimeMillis().toDouble(), sent + 1_000_000)
+                    return ClockSample(sent, sent / 1e6 + ahead, sent + 1_000_000)
                 }
 
                 override suspend fun sync(): Boolean = false
