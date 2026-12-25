@@ -65,7 +65,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * A row of a sheet: its icon, its words (and a [supporting] line under them), maybe a value and a chevron; 52 dp tall;
- * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is.
+ * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is; no button without an [onClick].
  */
 @Composable
 fun ActionRow(
@@ -78,7 +78,7 @@ fun ActionRow(
     iconTint: Color = Color.Unspecified,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val content = if (danger) colors.error else colors.onSurface
@@ -88,7 +88,7 @@ fun ActionRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 52.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(horizontal = 8.dp),
@@ -111,7 +111,7 @@ fun ActionRow(
  * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
  */
 @Composable
-fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
+fun RowScope.MenuTile(icon: Int, text: String, onClick: (() -> Unit)?, supporting: String? = null, description: String? = null, trailing: (@Composable () -> Unit)? = null) {
     ActionRow(
         icon,
         text,
@@ -121,6 +121,7 @@ fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: 
             .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         supporting = supporting,
+        trailing = trailing,
         onClick = onClick,
     )
 }

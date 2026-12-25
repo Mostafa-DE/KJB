@@ -408,7 +408,7 @@ data class UiFeatures(
     val lyricsLookup: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
-    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */

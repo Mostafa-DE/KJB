@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -17,10 +18,14 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.UIKitInteropProperties
+import androidx.compose.ui.viewinterop.UIKitView
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
@@ -84,10 +89,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
 import okio.Path
 import org.jetbrains.compose.resources.stringResource
+import platform.AVKit.AVRoutePickerView
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
+import platform.UIKit.UIColor
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
@@ -106,7 +113,7 @@ internal object IosUiGraph : UiGraph {
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, equalizer = false, outputPicker = false,
+        lyricsLookup = false, equalizer = false, outputPicker = true,
     )
 
     override val settings: SettingsStore
@@ -333,10 +340,25 @@ internal object IosUiGraph : UiGraph {
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
+    /** Never asked: [outputButton] opens the picker. */
     override fun playOn(): Boolean = false
 
-    override val outputButton: (@Composable () -> Unit)? = null
+    /** Apple's AirPlay button, which alone opens iOS's picker. On the tile's colour, as Compose cuts a hole for a UIView. */
+    override val outputButton: @Composable () -> Unit = {
+        val colors = MaterialTheme.colorScheme
+        UIKitView(
+            factory = { AVRoutePickerView() },
+            modifier = Modifier.size(44.dp),
+            update = {
+                it.backgroundColor = colors.surfaceContainerHigh.uiColor()
+                it.tintColor = colors.onSurfaceVariant.uiColor()
+                it.activeTintColor = colors.primary.uiColor()
+            },
+            properties = UIKitInteropProperties(isInteractive = true, isNativeAccessibilityEnabled = true),
+        )
+    }
+
+    private fun Color.uiColor() = UIColor(red = red.toDouble(), green = green.toDouble(), blue = blue.toDouble(), alpha = alpha.toDouble())
 
     /** Never asked till U4i: Insights is off on the iPhone. */
     @Composable
