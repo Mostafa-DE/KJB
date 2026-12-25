@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -145,6 +146,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -940,7 +942,7 @@ class PlayerViewTest {
             compose.waitUntil("$row is the menu's song's", 10_000) {
                 compose.onAllNodesWithText(sharedWords("player_menu_go_to")).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithText("Amber Lantern", substring = true).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.activity.onBackPressedDispatcher.onBackPressed()
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
             compose.waitForIdle()
         }
         // The trash first: it says nothing here, and a delete's message lies over the menu's end, where these rows are.
