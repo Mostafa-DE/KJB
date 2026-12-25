@@ -361,7 +361,7 @@ fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  * End and a Leave too, is the look before, of several freezes the first one's, and no new song is kept. Once it goes on, the
  * time since the first look back counts. Null on Android.
  */
-fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, gapCheck: suspend () -> Unit = {}, clock: () -> Long) {
+fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, gapCheck: suspend () -> Unit, clock: () -> Long) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
     var kept: KeptCampSong? = null
