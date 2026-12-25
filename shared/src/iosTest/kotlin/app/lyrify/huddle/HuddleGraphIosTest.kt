@@ -575,8 +575,7 @@ class HuddleGraphIosTest {
     @Test
     fun `a song Kit adds to the iPhone's Camp goes in when the iPhone plays it and one it can't is never fetched`() = runBlocking {
         val (file, sealed) = friendsFile(audio(300_000))
-        val player = FakePlayer({ sinceBootNanos() / 1_000_000 })
-        val made = camped(SongServer(file.size, listOf(sealed)), null, player, CampSettings(membersAdd = true))
+        val made = camped(SongServer(file.size, listOf(sealed)), null, settings = CampSettings(membersAdd = true))
         val campId = checkNotNull(made.camp.view.value.campId)
         val member = made.huddle.state.first().friends.first { it.id == "f-kit" }
         for (added in listOf(file.copy(hash = "h-opus", ext = "opus", fileId = "song-file-copper-moon"), file)) {
@@ -586,8 +585,11 @@ class HuddleGraphIosTest {
             made.files.received(member, card)
             made.camp.received(member, card)
         }
-        assertTrue(mainUntil(20.seconds) { player.playedNext.isNotEmpty() }, "${made.files.incoming.value}")
-        assertEquals(listOf(SongRef("kjb-docs:/Rook - Copper Moon mp3.mp3")), player.playedNext.toList())
+        // Changed on purpose: a host's Camp has its songs on its own timeline from its start, its player's queue is not asked.
+        val next = { made.camp.view.value.state?.next.orEmpty().map { it.hash } }
+        assertTrue(mainUntil(20.seconds) { next().isNotEmpty() }, "${made.files.incoming.value}")
+        assertEquals(listOf(file.hash), next())
+        assertEquals("kjb-docs:/Rook - Copper Moon mp3.mp3", made.files.incoming.value.getValue(file.fileId).saved)
         assertEquals(FileStage.FAILED, made.files.incoming.value.getValue("song-file-copper-moon").stage)
         assertEquals(1, calls.value.count { it == "files/download" }, "asked for once, for the one it plays")
     }
