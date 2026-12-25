@@ -31,6 +31,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
@@ -198,11 +199,15 @@ class SettingsIosTest {
         runOnIdle { phone.outAndBack() }
         waitUntil("KJB came back and Settings did not ask again", 10_000) { asked.size == 2 }
         asked[1].resume(newer)
+        waitUntil("the newer look does not end", 10_000) { asked[1].context.job.isCompleted }
         if (newer) waitFor(hasText("Notifications are off", substring = true)) else waitForIdle()
+        val before = huddleAsked
         asked[0].resume(!newer)
-        // The row would wait for Huddle's friends, so it is given the time to come.
-        runCatching { waitUntil(timeoutMillis = 3_000) { toldOff() != newer } }
-        assertEquals(newer, toldOff(), "the older look's answer was taken over the newer one's")
+        // Over once its answer was taken or dropped.
+        waitUntil("the older look does not end", 10_000) { asked[0].context.job.isCompleted }
+        waitForIdle()
+        // A refusal taken asks Huddle for the friends at once, and its row comes only once they are read.
+        assertEquals(before to newer, huddleAsked to toldOff(), "the older look's answer was taken over the newer one's")
     }
 
     @Test
@@ -306,10 +311,11 @@ class SettingsIosTest {
     /** iOS's own answer ends a process with no app bundle, as the tests' is. */
     private var refused = false
     private var looks = 0
+    private var huddleAsked = 0
     private var turnedOn = 0
     private var answer: suspend () -> Boolean = { refused.also { looks++ } }
     private val graph = object : UiGraph by IosUiGraph {
-        override val huddle get() = this@SettingsIosTest.huddle().huddle
+        override val huddle get() = this@SettingsIosTest.huddle().huddle.also { huddleAsked++ }
         override suspend fun noticesRefused() = answer()
     }
 
