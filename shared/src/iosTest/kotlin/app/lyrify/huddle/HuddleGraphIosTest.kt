@@ -1663,17 +1663,27 @@ class HuddleGraphIosTest {
         }
     }
 
-    /** Kit's messages as a KJB over [library] with [settings] reads them behind the front, and what it asks of its notifications. */
-    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings()) {
+    /**
+     * Kit's messages as a KJB over [library] with [settings] reads them behind the front, and what it asks of its notifications,
+     * given to it at once, or, not [shown], by [show].
+     */
+    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true) {
         private var message: Message? = null
         private var place = 0
         private val notices = Notices()
         val made = graph(http = { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(checkNotNull(message), place).encodeToByteArray()) else online.exchange(it) }, library = library, sockets = null, settings = settings)
 
         init {
-            made.show(notices)
             // Its first word, of knocks, is no message's.
+            if (shown) show()
+        }
+
+        /** What KJB asks for as its notifications are given. */
+        fun show(): List<String> {
+            notices.asked.clear()
+            made.show(notices)
             mainTurn()
+            return notices.asked.toList()
         }
 
         /** What [next] asks for, with [then] before the main queue's turn. */
@@ -1701,8 +1711,18 @@ class HuddleGraphIosTest {
         assertEquals(emptyList(), reads.asksFor(openInvite), "an open Camp's with that setting off")
         assertEquals(emptyList(), reads.asksFor(want), "a want not kept to choose")
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m6")) { reads.made.front.value = true }, "KJB opened before it shows")
+        reads.made.front.value = true
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m7")), "in front")
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m8")) { reads.made.front.value = false }, "read in front and KJB left before it shows")
+    }
+
+    @Test
+    fun `a card read behind the front before KJB's screen is made is shown once it is`() = runBlocking {
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), shown = false)
+        assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
+        assertEquals(listOf("sent", "knock over"), reads.show())
     }
 
     @Test
@@ -1747,7 +1767,7 @@ class HuddleGraphIosTest {
         assertTrue(does { made.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }, "no Camp")
         val campId = made.camp.view.value.campId
         suspend fun knock(friend: Friend) = does { made.camp.received(friend, Message.CampSignal("knock-${Random.nextInt()}", 0, campId, CampSignalType.JOIN)) }
-        assertTrue(mainUntil { made.front.value }, "not in front")
+        assertTrue(mainUntil { made.front.value }, "KJB never came to the front")
         made.show(notices)
         told("opened", "knock over", why = "started in front")
 

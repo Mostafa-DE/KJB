@@ -293,7 +293,7 @@ interface UiGraph {
 
     /**
      * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards and invites show in KJB,
-     * not as notifications, until the job is cancelled.
+     * not as notifications, until the job is cancelled. Does nothing on the iPhone, whose Huddle graph follows the front itself.
      */
     fun huddleInFront(): Job
 

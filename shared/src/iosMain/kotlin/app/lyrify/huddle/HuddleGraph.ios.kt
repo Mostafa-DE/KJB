@@ -44,6 +44,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -299,20 +300,27 @@ class IosHuddleGraph(
     }
 
     /** Null till :shared-ui's launch gives it, with the job that tells it of knocks ([show]). Main thread only. */
-    private var notices: OwnNotices? = null
+    private val notices = MutableStateFlow<OwnNotices?>(null)
     private var knocks: Job? = null
 
     init {
         // The server sends no notification for what KJB reads over a link it holds. In front as it is read (Android's rule)
         // or as it would show, it needs none.
         huddle.plug { friend, message ->
-            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) { if (!front.value) notices?.sent() }
+            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
+                // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
+                val own = notices.filterNotNull().first()
+                if (!front.value) own.sent()
+            }
         }
     }
 
-    /** KJB's own notifications go to [notices] from now. Main thread only. */
+    /**
+     * KJB's own notifications go to [notices] from now, first of what a friend sent before it. Knocks are followed from here
+     * too: one still unanswered is told again each time this is called. Main thread only.
+     */
     fun show(notices: OwnNotices) {
-        this.notices = notices
+        this.notices.value = notices
         if (front.value) notices.opened()
         knocks?.cancel()
         knocks = scope.launch(Dispatchers.Main) {
@@ -621,7 +629,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
-                notices?.opened()
+                notices.value?.opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -638,7 +646,7 @@ class IosHuddleGraph(
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
-            notices?.opened()
+            notices.value?.opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.

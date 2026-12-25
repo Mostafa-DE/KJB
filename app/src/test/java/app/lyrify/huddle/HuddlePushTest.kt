@@ -666,8 +666,10 @@ class HuddlePushTest {
         assertTrue(words, server.contains("alert: { title: \"KJB\", body: \"$words\" }"))
         val notices = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText().substringAfter("class IosNotices(").substringBefore("\n}\n")
         assertTrue(server, server.contains("sound: \"default\""))
-        for (line in listOf("override fun sent() = add(SENT, sent)", "setTitle(\"KJB\")", "setBody(words)", "setSound(UNNotificationSound.defaultSound)")) assertTrue(line, notices.contains(line))
+        for (line in listOf("override fun sent() = add(SENT, sent)", "override fun knocked() = add(KNOCK, knock)", "override fun knockOver() = remove(KNOCK)", "const val KNOCK = \"kjb-knock\"", "setTitle(\"KJB\")", "setBody(words)", "setSound(UNNotificationSound.defaultSound)")) assertTrue(line, notices.contains(line))
         assertTrue(notices, notices.contains("const val SENT = \"${server.substringAfter("\"apns-collapse-id\": \"").substringBefore('"')}\""))
+        val given = "IosNotices(sent = getString(Res.string.huddle_notice_sent), knock = getString(Res.string.camp_notice_knock))"
+        assertTrue(given, java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().contains(given))
     }
 
     companion object {

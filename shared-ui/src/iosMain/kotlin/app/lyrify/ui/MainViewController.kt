@@ -97,7 +97,7 @@ fun MainViewController(): UIViewController {
     return kjbViewController {
         IosApp()
         WindowTheme()
-        // Not in [IosApp] either: an iPhone test has no app to notify for.
+        // Here, not in [IosApp], which tests show: an iPhone test has no app to notify for.
         LaunchedEffect(Unit) { IosHuddleGraph.graph().show(IosNotices(sent = getString(Res.string.huddle_notice_sent), knock = getString(Res.string.camp_notice_knock))) }
     }.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }
 }
