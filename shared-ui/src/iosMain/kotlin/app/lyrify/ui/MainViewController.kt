@@ -33,6 +33,7 @@ import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
+import platform.Foundation.NSLog
 import platform.UIKit.UIViewController
 
 /**
@@ -79,7 +80,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { setUp = true },
             )
         } else {
-            val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
+            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen) { NavState.start(DockTab.LIBRARY) }
             val features = LocalUiGraph.current.features
             val items = remember(dock, features) { dockItems(dock, features::offers) }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
@@ -104,20 +105,13 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                     // so each page looks each time it comes to the front, not once.
                                     val shows = LocalLayerHeaded.current
                                     LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
-                                    when (val page = shown.stack.lastOrNull()) {
-                                        null -> when (shown.tab) {
-                                            DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
-                                            DockTab.PLAYLISTS -> PlaylistsPage()
-                                            DockTab.SEARCH -> SearchPage()
-                                            DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                            else -> MainTopBar(shown.tab, under = false, backdrop = null)
-                                        }
-                                        is Page.CollectionPages -> CollectionPage(page)
-                                        is Page.SearchAll -> SearchAllPage(page)
-                                        is Page.Huddle -> HuddlePage { nav.back() }
-                                        is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // No row the iPhone shows opens another (IosShellTest).
-                                        else -> error("No page for $page on the iPhone: ask UiFeatures first")
+                                    val page = shown.stack.lastOrNull()
+                                    if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
+                                        DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                        DockTab.PLAYLISTS -> PlaylistsPage()
+                                        DockTab.SEARCH -> SearchPage()
+                                        DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                        else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                     }
                                 }
                             }
@@ -147,4 +141,30 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             }
         }
     }
+}
+
+/** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
+private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
+    is Page.CollectionPages -> { { CollectionPage(page) } }
+    is Page.SearchAll -> { { SearchAllPage(page) } }
+    is Page.Huddle -> {
+        {
+            val nav = LocalNavigator.current
+            HuddlePage { nav.back() }
+        }
+    }
+    is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
+    is Page.QueuePages, is Page.ListeningPages, is Page.SuggestionPages,
+    is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
+    is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
+    is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,
+    is Page.BottomBar, is Page.WidgetSettings, Page.Licences, is Page.Licence,
+    -> null
+}
+
+/** Whether [page] can be opened. No row the iPhone shows leads to one without a screen (IosShellTest), so the log says so; only the kind, no names. */
+private fun hasScreen(page: Page): Boolean {
+    if (screenOf(page) != null) return true
+    NSLog("KJB: no screen for ${page::class.simpleName} on the iPhone yet, not opened")
+    return false
 }
