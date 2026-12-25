@@ -32,6 +32,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var online = true
     var rttMs = 40L
 
+    /** How long each read of the server's clock takes; [rttMs] is only what its sample says. */
+    var clockMs = 0L
+
     /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
     var skewMs = 0L
 
@@ -135,6 +138,7 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     override suspend fun serverClock(): ClockSample? {
         reads++
         if (!online || frozen.value) return null
+        delay(clockMs)
         val sent = ticks()
         return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
     }
