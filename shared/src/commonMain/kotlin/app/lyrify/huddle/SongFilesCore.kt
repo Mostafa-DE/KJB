@@ -699,11 +699,13 @@ class SongFiles(
         for (friend in takers) {
             // Their own token: a phone sets the same file again aside, and a new one takes another of its 9 places (c5). Asked for
             // by a phone on 4.4 once their card went, its token maybe acknowledged, a new one (council): that phone takes it and
-            // gives back the old one.
-            val token = sent.tokens[friend.id]?.takeIf { friend.id !in askers || friend.level < Messages.CAMP_LEVEL || sent.waiting.any { card -> card.friendId == friend.id } } ?: newId()
+            // gives back the old one. A Camp's send too: a member who left and joined again gave theirs back with the first copy, and
+            // the file would end with the others' acks while it comes to them.
+            val card = cards.first { it.friendId == friend.id }
+            val anew = card.campId != null || (friend.id in askers && friend.level >= Messages.CAMP_LEVEL)
+            val token = sent.tokens[friend.id]?.takeIf { !anew || sent.waiting.any { waiting -> waiting.friendId == friend.id } } ?: newId()
             when (server.grantFile(sent.owner ?: return takers, sent.fileId, FileRecipient(friend.outBox, token))) {
                 FileGrant.GRANTED -> {
-                    val card = cards.first { it.friendId == friend.id }
                     // A Camp's card goes now, as [send]'s: the member streams while the host uploads (council); a friend still asked's
                     // too, as their first (council).
                     if (card.campId != null) campOf.mergeAtomic(sent.fileId, camp) { a, b -> maxOf(a, b) }
