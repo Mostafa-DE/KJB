@@ -233,11 +233,11 @@ internal class AvTagReader(
     /** The [picture] in the file at [path], of any size; null for none, or a file that can't be read. Blocking. */
     fun artwork(path: Path): ByteArray? = (picture(path, Int.MAX_VALUE) as? CoverFound.Own)?.cover
 
-    /** The first picture of at most [bytesMax] in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; null for none found in a file that can't be read. Blocking. */
+    /** The first picture of at most [bytesMax] in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; [CoverFound.NoArt] when it has none, null when it can't be read. Blocking. */
     fun picture(path: Path, bytesMax: Int = EmbeddedLyrics.MAX_PICTURE_BYTES): CoverFound<ByteArray>? = autoreleasepool {
         val asset = open(path)
         val failure = failure(asset, FolderSource.SONG_MS)
-        val bytes = asset.takeIf { failure == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.takeIf { it.length <= bytesMax.toULong() }?.let { it.bytes?.readBytes(it.length.toInt()) } }
+        val bytes = asset.takeIf { failure == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.takeIf { it.length in 1uL..bytesMax.toULong() }?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
         bytes?.let { CoverFound.Own(it) } ?: CoverFound.NoArt.takeIf { failure == null }
     }

@@ -1,13 +1,22 @@
-@file:OptIn(ExperimentalObjCRefinement::class)
+@file:OptIn(ExperimentalForeignApi::class, ExperimentalObjCRefinement::class)
 
 package app.lyrify.library
 
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.player.CoverFound
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.reinterpret
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import platform.CoreFoundation.CFDictionaryContainsKey
+import platform.CoreFoundation.CFRelease
+import platform.Foundation.CFBridgingRetain
+import platform.Foundation.NSURL
+import platform.ImageIO.CGImageSourceCopyPropertiesAtIndex
+import platform.ImageIO.CGImageSourceCreateWithURL
+import platform.ImageIO.kCGImagePropertyPixelWidth
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -24,7 +33,7 @@ data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, v
         return try {
             // Of equals the first by name, where Android takes the first its storage lists.
             FileSystem.SYSTEM.list(folder).filter { !it.name.startsWith('.') && rank(it.name) >= 0 }.sorted().sortedByDescending { rank(it.name) }
-                .firstOrNull { (FileSystem.SYSTEM.metadata(it).size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES }
+                .firstOrNull { picture -> FileSystem.SYSTEM.metadata(picture).let { it.isRegularFile && (it.size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES } && opens(picture) }
                 ?.let { CoverFound.Own(FileSystem.SYSTEM.read(it) { readByteArray() }) } ?: CoverFound.NoArt
         } catch (_: IOException) {
             null
@@ -44,6 +53,16 @@ data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, v
             } catch (_: IOException) {
                 null
             }
+        }
+
+        /** Whether ImageIO finds a picture's size in the file at [path]: its header is read and nothing decoded. */
+        private fun opens(path: Path): Boolean {
+            val url = CFBridgingRetain(NSURL.fileURLWithPath(path.toString())) ?: return false
+            val source = CGImageSourceCreateWithURL(url.reinterpret(), null)
+            CFRelease(url)
+            val header = source?.let { CGImageSourceCopyPropertiesAtIndex(it, 0u, null) }
+            source?.let(::CFRelease)
+            return header != null && CFDictionaryContainsKey(header, kCGImagePropertyPixelWidth).also { CFRelease(header) }
         }
 
         /** Which of a folder's files is its album's picture, as Android's ThumbnailUtils ranks them; -1 for none. */
