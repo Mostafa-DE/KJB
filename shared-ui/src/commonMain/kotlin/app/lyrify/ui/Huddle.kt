@@ -219,8 +219,8 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
 /** A song saved in a format this phone can't play (on the iPhone, any [FolderSource] does not list): its library never lists it. */
 private val IncomingFile.savedInVain: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
 
-/** One this phone can't play ([UiGraph.plays]): [savedInVain], or still on the server, where it is not offered. */
-internal fun IncomingFile.cannotPlay(plays: (String) -> Boolean): Boolean = savedInVain || (stage == FileStage.HELD || stage == FileStage.OTHER_COPY) && !plays(file.ext)
+/** One this phone can't play ([UiGraph.plays]): [savedInVain], or not come and not on its way, where it is not offered. */
+internal fun IncomingFile.cannotPlay(plays: (String) -> Boolean): Boolean = savedInVain || stage !in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) && !plays(file.ext)
 
 /** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
 fun IncomingFile.shown(plays: (String) -> Boolean): FileStage = if (cannotPlay(plays)) FileStage.FAILED else stage
@@ -246,10 +246,11 @@ sealed interface CopyState {
     data class File(val file: IncomingFile) : CopyState
 
     /**
-     * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. Not while an ask
-     * waits for their answer, which comes back now, Not now too (fx13).
+     * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired, and
+     * this phone can play it ([UiGraph.plays]). Not while an ask waits for their answer, which comes back now, Not now too
+     * (fx13).
      */
-    fun offered(plays: (String) -> Boolean): Boolean = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+    fun offered(plays: (String) -> Boolean): Boolean = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED) && !file.cannotPlay(plays))
 }
 
 /**
