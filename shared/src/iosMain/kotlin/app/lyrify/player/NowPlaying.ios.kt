@@ -7,6 +7,7 @@ import app.lyrify.books.inBook
 import app.lyrify.library.AvTagReader
 import app.lyrify.library.LibraryState
 import app.lyrify.library.displayTitle
+import app.lyrify.phoneLog
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import kotlinx.cinterop.BetaInteropApi
@@ -44,6 +45,7 @@ import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
 import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import platform.MediaPlayer.MPRemoteCommand
 import platform.MediaPlayer.MPRemoteCommandCenter
+import platform.MediaPlayer.MPRemoteCommandHandlerStatus
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIImage
 import platform.UIKit.imageByPreparingThumbnailOfSize
@@ -63,7 +65,7 @@ internal class NowPlaying(
     private val campSpeed: StateFlow<Speed?>,
     private val fileAt: (String) -> Path?,
     scope: CoroutineScope,
-    private val listen: (MPRemoteCommand, (Double?) -> Unit) -> () -> Unit,
+    private val listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit,
 ) {
     private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: UIImage?)
 
@@ -153,21 +155,36 @@ internal class NowPlaying(
     private fun listenToAll(): List<() -> Unit> = MPRemoteCommandCenter.sharedCommandCenter().run {
         listOf(skipForwardCommand, skipBackwardCommand).forEach { it.preferredIntervals = listOf(NSNumber(double = BOOK_SKIP_MS / 1_000.0)) }
         listOf(
-            listen(playCommand) { player.setPlayWhenReady(true) },
-            listen(pauseCommand) { player.setPlayWhenReady(false) },
-            listen(togglePlayPauseCommand) { player.setPlayWhenReady(!player.transport.value.playing) },
-            listen(nextTrackCommand) { if (inBook(player.core.book.value.current)) skip(BOOK_SKIP_MS) else player.next() },
-            listen(previousTrackCommand) { if (inBook(player.core.book.value.current)) skip(-BOOK_SKIP_MS) else player.previous() },
+            listen(playCommand) { play() },
+            listen(pauseCommand) { pause() },
+            listen(togglePlayPauseCommand) { if (player.transport.value.playing) pause() else play() },
+            listen(nextTrackCommand) { if (inBook(player.core.book.value.current)) skip(BOOK_SKIP_MS) else player.next().let { answer() } },
+            listen(previousTrackCommand) { if (inBook(player.core.book.value.current)) skip(-BOOK_SKIP_MS) else player.previous().let { answer() } },
             listen(skipForwardCommand) { skip(BOOK_SKIP_MS) },
             listen(skipBackwardCommand) { skip(-BOOK_SKIP_MS) },
-            listen(changePlaybackPositionCommand) { seconds -> if (seconds != null) player.seekTo((seconds * 1_000).toLong()) },
+            listen(changePlaybackPositionCommand) { seconds ->
+                if (seconds != null) player.seekTo((seconds * 1_000).toLong())
+                answer()
+            },
         )
     }
 
-    private fun skip(deltaMs: Long) {
-        val ui = shown() ?: return
-        player.seekTo(seekTarget(ui.positionAt(nowMs()), ui.durationMs, deltaMs))
+    private fun play(): MPRemoteCommandHandlerStatus {
+        player.setPlayWhenReady(true)
+        return answer()
     }
+
+    private fun pause(): MPRemoteCommandHandlerStatus {
+        player.setPlayWhenReady(false)
+        return answer()
+    }
+
+    private fun skip(deltaMs: Long): MPRemoteCommandHandlerStatus {
+        shown()?.let { player.seekTo(seekTarget(it.positionAt(nowMs()), it.durationMs, deltaMs)) }
+        return answer()
+    }
+
+    private fun answer(): MPRemoteCommandHandlerStatus = MPRemoteCommandHandlerStatusSuccess
 
     /** After a media services reset. Apple doesn't say whether iOS still has the buttons and the song then. */
     fun again() {
@@ -187,12 +204,14 @@ internal class NowPlaying(
     }
 }
 
-/** [pressed] at each press of [command] on the main thread, with the place in seconds it asks for, if it does; what comes back ends that. */
-internal fun listenTo(command: MPRemoteCommand, pressed: (Double?) -> Unit): () -> Unit {
+/** [pressed] at each press of [command] on the main thread, with the place in seconds it asks for, if it does, and its answer to iOS; what comes back ends that. */
+internal fun listenTo(command: MPRemoteCommand, pressed: (Double?) -> MPRemoteCommandHandlerStatus): () -> Unit {
     val target = command.addTargetWithHandler { event ->
         val seconds = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
-        // Apple names no thread for it.
-        if (NSThread.isMainThread) pressed(seconds) else dispatch_async(dispatch_get_main_queue()) { pressed(seconds) }
+        if (NSThread.isMainThread) return@addTargetWithHandler pressed(seconds)
+        // Apple names no thread for it. Not waited for: iOS may hold a lock of its own that the main thread wants.
+        phoneLog("a button told off the main thread")
+        dispatch_async(dispatch_get_main_queue()) { pressed(seconds) }
         MPRemoteCommandHandlerStatusSuccess
     }
     return { command.removeTarget(target) }

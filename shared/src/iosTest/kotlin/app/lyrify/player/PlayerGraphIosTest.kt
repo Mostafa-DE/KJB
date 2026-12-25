@@ -79,6 +79,11 @@ import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
 import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import platform.MediaPlayer.MPRemoteCommand
 import platform.MediaPlayer.MPRemoteCommandCenter
+import platform.MediaPlayer.MPRemoteCommandHandlerStatus
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoActionableNowPlayingItem
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoSuchContent
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
@@ -172,7 +177,10 @@ class PlayerGraphIosTest {
     private var clockAsked = false
 
     /** What each of iOS's buttons does now, for a test to press. */
-    private val pressed = mutableMapOf<MPRemoteCommand, (Double?) -> Unit>()
+    private val pressed = mutableMapOf<MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus>()
+
+    /** iOS gives KJB no sound. */
+    private var refuses = false
 
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged else fixture(it) }
 
@@ -220,7 +228,7 @@ class PlayerGraphIosTest {
         override val taskLeftMs = 30_000L
         override val othersSound: Boolean get() = others
 
-        override fun activate(): Boolean = true.also { asked += "activate" }
+        override fun activate(): Boolean = !refuses.also { asked += "activate" }
 
         override fun deactivate() {
             asked += "deactivate, engine running ${this@PlayerGraphIosTest.output.engine.running}"
@@ -1588,7 +1596,7 @@ class PlayerGraphIosTest {
 
     private val buttons get() = MPRemoteCommandCenter.sharedCommandCenter()
 
-    private fun press(button: MPRemoteCommand, seconds: Double? = null) = pressed.getValue(button)(seconds)
+    private fun press(button: MPRemoteCommand, seconds: Double? = null): MPRemoteCommandHandlerStatus = pressed.getValue(button)(seconds)
 
     /** A queue of [songs] loaded, nothing asked to play. */
     private fun paused(source: QueueSource = QueueSource(SourceKind.PICKED, "picked", "")): IosPlayerGraph = player().also { player ->
@@ -1665,7 +1673,7 @@ class PlayerGraphIosTest {
         fun rates() = listOf(MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingInfoPropertyDefaultPlaybackRate).map { shownNumber(it)?.toFloat() }
         assertEquals(listOf<Float?>(0.95f, 0.95f), rates())
         // Beside the player's own, which tells no more while it only plays.
-        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), MutableStateFlow(Speed(0.95f)), { null }, scope) { _, _ -> {} }
+        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), MutableStateFlow(Speed(0.95f)), { null }, scope) { _, _ -> { } }
         assertEquals(listOf<Float?>(1f, 1f), rates())
         inCamp.close()
     }
@@ -1741,17 +1749,51 @@ class PlayerGraphIosTest {
 
     @Test
     fun `the lock screen gets a song's cover and never the one of a song skipped past`() {
-        songs = listOf("kelp.mp3", "first-48-mono.wav", "second-44-stereo.wav").map { song("Music/$it") }
+        songs = listOf(song("Music/first-48-mono.wav"), song("Music/kelp.mp3", title = "Kelp Lighthouse"), song("Music/second-44-stereo.wav"))
         val player = paused()
+        player.next()
+        assertEquals<List<Any?>>(listOf("Kelp Lighthouse", null), listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtwork).map { shown?.get(it) }, "the words wait for no cover")
+        // Its cover's read began, and is not waited for.
+        player.next()
+        assertFalse(mainUntil(1.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "the cover of the song skipped past")
+        player.previous()
         assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
         val cover = shown?.get(MPMediaItemPropertyArtwork) as MPMediaItemArtwork
         assertNotNull(cover.imageWithSize(cover.bounds.useContents { CGSizeMake(size.width, size.height) }))
         player.next()
         assertNull(shown?.get(MPMediaItemPropertyArtwork), "the cover of the song before")
-        // Its read begins, and is not waited for.
-        player.previous()
-        player.next()
-        assertFalse(mainUntil(1.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "the cover of the song skipped past")
+    }
+
+    @Test
+    fun `a button pressed with nothing to play or a song whose file is gone answers so`() {
+        val empty = player(read = false)
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand), "the songs are not read yet")
+        library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        until("the queues read") { empty.core.ready.value }
+        assertEquals(8, pressed.size)
+        assertEquals(setOf(MPRemoteCommandHandlerStatusNoActionableNowPlayingItem), pressed.values.map { it(1.0) }.toSet())
+        closed()
+
+        songs = listOf(song("Music/gone.wav"))
+        val gone = paused()
+        assertEquals(MPRemoteCommandHandlerStatusNoSuchContent, press(buttons.playCommand))
+        assertEquals(false to 0.0, gone.engine.playWhenReady to shownRate())
+    }
+
+    @Test
+    fun `a Play iOS gives no sound for shows paused again`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        refuses = true
+        for (button in listOf(buttons.playCommand, buttons.togglePlayPauseCommand)) {
+            // As iOS may show it from the tap on.
+            MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = checkNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
+            assertEquals(MPRemoteCommandHandlerStatusCommandFailed, press(button))
+            assertEquals(false to 0.0, player.engine.playWhenReady to shownRate())
+        }
+        refuses = false
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand))
+        assertTrue(player.engine.playWhenReady)
     }
 
     @Test

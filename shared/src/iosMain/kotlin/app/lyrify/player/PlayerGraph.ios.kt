@@ -52,6 +52,7 @@ import okio.Path
 import platform.Foundation.NSLog
 import platform.Foundation.NSNotificationCenter
 import platform.MediaPlayer.MPRemoteCommand
+import platform.MediaPlayer.MPRemoteCommandHandlerStatus
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationState
 import platform.darwin.dispatch_async
@@ -94,7 +95,7 @@ class IosPlayerGraph(
     /** Told whether sound keeps KJB running ([SlotEngine.rendering]), on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
     tellPlaying: (Boolean) -> Unit = { IosHuddleGraph.sounding.value = it },
     /** Has a button of the lock screen, a car or headphones heard, till what comes back is called ([NowPlaying]); a fake in tests, where nothing presses one. */
-    listen: (MPRemoteCommand, (Double?) -> Unit) -> () -> Unit = ::listenTo,
+    listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit = ::listenTo,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
