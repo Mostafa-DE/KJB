@@ -273,6 +273,8 @@ internal actual fun SheetWindowExit() = Unit
 
 internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change, at - change.position)
 
+internal actual val dragsReadTheScreen: Boolean = false
+
 @Composable
 @HiddenFromObjC
 actual fun PlainDialogWindow(platformDim: Boolean) = Unit
