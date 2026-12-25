@@ -124,8 +124,9 @@ class SentToYouTest {
         assertEquals(1 to 0, cardsNote(listOf(wrenNew, wrenMissing), emptyMap()))
         assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.FAILED)))
         assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("auk", ember, FileStage.WAITING)), "another friend's file is not theirs")
-        val opus = arriving("wren", ember, FileStage.SAVED).mapValues { it.value.copy(saved = "kjb-docs:/Ember.opus") }
-        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), opus), "saved, and the iPhone can't play it")
+        fun saved(path: String) = arriving("wren", ember, FileStage.SAVED).mapValues { it.value.copy(saved = path) }
+        assertEquals(1 to 0, cardsNote(listOf(wrenMissing), saved("kjb-docs:/Ember.opus")), "saved, and the iPhone can't play it")
+        assertEquals(0 to 1, cardsNote(listOf(wrenMissing), saved("/storage/emulated/0/Music/kjb/Ember.opus")), "Android plays it, so it is on its way")
         assertEquals(1 to 0, cardsNote(listOf(wrenMissing), arriving("wren", ember, FileStage.WAITING, at = 1) + arriving("wren", ember, FileStage.EXPIRED, at = 2)), "the newest file says")
     }
 
