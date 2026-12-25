@@ -154,7 +154,7 @@ interface UiGraph {
 
     /**
      * [lines] as one text to select words in, with Quote and Copy all lyrics ([StillLyrics], and [SyncedLyrics] once a line
-     * is [held]); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
+     * is [held], only while [UiFeatures.selectLyrics] is on); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
      * LyricsSelection.kt's SelectableLyrics, till U3f's f-4 moves it and drops this.
      */
     @Composable

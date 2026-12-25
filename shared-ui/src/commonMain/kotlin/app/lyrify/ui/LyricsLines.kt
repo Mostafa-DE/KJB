@@ -272,7 +272,7 @@ fun followed(follow: LyricsFollow, from: LinePlace, to: Int, lines: List<LrcLine
  * scroll that keeps the line playing at the frame's anchor ([followLine]): after a seek or a tap on a line at once, but
  * never while a finger is on it, and for [LEAVE_ALONE_MS] after the user scrolls ([LyricsFollow]); TalkBack's exploring
  * finger and its scrolls count as a touch. With reduced motion the list moves at once and the colours switch. With the song [ui] plays (the player, full lyrics; null on the lock
- * screen, where nothing is selected), a hold on a line selects its words: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
+ * screen, where nothing is selected), a hold on a line selects its words where [UiFeatures.selectLyrics]: the lines become text in place ([SelectableLyrics], [entry] for Copy all lyrics),
  * the word held selected with your phone's text menu, still until nothing is selected; a tap still goes to a line.
  */
 @HiddenFromObjC
@@ -457,7 +457,7 @@ fun SyncedLyrics(
                         // Where its words show now, for the text to show them there.
                         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
                         if (item != null) held = HeldLine(i, item.offset - list.layoutInfo.viewportStartOffset + with(density) { LINE_PADDING_V.roundToPx() }, landed.value)
-                    }.takeIf { ui != null },
+                    }.takeIf { ui != null && LocalUiGraph.current.features.selectLyrics },
                 ) {
                     if (taps.value) {
                         follow = follow.tapped()
