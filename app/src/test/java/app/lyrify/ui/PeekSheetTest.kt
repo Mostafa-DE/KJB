@@ -660,6 +660,8 @@ class PeekSheetTest {
         assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
         readAgain()
         waits(sharedWords("huddle_accept_title", "Kit"))
+        compose.waitForIdle()
+        assertEquals("its own time, whatever the sheet does", "Couldn't read Huddle", toasts.current?.toast?.text)
     }
 
     @Test
