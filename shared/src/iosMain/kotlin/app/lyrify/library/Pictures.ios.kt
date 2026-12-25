@@ -49,7 +49,7 @@ import kotlin.native.HiddenFromObjC
 fun scaledCover(bytes: ByteArray, px: Int): CGImageRef? =
     scaledIn(bytes, turned = true) { shorter, longer -> if (shorter.toLong() * longer > COVER_PIXELS_MAX) null else min(longer, px) }
 
-/** 8000 x 8000: 256 MB should ImageIO hold it whole while it scales it. The screens scale one at a time (IosCovers), the lock screen one and Huddle one for friends, so three at the most. */
+/** 8000 x 8000: 256 MB should ImageIO hold it whole while it scales it. The screens scale one at a time (IosCovers), the lock screen one and Huddle one for friends; a photo picked for Huddle comes on top. */
 internal const val COVER_PIXELS_MAX = 64_000_000L
 
 /** [scaled], of the picture that is [bytes]. */

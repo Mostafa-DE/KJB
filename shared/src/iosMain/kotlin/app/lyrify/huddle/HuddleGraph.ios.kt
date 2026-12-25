@@ -323,11 +323,14 @@ class IosHuddleGraph(
     /**
      * The library's cover of the song at [path], its own or its folder's, as friends get it: as Android's HuddleGraph.plays
      * makes it, square from its middle, at the best of [Messages.COVER_QUALITIES] within [Messages.COVER_MAX_BYTES]. Null when
-     * it can't be read now: [Huddle.listening] asks again.
+     * it can't be read or drawn now: [Huddle.listening] asks again. None for a song played from a Camp's file, as on Android.
      */
-    private fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
-        val found = SongPicture.of(path, library.source.fileOf(SongRef(path)), null)?.let(picture) ?: return null
-        return (found as? CoverFound.Own)?.let { friendsCover(it.cover) }?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
+    internal fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
+        if (path.startsWith("$SONG_FILE_SCHEME://")) return CoverFound.NoArt
+        return when (val found = SongPicture.of(path, library.source.fileOf(SongRef(path)), null)?.let(picture)) {
+            is CoverFound.Own -> friendsCover(found.cover)
+            else -> found
+        }
     }
 
     /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
@@ -742,12 +745,18 @@ fun pushToken(token: String?) {
     if (token != null) IosHuddleGraph.graph().told(token)
 }
 
-/** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide and never enlarged, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
-internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
+/**
+ * [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide and never enlarged, as a JPEG within
+ * [Messages.COVER_MAX_BYTES]. None when no quality fits or its header claims over [COVER_PIXELS_MAX]; null when it could not
+ * be drawn.
+ */
+internal fun friendsCover(own: ByteArray): CoverFound<ByteArray>? = autoreleasepool {
+    var over = false
     val scaled = scaledIn(own, turned = true) { shorter, longer ->
+        over = shorter.toLong() * longer > COVER_PIXELS_MAX
         // Rounded up: the shorter side has all the square needs.
-        if (shorter.toLong() * longer > COVER_PIXELS_MAX) null else ((longer.toLong() * min(shorter, Messages.COVER_PX) + shorter - 1) / shorter).toInt()
-    } ?: return@autoreleasepool null
+        if (over) null else ((longer.toLong() * min(shorter, Messages.COVER_PX) + shorter - 1) / shorter).toInt()
+    } ?: return@autoreleasepool if (over) CoverFound.NoArt else null
     val cover = UIImage.imageWithCGImage(scaled)
     CGImageRelease(scaled)
     val (width, height) = cover.size.useContents { width to height }
@@ -759,8 +768,9 @@ internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
     }
     val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { cover.drawInRect(CGRectMake((side - width) / 2, (side - height) / 2, width, height)) }
     Messages.COVER_QUALITIES.firstNotNullOfOrNull { quality ->
-        UIImageJPEGRepresentation(square, quality / 100.0)?.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
-    }
+        val jpeg = UIImageJPEGRepresentation(square, quality / 100.0) ?: return@autoreleasepool null
+        jpeg.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
+    }?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
 }
 
 /** A UI test's network: every request goes nowhere. */
