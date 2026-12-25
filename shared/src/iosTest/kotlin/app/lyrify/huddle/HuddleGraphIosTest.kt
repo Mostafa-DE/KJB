@@ -305,12 +305,16 @@ class HuddleGraphIosTest {
      * [other], with Huddle's clock telling the time as it is. In ms with a fraction, as Huddle's own: samples in whole ms can
      * contradict each other when an answer takes far less than one.
      */
-    private fun clocked(other: HttpPort) = HttpPort { request ->
-        if (request.url.endsWith("/clock")) {
-            val at = Clock.System.now()
-            HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
-        } else {
-            other.exchange(request)
+    private fun clocked(other: HttpPort): HttpPort {
+        // At this phone's own pace: a date being corrected runs off it, and samples that short contradict each other then too.
+        val serverAhead = Clock.System.now().toEpochMilliseconds() * 1_000_000 - sinceBootNanos()
+        return HttpPort { request ->
+            if (request.url.endsWith("/clock")) {
+                val at = serverAhead + sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+            } else {
+                other.exchange(request)
+            }
         }
     }
 
