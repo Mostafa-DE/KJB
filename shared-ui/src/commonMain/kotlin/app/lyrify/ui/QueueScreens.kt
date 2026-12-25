@@ -429,7 +429,7 @@ fun OneQueuePage(id: String) {
         }
     }
     QueueDialogs(dialog, if (dialog == QueueDialog.SAVE_AS_PLAYLIST) saving ?: shown else queue, book, connection, onDone = { dialog = null }, onDeleting = { leaving = it })
-    rememberLibraryUi()?.let { graph.SongSheetsSlot(sheets, it) {} }
+    SongSheetsHost(sheets)
 }
 
 /**
@@ -660,7 +660,7 @@ fun QueueSheet(onClose: () -> Unit) {
         if (saving) SaveAsPlaylistDialog(queue, connection) { saving = false }
         HeartPops(doubleTaps)
     }
-    rememberLibraryUi()?.let { graph.SongSheetsSlot(sheets, it) {} }
+    SongSheetsHost(sheets)
 }
 
 /**

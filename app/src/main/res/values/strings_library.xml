@@ -34,7 +34,6 @@
     <string name="lib_unreadable">Turn on All files access in Settings.</string>
     <!-- The Favourites row at the top of Songs, with no favourite songs. -->
     <string name="lib_none_yet">None yet</string>
-    <string name="lib_queues">Queues</string>
     <string name="lib_built_for_you">Built for you</string>
     <string name="lib_favourites">Favourites</string>
     <string name="lib_most_played">Most played</string>
@@ -95,13 +94,6 @@
     <string name="lib_make_synced">Make synced</string>
     <string name="lib_edit_timing">Edit timing</string>
     <string name="lib_lyrics_unknown">KJB looks for lyrics when the song plays.</string>
-
-    <!-- Add to -->
-    <string name="lib_add_to_title">Add to</string>
-    <string name="lib_add_to_queue">Add to queue</string>
-    <string name="lib_add_to_end">Add to end</string>
-    <string name="lib_new_queue">New queue</string>
-    <string name="lib_added">Added</string>
 
     <!-- A queue's swipe -->
     <string name="lib_more">More</string>

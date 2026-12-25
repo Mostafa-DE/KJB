@@ -14,7 +14,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -23,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -54,6 +57,7 @@ import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
+import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
@@ -63,6 +67,7 @@ import app.lyrify.stats.PlayStats
 import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -70,6 +75,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -166,7 +172,7 @@ class SongMenuSheetTest {
             compose.onNodeWithText("Up to 10 songs at a time", useUnmergedTree = true).assertExists()
             compose.runOnIdle { sheets.show(OpenSheet.AddTo(listOf(bell.ref), null, "Tide Bell")) }
             compose.waitForIdle()
-            compose.onNodeWithText(text(R.string.camp_add), useUnmergedTree = true).performClick()
+            compose.onNodeWithText(sharedWords("camp_add"), useUnmergedTree = true).performClick()
             settle()
             // With no player here the Camp cannot read the song: the toast says it did not go.
             compose.onNodeWithText(sharedWords("camp_not_added")).assertExists()
@@ -242,6 +248,223 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun whereAFeatureIsOffNoSheetHasItsRowsAndItsSlotsAreNotAsked() {
+        var on by mutableStateOf(true)
+        val sheets = SongSheets()
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app, on) {
+                object : UiGraph by app {
+                    override val features = if (on) app.features else app.features.copy(tones = false, tagEditing = false, coversTags = false, trash = false, sendSongs = false, playCounts = false, suggestions = false, books = false, lyricsLookup = false)
+                    override val songTools = object : SongTools by app.songTools!! {
+                        @Composable
+                        override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = if (on) app.songTools!!.rememberMoveToTrash() else error("asked for a trash")
+
+                        @Composable
+                        override fun rememberSongPlays(song: SongRef): PlaysInfo? = if (on) app.songTools!!.rememberSongPlays(song) else error("asked for plays")
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(on) { SongSheetsHost(sheets, ui) } } }
+        }
+        // Each sheet's rows, those of the features first.
+        val rows = listOf(
+            OpenSheet.Menu(bell.ref) to (
+                listOf("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_move_to_trash") to
+                    listOf("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info", "lib_hide")
+                ),
+            OpenSheet.Info(bell.ref) to (listOf("lib_edit_tags", "lib_info_plays", "lib_lyrics") to listOf("lib_info_title", "lib_info_format")),
+            OpenSheet.More(listOf(bell.ref)) to (listOf("lib_edit_tags", "lib_move_to_trash") to listOf("lib_song_info", "lib_hide")),
+        )
+        for (has in listOf(true, false)) {
+            on = has
+            for ((sheet, words) in rows) {
+                val (featured, always) = words
+                compose.runOnIdle { sheets.show(sheet) }
+                fun shown() = (featured + always).filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
+                // Song info's plays are read off the main thread.
+                runCatching { compose.waitUntil(5_000) { shown() == if (has) featured + always else always } }
+                assertEquals("$sheet, features $has", if (has) featured + always else always, shown())
+            }
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun withoutTheAppsOwnToolsNoRowOfTheirsIsDrawnThoughEveryFeatureIsOn() {
+        queue()
+        var has by mutableStateOf(true)
+        val sheets = SongSheets()
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app, has) {
+                object : UiGraph by app {
+                    override val songTools = app.songTools.takeIf { has }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { key(has) { SongSheetsHost(sheets, ui) } } }
+        }
+        // Every row, with its words on the sheet of a suggestion in a queue: only a playlist's and the player's own aren't there.
+        val words = SheetRow.entries.associateWith { row ->
+            when (row) {
+                SheetRow.ADD_TO -> "player_menu_add_to"
+                SheetRow.SHARE -> "share"
+                SheetRow.SEND -> "huddle_send"
+                SheetRow.NOT_NOW -> "suggest_not_now"
+                SheetRow.NEVER -> "suggest_never"
+                SheetRow.WHY -> "suggest_why"
+                SheetRow.FAVOURITE -> "lib_favourite"
+                SheetRow.ALBUM -> "player_menu_album"
+                SheetRow.ARTIST -> "player_menu_artist"
+                SheetRow.MORE_LIKE -> "suggest_more_like"
+                SheetRow.PLAY_NEXT -> "lib_play_next"
+                SheetRow.KEEP_MOOD -> "suggest_keep_mood"
+                SheetRow.LYRICS -> "lib_lyrics"
+                SheetRow.TONE -> "player_menu_tone"
+                SheetRow.CUT -> "cut_row"
+                SheetRow.SONG_INFO -> "lib_song_info"
+                SheetRow.EDIT_TAGS -> "lib_edit_tags"
+                SheetRow.COVERS_TAGS -> "tools_covers"
+                SheetRow.BOOK -> "book_mark"
+                SheetRow.REMOVE_FROM_QUEUE -> "lib_remove_from_queue"
+                SheetRow.HIDE -> "lib_hide"
+                SheetRow.MOVE_TO_TRASH -> "lib_move_to_trash"
+                SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER -> null
+            }
+        }.filterValues { it != null }
+        fun there(word: String) = compose.onAllNodesWithText(sharedWords(word)).fetchSemanticsNodes().isNotEmpty()
+        // The rows by their words, and how many things there are to tap: a row whose words went missing still counts.
+        fun drawn(tools: Boolean): Pair<Set<SheetRow>, Int> {
+            compose.runOnIdle {
+                has = tools
+                sheets.show(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
+            }
+            compose.waitForIdle()
+            return words.filterValues { there(it!!) }.keys to compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().size
+        }
+        val (every, taps) = drawn(tools = true)
+        assertEquals(words.keys, every)
+        val theirs = setOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.MOVE_TO_TRASH)
+        assertEquals(words.keys - theirs to taps - theirs.size, drawn(tools = false))
+        // Song info's plays, and Move to trash of a selection.
+        compose.runOnIdle { sheets.show(OpenSheet.Info(bell.ref)) }
+        compose.waitForIdle()
+        assertEquals(listOf("lib_info_format"), listOf("lib_info_format", "lib_info_plays").filter(::there))
+        compose.runOnIdle { sheets.show(OpenSheet.More(listOf(bell.ref))) }
+        compose.waitForIdle()
+        assertEquals(listOf("lib_hide"), listOf("lib_hide", "lib_move_to_trash").filter(::there))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun whatThisPhonesOwnToolsDoIsAskedOfTheGraphForTheSheetsSong() {
+        val asked = mutableListOf<String>()
+        var acted = 0
+        lateinit var toasts: ToastState
+        val sheets = SongSheets()
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val songTools = object : SongTools by app.songTools!! {
+                        override fun openSongCoversTags(song: Song, nav: Navigator) {
+                            asked += "covers ${song.title}"
+                        }
+
+                        @Composable
+                        override fun ToneEditorFor(song: Song, entry: LedgerEntry?, onSaved: (Toast) -> Unit, onClose: () -> Unit) = LaunchedEffect(Unit) { onSaved(Toast("a tone of ${song.title}")) }
+
+                        @Composable
+                        override fun CutEditorFor(song: Song, onSaved: (Toast) -> Unit, onClose: () -> Unit) = LaunchedEffect(Unit) { onSaved(Toast("a cut of ${song.title}")) }
+
+                        @Composable
+                        override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = { songs, onActed ->
+                            asked += "trash ${songs?.map { it.title }}"
+                            onActed()
+                        }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SongSheetsHost(sheets, ui) { acted++ }
+                }
+            }
+        }
+        fun row(words: String) {
+            compose.runOnIdle { sheets.show(OpenSheet.Menu(bell.ref)) }
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords(words)).performScrollTo().performClick()
+            compose.waitForIdle()
+        }
+        row("tools_covers")
+        assertEquals(listOf("covers Tide Bell") to null, asked to sheets.open)
+        row("player_menu_tone")
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a tone of Tide Bell" }
+        assertNull(sheets.open)
+        compose.runOnIdle { toasts.current?.dismiss() }
+        row("cut_row")
+        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a cut of Tide Bell" }
+        assertNull(sheets.open)
+        asked.clear()
+        // Asked for nothing till KJB's own dialog said yes, and a song gone meanwhile stops them all.
+        for (songs in listOf(listOf(lantern.ref, bell.ref), listOf(lantern.ref, SongRef("Music/Made Up/Gone.mp3")))) {
+            compose.runOnIdle { sheets.show(OpenSheet.Trash(songs)) }
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
+            compose.waitForIdle()
+            assertNull(sheets.open)
+        }
+        assertEquals(listOf("trash [Paper Lantern, Tide Bell]", "trash null"), asked)
+        assertEquals(2, acted)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun coversAndTagsOnASongsSheetOpensTheReview() {
+        lateinit var nav: Navigator
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref))
+        compose.setContent {
+            Shell {
+                nav = LocalNavigator.current
+                SongSheetsHost(sheets, ui)
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("tools_covers")).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(Page.CoversTags) to null, nav.state.pages to sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun notNowTakesASuggestionOutOfItsQueueAndTheGraphGetsTheWayBack() {
+        queue()
+        val held = mutableListOf<Pair<SongRef, Boolean>>()
+        var back: Undo? = null
+        val sheets = SongSheets(OpenSheet.Menu(bell.ref, SheetPlace.Queue("made-up queue", 2)))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val songTools = object : SongTools by app.songTools!! {
+                        override suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?) {
+                            held += song to never
+                            back = taken
+                        }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) { Shell { SongSheetsHost(sheets, ui) } }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("suggest_not_now")).performClick()
+        settle()
+        assertEquals(listOf(bell.ref to false), held)
+        assertEquals(listOf(1L), book().items.map { it.uid })
+        compose.runOnUiThread { back?.undo() }
+        settle()
+        assertEquals(listOf(1L, 2L), book().items.map { it.uid })
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun theSelectionsBarAddsItsSongsAsPickedWithHowMany() {
         val sheets = SongSheets()
         lateinit var nav: Navigator
@@ -311,6 +534,48 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aSecondTapOnShareWhileTheSongsFilesAreLookedUpSharesNothingMore() {
+        var asked = 0
+        val answers = Channel<Shared>()
+        val picked = SongSelection(setOf(lantern.path, bell.path))
+        lateinit var toasts: ToastState
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val shareSheet = object : ShareSheet {
+                        override fun shareText(text: String): Boolean = error("a selection shares no text")
+
+                        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared {
+                            asked++
+                            return answers.receive()
+                        }
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    toasts = LocalToasts.current
+                    SelectionHost(picked, listOf(lantern, bell), loaded = true, ui, SongSheets()) {}
+                    LocalNavigator.current.selectionBar?.invoke()
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun tap() {
+            compose.onNodeWithText(sharedWords("share")).performClick()
+            compose.waitForIdle()
+        }
+        repeat(2) { tap() }
+        assertEquals(1, asked)
+        answers.trySend(Shared.TooMany)
+        compose.waitUntil(5_000) { toasts.current != null }
+        // Answered: the next tap shares again, the message still up.
+        tap()
+        assertEquals(2, asked)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun aSongsLyricsSheetOffersSearchMyselfWhenNoLookupFoundLyricsAndItOpensTheSearch() {
         // u5fix: from Library or Search, a song with no lyrics had a sentence and no action; Search myself was only on the
         // player. Each status that leaves the song without lyrics KJB can find by itself offers it, and no other does: a
@@ -359,7 +624,9 @@ class SongMenuSheetTest {
                     return super.getApplicationContext()
                 }
             }
-            compose.setContent { Shell { CompositionLocalProvider(LocalContext provides watched) { SongSheetsHost(sheets, books) } } }
+            compose.setContent {
+                Shell { CompositionLocalProvider(LocalContext provides watched) { CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(LocalToasts.current)) { SongSheetsHost(sheets, books) } } }
+            }
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("Media3 asked for the first song", media3Asked.get())
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
@@ -461,7 +728,7 @@ class SongMenuSheetTest {
         more("Tide Bell")
         compose.onNodeWithText(sharedWords("player_menu_add_to")).performClick()
         compose.waitForIdle()
-        compose.onNodeWithText(text(R.string.lib_add_to_title)).assertExists()
+        compose.onNodeWithText(sharedWords("lib_add_to_title")).assertExists()
         compose.onAllNodesWithText(sharedWords("player_menu_go_to")).assertCountEquals(0)
         compose.activity.onBackPressedDispatcher.onBackPressed()
         compose.waitForIdle()
@@ -492,7 +759,8 @@ class SongMenuSheetTest {
             val plain = bell.copy(ref = SongRef("$folder/02 Tide Bell.mp3"))
             val both = LibraryUi(LibraryState.Ready(Library.of(listOf(synced, plain), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
             val sheets = SongSheets(null)
-            compose.setContent { Shell { SongSheetsHost(sheets, both) } }
+            // The shell's graph, from the activity: a share sheet opens over it.
+            compose.setContent { Shell { CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(LocalToasts.current)) { SongSheetsHost(sheets, both) } } }
 
             fun shareLyrics(song: Song) {
                 compose.runOnIdle { sheets.show(OpenSheet.Menu(song.ref, SheetPlace.List)) }

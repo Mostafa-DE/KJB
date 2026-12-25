@@ -180,7 +180,7 @@ fun SongPageFrame(
             }
         }
     }
-    graph.SongSheetsSlot(sheets, ui) { selection = SongSelection() }
+    SongSheetsHost(sheets, ui) { selection = SongSelection() }
     sheet(list)
 }
 

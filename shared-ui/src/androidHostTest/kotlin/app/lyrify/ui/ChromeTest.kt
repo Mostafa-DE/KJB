@@ -54,6 +54,7 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
@@ -763,11 +764,9 @@ class ChromeTest {
         override val books: BookStore get() = error("ChromeTest reads no books")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
-        @Composable
-        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+        override val songTools: SongTools? get() = error("ChromeTest opens no song sheet")
 
-        @Composable
-        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
+        override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = error("ChromeTest shares nothing")
 
         @Composable
         override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")

@@ -68,6 +68,8 @@ import app.lyrify.dupes.TrashAsk
 import app.lyrify.dupes.TrashStep
 import app.lyrify.dupes.Trashed
 import app.lyrify.dupes.duplicates
+import app.lyrify.dupes.trashFile
+import app.lyrify.library.Song
 import app.lyrify.logFailures
 import app.lyrify.lyrics.TrackNames
 import kotlinx.coroutines.CoroutineScope
@@ -291,6 +293,34 @@ fun rememberPhoneTrash(songTrash: SongTrash, toasts: ToastState): (List<Long>, B
                         toasts.say(resources, R.string.dupes_trash_failed)
                     }
                 }
+            }
+        }
+    }
+}
+
+/** [SongTools.rememberMoveToTrash]: KJB's own dialog said yes, so the shared trash flow asks the phone ([rememberPhoneTrash]). */
+@Composable
+fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit {
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val trash = rememberDuplicates().trash
+    val phoneTrash = rememberPhoneTrash(trash, toasts)
+    return { songs, onActed ->
+        val files = songs?.let { all -> all.mapNotNull(::trashFile).takeIf { it.size == all.size } }
+        scope.launch {
+            if (files == null || !trash.ask(files)) {
+                toasts.say(resources, R.string.dupes_trash_failed)
+                return@launch
+            }
+            when (val confirmation = trash.confirm(files)) {
+                is Confirmation.Ask -> {
+                    onActed()
+                    phoneTrash(confirmation.ids, true)
+                }
+                Confirmation.Changed -> toasts.say(resources, R.string.lib_trash_changed)
+                Confirmation.Unavailable -> toasts.say(resources, R.string.dupes_trash_failed)
+                Confirmation.NotAsked -> Unit
             }
         }
     }

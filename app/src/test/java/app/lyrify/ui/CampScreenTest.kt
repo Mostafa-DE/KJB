@@ -481,7 +481,7 @@ class CampScreenTest {
         // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("fun CampAnswerSheets(")
-        assertTrue(answers.contains("graph.rememberTrashSheets { trashing?.let(camp::settled) }"))
+        assertTrue(answers.contains("SongSheetsHost(it) { trashing?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }

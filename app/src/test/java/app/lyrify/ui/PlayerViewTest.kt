@@ -7,7 +7,6 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -44,6 +43,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -66,6 +66,7 @@ import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -874,8 +875,7 @@ class PlayerViewTest {
                 @Composable
                 override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = lyricsShare(lrc = null, entry).also { asked = path }
 
-                @Composable
-                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
             }
         }) { CompositionLocalProvider(LocalLedger provides rememberUpdatedState(ledger)) { PlayerView(Settings()) } }
         assertEquals(lantern.path, asked)
@@ -884,8 +884,9 @@ class PlayerViewTest {
         compose.onNodeWithText(sharedWords("share")).performClick()
         compose.waitForIdle()
         compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
-        compose.waitForIdle()
-        compose.onNodeWithText("sheet ${OpenSheet.ShareLyrics(lantern.ref, synced = false)}").assertExists()
+        // The song sheets' own, for plain lyrics: as text, no file.
+        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription("As text, The words, without times").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Lyrics file, The synced .lrc, as it is").assertDoesNotExist()
     }
 
     @OptIn(DelicateCoilApi::class)

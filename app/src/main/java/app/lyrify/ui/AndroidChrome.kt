@@ -117,6 +117,10 @@ fun ComponentActivity.setKjbContent(toasts: ToastState? = null, content: @Compos
     CompositionLocalProvider(LocalToasts provides (toasts ?: rememberToastState(LocalAccessibilityManager.current))) { content() }
 }
 
+/** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
+@StringRes
+internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
+
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
 suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =
     show(messageToast(message, resources.getString(message, *args)))

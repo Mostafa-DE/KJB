@@ -5,7 +5,6 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -59,6 +58,7 @@ import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
@@ -554,8 +554,7 @@ class PlayerExtrasRowTest {
                 }
             }
 
-            @Composable
-            override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(playing), Settings())))
         }
         val item = QueueItem(uid = 1, song = playing.ref)
         val queue = Queue("q", QueueSource(SourceKind.SONGS, "songs", ""), listOf(item))
@@ -570,7 +569,7 @@ class PlayerExtrasRowTest {
         route(PlayerRoute.SONG_INFO)
         compose.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            compose.onAllNodesWithText("sheet ${OpenSheet.Info(playing.ref)}").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(sharedWords("lib_info_title")) and hasText("Copper Sky")).fetchSemanticsNodes().isNotEmpty()
         }
         route(PlayerRoute.SHARE)
         // A song the library does not know has no file to share: the player says so.
@@ -591,11 +590,7 @@ class PlayerExtrasRowTest {
         val before = made.get(StatsGraph)
         made.set(StatsGraph, InteractionLog(kept, noting))
         try {
-            // The app's own graph, without the song sheet itself.
-            val graph = object : UiGraph by AndroidUiGraph(activity, activity.resources, toasts) {
-                @Composable
-                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
-            }
+            val graph = AndroidUiGraph(activity, activity.resources, toasts)
             val ui = moodUi(seed)
             val sheets = sheets(ui, graph)
             compose.runOnIdle { assertTrue(sheets.route(PlayerRoute.SONG_INFO, ui, Settings().library, null)) }

@@ -247,19 +247,8 @@ internal object IosUiGraph : UiGraph {
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
-    /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
-    @Composable
-    override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = NoTrashSheets
-
-    private object NoTrashSheets : TrashSheets {
-        override val open: Boolean = false
-
-        override fun show(songs: List<SongRef>) = Unit
-    }
-
-    /** None till U4c's c-3. */
-    @Composable
-    override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
+    /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
+    override val songTools: SongTools? = null
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
@@ -316,6 +305,9 @@ internal object IosUiGraph : UiGraph {
     /** None yet: the iPhone's Share is the song's file alone. */
     @Composable
     override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
+    /** Never asked: [rememberLyricsShare] gives none. */
+    override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = Shared.NoLyrics
 
     /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
     @Composable

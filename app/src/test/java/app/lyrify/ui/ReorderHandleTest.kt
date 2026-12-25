@@ -771,11 +771,11 @@ class ReorderHandleTest {
                 adding = true
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("camp_add"), useUnmergedTree = true).assertExists()
                     // Sense audit M-18: the host's Play next is Camp.add, as Add to the Camp is.
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_queue))
-                    absent(words(R.string.lib_add_to_end))
+                    absent(sharedWords("lib_add_to_queue"))
+                    absent(sharedWords("lib_add_to_end"))
                 } finally {
                     adding = false
                     settle()
@@ -1139,7 +1139,7 @@ class ReorderHandleTest {
                 settle()
                 try {
                     compose.onNodeWithText(words(R.string.lib_play_next), useUnmergedTree = true).assertExists()
-                    compose.onNodeWithText(words(R.string.lib_add_to_end), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("lib_add_to_end"), useUnmergedTree = true).assertExists()
                 } finally {
                     adding = false
                     settle()
@@ -1179,9 +1179,9 @@ class ReorderHandleTest {
                 settle()
                 try {
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_end))
-                    absent(words(R.string.lib_add_to_queue))
-                    absent(words(R.string.camp_add))
+                    absent(sharedWords("lib_add_to_end"))
+                    absent(sharedWords("lib_add_to_queue"))
+                    absent(sharedWords("camp_add"))
                     absent(activity.getString(R.string.camp_queue, "Wren"))
                 } finally {
                     adding = false
@@ -1193,10 +1193,10 @@ class ReorderHandleTest {
                 adding = true
                 settle()
                 try {
-                    compose.onNodeWithText(words(R.string.camp_add), useUnmergedTree = true).assertExists()
+                    compose.onNodeWithText(sharedWords("camp_add"), useUnmergedTree = true).assertExists()
                     absent(words(R.string.lib_play_next))
-                    absent(words(R.string.lib_add_to_end))
-                    absent(words(R.string.lib_add_to_queue))
+                    absent(sharedWords("lib_add_to_end"))
+                    absent(sharedWords("lib_add_to_queue"))
                     absent(activity.getString(R.string.camp_queue, "Wren"))
                 } finally {
                     adding = false
