@@ -103,8 +103,8 @@ internal class NowPlaying(
                     cover = found
                     tell()
                 } else {
-                    // It can't be read: asked again at the next thing told.
-                    wanted.value = null
+                    // It can't be read: asked again at the next thing told, unless that is another song by now.
+                    wanted.compareAndSet(of, null)
                 }
             }
         }
