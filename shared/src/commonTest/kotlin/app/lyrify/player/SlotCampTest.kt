@@ -811,6 +811,22 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a Camp started while paused whose engine never starts says so once`() = runTest {
+        for (immediate in listOf(false, true)) {
+            val kit = IPhone(this, sim(), immediate = immediate)
+            kit.playsOwn()
+            kit.states.pause()
+            wait(1_000)
+            kit.graph.stopItself()
+            kit.graph.refuses = true
+            assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
+            wait(60_000)
+            assertFalse(kit.engine.isHeard)
+            assertEquals(listOf(true), kit.refused)
+        }
+    }
+
+    @Test
     fun `a host's Next and Previous and seek here move the Camp for everyone`() = runTest {
         for (immediate in listOf(false, true)) {
             val kit = hosting(immediate)

@@ -182,7 +182,7 @@ class IosPlayerGraph(
         refused = { inCall ->
             log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}")
             nowPlaying.refused()
-            if (states.tappedInFront) extras.say(ExtrasSaid.Refused(inCall))
+            if (states.tappedInFront) extras.say(ExtrasSaid.Refused)
         },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,

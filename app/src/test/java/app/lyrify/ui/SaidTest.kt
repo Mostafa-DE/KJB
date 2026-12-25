@@ -3,21 +3,34 @@ package app.lyrify.ui
 import android.content.Context
 import android.provider.Settings
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.library.SongRef
+import app.lyrify.player.ExtrasSaid
+import app.lyrify.player.PlayerExtras
+import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.SettingsStore
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -94,6 +107,62 @@ class SaidTest {
             assertEquals(1, undone)
             assertEquals(null, state.current)
         }
+    }
+
+    /** The iPhone's refused Play, said by the shared code the shell shows on both: no Android player says it. */
+    @Test
+    fun `a refused Play is read out over the place taken before it and the hint of the queue left comes after it`() {
+        val toasts = ToastState()
+        val left = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val told = PlayerExtras(object : SongStateStorage {
+            override suspend fun load() = SongState()
+            override suspend fun save(state: SongState) = true
+        }, CoroutineScope(Dispatchers.Unconfined))
+        val written = MutableStateFlow(false)
+        compose.setContent {
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val extras = told
+                    override val settings: SettingsStore = object : SettingsStore {
+                        override val settings = flowOf(app.lyrify.settings.Settings())
+                        override suspend fun update(change: (app.lyrify.settings.Settings) -> app.lyrify.settings.Settings) = true.also { written.value = true }
+                    }
+                    override val player = object : PlayerUiPort by app.player {
+                        override val ui = MutableStateFlow<PlayerUi?>(null)
+                        override val toRecent = left
+                        override fun attach() = Unit
+                        override fun detach() = Unit
+                    }
+                }
+            }
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) { rememberOwnNow() }
+        }
+        fun until(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.waitForIdle()
+            done()
+        }
+        // What was read off the main thread by now is on it.
+        fun settled() = repeat(20) {
+            Thread.sleep(20)
+            compose.waitForIdle()
+        }
+        val refusal = "Can't play right now. If you're on a call, try again after it."
+        compose.waitForIdle()
+        told.say(ExtrasSaid.Resumed("Music/Tide Bell.mp3", 62_000))
+        told.say(ExtrasSaid.Refused)
+        until("the refusal") { toasts.current?.toast?.text == refusal }
+        settled()
+        assertEquals(refusal, toasts.current?.toast?.text)
+        left.tryEmit(Unit)
+        until("the hint is said") { written.value }
+        settled()
+        assertEquals(refusal, toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        until("the hint") { toasts.current?.toast?.text == "Your last queue is in Recent" }
+        toasts.current?.dismiss()
+        compose.waitForIdle()
+        assertEquals(null, toasts.current)
     }
 
     @Test

@@ -1946,7 +1946,7 @@ class PlayerGraphIosTest {
         refuses = true
         player.setPlayWhenReady(true, tapped = true)
         pump()
-        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = false)), said)
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
         press(buttons.playCommand)
         press(buttons.togglePlayPauseCommand)
         post(UIApplicationDidEnterBackgroundNotification)
@@ -1964,7 +1964,7 @@ class PlayerGraphIosTest {
         refuses = true
         player.setPlayWhenReady(true, tapped = true)
         pump()
-        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = true)), said.drop(1))
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said.drop(1))
     }
 
     @Test

@@ -342,8 +342,8 @@ sealed interface ExtrasSaid {
     /** The sleep timer paused the music. */
     data object SleepEnded : ExtrasSaid
 
-    /** iOS gave no sound to a Play tapped in KJB; [inCall], as a call holds it. Not in a call there may still be one KJB was not told of. */
-    data class Refused(val inCall: Boolean) : ExtrasSaid
+    /** iOS gave no sound to a Play tapped in KJB: often for a call, but it doesn't tell a call from an alarm or Siri. */
+    data object Refused : ExtrasSaid
 }
 
 /** Where the song state is kept: `song-state.json` in the app (`SongStateFiles`), memory in tests. */

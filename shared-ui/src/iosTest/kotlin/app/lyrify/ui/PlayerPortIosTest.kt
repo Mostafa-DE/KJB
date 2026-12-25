@@ -1,10 +1,20 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.audio.OutputKey
@@ -39,11 +49,16 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.Render
 import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsStore
 import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.flowOf
@@ -54,11 +69,15 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.serialization.json.Json
 import okio.FileSystem
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** The screens' player on the iPhone ([IosPlayerPort]) over the real player and Camp, the sound and the phone faked. */
+@OptIn(ExperimentalTestApi::class)
 class PlayerPortIosTest {
     /** Counts as rendering once started, and never gets on: no sound card in a test. */
     private class Silent : NodeGraph {
@@ -109,32 +128,63 @@ class PlayerPortIosTest {
         override val taskLeftMs = 30_000L
     }
 
-    @OptIn(ExperimentalTestApi::class)
-    @Test
-    fun aPlayTappedInKjbThatIosRefusesSaysSoOnce() {
+    private val refusal = "Can't play right now. If you're on a call, try again after it."
+    private val picked = QueueSource(SourceKind.PICKED, "picked", "")
+
+    /** A phone that gives no sound once [refuses]. */
+    private class Refusing : Phone by Quiet {
+        var refuses = false
+
+        override fun activate() = !refuses
+    }
+
+    /** Whether [words] come on screen: the main queue runs meanwhile, and a message's own time stands still. */
+    private fun ComposeUiTest.comes(words: String, within: Duration = 10.seconds) = mainUntil(within) { onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty() }
+
+    /** The refusal holds its place against [next], which is shown once the refusal's time is over. */
+    private fun ComposeUiTest.refusalThen(next: String) {
+        assertFalse(comes(next, within = 2.seconds), "\"$next\" took the refusal's place")
+        onNode(hasText(refusal)).assertExists()
+        mainClock.advanceTimeBy(6_500)
+        assertTrue(comes(next), "\"$next\" was lost")
+    }
+
+    /** In the whole app, with a queue paused, a song in the list is tapped that has a kept place at 1:02, and iOS gives no sound; [then] gets what the player said. */
+    private fun refusedTap(settings: Settings = Settings(), hintShown: Boolean = true, then: ComposeUiTest.(List<ExtrasSaid>) -> Unit) {
         val own = OwnSettings(library = true)
-        // Past onboarding and the tour, with the hint that would take the message's place said.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(recentQueueHintShown = true)) }))
+        // Past onboarding and the tour.
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true), playerUi = it.playerUi.copy(recentQueueHintShown = hintShown)) }))
         coverPort = IosCovers
         val offline = OfflineGraph()
-        val tide = Song(SongRef("Music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
-        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
-        val refuses = object : Phone by Quiet {
-            override fun activate() = false
-        }
-        val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { refuses }, shareablePlays = {}, tellPlaying = {})
+        val (tide, bell) = listOf("Tide Line", "Bell Buoy").map { Song(SongRef("Music/$it.mp3"), it, "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg") }
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide, bell), Settings())))
+        val phone = Refusing()
+        val made = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(settings), own.folder, newNodes = { Silent() }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val words = scope.async { queueWords() }
         val port = IosPlayerPort(made, songs, scope, IosBooks.store(), words)
         val said = mutableListOf<ExtrasSaid>()
-        scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
+        val refused = CompletableDeferred<Unit>()
         val graph = object : UiGraph by offline {
             override val library = songs
             override val player = port
             override val extras = made.extras
+
+            /** Slow to write, as a phone may be: the hint is said once its write is done. */
+            override val settings: SettingsStore = object : SettingsStore by offline.settings {
+                override suspend fun update(change: (Settings) -> Settings): Boolean {
+                    refused.await()
+                    return offline.settings.update(change)
+                }
+            }
         }
         try {
-            assertTrue(mainUntil { made.core.ready.value && words.isCompleted }, "the queues and the words read")
+            assertTrue(mainUntil { made.core.ready.value && made.extras.ready.value && words.isCompleted }, "the queues and the words read")
+            made.extras.change { it.withPlace(tide.ref, 62_000) }
+            port.play(listOf(bell.ref), 0, picked)
+            port.pause()
+            phone.refuses = true
+            scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
             runComposeUiTest {
                 setContent {
                     CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
@@ -142,13 +192,13 @@ class PlayerPortIosTest {
                 val row = hasContentDescription("Tide Line, Kit Calloway", substring = true) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
                 waitFor(row)
                 onNode(row).performClick()
-                waitFor(hasText("Can't play right now. If you're on a call, try again after it."))
-                assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused(inCall = false)), said)
+                assertTrue(comes(refusal), "no word of the refusal: $said")
+                refused.complete(Unit)
                 assertEquals(false, made.playing.value)
-                runOnUiThread { made.extras.say(ExtrasSaid.Refused(inCall = true)) }
-                waitFor(hasText("Can't play right now. Try again after the call."))
+                then(said)
             }
         } finally {
+            refused.complete(Unit)
             scope.cancel()
             val closed = made.close()
             assertTrue(mainUntil { closed.isCompleted }, "the player not closed")
@@ -158,34 +208,126 @@ class PlayerPortIosTest {
     }
 
     @Test
-    fun aTapOnASongInACampAsksFirstAndTheCampsSongAndQueueReadAsTheyAreNamed() {
-        val own = OwnSettings(library = true)
-        own.start()
-        val huddle = own.folder / "huddle"
-        val friend = Friend("f1", "Wren", "out-f1", "in-f1", "A".repeat(43) + "=", "A".repeat(43) + "=", "join-f1", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
-        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
-        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
-        fun now() = Clock.System.now().toEpochMilliseconds()
-        // Wren sent the Camp's song before: its file is here, and the library has not read it yet.
-        val saved = IncomingFile("song-file-tideline-000", friend.id, tide, SongFile("h-tide", "mp3", "song-file-tideline-000", "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = "kjb-docs:/Tide Line.mp3")
-        FileSystem.SYSTEM.createDirectories(huddle)
-        FileSystem.SYSTEM.write(huddle / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Auk", friends = listOf(friend), self = "s-auk"))) }
-        FileSystem.SYSTEM.write(huddle / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
-        FileSystem.SYSTEM.write(own.songs / "Tide Line.mp3") { writeUtf8("tide") }
+    fun aPlayTappedInKjbThatIosRefusesSaysSoOnce() = refusedTap { said ->
+        assertFalse(comes("Your last queue is in Recent", within = 1.seconds))
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
+    }
+
+    @Test
+    fun theFirstQueueLeftForRecentIsToldAfterTheRefusalAndNotInItsPlace() = refusedTap(hintShown = false) { refusalThen("Your last queue is in Recent") }
+
+    @Test
+    fun aSongWithAKeptPlaceThatIosRefusesEndsOnTheRefusal() = refusedTap(Settings(playback = PlaybackSettings(rememberPlace = RememberPlace.ALL_SONGS))) { said ->
+        assertEquals(listOf(ExtrasSaid.Resumed("Music/Tide Line.mp3", 62_000), ExtrasSaid.Refused), said)
+        assertFalse(comes("Resumed at 1:02", within = 2.seconds), "it stands in for the refusal")
+        onNode(hasText(refusal)).assertExists()
+        mainClock.advanceTimeBy(6_500)
+        assertFalse(comes("Resumed at 1:02", within = 1.seconds), "told of a song that doesn't play")
+    }
+
+    /** Huddle's server: its clock, and a message to a friend taken once [sending] is done. */
+    private fun server(sending: suspend () -> Unit = {}): HttpPort {
         // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
         // At this phone's own pace: a date being corrected runs off it, and samples that short contradict each other then too.
         val serverAhead = now() * 1_000_000 - sinceBootNanos()
-        val http = HttpPort { request ->
+        return HttpPort { request ->
             when {
                 request.url.endsWith("/clock") -> {
                     val at = serverAhead + sinceBootNanos()
                     HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
                 }
-                request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+                request.url.endsWith("/messages/send") -> {
+                    sending()
+                    HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+                }
                 else -> HttpAnswer.Unsent
             }
         }
-        val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets = null)
+    }
+
+    private fun now() = Clock.System.now().toEpochMilliseconds()
+
+    private val friend = Friend("f1", "Wren", "out-f1", "in-f1", "A".repeat(43) + "=", "A".repeat(43) + "=", "join-f1", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+
+    private fun befriend(own: OwnSettings) {
+        FileSystem.SYSTEM.createDirectories(own.folder / "huddle")
+        FileSystem.SYSTEM.write(own.folder / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Auk", friends = listOf(friend), self = "s-auk"))) }
+        FileSystem.SYSTEM.write(own.songs / "Tide Line.mp3") { writeUtf8("tide") }
+    }
+
+    @Test
+    fun aCampStartedWhilePausedInACallSaysTheRefusalAndThenThatTheCampIsOn() {
+        val own = OwnSettings(library = true)
+        own.start(SettingsJson.encode(Settings().let { it.copy(huddle = it.huddle.copy(sendNoteSeen = true)) }))
+        coverPort = IosCovers
+        befriend(own)
+        val offline = OfflineGraph()
+        val invited = CompletableDeferred<Unit>()
+        val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", server { invited.await() }, sockets = null)
+        val tide = Song(SongRef("kjb-docs:/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "", null, null, 4, "audio/mpeg")
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        val phone = Refusing()
+        val sound = IosPlayerGraph(songs, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { phone }, shareablePlays = {}, tellPlaying = {})
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val port = IosPlayerPort(sound, songs, scope, IosBooks.store())
+        val graph = object : UiGraph by offline {
+            override val library = songs
+            override val player = port
+            override val extras = sound.extras
+            override val huddle = made.huddle
+            override val camp = made.camp
+        }
+        try {
+            sound.attach(made, flowOf(emptyList()))
+            assertTrue(mainUntil { sound.core.ready.value }, "the queues read")
+            port.play(listOf(tide.ref), 0, picked)
+            port.pause()
+            phone.refuses = true
+            assertTrue(mainUntil { port.ui.value?.song != null }, "the song on: ${port.book.value.current}")
+            runComposeUiTest {
+                var sheet by mutableStateOf<CampSheet?>(CampSheet.Start())
+                val nav = Navigator(NavState.start(DockTab.LIBRARY))
+                setContent {
+                    CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides nav) {
+                        LyrifyTheme {
+                            Box(Modifier.fillMaxSize()) {
+                                rememberOwnNow()
+                                CampSheetsHost(sheet) { sheet = it }
+                                ToastSlot(Modifier.align(Alignment.BottomCenter))
+                            }
+                        }
+                    }
+                }
+                val start = hasText("Start a Camp") and hasClickAction() and isEnabled()
+                assertTrue(mainUntil(10.seconds) { onAllNodes(start).fetchSemanticsNodes().isNotEmpty() }, "no Start")
+                onNode(start).performClick()
+                assertTrue(comes(refusal), "no word of the refusal: ${made.camp.view.value}")
+                assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+                invited.complete(Unit)
+                refusalThen("Your Camp is on. 1 friend invited.")
+            }
+        } finally {
+            invited.complete(Unit)
+            scope.cancel()
+            val closed = sound.close()
+            assertTrue(mainUntil { closed.isCompleted }, "the player not closed")
+            runBlocking { made.close() }
+            offline.close()
+            own.close()
+        }
+    }
+
+    @Test
+    fun aTapOnASongInACampAsksFirstAndTheCampsSongAndQueueReadAsTheyAreNamed() {
+        val own = OwnSettings(library = true)
+        own.start()
+        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+        // Wren sent the Camp's song before: its file is here, and the library has not read it yet.
+        val saved = IncomingFile("song-file-tideline-000", friend.id, tide, SongFile("h-tide", "mp3", "song-file-tideline-000", "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = "kjb-docs:/Tide Line.mp3")
+        befriend(own)
+        FileSystem.SYSTEM.write(own.folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
+        val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", server(), sockets = null)
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(emptyList(), Settings())))
         val player = IosPlayerGraph(library, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { Quiet }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -193,7 +335,6 @@ class PlayerPortIosTest {
         try {
             player.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil { player.core.ready.value && saved.fileId in made.files.incoming.value }, "the queues and the files read")
-            val picked = QueueSource(SourceKind.PICKED, "picked", "")
             made.scope.launch {
                 made.camp.received(friend, Message.CampSignal("m1", now(), campId, CampSignalType.INVITE, song = tide, startedAt = now(), join = CampJoin.FREE))
                 assertTrue(made.camp.join(campId))

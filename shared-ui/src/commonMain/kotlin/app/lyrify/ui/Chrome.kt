@@ -554,9 +554,9 @@ fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = f
 
 // Toasts
 
-/** A short message: its text, maybe a status icon on its tone, maybe one action. */
+/** A short message: its text, maybe a status icon on its tone, maybe one action. One that [holds] its place is read out before any newer one but its like. */
 @Immutable
-data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
+data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null, val holds: Boolean = false)
 
 /**
  * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on

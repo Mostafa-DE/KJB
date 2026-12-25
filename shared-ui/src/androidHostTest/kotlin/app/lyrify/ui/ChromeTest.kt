@@ -165,6 +165,129 @@ class ChromeTest {
         assertNull(toasts.current)
     }
 
+    // Toasts: one that holds its place, as an iPhone's refused Play
+
+    private val refusal = Toast("Can't play right now.", holds = true)
+
+    @Test
+    fun `a message that comes while one holds its place waits and is shown once that one has gone`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val refused = async { toasts.show(refusal) }
+            runCurrent()
+            val next = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(refused.isActive && next.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertFalse(refused.await())
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, next.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `of the messages that wait the newest is shown and the others' callers go as if replaced on screen`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val plain = async { toasts.show("Shuffle on") }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        assertFalse(plain.isActive)
+        advanceTimeBy(10_000)
+        val newest = async { toasts.show("Lyrics saved") }
+        runCurrent()
+        // Never on screen: what its Undo needs stays a message's whole time from here.
+        advanceTimeBy(5_999)
+        assertTrue(undo.isActive)
+        advanceTimeBy(2)
+        assertFalse(undo.isActive)
+        assertFalse(undo.await())
+        toasts.current?.dismiss()
+        runCurrent()
+        assertEquals("Lyrics saved", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newest.await())
+    }
+
+    @Test
+    fun `a waited message's Undo has its whole time from when it is shown`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        advanceTimeBy(6_000)
+        toasts.current?.dismiss()
+        advanceTimeBy(1_000)
+        val newer = async { toasts.show("Shuffle on") }
+        advanceTimeBy(4_900)
+        assertTrue(undo.isActive)
+        advanceTimeBy(200)
+        assertFalse(undo.isActive)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `a second refusal takes the first one's place and what waits still waits`() = runTest {
+        val toasts = ToastState()
+        val first = async { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show("Your last queue is in Recent") }
+        runCurrent()
+        val second = async { toasts.show(refusal) }
+        runCurrent()
+        assertFalse(first.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertFalse(second.isActive)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(waits.await())
+    }
+
+    @Test
+    fun `a message already up gives way to one that holds its place`() = runTest {
+        val toasts = ToastState()
+        val up = async { toasts.show("Resumed at 1:02") }
+        runCurrent()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        assertFalse(up.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `a waiting message whose caller went away is never shown and the screen's end lets one go`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val gone = async { toasts.show("Tone deleted") }
+        runCurrent()
+        gone.cancel()
+        runCurrent()
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show(Toast("Saved", action = "Undo")) }
+        runCurrent()
+        toasts.end()
+        assertEquals(false, withTimeoutOrNull(1_000) { waits.await() })
+        assertNull(toasts.current)
+    }
+
     // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
 
     @Test
