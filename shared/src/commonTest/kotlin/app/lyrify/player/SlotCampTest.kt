@@ -114,8 +114,8 @@ class SlotCampTest {
         var given = 0
         var tasked = false
 
-        /** What is left of iOS's time. */
-        var taskMs = PhoneStates.TASK_SPARE_MS
+        /** What is left of iOS's time, at first as long as it gives. */
+        var taskMs = 30_000L
         private var ticks: Job? = null
         val states: PhoneStates = PhoneStates(
             engine,
@@ -596,8 +596,6 @@ class SlotCampTest {
     fun `a host's Next from the lock screen is heard after a call that ended with no leave to resume`() = runTest {
         for (immediate in listOf(false, true)) {
             val kit = hostRanOut(immediate)
-            // A call that ends well within them.
-            kit.taskMs = 30_000
             goesOnWithout(kit, kit.camp) {
                 kit.states.inFront(false)
                 kit.called()
@@ -970,7 +968,6 @@ class SlotCampTest {
     @Test
     fun `a call in the Camp's silence tells at once that KJB is not kept going whether iOS stopped the graph before its notice or not`() = runTest {
         val kit = silentInBackground()
-        kit.taskMs = 30_000
         assertTrue(kit.engine.rendering.value)
         for (stopped in listOf(true, false)) {
             if (stopped) kit.graph.running = false
@@ -984,9 +981,8 @@ class SlotCampTest {
         }
     }
 
-    /** In the background, a call holding the sound, iOS's time long. */
+    /** In the background, a call holding the sound. */
     private fun TestScope.calledInBackground(kit: IPhone) {
-        kit.taskMs = 30_000
         kit.states.inFront(false)
         kit.callBegins()
         wait(5_000)
@@ -1045,7 +1041,6 @@ class SlotCampTest {
         )
         for ((way, leaves) in ways) {
             val kit = hosting()
-            kit.taskMs = 30_000
             leaves(kit)
             wait(10_000)
             assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase, "$way: opened now it would still host")
@@ -1170,6 +1165,7 @@ class SlotCampTest {
         val kit = listening()
         runsOut(kit)
         kit.others = true
+        kit.taskMs = PhoneStates.TASK_SPARE_MS
         kit.states.inFront(false)
         wait(5_000)
         assertFalse(kit.graph.running)

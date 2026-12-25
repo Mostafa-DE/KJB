@@ -1525,9 +1525,12 @@ class HuddleGraphIosTest {
         launch(started = true, sockets = links)
         assertTrue(mainUntil { links.opening.value > 0 }, "no live link")
 
+        val left = TimeSource.Monotonic.markNow()
         post(UIApplicationDidEnterBackgroundNotification)
         assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
         assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        val took = left.elapsedNow()
+        assertTrue(took >= 3.seconds && took < 8.seconds, "dropped after $took")
         assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" }.distinct())
     }
 
@@ -1535,13 +1538,14 @@ class HuddleGraphIosTest {
     fun `a live link dropped before KJB leaves the front asks iOS for no time`() = runBlocking {
         befriend()
         val links = LiveLinks()
-        launch(started = true, sockets = links)
+        val made = launch(started = true, sockets = links)
         // The server never said ready.
         assertTrue(mainUntil(30.seconds) { "cancel" in calls.value }, "not dropped")
 
         post(UIApplicationDidEnterBackgroundNotification)
         // Only a Mac that stalls has a new link here: the next try is half a second later at the soonest.
         assertTrue(tasks.isEmpty() || links.opening.value > 1, "$tasks")
+        assertTrue(mainUntil(20.seconds) { made.link.value == null }, "a dropped link is left")
     }
 
     @Test

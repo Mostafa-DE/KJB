@@ -72,7 +72,8 @@ interface CampHold {
 
     /**
      * KJB is about to sleep, in a call or silent with no hold: a host's Camp ends or goes to a member, and the live link is let
-     * go. Asked with no Camp too, and never cancelled once begun: the background task stays till it is done.
+     * go. Asked with no Camp too. KJB neither cancels it nor ends the background task till it is done; only iOS may end that
+     * before ([PhoneStates.taskExpired]).
      */
     suspend fun lastJobs()
 }
@@ -469,7 +470,10 @@ class PhoneStates(
 
     private val spareMs: Long get() = camp?.spareMs ?: TASK_SPARE_MS
 
-    /** The Camp's last jobs, whichever way KJB goes to sleep, then what came meanwhile: a call's end, or the front. */
+    /**
+     * The Camp's last jobs, whichever way KJB goes to sleep, then what came meanwhile: a call's end, or the front. A call that
+     * goes on keeps no task, nor does another one begun meanwhile: [spareMs] at most was left as they began.
+     */
     private suspend fun sleep() {
         parting = true
         try {
