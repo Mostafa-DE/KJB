@@ -203,8 +203,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     /**
      * Named "Artist - Title" as received songs are. Told from others by its id and its length: iOS keeps the id only while the
-     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. A song that comes in
-     * twice is better than one wrongly taken for another.
+     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. Nor does it count once
+     * the file here has another size. A song that comes in twice is better than one wrongly taken for another.
      */
     private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
         Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a", origin = "${song.id} ${song.lengthMs}") { path ->
