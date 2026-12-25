@@ -52,22 +52,20 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * that file's, as another file of its folder and album may stand in it now.
      */
     fun entryOf(book: Book): BookEntry? {
-        val entry = newestOf(keysOf(book.id, book.parts.map { it.path })) ?: return null
+        val entry = keysOf(book).mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
         val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
         return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
     }
 
-    private fun newestOf(keys: List<String>): BookEntry? = keys.mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
-
     /**
-     * Where `books.json` may keep the book [id] of the files at [paths]: its id first (the one kept when none played
-     * later), its id before PF10 when that entry holds one of its files (another folder's book could have had that id
-     * too), then its files' paths.
+     * Where `books.json` may keep [book]: its id first (the one kept when none played later), its id before PF10 when that
+     * entry holds one of its files (another folder's book could have had that id too), then its files' paths.
      */
-    private fun keysOf(id: String, paths: List<String>): List<String> {
+    private fun keysOf(book: Book): List<String> {
+        val paths = book.parts.map { it.path }
         val files = paths.toHashSet()
-        val old = oldFolderBookId(id)?.takeIf { key -> books[key]?.parts?.any(files::contains) == true }
-        return (listOfNotNull(id, old) + paths).distinct()
+        val old = oldFolderBookId(book.id)?.takeIf { id -> books[id]?.parts?.any(files::contains) == true }
+        return (listOfNotNull(book.id, old) + paths).distinct()
     }
 
     /**
@@ -169,27 +167,23 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val kept = entryOf(book)
         val place = placeOf(book)
         val entry = change(kept?.copy(id = book.id, title = now.title, author = now.author, parts = now.parts, place = place, partPath = kept.partPath?.let { book.parts[place.partIndex].path }) ?: now)
-        return copy(books = keepNewest(books - keysOf(book.id, book.parts.map { it.path }).toSet() + (book.id to entry)))
+        return copy(books = keepNewest(books - keysOf(book).toSet() + (book.id to entry)))
     }
 
     /**
-     * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]). A book's
-     * kept place stays, as one started meanwhile began at its start for want of it; not when the person went to a place
-     * in it ([chosen], by id), it was finished meanwhile, or it was kept at its start. The rest set meanwhile wins.
+     * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]): a book heard
+     * or finished meanwhile stays where it is now, and what was not set for it meanwhile is as kept.
      */
-    fun over(kept: BookState, chosen: Set<String>): BookState = BookState(
+    fun over(kept: BookState): BookState = BookState(
         keepNewest(
-            books.values.fold(kept.books) { all, now ->
-                val keys = kept.keysOf(now.id, now.parts)
-                val was = kept.newestOf(keys) ?: return@fold all + (now.id to now)
-                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in chosen || was.place == BookPlace())) now else was
-                all - keys.toSet() + (now.id to placed.copy(
-                    id = now.id,
+            kept.books + books.mapValues { (id, now) ->
+                val was = kept.books[id] ?: return@mapValues now
+                (if (now.lastPlayedAt != null || now.finished) now else was).copy(
                     speed = now.speed ?: was.speed,
                     lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
                     chapters = now.chapters ?: was.chapters,
                     chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
-                ))
+                )
             },
         ),
         marks.over(kept.marks),
@@ -246,15 +240,6 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
-    /** The books the person went to a place in ([chose]), by id. */
-    private val chosen = HashSet<String>()
-
-    /** The part tapped last in each book while the places could not be read ([tapped]), by the book's id. */
-    private val taps = HashMap<String, PlayingBook>()
-
-    /** The books heard before their places could be read ([heard]), by id. */
-    private val unplaced = HashMap<String, Book>()
-
     init {
         scope.launch {
             val kept = try {
@@ -267,42 +252,13 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             } catch (e: Exception) {
                 return@launch notRead(e)
             }
-            chosen += taps.values.filter { it.partIndex != kept.placeOf(it.book).partIndex }.map { it.book.id }
-            val before = _state.value
-            val now = before.over(kept, chosen)
-            unplaced.values.removeAll { it.id in chosen || now.placeOf(it) == before.placeOf(it) }
+            _state.value = _state.value.over(kept)
             readable = true
-            _state.value = now
             // Listening before the changes that waited for the read come in.
             launch(start = CoroutineStart.UNDISPATCHED) { _state.dropWhile { it == kept }.collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
         }
     }
-
-    /** [book] plays: while `books.json` could not be read, maybe from its start for want of its place. */
-    fun heard(book: Book) {
-        if (_ready.value && !readable && book.id !in chosen) unplaced[book.id] = book
-    }
-
-    /** The person went to a place in [book] (a seek, a bookmark, Start over): the kept place does not take it from there. */
-    fun chose(book: Book) {
-        chosen += book.id
-        unplaced -= book.id
-    }
-
-    /**
-     * The person tapped a [part], or went to it with Next or Previous: it plays from its start, or, the kept place in it,
-     * from there ([bookStart]), also when that place is read only later.
-     */
-    fun tapped(part: PlayingBook) {
-        if (readable) chose(part.book) else taps[part.book.id] = part
-    }
-
-    /**
-     * Whether [book] was started before its place could be read, and is to go on from the kept one now: till the player
-     * went there ([chose]), where it stands is no place to keep.
-     */
-    fun goesBack(book: Book): Boolean = readable && book.id in unplaced
 
     /** Read as no books, so the library still loads; the file is left as it is, nothing written over it. */
     private fun notRead(e: Exception) {
