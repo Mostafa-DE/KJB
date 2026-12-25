@@ -38,6 +38,7 @@ import app.lyrify.huddle.CampMember
 import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampSignalType
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
@@ -193,7 +194,9 @@ class PlayerShellIosTest {
         onNode(matching).performClick()
     }
 
-    private fun ComposeUiTest.words(): Set<String> = onAllNodes(onScreen).fetchSemanticsNodes().flatMapTo(HashSet()) { node ->
+    private fun ComposeUiTest.words(): Set<String> = said().toSet()
+
+    private fun ComposeUiTest.said(): List<String> = onAllNodes(onScreen).fetchSemanticsNodes().flatMap { node ->
         node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
     }
 
@@ -642,13 +645,14 @@ class PlayerShellIosTest {
         waitFor(hasText("Wren's Camp") and onScreen)
     }
 
-    /** The player's queue, then its menu, each opened and shut again, say nothing of a Camp but what the player itself has [offered]. */
-    private fun ComposeUiTest.assertNoCampInQueueAndMenu(offered: Set<String> = emptySet()) {
+    /** The player's queue, then its menu, each opened and shut again, say nothing of a Camp beside what the player itself says. */
+    private fun ComposeUiTest.assertNoCampInQueueAndMenu() {
+        val offered = said().filter { "Camp" in it }
         val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
         val shut = hasContentDescription("Close sheet")
         fun noCamp(where: String) {
             settle()
-            assertEquals(emptyList(), words().filter { "Camp" in it } - offered, where)
+            assertEquals(emptyMap(), said().filter { "Camp" in it }.groupingBy { it }.eachCount().filter { (word, times) -> times > offered.count { it == word } }, where)
         }
         val before = words()
         onNode(hasContentDescription("Queue") and inPlayer).performClick()
@@ -679,10 +683,22 @@ class PlayerShellIosTest {
     @Test
     fun inAFriendsCampThePlayersQueueIsTheCampsWithWhoControlsIt() = runComposeUiTest {
         showWrensCamp()
-        assertTrue(runBlocking { checkNotNull(made).camp.join(IosShellTest.CAMP) })
+        val camp = checkNotNull(made).camp
+        val now = Clock.System.now().toEpochMilliseconds()
+        val state = Message.CampState(
+            "m2", now, IosShellTest.CAMP, seq = 1, serverMs = now, positionMs = 0, playing = true, song = IosShellTest.tide, hash = "h-tide", autoSend = false,
+            next = listOf(CampSong(IosShellTest.tide.copy(title = "Made-up Reef"), "h-reef", "s-wren")), members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk")),
+        )
+        runBlocking {
+            assertTrue(camp.join(IosShellTest.CAMP))
+            camp.received(IosShellTest.wren, state)
+        }
         runOnUiThread { nav().show(FullScreen.Player) }
+        waitFor(hasText("Camp with Wren") and inPlayer)
+        waitUntil("Wren's songs are here", 10_000) { camp.view.value.state != null }
         tap(hasContentDescription("Queue") and inPlayer)
         waitFor(hasText("Camp queue") and onScreen)
+        waitFor((hasText("Made-up Reef", substring = true) or hasContentDescription("Made-up Reef", substring = true)) and onScreen)
         waitFor(hasText("Shared by everyone in the Camp. Wren controls it.") and onScreen)
     }
 
@@ -695,12 +711,12 @@ class PlayerShellIosTest {
         }
         waitFor(hasContentDescription("Start a Camp") and inPlayer)
         settle()
-        assertNoCampInQueueAndMenu(offered = words().filterTo(HashSet()) { "Camp" in it })
+        assertNoCampInQueueAndMenu()
     }
 
     @Test
     fun neitherThePlayerNorItsQueueNorItsMenuOffersACampWithoutTheFeature() = runComposeUiTest {
-        // Changed on purpose (slice 6): the iPhone has the Camp.
+        // Changed on purpose (slice 6): the iPhone has the Camp, so it is off for this test alone.
         features = { it.copy(camp = false) }
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
         runOnUiThread {
