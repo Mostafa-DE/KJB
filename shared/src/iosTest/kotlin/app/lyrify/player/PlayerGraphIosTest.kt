@@ -12,8 +12,11 @@ import app.lyrify.books.bookFixtures
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.FakeFiles
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -424,20 +427,36 @@ class PlayerGraphIosTest {
         player.seekTo(7_000)
         assertEquals(heard.take(1), heard.filter { it !is PlayEvent.Position }, "told though the player stayed")
 
-        // As SlotFollow puts the Camp's next song on, the last there and near its end.
-        player.engine.setPauseAtEndOfItems(true)
-        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[1].ref, 7_000, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null) ?: it.book) } }
+        // The follower's own hands: the Camp's next song put on, the last there and near its end.
+        val side = object : CampSide {
+            override val files = FakeFiles()
+
+            override suspend fun played() = Unit
+
+            override suspend fun paused() = Unit
+
+            override suspend fun stepOut(why: StepOut) = false
+
+            override fun filling(on: Boolean) = Unit
+
+            override suspend fun decoded(hash: String, durationMs: Long) = Unit
+
+            override fun prepares(ms: Long, seekMs: Long) = Unit
+        }
+        val hands = SlotFollow(player.engine, player.core, player.states, side, CampFollower { nodes.nowNs }, scope, player.states::campPlay, player.states::campPause, speed = {}, following = {}, nowMs = { nodes.nowNs / 1_000_000 })
+        val source = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        hands.apply(CampMoves(step = CampStep(play = songs[1].ref, seekTo = 7_000), source = source, pauseAtEnd = true, following = true), hosting = false)
         until("the Camp's song ended") { (heard.lastOrNull { it is PlayEvent.Ended } as? PlayEvent.Ended)?.how == PlayEnd.FINISHED }
         assertEquals(listOf(songs[0].ref, songs[1].ref), heard.filterIsInstance<PlayEvent.Started>().map { it.song }, "a play begun by the queue's end")
 
-        // As SlotFollow puts the same one on again: a seek, then a Play.
-        player.engine.seek(player.engine.index, 1_000)
-        assertEquals(1_000L, (heard.last() as? PlayEvent.Position)?.positionMs, "told where it goes on, not where it ended")
-        player.engine.setPlayWhenReady(true)
+        // The same one again: a seek, then a Play.
+        hands.apply(CampMoves(step = CampStep(seekTo = 1_000), source = source, pauseAtEnd = true, following = true), hosting = false)
         until("told it plays again") { (heard.last() as? PlayEvent.Position)?.playing == true }
         val started = heard.filterIsInstance<PlayEvent.Started>()
         assertEquals(listOf(songs[0].ref, songs[1].ref, songs[1].ref), started.map { it.song })
-        assertEquals(started.last().playId, (heard.last() as PlayEvent.Position).playId)
+        val again = heard.filterIsInstance<PlayEvent.Position>().filter { it.playId == started.last().playId }
+        assertEquals(1_000L, again.first().positionMs, "told where it goes on, not where it ended")
+        assertEquals(heard.last(), again.last())
     }
 
     @Test
