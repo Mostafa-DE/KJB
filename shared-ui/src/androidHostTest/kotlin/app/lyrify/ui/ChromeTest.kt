@@ -253,16 +253,41 @@ class ChromeTest {
     }
 
     @Test
-    fun `a message already up gives way to one that holds its place`() = runTest {
+    fun `a message already up gives way to one that holds its place and comes back once with its action`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val up = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            runCurrent()
+            launch { toasts.show(refusal) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(up.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, up.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message put behind one that holds its place makes way for a newer one`() = runTest {
         val toasts = ToastState()
-        val up = async { toasts.show("Resumed at 1:02") }
+        val up = async { toasts.show("Your last queue is in Recent") }
         runCurrent()
         launch { toasts.show(refusal) }
+        runCurrent()
+        assertTrue(up.isActive)
+        val newer = async { toasts.show("Your Camp is on") }
         runCurrent()
         assertFalse(up.isActive)
         assertEquals(refusal, toasts.current?.toast)
         toasts.current?.dismiss()
         runCurrent()
+        assertEquals("Your Camp is on", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
         assertNull(toasts.current)
     }
 
