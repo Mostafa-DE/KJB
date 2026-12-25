@@ -23,6 +23,7 @@ import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import platform.Foundation.NSURL
 import platform.UIKit.UIViewController
+import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
