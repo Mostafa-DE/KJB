@@ -241,7 +241,7 @@ class IosShellTest {
         setContent {
             // Changed on purpose (U2h-a): the shell reads Huddle, here from a graph of its own.
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -268,7 +268,7 @@ class IosShellTest {
         var launch by mutableStateOf(0)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                if (launch >= 0) key(launch) { IosApp(DisplaySettings.DEFAULT_DOCK) }
+                if (launch >= 0) key(launch) { IosApp() }
             }
         }
         skipSetup()
@@ -290,7 +290,7 @@ class IosShellTest {
         own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         waitFor(hasContentDescription("Library") and isSelectable())
@@ -306,7 +306,7 @@ class IosShellTest {
         own.start()
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         runCatching { waitUntil(timeoutMillis = 2_500) { onAllNodes(hasText("Get started")).fetchSemanticsNodes().isNotEmpty() } }
@@ -328,7 +328,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -361,7 +361,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -422,7 +422,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -447,7 +447,7 @@ class IosShellTest {
         }
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline, LocalNavigationEventDispatcherOwner provides owner) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -479,7 +479,7 @@ class IosShellTest {
         setContent {
             registry?.let { saved ->
                 CompositionLocalProvider(LocalSaveableStateRegistry provides saved, LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
         }
@@ -510,7 +510,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -530,7 +530,7 @@ class IosShellTest {
             coverPort = IosCovers
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -554,7 +554,7 @@ class IosShellTest {
             coverPort = IosCovers
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             waitFor(hasText(tab) and isSelectable()) { "for $tab" }
@@ -573,7 +573,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -588,7 +588,7 @@ class IosShellTest {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -617,10 +617,12 @@ class IosShellTest {
     fun theBarLeavesOffEveryTabSwitchedOnThatTheGraphHasNoFeatureFor() = runComposeUiTest {
         // Settings > Bottom bar on Android can switch on Downloads and Insights; a settings.json restored here keeps them.
         val dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES, DockTab.DOWNLOADS, DockTab.INSIGHTS)) }
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings, where a caller gave them.
+        own.start(SettingsJson.encode(Settings(display = DisplaySettings(dock = dock))))
         var graph by mutableStateOf<UiGraph>(offline)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                IosApp(dock)
+                IosApp()
             }
         }
         skipSetup()
@@ -690,7 +692,7 @@ class IosShellTest {
     fun huddleOpensFromAHeaderOnItsNameStepAndANameShowsTheEmptyHuddleWithNoCampToStart() = runComposeUiTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -718,7 +720,7 @@ class IosShellTest {
         assertTrue(runBlocking { offline.huddle.setName("Auk") && offline.huddle.setPhoto(NowCover(jpegOf(96, 96))) })
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -737,7 +739,7 @@ class IosShellTest {
         val toasts = ToastState()
         setContent {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -781,7 +783,7 @@ class IosShellTest {
         openedInvite.value = inviteLink("Rook")
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         waitFor(hasText("Get started"))
@@ -797,7 +799,7 @@ class IosShellTest {
         val title = hasText("Rook invites you to Huddle")
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -819,7 +821,7 @@ class IosShellTest {
         assertTrue(runBlocking { offline.huddle.setName("Auk") })
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
-                IosApp(DisplaySettings.DEFAULT_DOCK)
+                IosApp()
             }
         }
         skipSetup()
@@ -846,7 +848,7 @@ class IosShellTest {
             openedInvite.value = inviteLink("Rook")
             setContent {
                 CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -888,7 +890,7 @@ class IosShellTest {
             assertTrue(runBlocking { graph.huddle.setName("Auk") })
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -987,7 +989,7 @@ class IosShellTest {
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()
@@ -1089,7 +1091,7 @@ class IosShellTest {
         try {
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                    IosApp()
                 }
             }
             skipSetup()

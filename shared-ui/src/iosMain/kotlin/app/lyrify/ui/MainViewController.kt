@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,10 +20,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
@@ -37,14 +40,15 @@ import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.settings.DisplaySettings
-import app.lyrify.settings.DockItemSetting
-import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.ThemeChoice
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import platform.Foundation.NSLog
+import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIViewController
 
 /**
@@ -74,31 +78,27 @@ fun MainViewController(): UIViewController {
     uiGraph = IosUiGraph
     // The songs are read while onboarding shows, and KJB's folder is in the Files app from the first launch.
     IosLibraryGraph.graph()
-    return kjbViewController { IosApp(DisplaySettings.DEFAULT_DOCK) }
+    return kjbViewController {
+        IosApp()
+        WindowTheme()
+    }
 }
 
-/**
- * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
- * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
- * Playlists (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their screens; any other tab offered shows its
- * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
- * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's bars, messages, sheets and recap are in
- * it too (U2h-b); without [UiFeatures.camp] none of them shows.
- */
+/** Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell ([IosShell]), in the theme Settings has. */
 @Composable
-internal fun IosApp(dock: List<DockItemSetting>) {
-    LyrifyTheme {
+internal fun IosApp() {
+    // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
+    // locked would show Welcome to someone who finished it.
+    val settings = remember { IosSettings.read() }.collectAsState(null).value
+    LyrifyTheme(settings?.display ?: DisplaySettings()) {
         val store = IosSettings.store()
-        // Neither Welcome nor the shell until settings.json is read: the defaults standing in while the phone is still
-        // locked would show Welcome to someone who finished it.
-        val done = remember { IosSettings.read().map { it.nav.setupDone }.distinctUntilChanged() }.collectAsState(null).value
         var finished by rememberSaveable { mutableStateOf(false) }
         LaunchedEffect(finished) {
             if (finished) store.update { it.copy(nav = it.nav.copy(setupDone = true)) }
         }
-        if (done == null) {
+        if (settings == null) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
-        } else if (!done && !finished) {
+        } else if (!settings.nav.setupDone && !finished) {
             OnboardingScreen(
                 access = Access(notifications = false, allFiles = true),
                 setupDone = false,
@@ -111,17 +111,25 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            IosShell(dock)
+            IosShell(settings)
         }
     }
 }
 
-/** The shell, from onboarding on: its tabs, pages and views, with the bar and the sheets over them. */
+/**
+ * The bottom bar holding the tabs [settings] switch on that the graph's features offer, over their pages as Android's
+ * shell draws them. Library, Playlists and Favourites (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their
+ * screens; any other tab offered shows its header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar
+ * is the Now bar, which opens the player (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's
+ * bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
+ */
 @Composable
-private fun IosShell(dock: List<DockItemSetting>) {
+private fun IosShell(settings: Settings) {
     val features = LocalUiGraph.current.features
+    val display = settings.display
+    val offers = DockOffers(features.downloads, offersBooks(LocalUiGraph.current.library.collectAsState().value))
     val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
-    val items = remember(dock, features) { dockItems(dock, features::offers) }
+    val items = remember(display.dock, features, offers) { dockItems(display.dock) { features.offers(it) && offers.offers(it) } }
     val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
     val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
     val swipe = remember { BackSwipe() }
@@ -133,19 +141,25 @@ private fun IosShell(dock: List<DockItemSetting>) {
     val ledger = remember { mutableStateOf(LedgerState()) }
     val doubleTaps = rememberDoubleTaps()
     var addMusic by rememberSaveable { mutableStateOf(false) }
-    val settings = rememberSettings()
     val own = rememberOwnNow()
     val bar = nowBarShows(own.now, other = null, otherPlaying = false)
-    val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+    val ime = WindowInsets.ime.getBottom(density) > 0
+    val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime, fullScreen = nav.state.views.isNotEmpty())
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
+    val huddleLive = rememberHuddleLive()
+    // Hide while scrolling, as on Android: never for VoiceOver.
+    val hide = rememberDockHide()
+    val hides = display.hideDockOnScroll && !rememberTouchExploring()
+    SideEffect { hide.on = hides }
+    LaunchedEffect(nav.state.tab, nav.state.pages, nav.state.libraryTab, nav.selectionBar != null, ime, hides) { hide.show() }
     LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
     PagesBack(nav, pages, swipe, reduced)
     CompositionLocalProvider(
         LocalNavigator provides nav,
         LocalLedger provides ledger,
         LocalPlayingPath provides (bar as? NowBarShows.Own)?.now?.path,
-        LocalDockBar provides DockBar(items, huddleLive = rememberHuddleLive()),
+        LocalDockBar provides DockBar(items, offered = offers, huddleLive = huddleLive),
         LocalDoubleTaps provides doubleTaps,
         LocalPhotos provides rememberHuddle().photos.shown.collectAsState().value,
     ) {
@@ -154,20 +168,23 @@ private fun IosShell(dock: List<DockItemSetting>) {
             val overViews = swipe.taking is BackTaking.Pages
             Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
                 CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
-                    PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
-                        holder.SaveableStateProvider(shown.key) {
-                            // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
-                            // so each page looks each time it comes to the front, not once.
-                            val shows = LocalLayerHeaded.current
-                            LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
-                            val page = shown.stack.lastOrNull()
-                            if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
-                                DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
-                                DockTab.PLAYLISTS -> PlaylistsPage()
-                                DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
-                                DockTab.SEARCH -> SearchPage()
-                                DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                else -> MainTopBar(shown.tab, under = false, backdrop = null)
+                    Box(Modifier.fillMaxSize().nestedScroll(hide)) {
+                        PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
+                            holder.SaveableStateProvider(shown.key) {
+                                // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
+                                // so each page looks each time it comes to the front, not once.
+                                val shows = LocalLayerHeaded.current
+                                LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                val page = shown.stack.lastOrNull()
+                                if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
+                                    DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                    DockTab.PLAYLISTS -> PlaylistsPage()
+                                    DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
+                                    DockTab.FAVOURITES -> CollectionPage(Page.BuiltIn(BuiltInList.FAVOURITES), root = true)
+                                    DockTab.SEARCH -> SearchPage()
+                                    DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                    else -> MainTopBar(shown.tab, under = false, backdrop = null)
+                                }
                             }
                         }
                     }
@@ -177,7 +194,7 @@ private fun IosShell(dock: List<DockItemSetting>) {
                     barTop = barTop,
                     slot = slot,
                     still = chromeStill,
-                    hidden = false,
+                    hidden = hides && hide.hidden,
                     selection = nav.selectionBar,
                     bar = {
                         Column {
@@ -195,7 +212,7 @@ private fun IosShell(dock: List<DockItemSetting>) {
                         }
                     },
                     // Tagged for LaunchTest: Library's own tabs share a name with one of the bar's.
-                    dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }) },
+                    dock = { Dock(items, nav.state.tab, display.dockStyle, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier.testTag("bar ${it.name}") }, live = huddleLive.value.playing.isNotEmpty()) },
                 )
             }
             if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
@@ -220,6 +237,28 @@ private fun IosShell(dock: List<DockItemSetting>) {
     LaunchedEffect(nav.state.stacks) {
         (pageKeys(kept) - pageKeys(nav.state)).forEach(holder::removeState)
         kept = nav.state
+    }
+}
+
+/**
+ * The phone's own parts over KJB (the clock, the keyboard, the share sheet and the pickers) light or dark as KJB's theme
+ * is. Beside [IosApp], not in it: an iPhone test has no app to ask for its window.
+ */
+@Composable
+private fun WindowTheme() {
+    val theme = remember { IosSettings.read().map { it.display.theme }.distinctUntilChanged() }.collectAsState(null).value ?: return
+    LaunchedEffect(theme) {
+        var window = keyRoot()?.view?.window
+        // KJB may draw before iOS makes its window the key one.
+        while (window == null) {
+            withFrameNanos {}
+            window = keyRoot()?.view?.window
+        }
+        window.overrideUserInterfaceStyle = when (theme) {
+            ThemeChoice.LIGHT -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+            ThemeChoice.DARK -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+            ThemeChoice.SYSTEM -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+        }
     }
 }
 

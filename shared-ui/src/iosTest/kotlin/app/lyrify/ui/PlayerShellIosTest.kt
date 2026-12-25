@@ -147,9 +147,12 @@ class PlayerShellIosTest {
     @BeforeTest
     fun open() {
         coverPort = IosCovers
-        // Past onboarding, with the player's hints said, which would come over what is looked at.
-        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
+        start()
     }
+
+    /** Past onboarding, with the player's hints said, which would come over what is looked at. */
+    private fun start(display: DisplaySettings = DisplaySettings()) =
+        own.start(SettingsJson.encode(Settings(display = display).let { it.copy(nav = it.nav.copy(setupDone = true), playerUi = it.playerUi.copy(flipHintShown = true, recentQueueHintShown = true)) }))
 
     @AfterTest
     fun close() {
@@ -159,10 +162,10 @@ class PlayerShellIosTest {
 
     private var launch by mutableStateOf(0)
 
-    private fun ComposeUiTest.show(graph: UiGraph, dock: List<DockItemSetting> = DisplaySettings.DEFAULT_DOCK) {
+    private fun ComposeUiTest.show(graph: UiGraph) {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
-                key(launch) { IosApp(dock) }
+                key(launch) { IosApp() }
             }
         }
         waitFor(hasContentDescription("Library") and isSelectable())
@@ -377,7 +380,9 @@ class PlayerShellIosTest {
 
     @Test
     fun theBarsQueuesShowsTheQueuesAndSelectingSomeTakesTheBarsPlace() = runComposeUiTest {
-        show(graph(), DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES)) })
+        // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
+        start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.QUEUES)) }))
+        show(graph())
         val dock = hasContentDescription("Queues") and isSelectable()
         onNode(dock).performClick()
         waitFor(hasText("No queues yet") and onScreen)

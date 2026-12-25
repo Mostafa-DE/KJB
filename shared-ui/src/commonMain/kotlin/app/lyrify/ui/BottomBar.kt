@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import app.lyrify.library.LibraryState
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
@@ -292,6 +293,14 @@ data class HuddleLive(val joined: Boolean = true, val playing: List<String> = em
 data class DockOffers(val downloads: Boolean?, val books: Boolean?) {
     /** Whether [tab] is on offer: until the phone has said, it is, so the bar never fills in a moment after each start. */
     fun offers(tab: DockTab): Boolean = dockOffers(tab, downloads != false, books != false)
+}
+
+/** Whether Books is on offer with this [library]: once it holds a book; null while it is read. */
+@HiddenFromObjC
+fun offersBooks(library: LibraryState): Boolean? = when (library) {
+    is LibraryState.Ready -> library.library.books.isNotEmpty()
+    LibraryState.Unreadable -> false
+    LibraryState.Loading -> null
 }
 
 /**

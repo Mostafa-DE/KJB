@@ -74,12 +74,7 @@ fun rememberDockOffers(): DockOffers {
             .map { withContext(Dispatchers.IO) { DlAddon.peek(context) != AddonState.Missing } }
     }.collectAsStateWithLifecycle(initialValue = null)
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val books = when (val read = library) {
-        is LibraryState.Ready -> read.library.books.isNotEmpty()
-        LibraryState.Unreadable -> false
-        LibraryState.Loading -> null
-    }
-    return DockOffers(downloads, books)
+    return DockOffers(downloads, offersBooks(library))
 }
 
 /** While the songs are read, nothing; when they cannot be, why, and the way to Settings. */
