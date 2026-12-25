@@ -3690,7 +3690,7 @@ class HuddleTest {
     fun `the server's clock is read for a Camp`() = runTest {
         val (wren, _) = phone("Wren")
         testScheduler.advanceTimeBy(5_000)
-        assertEquals((now + 5_000).toDouble(), wren.serverClock()!!.serverMs, 0.0)
+        assertEquals(now + 5_000 + 0.456, wren.serverClock()!!.serverMs, 0.0)
         server.online = false
         assertNull(wren.serverClock())
     }

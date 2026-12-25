@@ -186,7 +186,8 @@ class FakeServer : HuddleServer {
 
     override suspend fun serverClock(): ClockSample? {
         requests += "clock"
-        return if (online) ClockSample(ticks(), clock().toDouble(), ticks()) else null
+        // In ms with a fraction, as Huddle's own.
+        return if (online) ClockSample(ticks(), clock() + 0.456, ticks()) else null
     }
 
     /** Puts [data] in [box] again as a card, as a server replaying an old message would. */

@@ -280,9 +280,10 @@ class CampSimTest {
                     if (down) return null
                     val sent = boot() * 1_000_000
                     delay(line.upMs + jitter(line.jitterMs))
-                    val server = SERVER + now
+                    // In ms with a fraction, as Huddle's own.
+                    val server = SERVER + now + 0.456
                     delay(line.downMs + jitter(line.jitterMs))
-                    return ClockSample(sent, server.toDouble(), boot() * 1_000_000)
+                    return ClockSample(sent, server, boot() * 1_000_000)
                 }
 
                 override fun hold(): Job = Job()

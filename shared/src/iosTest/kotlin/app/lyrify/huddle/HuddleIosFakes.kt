@@ -1,5 +1,6 @@
 package app.lyrify.huddle
 
+import app.lyrify.sinceBootNanos
 import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.Application
@@ -47,6 +48,8 @@ internal fun standInHuddle(): Application.() -> Unit {
     val invites = HashMap<String, Pair<String, String?>>()
     val boxes = HashMap<String, MutableList<Pair<Long, String>>>()
     val seq = MutableStateFlow(0L)
+    // Its clock keeps pace with this phone's own: a date being corrected runs off it.
+    val ahead = Clock.System.now().toEpochMilliseconds() * 1_000_000 - sinceBootNanos()
     val empty = JsonObject(emptyMap())
     val notFound = buildJsonObject { put("error", "not_found") }
     return {
@@ -63,7 +66,7 @@ internal fun standInHuddle(): Application.() -> Unit {
                 val (status, answer) = lock.withLock {
                     val owned = invites.entries.firstOrNull { it.value.first == text("owner") }
                     when (call.parameters.getAll("endpoint")?.joinToString("/")) {
-                        "clock" -> 200 to buildJsonObject { put("now", now) }
+                        "clock" -> 200 to buildJsonObject { put("now", (ahead + sinceBootNanos()) / 1e6) }
                         "invites/create" -> 201 to empty.also { invites[text("invite")!!] = text("owner")!! to null }
                         "invites/accept" -> invites[text("invite")]?.takeIf { it.second == null }?.let { (owner, _) ->
                             invites[text("invite")!!] = owner to text("data")
