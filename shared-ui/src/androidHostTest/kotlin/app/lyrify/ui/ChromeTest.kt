@@ -748,6 +748,7 @@ class ChromeTest {
         override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
 
         override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
+        override fun plays(ending: String): Boolean = error("ChromeTest plays nothing")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
