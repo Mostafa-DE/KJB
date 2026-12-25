@@ -28,6 +28,7 @@ import app.lyrify.player.longSong
 import app.lyrify.player.mainUntil
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.IosSettings
+import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -1103,7 +1104,7 @@ class HuddleGraphIosTest {
 
             override fun endTask() = Unit
         }
-        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings(playback = PlaybackSettings(skipShortClips = false)))))
         return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(settings), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
@@ -1182,9 +1183,11 @@ class HuddleGraphIosTest {
         player.setPlayWhenReady(true)
         assertTrue(mainUntil(each = { output.render() }) { player.playing.value }, "not heard")
 
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
         val hashes = songs.map { checkNotNull(made.hashOf(it)) }
-        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted && made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
+        assertTrue(mainUntil(20.seconds, each = { output.render() }) { started.isCompleted }, "no answer")
+        assertTrue(started.await(), "the Camp not started")
+        assertTrue(mainUntil(20.seconds, each = { output.render() }) { made.camp.view.value.state?.hash == hashes[0] }, "${made.camp.view.value}")
         assertEquals(CampPhase.HOSTING, player.campView.phase)
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
@@ -1229,8 +1232,10 @@ class HuddleGraphIosTest {
 
         // Nothing is rendered from here on: the player stays just past its place, however long the start takes.
         val before = sinceBootNanos() / 1_000_000
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
-        assertTrue(mainUntil(20.seconds) { started.isCompleted && made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
+        assertTrue(mainUntil(20.seconds) { started.isCompleted }, "no answer")
+        assertTrue(started.await(), "the Camp not started")
+        assertTrue(mainUntil(20.seconds) { made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
         val state = checkNotNull(made.camp.view.value.state)
         val beganMs = state.serverMs - state.positionMs - (checkNotNull(made.camp.serverNow()) - (sinceBootNanos() / 1_000_000 - before))
         assertTrue(beganMs > -LATE / 2, "the song began $beganMs ms after the start was asked for")
