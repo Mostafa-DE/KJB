@@ -46,12 +46,16 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
+import okio.Buffer
+import okio.FileHandle
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
+import okio.ForwardingSource
 import okio.IOException
 import okio.Path
 import okio.Path.Companion.toPath
+import okio.Source
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
 class FolderSourceTest {
@@ -522,6 +526,8 @@ class FolderSourceTest {
     private fun picked(name: String, text: String = name, folders: List<String> = emptyList(), from: String = "Rips") =
         Picked(from, name, folders) { path -> files.write(path) { writeUtf8(text) } }
 
+    private fun picked(name: String, bytes: ByteArray) = Picked("Rips", name) { path -> files.write(path) { write(bytes) } }
+
     /** Every file under KJB's folder, by its path there, with its text. */
     private fun held(text: Boolean = true): Map<String, String> = files.listRecursively(root).filter { files.metadata(it).isRegularFile }
         .associate { it.relativeTo(root).segments.joinToString("/") to if (text) files.read(it) { readUtf8() } else "" }
@@ -646,6 +652,14 @@ class FolderSourceTest {
         assertEquals(Imported(listOf(SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), listOf("notes.pdf"), listOf("Tide Bell.mp3", "Tide Bell.lrc")), imported)
         assertEquals(mapOf("Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
         assertFalse(files.exists(assertNotNull(part)))
+    }
+
+    @Test
+    fun `a song file with nothing in it is told of and not put in and the others are imported`() = runTest {
+        val imported = source.importFiles(listOf(picked("Kite.mp3"), picked("Tide Bell.mp3", ""), picked("Tide Bell.lrc"), picked("Paper Lantern.mp3")))
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Kite.mp3"), SongRef("kjb-docs:/Paper Lantern.mp3")), emptyList(), emptyList(), listOf("Tide Bell.mp3", "Tide Bell.lrc")), imported)
+        assertEquals(mapOf("Kite.mp3" to "Kite.mp3", "Paper Lantern.mp3" to "Paper Lantern.mp3"), held())
     }
 
     @Test
@@ -915,6 +929,108 @@ class FolderSourceTest {
             assertEquals(listOf(SongRef("kjb-docs:/Tide Bell (2).flac")), source.importFiles(listOf(picked("Tide Bell.flac"), picked("Tide Bell.lrc", "new words"))).songs, type)
             assertEquals("new words", held()["Tide Bell (2).lrc"], type)
             held().keys.forEach { files.delete(root / it) }
+        }
+    }
+
+    @Test
+    fun `a WAV and an AIFF and an AAC whose tags changed since they were imported are still already there`() = runTest {
+        val songs = listOf<Triple<String, ByteArray, ByteArray>>(
+            Triple("Tide Bell.wav", TagFixtures.wav("Tide Bell"), TagFixtures.wav("Tide Bell of Auk")),
+            Triple("Tin Roof.aiff", TagFixtures.aiff("Tin Roof"), TagFixtures.aiff("Tin Roof of Auk")),
+            Triple("Paper Lantern.aif", TagFixtures.aiff("Paper Lantern"), TagFixtures.aiff("Paper Lantern of Auk")),
+            Triple("Glass Harbour.aac", TagFixtures.aac("Glass Harbour"), TagFixtures.aac("Glass Harbour of Auk")),
+        )
+        source.importFiles(songs.map { (name, bytes) -> picked(name, bytes) })
+
+        assertEquals(songs.map { (name) -> SongRef("kjb-docs:/$name") }, source.importFiles(songs.map { (name, _, retagged) -> picked(name, retagged) }).alreadyThere)
+        assertEquals(songs.map { it.first }.toSet(), held(text = false).keys)
+        assertEquals(listOf(SongRef("kjb-docs:/Tide Bell (2).wav")), source.importFiles(listOf(picked("Tide Bell.wav", TagFixtures.wav(rate = 48_000)))).songs)
+    }
+
+    @Test
+    fun `two recordings whose header was never finished are two songs`() = runTest {
+        fun recordings(seed: Int) = listOf("Hall.wav" to TagFixtures.wav(audio = ByteArray(0)), "Porch.aiff" to TagFixtures.aiff(audio = ByteArray(0)))
+            .map { (name, header) -> picked(name, header + Random(seed).nextBytes(500)) }
+        source.importFiles(recordings(1))
+
+        assertEquals(listOf(SongRef("kjb-docs:/Hall (2).wav"), SongRef("kjb-docs:/Porch (2).aiff")), source.importFiles(recordings(2)).songs)
+        assertEquals(2, source.importFiles(recordings(1)).alreadyThere.size)
+    }
+
+    /** Known by its audio, by its sound, and by every byte: the three ways a song is read. */
+    private val kinds = listOf("Tide Bell.mp3" to TagFixtures.mp3(), "Tin Roof.wav" to TagFixtures.wav(), "Kite.mp3" to ByteArray(200_000))
+
+    /** KJB's folder, where [opened] hears of each file opened to be read and [read] gives what is read of one taken whole. */
+    private fun reading(opened: (Path) -> Unit, read: (Source) -> Source = { it }) = FolderSource(
+        object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = read(super.source(file)).also { opened(file) }
+
+            override fun openReadOnly(file: Path): FileHandle = super.openReadOnly(file).also { opened(file) }
+        },
+        root, lanternTags, emptyFlow(), Dispatchers.Unconfined,
+    )
+
+    @Test
+    fun `a song already there is read once and so is the one picked`() = runTest {
+        val read = mutableListOf<String>()
+        val source = reading({ read += it.name })
+        // The last is opened once more, to look for audio it hasn't.
+        for ((kind, opens) in kinds.zip(listOf(1, 1, 2))) {
+            val (name, bytes) = kind
+            source.importFiles(listOf(picked(name, bytes)))
+            read.clear()
+
+            assertEquals(1, source.importFiles(listOf(picked(name, bytes))).alreadyThere.size, name)
+            assertEquals(listOf(opens, opens), read.groupingBy { it }.eachCount().values.toList(), "$name: $read")
+        }
+    }
+
+    @Test
+    fun `an import that reads a song already there holds up no other`() = runTest {
+        for ((name, bytes) in kinds) {
+            source.importFiles(listOf(picked(name, bytes)))
+            lateinit var reading: FolderSource
+            val others = mutableListOf<Job>()
+            val done = mutableListOf<Boolean>()
+            reading = reading({ path ->
+                if (path.name == name) {
+                    val other = launch(Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { reading.importFiles(listOf(picked("Paper Lantern ${others.size} $name"))) }
+                    others += other
+                    done += other.isCompleted
+                }
+            })
+
+            assertEquals(1, reading.importFiles(listOf(picked(name, bytes))).alreadyThere.size, name)
+            others.forEach { it.join() }
+
+            assertEquals(setOf(true), done.toSet(), name)
+            assertEquals(others.indices.map { "Paper Lantern $it $name" }.toSet(), held(text = false).keys.filter { it.startsWith("Paper") && it.endsWith(name) }.toSet())
+        }
+    }
+
+    @Test
+    fun `an import stopped while it reads a song already there reads no further and leaves nothing behind`() = runTest {
+        for ((name, bytes) in kinds) {
+            source.importFiles(listOf(picked(name, bytes)))
+            val stop = Job()
+            val opened = mutableListOf<String>()
+            var reads = 0
+            var part: Path? = null
+            // Stopped as the song here is opened to be known, or, known by every byte, at its first piece.
+            val stopped = reading({ path -> opened += path.name; if (name != "Kite.mp3") stop.cancel() }) { whole ->
+                object : ForwardingSource(whole) {
+                    override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { reads++; stop.cancel() }
+                }
+            }
+
+            launch(stop + Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) {
+                stopped.importFiles(listOf(Picked("Rips", name) { path -> part = path; files.write(path) { write(bytes) } }))
+            }.join()
+
+            assertEquals(setOf(name), opened.toSet())
+            assertEquals(if (name == "Kite.mp3") 1 else 0, reads, name)
+            assertEquals(listOf(name), held(text = false).keys.filter { it.startsWith(name.substringBefore('.')) })
+            assertFalse(files.exists(assertNotNull(part)))
         }
     }
 

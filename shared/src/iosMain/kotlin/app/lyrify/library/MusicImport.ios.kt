@@ -10,6 +10,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
@@ -34,7 +35,6 @@ import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
-import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
@@ -88,8 +88,8 @@ sealed interface Adding {
 /**
  * Copies music from the Files app and the Music app into [library]'s folder (design 6.4), one import at a time and in the
  * library's own scope, so it goes on whatever screen is open. Nothing outside the folder is changed. With KJB left it goes
- * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] has
- * iOS bring a file here when it's in iCloud only.
+ * on for as long as iOS lets it ([moreTime], asked for at the start and with each song), then waits for KJB to be in front again. [fetch] asks
+ * iOS for a file, whatever it is: one still in iCloud or with another app is brought here first.
  */
 @HiddenFromObjC
 class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
@@ -99,8 +99,11 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     val adding: StateFlow<Adding?> = state.asStateFlow()
 
-    /** Adds the files and folders a document picker gave. */
-    fun addFiles(urls: List<NSURL>) = start { files(urls, it) }
+    /** Adds the files and folders a document picker gave. Called while it gives them, and may read them from then until the import has ended. */
+    fun addFiles(urls: List<NSURL>) {
+        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
+        start({ opened.forEach { it.stopAccessingSecurityScopedResource() } }) { files(urls, it) }
+    }
 
     /** Adds [songs] of the Music app. */
     fun addSongs(songs: List<MusicAppSong>) = start { songs(songs, it) }
@@ -115,8 +118,9 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         state.value.let { if (it is Adding.Ended) state.compareAndSet(it, null) }
     }
 
-    internal fun start(import: suspend (onSong: (Int, Int, Imported) -> Unit) -> Imported) {
-        if (state.value is Adding.Running) return
+    /** [close] runs once [import] has ended, or at once if another is running. */
+    internal fun start(close: () -> Unit = {}, import: suspend (onSong: (Int, Int, Imported) -> Unit) -> Imported) {
+        if (state.value is Adding.Running) return close()
         state.value = Adding.Running(0, 0)
         var soFar = Imported(emptyList(), emptyList(), emptyList(), emptyList())
         var endTime = moreTime()
@@ -131,36 +135,34 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }.also { running ->
             running.invokeOnCompletion { cause ->
                 endTime()
-                state.value = Adding.Ended(soFar, stopped = cause != null)
+                close()
+                state.value = Adding.Ended(soFar, stopped = cause is CancellationException)
             }
         }
     }
 
     /** What is already in KJB's folder stays as it is. */
     internal suspend fun files(urls: List<NSURL>, onSong: (Int, Int, Imported) -> Unit = { _, _, _ -> }): Imported {
-        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
-        try {
-            val unread = mutableListOf<String>()
-            var full = 0
-            val picked = withContext(Dispatchers.IO) {
-                urls.flatMap { url ->
-                    try {
-                        fetch(url)
-                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
-                    } catch (_: NoRoomException) {
-                        full++
-                        emptyList()
-                    } catch (e: IOException) {
-                        unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
-                        emptyList()
-                    }
+        val unread = mutableListOf<String>()
+        var full = 0
+        val picked = withContext(Dispatchers.IO) {
+            urls.flatMap { url ->
+                try {
+                    // The first with no room ends the import, as in importFiles: what was picked after it isn't asked for.
+                    if (full > 0) throw NoRoomException()
+                    fetch(url)
+                    list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
+                } catch (_: NoRoomException) {
+                    full++
+                    emptyList()
+                } catch (e: IOException) {
+                    unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
+                    emptyList()
                 }
             }
-            fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
-            return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
-        } finally {
-            opened.forEach { it.stopAccessingSecurityScopedResource() }
         }
+        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
+        return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
     }
 
     /** The Music app's songs by name, after asking for permission the first time; null without it. */
@@ -198,11 +200,19 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
-                    child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
-                        // The songs of a folder can't be seen from here. Where iOS doesn't say, what isn't plainly a picture or a text may be one: R.E.M has source code's type.
-                        val folder = (NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue
-                            ?: (file.type !in FolderSource.READ && UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) } != true)
-                        if (folder) emptyList<Picked>().also { unread += file.name } else listOf(file)
+                    child.startsWith('.') && child.endsWith(".icloud") -> {
+                        val file = file(path, child.removeSurrounding(".", ".icloud"), folders + name)
+                        val said = NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber
+                        val type = UTType.typeWithFilenameExtension(file.type)
+                        // R.E.M has source code's type, and may be a folder.
+                        val text = type != null && type.conformsToType(UTTypeText) && !type.conformsToType(UTTypeSourceCode)
+                        val named = file.type in FolderSource.READ || text || type?.conformsToType(UTTypeImage) == true
+                        when {
+                            file.name.startsWith('.') -> emptyList()
+                            // A folder, as iOS says or its name lets it be: its songs can't be seen from here.
+                            said?.boolValue ?: !named -> emptyList<Picked>().also { unread += file.name }
+                            else -> listOf(file)
+                        }
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
@@ -213,7 +223,10 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
     }
 
-    /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
+    /**
+     * Asks iOS for the file right before the copy, which would hold its thread, deaf to Stop, while the file came from iCloud:
+     * one in a folder may be listed by its own name, and iCloud may take back one that was here when the import began.
+     */
     private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
         fetch(NSURL.fileURLWithPath("$parent/$name"))
         copy("$parent/$name", to)
@@ -240,23 +253,32 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
-         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more.
+         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
+         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS then
+         * translates the song's tags into an M4A's, and leaves out an MP3's given to it as they are. [run] runs an export and
+         * gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no
+         * reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
-            fun session(): AVAssetExportSession = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
-                .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
-                ?.apply {
+            fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
+            var error: NSError? = null
+            for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
+                // Stopped just as the first way failed: nobody would end the second.
+                currentCoroutineContext().ensureActive()
+                fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
-                    metadata = asset.metadata
-                } ?: throw IOException("no export to M4A")
-            var error = run(session())
-            if (error != null && error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted) {
-                FileSystem.SYSTEM.delete(to)
-                error = run(session())
+                }
+                error = run(session() ?: continue) ?: return
+                FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
+                if (cut(error)) {
+                    currentCoroutineContext().ensureActive()
+                    error = run(session() ?: break) ?: return
+                    FileSystem.SYSTEM.delete(to)
+                }
+                if (cut(error) || error.noRoom()) break
             }
-            if (error != null) throw failure("export", error)
+            throw failure("export", error)
         }
 
         private suspend fun exported(session: AVAssetExportSession): NSError? {
@@ -267,12 +289,15 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             return if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
         }
 
-        private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.localizedDescription}")
+        private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.chain()?.joinToString(" under ") { "${it.domain} ${it.code} ${it.localizedDescription}" }}")
     }
 }
 
+/** This error, then each one under it: the first often says no more than "Operation Stopped". */
+private fun NSError.chain(): Sequence<NSError> = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }
+
 /** Whether the phone is full, as this error or one under it says. */
-internal fun NSError.noRoom(): Boolean = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }.any {
+internal fun NSError.noRoom(): Boolean = chain().any {
     when (it.domain) {
         NSCocoaErrorDomain -> it.code == NSFileWriteOutOfSpaceError
         AVFoundationErrorDomain -> it.code == AVErrorDiskFull
