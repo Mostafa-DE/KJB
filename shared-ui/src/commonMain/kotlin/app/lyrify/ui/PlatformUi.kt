@@ -141,11 +141,13 @@ expect val NowCover.picture: ImageBitmap?
 
 /**
  * The phone's photo picker, which needs no permission to the photos (ProfileSheet's Add photo): the function opens it,
- * and [onPicked] gets the photo picked, turned as the camera held it, at the largest halving still [px] across, or null
- * when it could not be read; nothing when none was picked. The iPhone's opens nothing until U2h ([UiFeatures.photos]).
+ * and [onPicked] gets the photo picked, turned as the camera held it, about [px] across (Android: its largest halving
+ * still that; the iPhone: its shorter side at [px], never scaled up, its longer at most 4096), or null when it could not
+ * be read; nothing when none was picked. [onReading] as the iPhone starts to read one, which may first come from iCloud:
+ * of several picked meanwhile only the last is given. Android never says so.
  */
 @Composable
-internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
+internal expect fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
 
 /** What the clipboard holds as text, if anything: read only on a tap that asks for it (Paste invite), as Android 12 and later tell the user. */
 @HiddenFromObjC

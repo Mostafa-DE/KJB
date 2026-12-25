@@ -104,8 +104,10 @@ class IosHuddleGraph(
     /** Your photo and friends' (4.3, av1) in huddle-photos, read off the main thread as it is made. */
     val photos: HuddlePhotos = OkioHuddlePhotos(FileSystem.SYSTEM, folder / "huddle-photos", log = log).also { made -> scope.launch { made.load() } }
 
+    private val plays = DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log)
+
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
-    val history = SqlHuddleLog(DriverSql(BundledSQLiteDriver(), (folder / PlaysSchema.NAME).toString(), FileSystem.SYSTEM, noteDir = folder, log = log), log = log)
+    val history = SqlHuddleLog(plays, log = log)
 
     internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
 
@@ -121,6 +123,7 @@ class IosHuddleGraph(
         log,
         socket,
         photos = photos,
+        // One claiming over 1024 px a side opens here, yet :shared-ui's NowCover.picture draws none, so its face keeps its letter.
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
     )
 
@@ -137,7 +140,7 @@ class IosHuddleGraph(
     private var networks: nw_path_monitor_t = null
     private var observers = emptyList<NSObjectProtocol>()
 
-    /** Its work and its front rule stopped: for tests, as the process's graph lives as long as KJB. */
+    /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() {
         // Queued after watch's block, so a front rule not yet installed is still taken down.
         dispatch_async(dispatch_get_main_queue()) {
@@ -145,6 +148,7 @@ class IosHuddleGraph(
             networks?.let(::nw_path_monitor_cancel)
         }
         scope.coroutineContext.job.cancelAndJoin()
+        plays.close()
     }
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
@@ -186,8 +190,8 @@ class IosHuddleGraph(
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; [folder] and [http] are read only when it is made. A debug build launched with [OFFLINE] in its
-         * [arguments] (the UI tests) sends nothing and has no live link, over a new empty folder each launch; a release
-         * build ignores it, and nothing changes the host.
+         * [arguments] (the UI tests) sends nothing and has no live link, over the test's own folder ([launchFolder]); a
+         * release build ignores it, and nothing changes the host.
          */
         @OptIn(ExperimentalNativeApi::class)
         fun graph(
@@ -199,14 +203,14 @@ class IosHuddleGraph(
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
-                val offline = debug && OFFLINE in arguments()
+                val offline = offlineFolder(arguments(), debug)
                 IosHuddleGraph(
-                    if (offline) FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-${Random.nextLong().toULong()}" else folder(),
+                    offline ?: folder(),
                     info(plist, "KJBHuddleHost", HUDDLE_HOST),
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
-                    if (offline) NoNetwork else http(),
-                    if (offline) null else KtorSockets(),
+                    if (offline != null) NoNetwork else http(),
+                    if (offline != null) null else KtorSockets(),
                 )
             }.also { graph ->
                 made = graph
@@ -214,9 +218,14 @@ class IosHuddleGraph(
             }
         }
 
-        /** The process's graph let go ([close]), so the next [graph] makes it again: for tests, as IosSettings.close. */
+        /**
+         * The process's graph let go ([close]), so the next [graph] makes it again: for tests, as IosSettings.close. Let go
+         * only once closed, so no new graph opens its plays.db while the old one still has it open.
+         */
         suspend fun close() {
-            synchronized(lock) { made.also { made = null } }?.close()
+            val old = synchronized(lock) { made } ?: return
+            old.close()
+            synchronized(lock) { if (made === old) made = null }
         }
 
         /**
@@ -249,6 +258,31 @@ class IosHuddleGraph(
             }
         }
 
+        /**
+         * KJB's folder for this launch, its settings' and its Huddle's: Application Support's ([kjbFolder]), or the UI
+         * tests' own ([offlineFolder]).
+         */
+        @OptIn(ExperimentalNativeApi::class)
+        fun launchFolder(
+            arguments: List<String> = NSProcessInfo.processInfo.arguments.filterIsInstance<String>(),
+            debug: Boolean = kotlin.native.Platform.isDebugBinary,
+        ): Path = offlineFolder(arguments, debug) ?: kjbFolder()
+
+        /**
+         * A debug build launched with [OFFLINE] (the UI tests): a folder under the temporary one named by the argument after
+         * it, so a test's launches share it and the next test starts clean; without a name, one for the process. Null for
+         * any other launch.
+         */
+        private fun offlineFolder(arguments: List<String>, debug: Boolean): Path? {
+            val at = arguments.indexOf(OFFLINE).takeIf { debug && it >= 0 } ?: return null
+            val name = arguments.getOrNull(at + 1)?.takeIf { it.matches(FOLDER_NAME) } ?: unnamed
+            return FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-$name"
+        }
+
+        private val unnamed by lazy { Random.nextLong().toULong().toString() }
+
+        private val FOLDER_NAME = Regex("[A-Za-z0-9-]{1,64}")
+
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"
 
@@ -261,7 +295,7 @@ class IosHuddleGraph(
         /** Android's (app/build.gradle.kts huddleHost, huddleDomain and kjbRepo in the root build). */
         private const val HUDDLE_HOST = "kjb-huddle.up.railway.app"
 
-        /** The UI tests' launch argument (iosApp/UITests): Huddle offline, in a debug build only. */
+        /** The UI tests' launch argument (iosApp/UITests), with their folder's name after it: offline, in a debug build only. */
         const val OFFLINE = "-KJBHuddleOffline"
         private const val HUDDLE_DOMAIN = "huddle.kjb.mostafade.com"
         private const val REPOSITORY = "https://github.com/Mostafa-DE/KJB"
