@@ -39,10 +39,11 @@ Third-party software built into the app (screens, storage and network)
 - cryptography-kotlin 0.6.0 (dev.whyoleg.cryptography, https://github.com/whyoleg/cryptography-kotlin), Apache License
   2.0, Copyright Oleg Yukhnevich and contributors. Huddle's keys, through the phone's own cryptography.
 - Firebase 13.2.0 (https://github.com/firebase/firebase-ios-sdk): Firebase Cloud Messaging with Firebase Core and
-  Installations, and GoogleDataTransport, GoogleUtilities and Promises (https://github.com/google), Apache License 2.0,
-  Copyright Google LLC. A part of GoogleUtilities is under the MIT License, Copyright (c) 2017 Landon J. Fuller.
-  Huddle's wake-ups.
-- nanopb (https://github.com/nanopb/nanopb), zlib License, Copyright (c) 2011 Petteri Aimonen. Brought in by Firebase.
+  Installations, and GoogleDataTransport 10.1.1, GoogleUtilities 8.1.6 and Promises 2.4.1 (https://github.com/google),
+  Apache License 2.0, Copyright Google LLC. A part of GoogleUtilities is under the MIT License, Copyright (c) 2017
+  Landon J. Fuller. Huddle's wake-ups.
+- nanopb 2.30910.1 (https://github.com/firebase/nanopb, from https://github.com/nanopb/nanopb), zlib License, Copyright
+  (c) 2011 Petteri Aimonen. Brought in by Firebase.
 
 Third-party software built into the app (drawing)
 

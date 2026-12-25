@@ -44,10 +44,10 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped("cryptography-kotlin", "dev.whyoleg.cryptography 0.6.0, Huddle's keys", APACHE, "Oleg Yukhnevich and contributors", listOf(APACHE_TEXT)),
     Shipped(
         "Firebase",
-        "firebase-ios-sdk 13.2.0: FirebaseMessaging, FirebaseInstallations, FirebaseCore; GoogleDataTransport, GoogleUtilities and Promises. Huddle's wake-ups",
+        "firebase-ios-sdk 13.2.0: FirebaseMessaging, FirebaseInstallations, FirebaseCore; GoogleDataTransport 10.1.1, GoogleUtilities 8.1.6 and Promises 2.4.1. Huddle's wake-ups",
         "Apache 2.0 and MIT", "Google LLC and Landon J. Fuller", listOf(APACHE_TEXT, "mit-googleutilities.txt"),
     ),
-    Shipped("nanopb", "nanopb, brought in by Firebase", "zlib", "Petteri Aimonen", listOf("zlib-nanopb.txt")),
+    Shipped("nanopb", "nanopb 2.30910.1, brought in by Firebase", "zlib", "Petteri Aimonen", listOf("zlib-nanopb.txt")),
     Shipped("Skiko", "org.jetbrains.skiko: skiko 0.156.1, brought in by Compose Multiplatform", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("Skia", "Skia m156 with its Spider Symbol font, in Skiko", "BSD 3-Clause and OFL 1.1", "Google Inc.", listOf("bsd-3-clause-skia.txt", "ofl-1.1.txt")),
     Shipped("HarfBuzz", "HarfBuzz, in Skiko, its tables made from Unicode's and Microsoft's data", "Old MIT, MIT and Unicode License V3", "The HarfBuzz authors, Microsoft Corporation and Unicode, Inc.", listOf("old-mit-harfbuzz.txt", "mit-harfbuzz-use.txt", "unicode-icu.txt")),
