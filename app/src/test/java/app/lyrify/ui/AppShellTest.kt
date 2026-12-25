@@ -233,6 +233,42 @@ class AppShellTest {
     }
 
     @Test
+    fun aBackSwipePassesOverATabThePhoneDoesNotOfferAndIsNoneWhenOnlyThatIsLeft() {
+        // Opened with no way back kept, so only the tabs before Huddle say where Back goes: Tools' root, but for the rule.
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS).open(Page.Huddle()), offers = { it != DockTab.TOOLS })
+        lateinit var pages: SeekableTransitionState<PageLayer>
+        compose.setContent {
+            pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            CompositionLocalProvider(LocalNavigator provides nav) {
+                PagesBack(nav, pages, swipe, reduced = false)
+                PageLayers(pages, swipe, rtl = false, reduced = false) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", DockTab.PLAYLISTS, pages.targetState.tab)
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(NavState.start(DockTab.PLAYLISTS), nav.state)
+        assertFalse("nothing is left: the phone's back leaves the app", back.hasEnabledCallbacks())
+        compose.runOnUiThread {
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.select(DockTab.PLAYLISTS)
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.back()
+        }
+        compose.waitForIdle()
+        assertEquals(DockTab.PLAYLISTS, nav.state.tab)
+        assertFalse("Tools, empty, is not left behind", back.hasEnabledCallbacks())
+    }
+
+    @Test
     fun androidsFeaturesAreAllOnSoItsAppHidesNothing() {
         // The graph MainActivity builds; read by its text, so a flag added later is checked too (IosShellTest's mirror).
         val graph = AndroidUiGraph(compose.activity, compose.activity.resources, ToastState())

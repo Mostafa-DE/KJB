@@ -108,8 +108,8 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen) { NavState.start(DockTab.LIBRARY) }
             val features = LocalUiGraph.current.features
+            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
             val items = remember(dock, features) { dockItems(dock, features::offers) }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
             val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
