@@ -6605,6 +6605,37 @@ class CampTest {
     }
 
     @Test
+    fun `a member's HERE that takes 10 s is no freeze and 10 s frozen is one`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        kit.link.slowTo["f-wren"] = 10_000
+        val before = net.signals(CampSignalType.HERE, to = "wren").size
+        wait(90_000)
+        assertTrue(net.signals(CampSignalType.HERE, to = "wren").size > before)
+        assertEquals(emptyList(), kit.link.thawCalls)
+        net.freeze("kit")
+        wait(10_000)
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+    }
+
+    @Test
+    fun `a member frozen while its HERE is out drops its old socket at once though no answer came yet`() = runTest {
+        val net = camped(listOf("kit"), v43 = setOf("wren", "kit"), iphones = setOf("kit"))
+        val kit = net["kit"]
+        kit.link.slowTo["f-wren"] = 100_000
+        wait(40_000)
+        assertEquals(emptyList(), kit.link.thawCalls)
+        net.freeze("kit")
+        wait(10_000)
+        net.thaw("kit")
+        wait(2_000)
+        assertEquals(listOf("drop", "sync"), kit.link.thawCalls)
+    }
+
+    @Test
     fun `with no resumeGapMs a freeze changes nothing and the Camp never syncs T-A11-6`() = runTest {
         val net = camped()
         net.freeze("kit")
