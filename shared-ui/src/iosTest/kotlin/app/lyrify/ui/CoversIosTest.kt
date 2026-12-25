@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -360,14 +361,26 @@ class CoversIosTest {
         val counted = Counted()
         counted.go.value = false
         var shown by mutableStateOf(false)
-        setContent { LyrifyTheme { Column(Modifier.fillMaxSize()) { if (shown) SongCover(art("Low Harbour/tide.flac")) } } }
+        var ran = false
+        setContent {
+            LyrifyTheme {
+                Column(Modifier.fillMaxSize()) {
+                    if (shown) {
+                        SongCover(art("Low Harbour/tide.flac"))
+                        LaunchedEffect(Unit) { ran = true }
+                    }
+                }
+            }
+        }
         mainClock.autoAdvance = false
         shown = true
-        // Time enough in each frame for a read to begin, as between two of a phone's.
-        repeat(3) {
-            mainClock.advanceTimeByFrame()
-            halfASecond()
-        }
+        mainClock.advanceTimeByFrame()
+        waitUntil("the first frame's effects have run, the row's before this one", 10_000) { ran }
+        // As long as a phone's frame may last: a look it began, if any, has come to its read before the next.
+        val since = TimeSource.Monotonic.markNow()
+        waitUntil("a look, or two seconds without one", 10_000) { counted.looks.value.isNotEmpty() || since.elapsedNow() > 2.seconds }
+        if (counted.looks.value.isNotEmpty()) waitUntil("its read begins", 10_000) { counted.reads.value.isNotEmpty() }
+        mainClock.advanceTimeByFrame()
         mainClock.autoAdvance = true
         counted.go.value = true
         waitFor(Color.Green, "it is drawn")
@@ -384,7 +397,8 @@ class CoversIosTest {
         setContent { LyrifyTheme { Column(Modifier.fillMaxSize()) { shown.forEach { path -> key(path) { SongCover(art(path)) } } } } }
         shown = listOf("Low Harbour/tide.flac", "Low Water/reed.wav")
         waitFor(Color.Green, "the first time")
-        waitUntil("both are read", 10_000) { counted.reads.value.size == 2 && counted.covers.bytes > 192 * 192 * 4 }
+        waitUntil("both are read", 10_000) { counted.reads.value.size >= 2 && counted.covers.bytes > 192 * 192 * 4 }
+        assertEquals(2, counted.reads.value.size, "each once")
         shown = emptyList()
         waitForIdle()
         assertFalse(shows(Color.Green))
