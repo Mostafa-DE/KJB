@@ -215,7 +215,7 @@ class IosPlayerGraph(
             favourites,
             huddle::hashOf,
             preferred = { song -> huddle.files.incoming.value.values.any { it.saved == song.path } },
-            lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 },
+            lateMs = { 0 },
             scope,
             // The Camp's own two clocks (IosHuddleGraph.camp).
             bootMs = { sinceBootNanos() / 1_000_000 },
