@@ -27,17 +27,19 @@ import app.lyrify.sharedui.notices_off_line
 import app.lyrify.sharedui.notices_off_title
 import app.lyrify.sharedui.notices_turn_on
 import app.lyrify.sharedui.started_over_line
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSBundle
 
 /**
  * [SettingsScreen] on the iPhone, with no section of its own. First it says that a file could not be read, while a store has
- * its note of one ([IosStartedOver]), until Start fresh, and that notifications are off, while iOS keeps KJB from them
- * ([UiGraph.noticesRefused]), with the way to iOS's own switch ([onTurnOn]). What's new is not in release 1 (u-plan.md A19).
+ * its note of one ([IosStartedOver]), until Start fresh, and, to a person with friends, that notifications are off, while iOS
+ * keeps KJB from them ([UiGraph.noticesRefused]), with the way to iOS's own switch ([onTurnOn]). What's new is not in
+ * release 1 (u-plan.md A19).
  */
 @Composable
-internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, onTurnOn: () -> Unit = ::openSettings) {
+internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, onTurnOn: () -> Unit = ::openNoticeSettings) {
     val nav = LocalNavigator.current
     val tour = LocalTour.current
     val scope = rememberCoroutineScope()
@@ -47,9 +49,16 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
     var refused by remember { mutableStateOf(false) }
     // Asked anew each time KJB comes back: Turn on leads out of it.
     LifecycleResumeEffect(graph) {
-        val look = scope.launch { refused = graph.noticesRefused() }
+        val look = scope.launch {
+            val answer = graph.noticesRefused()
+            // An older look's answer may still come after a newer one's.
+            ensureActive()
+            refused = answer
+        }
         onPauseOrDispose { look.cancel() }
     }
+    // The row speaks of friends; while huddle.json can't be read, Huddle has none.
+    val noticesOff = refused && !rememberHuddleState()?.friends.isNullOrEmpty()
     SettingsScreen(
         settings = settings,
         onChange = rememberSettingsChange(),
@@ -58,14 +67,14 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?, on
         onOpen = nav::open,
         section = section,
         above = {
-            if (lost || refused) {
+            if (lost || noticesOff) {
                 GroupedRows(Modifier.padding(bottom = 16.dp)) {
                     if (lost) {
                         ToldRow(Glyph.ERROR, MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer, stringResource(Res.string.backup_lost_title), stringResource(Res.string.started_over_line), stringResource(Res.string.backup_start_fresh), first = true) {
                             scope.launch { lost = IosStartedOver.startFresh() }
                         }
                     }
-                    if (refused) ToldRow(Glyph.NOTIFICATIONS, neutralTile(), stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
+                    if (noticesOff) ToldRow(Glyph.NOTIFICATIONS, neutralTile(), stringResource(Res.string.notices_off_title), stringResource(Res.string.notices_off_line), stringResource(Res.string.notices_turn_on), first = !lost, onTurnOn)
                 }
             }
         },

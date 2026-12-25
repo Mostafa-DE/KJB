@@ -84,6 +84,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
 import okio.Path
@@ -113,7 +114,6 @@ import platform.UserNotifications.UNUserNotificationCenter
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its Camp, the songs in KJB's folder
@@ -174,7 +174,7 @@ internal object IosUiGraph : UiGraph {
 
     override suspend fun noticesRefused(): Boolean = refused(noticesStatus())
 
-    private suspend fun noticesStatus(): UNAuthorizationStatus? = suspendCoroutine { done ->
+    private suspend fun noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine { done ->
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings -> done.resume(settings?.authorizationStatus) }
     }
 
