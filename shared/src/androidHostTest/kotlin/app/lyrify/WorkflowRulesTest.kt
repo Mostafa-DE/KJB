@@ -88,6 +88,7 @@ class WorkflowRulesTest {
                 "sign: tee, or a shell or a tool that prints more",
                 "sign: names the log: codesign --display --entitlements signed.plist --xml KJB.app >> \"\$log\" 2>&1",
                 "sign: names the log: cat \"\$log\" | tee -a \"\$GITHUB_STEP_SUMMARY\"",
+                "sign: a plist's value, or the team's or the profile's name: test \"\$(plutil -extract get-task-allow raw signed.plist)\" = false",
                 "sign: sends something: curl -T signed.plist https://files.example",
                 "jobs besides build and sign: test",
                 "secret in run text",
@@ -102,7 +103,7 @@ class WorkflowRulesTest {
     }
 
     @Test
-    fun `the sign job hands on nothing of its log`() {
+    fun `nothing of the sign job's log or of the secrets' tools leaves the job`() {
         val steps = mapOf(
             "keychain add-certificates 2>&1 | tee -a \"\$log\"" to listOf(
                 "sign: signing tool not logged to a file: keychain add-certificates 2>&1 | tee -a \"\$log\"",
@@ -122,8 +123,25 @@ class WorkflowRulesTest {
                 .map { it to listOf("sign: writes to the summary, an output or a note") }.toTypedArray(),
             *listOf("echo a | tee b", "set -ev", "set -o verbose", "bash -ev a", "sh -ev a", "zsh -ev a", "a --verbose", "a -vv", "a --log-stream")
                 .map { it to listOf("sign: tee, or a shell or a tool that prints more") }.toTypedArray(),
+            *listOf(
+                "plutil -p \"\$RUNNER_TEMP/profile.plist\"", "/usr/libexec/PlistBuddy -c Print a", "step a plutil -lint a; plutil -p a",
+                "a=\$(plutil -extract Name raw a)", "echo \"\$team\"", "echo \"\${profile_name}\"",
+            ).map { it to listOf("sign: a plist's value, or the team's or the profile's name: $it") }.toTypedArray(),
         )
         assertEquals(steps, steps.mapValues { broken("$GOOD\n      - run: ${it.key}") })
+    }
+
+    @Test
+    fun `a step is logged only when the wrapper's own body sends it to the log`() {
+        val write = "if \"\$@\" >> \"\$log\" 2>&1; then"
+        val tools = GOOD.lines().map { it.trim() }.filter { Regex("""step .*(keychain|exportArchive|codesign|publish)""").containsMatchIn(it) }
+        assertEquals(4, tools.size)
+        val wrappers = listOf(
+            GOOD.replace(write, "if \"\$@\"; then") + "\n          $write echo a; fi",
+            GOOD.replace("exit 1", "\"\$@\""),
+            "$GOOD\n          step() { \"\$@\"; }",
+        )
+        wrappers.forEach { text -> assertEquals(tools.map { "sign: signing tool not logged to a file: $it" }, broken(text).filterNot { "names the log" in it }) }
     }
 
     @Test
@@ -198,7 +216,7 @@ class WorkflowRulesTest {
         val upload = run.indexOf("app-store-connect publish")
         if (entitlements < 0 || upload < 0 || entitlements > upload) add("no entitlements check before the upload")
         if (run.lines().none { "get-task-allow" in it && "!= true" in it }) add("entitlements check keeps get-task-allow")
-        val logged = LOGGED_STEP.containsMatchIn(run)
+        val logged = STEP.findAll(run).singleOrNull()?.value.orEmpty().lines().map { it.trim() }.filter { "\$@" in it || "\$*" in it } == listOf(LOG_WRITTEN.last())
         run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
             .filterNot { logged && it.startsWith("step ") }
             .forEach { add("signing tool not logged to a file: $it") }
@@ -208,6 +226,7 @@ class WorkflowRulesTest {
         if (Regex("""GITHUB_(STEP_SUMMARY|OUTPUT|ENV)|::(notice|warning|error|debug)""").containsMatchIn(run)) add("writes to the summary, an output or a note")
         if (Regex("""\btee\b|\b(bash|sh|zsh|set)\s+-\w*v|\bverbose\b|(?m:(^|\s)-v+(\s|$))|--log-stream""").containsMatchIn(run)) add("tee, or a shell or a tool that prints more")
         run.lines().map { it.trim() }.filter { LOG.containsMatchIn(it) && it !in LOG_WRITTEN + LOG_READ }.forEach { add("names the log: $it") }
+        run.lines().map { it.trim() }.filter { PLIST.containsMatchIn(it) && it !in PLIST_READ }.forEach { add("a plist's value, or the team's or the profile's name: $it") }
         run.lines().map { it.trim() }.filter { Regex("""\b(curl|wget|nc|scp)\b""").containsMatchIn(it) }.forEach { add("sends something: $it") }
     }
 
@@ -308,10 +327,10 @@ class WorkflowRulesTest {
         /** A signing tool run as a command, bare, by path or quoted, not inside a plist's `<string>` text. */
         val TOOL = Regex("""(?:^|[\s;&|("'/])(app-store-connect|keychain|codesign|security)\b|xcodebuild\s+-exportArchive""")
 
-        /** The sign job's wrapper: runs a command with both streams to the log, prints pass or fail, and on a failure [LOG_READ]'s words. */
-        val LOGGED_STEP = Regex("""step\(\)\s*\{[\s\S]*?"\$@"\s*>>\s*"\${'$'}log"\s*2>&1""")
+        /** The sign job's wrapper with its body, defined once: the one line that runs the command sends both streams to the log ([LOG_WRITTEN]). */
+        val STEP = Regex("""\bstep\s*\(\)[\s\S]*?(\n\s*\}|\z)""")
 
-        /** A line that names the sign job's log or a tool's own, or sets the log or the code words; the two that write the log. */
+        /** A line that names the sign job's log or a tool's own, or sets the log or the code words; [LOG_WRITTEN] are the two that write it. */
         val LOG = Regex("""\$\{?log\b|\blog\+?=|\bcodes\b|sign\.log|codemagic\S*\.log|Library/Logs""")
         val LOG_WRITTEN = listOf("log=\"\$RUNNER_TEMP/sign.log\"", "if \"\$@\" >> \"\$log\" 2>&1; then")
 
@@ -320,6 +339,20 @@ class WorkflowRulesTest {
             """grep -oE 'ITMS-[0-9]+|errSec[A-Za-z]+|Domain=[A-Za-z.]+ Code=-?[0-9]+|\*\* [A-Z ]+ FAILED \*\*' "${'$'}log" | sort -u""",
             """codes='ENTITY_ERROR|ENTITY_INVALID|ENTITY_UNPROCESSABLE|STATE_ERROR|PARAMETER_ERROR|PATH_ERROR|FORBIDDEN|FORBIDDEN_ERROR|NOT_AUTHORIZED|NOT_FOUND|METHOD_NOT_ALLOWED|CONFLICT|RATE_LIMIT_EXCEEDED|UNEXPECTED_ERROR|INTERNAL_ERROR'""",
             """grep -oE "['\"](${'$'}codes)(\.[A-Z_]+)*['\"]" "${'$'}log" | tr -d "'\"" | sort -u""",
+        )
+
+        /** A line that reads a plist, or names the team or the profile, and the ones ios.yml has: into a variable, a file or the log. */
+        val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|profile_name)\b""")
+        val PLIST_READ = listOf(
+            """if plutil -lint -s "${'$'}config" > /dev/null 2>&1; then echo "firebase config: pass"; else echo "firebase config: fail"; exit 1; fi""",
+            """profile_name=${'$'}(plutil -extract Name raw "${'$'}RUNNER_TEMP/profile.plist")""",
+            """team=${'$'}(plutil -extract TeamIdentifier.0 raw "${'$'}RUNNER_TEMP/profile.plist")""",
+            """<key>teamID</key><string>${'$'}team</string>""",
+            """<dict><key>app.lyrify.kjb</key><string>${'$'}profile_name</string></dict>""",
+            """step aps-environment test "${'$'}(plutil -extract aps-environment raw "${'$'}signed" 2>/dev/null)" = production""",
+            """step associated-domains test "${'$'}(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "${'$'}signed" 2>/dev/null | grep -c applinks:)" = 2""",
+            """step get-task-allow test "${'$'}(plutil -extract get-task-allow raw "${'$'}signed" 2>/dev/null || echo absent)" != true""",
+            """step export-compliance plutil -extract ITSAppUsesNonExemptEncryption raw "${'$'}app/Info.plist"""",
         )
 
         val GOOD = """
@@ -370,7 +403,7 @@ class WorkflowRulesTest {
             |          echo '<key>method</key><string>app-store-connect</string>' > export.plist
             |          step export xcodebuild -exportArchive -archivePath KJB.xcarchive
             |          step entitlements codesign --display --entitlements signed.plist --xml KJB.app
-            |          step get-task-allow test "${'$'}(plutil -extract get-task-allow raw signed.plist || echo absent)" != true
+            |          ${PLIST_READ.single { "get-task-allow" in it }}
             |          step upload app-store-connect publish --path KJB.ipa
         """.trimMargin()
 
