@@ -754,6 +754,62 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a queue left while the late queues cannot be written goes to Recent where the player was`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        files.reads = true
+        advanceTimeBy(31_000)
+        core.switch { it.resume(it.saved.single(), 1_000 + currentTime) }
+        val left = core.book.value.current!!
+        core.savePlace(left.current!!.uid, 55_000)
+        assertEquals(55_000L, core.place.value?.positionMs)
+        core.switch { it.play(album, 0, albumSource, 1_000 + currentTime) }
+        runCurrent()
+        assertEquals(55_000L, core.book.value.queue(left.id)!!.positionMs)
+        assertNull(files.place)
+
+        files.writes = true
+        core.change { it.rename(it.saved.single(), "Harbour") }
+        runCurrent()
+        assertEquals(55_000L, files.book.queue(left.id)!!.positionMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues that cannot be written are shown with their Repeat, and one turned off then stays off`() = runTest {
+        val kept = PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, Repeat.ALL, at = 60)
+        val files = Files().apply {
+            book = book()
+            place = kept
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        files.reads = true
+        advanceTimeBy(31_000)
+        assertFalse(core.stored)
+        assertEquals(Repeat.ALL, core.repeat.value)
+        core.setRepeat(Repeat.OFF)
+        runCurrent()
+        assertEquals(kept, files.place)
+
+        files.writes = true
+        core.change { it.rename(it.saved.single(), "Harbour") }
+        runCurrent()
+        assertEquals(Repeat.OFF, core.repeat.value)
+        assertEquals(core.book.value.currentId to Repeat.OFF, files.place?.queueId to files.place?.repeat)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `late queues bring no second copy of a live Camp's queue and theirs only when this run made none`() = runTest {
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
         val kept = book().play(folderSongs, 0, camp, 100).book

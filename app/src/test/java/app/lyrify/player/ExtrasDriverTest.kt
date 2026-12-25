@@ -248,24 +248,26 @@ class ExtrasDriverTest {
     }
 
     @Test
-    fun `a part read only after a song started is let go, so nothing jumps nor loops by itself, and with none started it is back`() = runTest {
+    fun `a part read only after a song played is let go, so nothing jumps nor loops by itself, and with its own or none loaded it is back`() = runTest {
         val part = AbPart(long.path, 60_000, 90_000)
-        listOf(long, short, null).forEach { started ->
+        listOf(long to true, short to true, null to false, long to false, short to false).forEach { (loaded, plays) ->
             val disk = FailingRead(SongState(places = mapOf(other.path to 10_000L), part = part))
             val port = FakeExtrasPort()
             val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
             val run = Run(port, MemoryStorage(), extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
             backgroundScope.launch { run.driver.run() }
             runCurrent()
-            started?.let { run.start(it) }
-            run.driver.playingChanged(started != null)
+            // As the service tells of a queue it put in paused.
+            loaded?.let { run.start(it, atMs = if (plays) 0 else 70_000) }
+            run.driver.playingChanged(plays)
             disk.fails = false
             advanceTimeBy(31_000)
 
             assertTrue(extras.readable)
-            assertEquals("${started?.path}", emptyList<Pair<Int, Long>>(), port.seeks)
-            assertEquals("${started?.path}", part.takeIf { started == null }, extras.state.value.part)
-            assertEquals("${started?.path}", part.takeIf { started == null }, disk.stored.part)
+            val back = part.takeIf { !plays && loaded != short }
+            assertEquals("${loaded?.path}, plays: $plays", emptyList<Pair<Int, Long>>(), port.seeks)
+            assertEquals("${loaded?.path}, plays: $plays", back, extras.state.value.part)
+            assertEquals("${loaded?.path}, plays: $plays", back, disk.stored.part)
         }
     }
 
