@@ -2,16 +2,21 @@
 
 package app.lyrify.player
 
+import app.lyrify.books.BookPlayFilter
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
 import app.lyrify.books.inBook
+import app.lyrify.books.playIsBook
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEvents
 import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -48,7 +53,8 @@ import kotlin.time.Clock
  * The iPhone's player, built as Android's PlaybackService builds its own (app/player/PlaybackService.kt), one per process:
  * the queues in [folder] ([OkioQueueFiles]), the [bridge][QueueBridge] that hands the queue playing to the [engine] over
  * [newNodes], the engine's songs and places back into the queues, and the sleep timer, the extras and book mode ([SlotParts]).
- * The play counter comes with I3-D6. Public for :shared-ui's IosPlayerPort, never in Swift's header. Main thread only.
+ * Friends sharing hears its plays ([shareablePlays]); the play counter comes with I3-D6. Public for :shared-ui's
+ * IosPlayerPort, never in Swift's header. Main thread only.
  */
 @HiddenFromObjC
 class IosPlayerGraph internal constructor(
@@ -70,6 +76,8 @@ class IosPlayerGraph internal constructor(
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
+    /** Friends sharing's plays (IosHuddleGraph.played): each play but a book's, on the main thread. */
+    shareablePlays: PlayEvents,
     /** Told whether it plays, on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
     tellPlaying: (Boolean) -> Unit,
 ) {
@@ -95,6 +103,12 @@ class IosPlayerGraph internal constructor(
         states.pause()
         parts.queueStopped()
     }
+
+    /** Without a book's plays, as Android's service. */
+    private val tracker = PlayTracker(BookPlayFilter(shareablePlays) { path -> playIsBook(path, core.book.value.current, (library.value as? LibraryState.Ready)?.library) }::onEvent, ::now)
+
+    /** The queues last given to [bridge]. */
+    private var synced = QueueBook()
 
     private val settings = settings.stateIn(scope, SharingStarted.Eagerly, Settings())
 
@@ -133,7 +147,7 @@ class IosPlayerGraph internal constructor(
             combine(core.ready.filter { it }, core.book, library) { _, book, state -> book to (state as? LibraryState.Ready)?.library }
                 .distinctUntilChanged { (was, wasSongs), (now, songs) -> songs === wasSongs && movedOnly(was, now) }
                 .collect { (book, songs) ->
-                    if (songs != null) bridge.sync(book, songs.resolver::find)
+                    if (songs != null) sync(book, songs)
                     say()
                     // Still asked to play, the next queue would start by itself.
                     if (engine.loaded.isEmpty() && engine.playWhenReady && !following()) states.pause()
@@ -143,6 +157,7 @@ class IosPlayerGraph internal constructor(
             combine(core.book.map { it.current }.distinctUntilChanged { old, new -> old?.source == new?.source }, core.repeat, liveCamp, ::repeatPlayed).collect(engine::setRepeat)
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
+        scope.launch { repeatWhilePlaying(playing, POSITION_EVERY_MS, ::heardSoFar) }
         scope.launch { playing.collect { tellPlaying(it) } }
         scope.launch { core.followLibrary(library) }
         scope.launch { parts.run() }
@@ -154,7 +169,7 @@ class IosPlayerGraph internal constructor(
         if (play) {
             // A queue just chosen is loaded before the sound starts, so none of the one before is heard.
             val songs = (library.value as? LibraryState.Ready)?.library
-            if (songs != null) bridge.sync(core.book.value, songs.resolver::find)
+            if (songs != null) sync(core.book.value, songs)
             states.play()
         } else {
             states.pause()
@@ -177,7 +192,26 @@ class IosPlayerGraph internal constructor(
      * hands them to the Camp first (campTap), which the iPhone's Camp has yet to take.
      */
     private fun skip(to: () -> Unit) {
-        if (!inBook(core.book.value.current)) to()
+        if (inBook(core.book.value.current)) return
+        heardSoFar()
+        to()
+    }
+
+    /** [book] into the engine. Another queue or a jump moves the player: the tracker hears where the song playing was. */
+    private fun sync(book: QueueBook, songs: Library) {
+        if (book.currentId != synced.currentId || book.jumps != synced.jumps) heardSoFar()
+        synced = book
+        bridge.sync(book, songs.resolver::find)
+    }
+
+    private fun heardSoFar() = tracker.position(engine.positionMs, playing.value)
+
+    /** A play of the song [uid] begins, where the player is; the one before [ended]. */
+    private fun track(uid: Long, ended: PlayEnd) {
+        val song = core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song ?: return
+        val durationMs = (library.value as? LibraryState.Ready)?.library?.resolver?.find(song)?.durationMs ?: 0
+        // Not engine.isPlaying, false till the song's first render: friends would see a pause till the next position.
+        tracker.start(song, durationMs, engine.positionMs, playing.value, ended)
     }
 
     private fun say() {
@@ -245,17 +279,20 @@ class IosPlayerGraph internal constructor(
             if (core.book.value.current?.items?.any { it.uid == uid } == true) {
                 if (!lap) core.change { it.at(uid, core.now()) }
                 savePlace()
+                track(uid, if (natural) PlayEnd.FINISHED else PlayEnd.UNKNOWN)
             }
             parts.songStarted(uid, lap, natural)
             sayAhead()
         }
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
+            tracker.seeked(fromMs, toMs)
             parts.seeked(toMs)
             sayAhead()
         }
 
         override fun onPlayingChanged(playing: Boolean) {
+            tracker.position(engine.positionMs, playing)
             _playing.value = playing
             if (!playing && !engine.playWhenReady) core.flush()
             parts.playingChanged(playing)
@@ -264,11 +301,15 @@ class IosPlayerGraph internal constructor(
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
+            // An emptied player also ends: that play stopped where it was.
+            tracker.end(if (engine.loaded.isEmpty()) PlayEnd.STOPPED else PlayEnd.FINISHED)
             if (engine.loaded.isNotEmpty() && !following()) {
                 states.pause()
                 engine.seek(0, 0)
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
+                // Nor is its next play told as a song started.
+                if (engine.loaded.size == 1) track(engine.loaded.single(), PlayEnd.UNKNOWN)
             }
             parts.ended()
         }
@@ -290,7 +331,7 @@ class IosPlayerGraph internal constructor(
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()
-            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, tellPlaying = { IosHuddleGraph.sounding.value = it })
+            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, shareablePlays = { IosHuddleGraph.played.trySend(it) }, tellPlaying = { IosHuddleGraph.sounding.value = it })
         }
     }
 }
