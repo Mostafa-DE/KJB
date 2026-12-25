@@ -598,6 +598,47 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a tap on the part playing already, not the kept one, before the place is read stays there`() = runTest {
+        val run = Late(this, keptAt(1, 300_000))
+        run.goOn()
+        run.hear(5)
+        run.tap(0)
+        run.hear(5)
+        run.readAt()
+        assertEquals(BookPlace(0, 41_000), run.at)
+        run.pause()
+        assertEquals(run.at, run.kept.placeOf(book))
+    }
+
+    @Test
+    fun `the kept part started from a queue before its place is read goes to that place, and a tap that plays nothing is none`() = runTest {
+        val car = QueueSource(SourceKind.PICKED, "", "")
+        val starts = listOf<Pair<Int, (Late, String) -> Boolean>>(
+            // Its own queue's row, a queue of songs played from its start, and a row that is gone.
+            0 to { run, queue ->
+                run.playMusic()
+                run.core.switchAsBook({ library }, run.store) { it.jump(queue, 0, run.core.now()) }
+            },
+            0 to { run, _ ->
+                run.core.change { it.newQueue("Car", parts.map { part -> part.ref }, car, run.core.now())!!.book }
+                run.core.switchAsBook({ library }, run.store, Move.START) { it.playFromStart(it.saved.first(), run.core.now()) }
+            },
+            1 to { run, _ -> run.core.switchAsBook({ library }, run.store) { it.jump("gone", 0, run.core.now()) } },
+        )
+        starts.forEachIndexed { at, (part, start) ->
+            val run = Late(this, keptAt(part, 300_000))
+            run.goOn()
+            run.hear(5)
+            assertTrue("start $at", start(run, run.core.book.value.currentId!!))
+            runCurrent()
+            run.hear(5)
+            run.readAt()
+            assertEquals("start $at", part, run.at.partIndex)
+            assertTrue("start $at: ${run.at}", run.at.positionMs >= 300_000)
+        }
+    }
+
+    @Test
     fun `a part tapped after the read, in a book left before it, stays`() = runTest {
         val run = Late(this, keptAt(1, 300_000))
         run.goOn()
