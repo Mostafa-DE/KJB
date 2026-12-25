@@ -250,6 +250,8 @@ fun PlayerView(settings: Settings) {
         if (!lyricsSide && flipHintOnOpen(first, bookOnceGrown != false)) {
             // Its words first, as Recent's hint above.
             val hint = getString(Res.string.player_flip_hint)
+            // Turned to the lyrics while they were read: not needed, as above.
+            if (lyricsSide) return@LaunchedEffect
             store.update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) }
             toasts.show(Toast(hint, glyph(Glyph.LYRICS)))
         }
