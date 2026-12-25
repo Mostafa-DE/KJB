@@ -4,6 +4,7 @@ package app.lyrify.ui
 
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
@@ -92,6 +93,9 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.unit.Velocity
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.withResumed
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -370,7 +374,8 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
- * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing.
+ * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Put away and still asked
+ * for, it comes back ([SHEET_BACK_MS]).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -382,9 +387,21 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val canHide by rememberUpdatedState(dismissible)
     // Material keeps the first one it got for a drag.
     val dismiss by rememberUpdatedState(onDismiss)
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
+    val scope = rememberCoroutineScope()
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     ModalBottomSheet(
-        onDismissRequest = { dismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden }),
+        onDismissRequest = {
+            dismiss()
+            // Material leaves a sheet put away unseen for good, its window taking every tap: one still asked for comes
+            // back. Not at once, as an answer may be written before its sheet goes, nor on a screen being left.
+            scope.launch {
+                delay(SHEET_BACK_MS)
+                lifecycle.withResumed {}
+                if (!state.isVisible) state.show()
+            }
+        },
+        sheetState = state,
         shape = RectangleShape,
         containerColor = Color.Transparent,
         contentColor = colors.onSurface,
@@ -827,6 +844,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** How long a sheet put away and still asked for stays away. */
+private const val SHEET_BACK_MS = 1_000L
 
 /** A sheet's handle, the sign it can be dragged away. */
 const val SHEET_HANDLE_TAG: String = "sheet handle"
