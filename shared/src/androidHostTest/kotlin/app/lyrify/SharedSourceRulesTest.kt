@@ -172,6 +172,39 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `Swift hands on a delete's own Messaging code as it is and starts Firebase and asks Apple only when Kotlin asks`() {
+        // SwiftTokens reads 6, "no address to delete", which the public MessagingError leaves out: by its cases it would come as unknown.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val delete = firebase.substringAfter("func deleteToken(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(delete, "answer((error as NSError?).map { KotlinInt(int: $0.domain == MessagingErrorDomain ? Int32(truncatingIfNeeded: $0.code) : 0) })" in delete)
+
+        for ((call, step) in listOf("FirebaseApp.configure" to "start", "registerForRemoteNotifications" to "register")) {
+            val calls = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { codeOf(it.readText()).split(call).size - 1 }
+            assertEquals("one $call in all of the app's Swift", 1, calls)
+            assertTrue("$call in the step Kotlin asks for", call in firebase.substringAfter("func $step(").substringBefore("\n    }\n"))
+        }
+    }
+
+    @Test
+    fun `Apple's token come before Firebase is started is kept in Swift and handed over as it starts`() {
+        // Asked for before its start, Firebase Messaging ends the app.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val come = firebase.substringAfter("func registered(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(come, "if started { Messaging.messaging().apnsToken = token } else { early = token }" in come)
+        val start = firebase.substringAfter("func start(").substringBefore("\n    }\n").substringAfter("FirebaseApp.configure")
+        assertTrue(start, "if let early = self.early { Messaging.messaging().apnsToken = early }" in start)
+        val given = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { Regex("""apnsToken\s*=[^=]""").findAll(codeOf(it.readText())).count() }
+        assertEquals("Apple's token is handed over in these two places alone", 2, given)
+
+        // One answer held, the last one asked for: the try before has given up.
+        assertTrue("private var registering: ((KotlinBoolean) -> Void)?" in firebase)
+        val register = firebase.substringAfter("func register(").substringBefore("\n    }\n")
+        assertTrue("self.registering = answer" in register)
+        assertEquals("asked for, given at once, or held: nowhere else", 3, Regex("""\banswer\b""").findAll(register).count())
+        assertTrue(come, come.trimEnd().endsWith("registering?(KotlinBoolean(bool: token != nil)) registering = nil"))
+    }
+
+    @Test
     fun `the iPhone's share sheet is made in one place, for shareSheetOn, and in no test`() {
         val found = (iosSources(File("src")) + iosSources(File("../shared-ui/src"))).flatMap { source -> shareSheets(source.readText()).map { "${source.name}: $it" } }
         assertEquals(listOf("UiGraph.ios.kt: for shareSheetOn"), found)

@@ -697,19 +697,31 @@ class Huddle(
     }
 
     /**
+     * The friends gone in this run of KJB, counted as each goes: an address asked for before the last one went is asked for
+     * again ([setPush]), which the state alone does not show when none is kept before and after. It may count too
+     * many (a change tried again, or not written), never too few.
+     */
+    @Volatile
+    var partings: Int = 0
+        private set
+
+    /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
-     * False when it could not be written.
+     * False when it could not be written, or when it comes too late: the address kept is no longer that of [over], the state
+     * it was asked for in, or a friend went since [gone], [partings] by then.
      */
-    suspend fun setPush(token: String?): Boolean {
+    suspend fun setPush(token: String?, over: HuddleState? = null, gone: Int = partings): Boolean {
         photos.load()
         var changed = false
+        var late = false
         val kept = storage.change { state ->
             changed = token != state.push
-            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+            late = changed && (gone != partings || over != null && state.push != over.push)
+            if (changed && !late) state.copy(push = token).toldEveryFriend(clock()) else state
         }
-        if (kept && changed) flush()
-        return kept
+        if (kept && changed && !late) flush()
+        return kept && !late
     }
 
     /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
@@ -1468,7 +1480,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left ([PushAddress]).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]), and [partings] counts them.
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },
@@ -1478,7 +1490,7 @@ class Huddle(
         joined = joined - friend.id,
         push = null,
         dropping = dropping + boxes,
-    )
+    ).also { partings++ }
 
     /**
      * This state with [friend]'s [profile]: their new name, under a stand-in while another friend goes by it, and asked for
