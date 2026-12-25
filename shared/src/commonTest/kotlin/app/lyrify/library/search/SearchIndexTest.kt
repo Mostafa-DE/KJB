@@ -74,7 +74,7 @@ class SearchIndexTest {
     fun `a spacing mark newer than the phone's own Unicode goes as the other marks do`() {
         // Tulu-Tigalari's vowel sign AA between two letters, new in Unicode 16: the tests' Java does not know it (SearchFoldTest).
         assertEquals("\uD804\uDF80\uD804\uDF81", fold("\uD804\uDF80\uD804\uDFB8\uD804\uDF81"))
-        // Kawi's sign visarga, new in Unicode 15: Android 11 does not know it.
+        // Kawi's sign visarga, new in Unicode 15: Android 11 does not know it, the tests' Java does, as U+0CF3 and U+1715: UnicodeTablesTest holds those in the list.
         assertEquals("\uD807\uDF04\uD807\uDF05", fold("\uD807\uDF04\uD807\uDF03\uD807\uDF05"))
         assertEquals(Match(MatchKind.WORD_START, 0, 6), match("\uD807\uDF04\uD807\uDF03\uD807\uDF05", fold("\uD807\uDF04\uD807\uDF05")))
     }

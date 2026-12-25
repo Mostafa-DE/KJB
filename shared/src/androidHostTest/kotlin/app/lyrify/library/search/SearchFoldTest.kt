@@ -1,5 +1,6 @@
 package app.lyrify.library.search
 
+import app.lyrify.reading.UNICODE
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -23,13 +24,13 @@ class SearchFoldTest {
     }
 
     @Test
-    fun `of what Java doesn't know a letter of Unicode 16 is kept and a mark goes, all else is a space, and so is half a pair`() {
+    fun `of what Java doesn't know a letter of Unicode 16 stays itself, in lower case, and a mark goes, all else is a space, and so is half a pair`() {
         val letters = points(LETTERS)
         val marks = points(MARKS)
         val wrong = (0..0x10FFFF).filter { it in 0xD800..0xDFFF || !Character.isDefined(it) }.filter { point ->
             val folded = fold("a${String(Character.toChars(point))}b")
             when {
-                point in letters -> folded == "a b" || folded == "ab"
+                point in letters -> folded != "a${String(Character.toChars(UNICODE.lower[point] ?: point))}b"
                 point in marks -> folded != "ab"
                 else -> folded != "a b"
             }
