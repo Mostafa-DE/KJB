@@ -324,22 +324,25 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         /**
          * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
          * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; plain
-         * samples ([linearPcm]) and what is encoded get them from [tags], with [title] and [artist] where the file has none; [reader]
-         * is what reads them, another only in tests. [run] runs an export and gives its error. One that iOS cut off, as it may once
-         * KJB is left, runs once more; that and a full phone are no reason to encode.
+         * samples ([linearPcm]) and what is encoded get them from [tags], with [title] and [artist] where the file has none, but
+         * samples go without them rather than be encoded. [reader] is what reads the tags, another only in tests. [run] runs an
+         * export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are
+         * no reason for another way.
          */
         suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
             val own by lazy { tags(asset, to, title, artist, reader) }
             val pcm = linearPcm(asset)
             var error: NSError? = null
-            for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped before this way, maybe just as the first one failed: no tags to wait for.
+            // Each preset, and whether it is given the tags.
+            val ways = listOfNotNull(AVAssetExportPresetPassthrough to pcm, (AVAssetExportPresetPassthrough to false).takeIf { pcm }, AVAssetExportPresetAppleM4A to true)
+            for ((preset, tagged) in ways) {
+                // Stopped before this way, maybe just as the one before it failed: no tags to wait for.
                 currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
-                    if (pcm || preset == AVAssetExportPresetAppleM4A) metadata = own
+                    if (tagged) metadata = own
                 }
                 val session = session() ?: continue
                 // Stopped while the tags were read: nobody would end this one.
@@ -353,6 +356,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                     FileSystem.SYSTEM.delete(to)
                 }
                 if (cut(error) || error.noRoom()) break
+                if (tagged && preset == AVAssetExportPresetPassthrough) phoneLog("import: a song's samples couldn't be passed on with its tags: ${error.domain} ${error.code}")
             }
             throw failure("export", error)
         }

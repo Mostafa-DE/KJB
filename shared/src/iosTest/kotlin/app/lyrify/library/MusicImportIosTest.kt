@@ -359,6 +359,36 @@ class MusicImportIosTest {
     }
 
     @Test
+    fun `a WAV that iOS can't pass on with its tags is passed on without them before it is encoded`() = runBlocking<Unit> {
+        val from = fixture("first-48-mono.wav")
+        val to = temporary / "Tide Bell.m4a"
+        /** The ways tried, each with whether it was given tags, and the format and sound of what came of the one that [works]. */
+        suspend fun export(works: (AVAssetExportSession) -> Boolean): Pair<List<Pair<String, Boolean>>, Pair<UInt?, FloatArray>> {
+            val tried = mutableListOf<Pair<String, Boolean>>()
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), to, "Tide Bell", "Wren") { session ->
+                assertFalse(FileSystem.SYSTEM.exists(to), "iOS writes over no file")
+                tried += session.presetName to !session.metadata.isNullOrEmpty()
+                if (works(session)) {
+                    MusicImport.exported(session)
+                } else {
+                    FileSystem.SYSTEM.write(to) { writeUtf8("half") }
+                    NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+                }
+            }
+            return (tried to heard(to)).also { FileSystem.SYSTEM.delete(to) }
+        }
+        val passedOn = listOf(AVAssetExportPresetPassthrough to true, AVAssetExportPresetPassthrough to false)
+
+        val (tried, sound) = export { it.metadata.isNullOrEmpty() }
+        assertEquals(passedOn, tried)
+        assertEquals(kAudioFormatLinearPCM, sound.first)
+        assertTrue(sound.second.isNotEmpty())
+        assertContentEquals(heard(from).second, sound.second)
+
+        assertEquals(passedOn + (AVAssetExportPresetAppleM4A to true), export { it.presetName == AVAssetExportPresetAppleM4A }.first)
+    }
+
+    @Test
     fun `an M4A that iOS passes on is given no tags and its own aren't read`() = runBlocking<Unit> {
         var read = false
         val given = mutableListOf<Pair<String, List<*>?>>()
@@ -544,10 +574,10 @@ class MusicImportIosTest {
     @Test
     fun `an export that fails just as it is stopped is not tried another way`() = runBlocking {
         // One that iOS cut off would run once more the same way.
-        for (code in listOf(AVErrorUnknown, AVErrorOperationInterrupted)) {
+        for (from in listOf(tagged / "northbound-tide.m4a", fixture("first-48-mono.wav"))) for (code in listOf(AVErrorUnknown, AVErrorOperationInterrupted)) {
             val tried = mutableListOf<String>()
             val running = launch {
-                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") { session ->
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "Tide Bell.m4a") { session ->
                     tried += session.presetName
                     currentCoroutineContext().cancel()
                     NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
@@ -555,7 +585,7 @@ class MusicImportIosTest {
             }
             withTimeout(10.seconds) { running.join() }
 
-            assertEquals(listOf(AVAssetExportPresetPassthrough), tried, "$code")
+            assertEquals(listOf(AVAssetExportPresetPassthrough), tried, "${from.name} $code")
         }
     }
 
