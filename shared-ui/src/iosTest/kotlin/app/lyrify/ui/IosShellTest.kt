@@ -98,13 +98,14 @@ class IosShellTest {
 
     private fun kept() = if (FileSystem.SYSTEM.exists(own.file)) SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() }) else null
 
-    /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour. */
+    /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour, till the shell's first page is there. */
     private fun ComposeUiTest.skipSetup() {
         waitFor(hasText("Get started"))
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        // Library draws nothing, its header neither, until it is read off the main thread.
+        waitFor(hasContentDescription("Huddle", substring = true) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
     }
 
     @Test
