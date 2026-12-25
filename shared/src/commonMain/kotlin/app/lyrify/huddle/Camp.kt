@@ -1183,9 +1183,9 @@ sealed interface CampMoment {
  * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
  * making now ([adding]), so their rows read Requested from the tap. The host is [handing] its Camp over while Rule D waits
  * for the answer ([Camp.handOver], S-19): End, Leave and Hand the Camp to are off. An iPhone back from a freeze is
- * [thawing] till its gate opens, its Camp known to go on (F-26), but not a host no member can have taken over from yet; one
- * that ends before that stays so, as it may have ended in the freeze. So does a host frozen while [handing]: its Camp went
- * to the other phone then.
+ * [thawing] till its gate opens, its Camp known to go on (F-26), a host only once a member may have taken over. One that ends
+ * before that stays so, as it may have ended in the freeze: a Camp it was [handing] over too, as it went to the other phone
+ * then.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
