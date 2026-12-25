@@ -539,7 +539,7 @@ class IosHuddleGraph(
         }
 
         /**
-         * KJB's folder for this launch, its settings' and its Huddle's: Application Support's ([kjbFolder]), or the UI
+         * KJB's folder for this launch, its settings', its Huddle's, its queues' and its books': Application Support's ([kjbFolder]), or the UI
          * tests' own ([offlineFolder]).
          */
         @OptIn(ExperimentalNativeApi::class)

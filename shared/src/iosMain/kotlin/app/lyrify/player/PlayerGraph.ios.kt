@@ -57,7 +57,7 @@ class IosPlayerGraph internal constructor(
     fileOf: (SongRef) -> Path?,
     books: BookStore,
     settings: Flow<Settings>,
-    folder: Path = IosHuddleGraph.kjbFolder(),
+    folder: Path = IosHuddleGraph.launchFolder(),
     files: FileSystem = FileSystem.SYSTEM,
     private val newNodes: () -> NodeGraph = { AvNodeGraph({ fileOf(SongRef(it)) }) },
     /** A live Camp's follower drives the player (CampPart.following on Android). */

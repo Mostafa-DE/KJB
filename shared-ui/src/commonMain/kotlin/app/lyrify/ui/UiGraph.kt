@@ -372,13 +372,13 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** A Camp to start or join: off on the iPhone until its player plays one (U3h), so nothing offers one that cannot start. */
+    /** A Camp to start or join: off on the iPhone until its player plays one, so nothing offers one that cannot start. */
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
     /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
     val songFiles: Boolean,
-    /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
+    /** Play a friend's song or card and the player it opens, and Playlists' Queues row. */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
     val playCounts: Boolean,
@@ -389,7 +389,7 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till U3h, whose player plays them. */
+    /** The Books tab: off on the iPhone till its pages come. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,

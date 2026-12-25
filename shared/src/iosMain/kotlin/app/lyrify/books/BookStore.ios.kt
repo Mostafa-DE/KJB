@@ -31,7 +31,7 @@ object IosBooks {
     private var made: Pair<BookStore, CoroutineScope>? = null
 
     /** The process's store; [folder] is read only when it is made. */
-    fun store(folder: () -> Path = { IosHuddleGraph.kjbFolder() }): BookStore = synchronized(lock) {
+    fun store(folder: () -> Path = { IosHuddleGraph.launchFolder() }): BookStore = synchronized(lock) {
         val (store, _) = made ?: folder().let { kjb ->
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> phoneLog("books work failed: ${e::class.simpleName}") })
             val files = OkioBookFiles(FileSystem.SYSTEM, kjb / "datastore" / "books.json", kjb, scope + Dispatchers.IO, { Clock.System.now().toEpochMilliseconds() }, ::syncFile, phoneLog)
