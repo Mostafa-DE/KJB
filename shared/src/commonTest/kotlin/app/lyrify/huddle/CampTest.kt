@@ -4367,8 +4367,13 @@ class CampTest {
             }
             wait(2 * Camp.NEED_AGAIN_MS + 8_000)
             assertEquals(Triple(3, 1, 1), net["wren"].files.let { Triple(asked(net), it.sent.size, it.tries) }, "all asks made in the first send, and no card again at once, lost: $lost")
+            // 49 s after Kit joined and 51: the send took 35, the wait after it is 15.
+            wait(9_000)
+            assertEquals(1, net["wren"].files.tries, "still waiting, lost: $lost")
             net.cards("wren")
-            wait(5 * Camp.NEED_AGAIN_MS)
+            wait(2_000)
+            assertEquals(2, net["wren"].files.tries, "waited, lost: $lost")
+            wait(4 * Camp.NEED_AGAIN_MS)
             assertEquals(3 to 2, asked(net) to net["wren"].files.tries, "lost: $lost")
             assertEquals(1 to 1, net["wren"].files.sent.size to net["wren"].files.again.size, "lost: $lost")
             assertEquals(if (lost) 1 else 2, net["kit"].files.fetched.size, "lost: $lost")
@@ -4443,7 +4448,7 @@ class CampTest {
     }
 
     @Test
-    fun `an ask that comes while the host waits to send a card once more starts no send of its own`() = runTest {
+    fun `an ask that comes while the host waits to send a card once more starts no send of its own and one card goes`() = runTest {
         val net = camped(members = listOf("kit")) { it["wren"].files.sendMs = Camp.NEED_AGAIN_MS + 5_000 }
         val files = net["wren"].files
         // Kit's second ask came in the first send, as the host waits only for one that did, the third in the wait.
@@ -4537,6 +4542,30 @@ class CampTest {
             files.sent.size - before to files.again.size
         }
         assertEquals(listOf(1 to 0, 1 to 1, 2 to 1), made)
+    }
+
+    @Test
+    fun `a host whose send was cut short as it looked for its copy sends the file once for the member's next ask`() = runTest {
+        // Handed to Auk, as a host that began its Camp knows where all its songs are. The bell plays by then and the ferry is
+        // next: Auk's own look for it takes long, so a send looks for it too.
+        val net = camped(members = listOf("auk", "kit"), now = playing.copy(positionMs = 170_000)) {
+            it["auk"].player.mine = it["wren"].player.mine
+            it["auk"].player.copyMs = mapOf("h-ferry" to SLOW_SEND_MS)
+            it["kit"].player.mine = it["wren"].player.mine - "h-ferry"
+            it["kit"].player.copyMs = mapOf("h-ferry" to 10_000L)
+        }
+        assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
+        // 5 s into the bell.
+        wait(32_000)
+        val auk = net["auk"]
+        auk.player.copyMs = mapOf("h-ferry" to Camp.NEED_AGAIN_MS + 5_000)
+        auk.player.copyCuts = 1
+        wait(28_000)
+        assertEquals(Triple(2, 0, 0), Triple(askedAuk(net).size, auk.player.copyCuts, auk.files.tries), "asked again in the look and the look cut short")
+        auk.player.copyMs = emptyMap()
+        wait(3 * Camp.NEED_AGAIN_MS)
+        assertEquals(CampPhase.HOSTING to List(3) { "h-ferry" }, auk.view.phase to askedAuk(net))
+        assertEquals(1 to 0, auk.files.sent.size to auk.files.again.size, "one send for the last ask and none for the one before the cut")
     }
 
     @Test
