@@ -126,7 +126,7 @@ internal object IosUiGraph : UiGraph {
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, sharePlays = false, wakesItself = false, tools = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = false,
     )
 
     override val settings: SettingsStore

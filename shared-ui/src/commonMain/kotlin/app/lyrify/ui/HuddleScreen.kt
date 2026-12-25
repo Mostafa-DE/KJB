@@ -135,6 +135,7 @@ import app.lyrify.sharedui.huddle_privacy_camp_requests
 import app.lyrify.sharedui.huddle_privacy_invite
 import app.lyrify.sharedui.huddle_privacy_lyrics
 import app.lyrify.sharedui.huddle_privacy_plays
+import app.lyrify.sharedui.huddle_privacy_plays_no_camp
 import app.lyrify.sharedui.huddle_privacy_server
 import app.lyrify.sharedui.huddle_privacy_title
 import app.lyrify.sharedui.huddle_privacy_wake
@@ -703,7 +704,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         val features = graph.features
         val leaves = listOfNotNull(
             Res.string.huddle_privacy,
-            Res.string.huddle_privacy_plays.takeIf { features.sharePlays },
+            if (features.camp) Res.string.huddle_privacy_plays else Res.string.huddle_privacy_plays_no_camp,
             Res.string.huddle_privacy_server,
             if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
             Res.string.huddle_privacy_camp.takeIf { features.camp },

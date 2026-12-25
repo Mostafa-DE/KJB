@@ -938,7 +938,7 @@ class IosShellTest {
             onNodeWithText("What leaves your phone").performClick()
             waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
-            onNodeWithText("Share what I play", substring = true).assertDoesNotExist()
+            onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
             onNodeWithText("Camp", substring = true).assertDoesNotExist()
         } finally {
             graph.close()

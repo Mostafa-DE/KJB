@@ -418,8 +418,6 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** Friends are told what you play ([Huddle.played], [Huddle.listening]): off on the iPhone, where nothing tells them yet. */
-    val sharePlays: Boolean,
     /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */

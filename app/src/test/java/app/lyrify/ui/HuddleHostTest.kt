@@ -1197,12 +1197,10 @@ class HuddleHostTest {
         }
         says("", "_plays", "_server", "_wake", "_camp", "_lyrics", "_invite")
         compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertExists()
-        change = { it.copy(sharePlays = false) }
-        says("", "_server", "_wake", "_camp", "_lyrics", "_invite")
         change = { it.copy(wakesItself = false) }
         says("", "_plays", "_server", "_wake_iphone", "_camp", "_lyrics", "_invite")
         change = { it.copy(camp = false) }
-        says("", "_plays", "_server", "_wake", "_lyrics", "_invite")
+        says("", "_plays_no_camp", "_server", "_wake", "_lyrics", "_invite")
         compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertDoesNotExist()
     }
 
