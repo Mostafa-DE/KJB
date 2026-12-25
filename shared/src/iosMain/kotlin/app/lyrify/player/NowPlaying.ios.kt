@@ -46,6 +46,9 @@ import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import platform.MediaPlayer.MPRemoteCommand
 import platform.MediaPlayer.MPRemoteCommandCenter
 import platform.MediaPlayer.MPRemoteCommandHandlerStatus
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoActionableNowPlayingItem
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoSuchContent
 import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIImage
 import platform.UIKit.imageByPreparingThumbnailOfSize
@@ -89,7 +92,7 @@ internal class NowPlaying(
         scope.launch {
             // One read at a time: a song skipped past is waited for, and its cover dropped.
             wanted.collectLatest { of ->
-                val file = of?.let { fileAt(it.path) } ?: return@collectLatest
+                val file = of?.takeIf { it != cover?.first }?.let { fileAt(it.path) } ?: return@collectLatest
                 cover = of to (withContext(Dispatchers.IO) { AvTagReader().artwork(file)?.let(::lockCover) } ?: return@collectLatest)
                 tell()
             }
@@ -171,7 +174,12 @@ internal class NowPlaying(
 
     private fun play(): MPRemoteCommandHandlerStatus {
         player.setPlayWhenReady(true)
-        return answer()
+        val song = player.engine.loaded.getOrNull(player.engine.index)?.let { uid -> player.core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song }
+        if (song == null || player.engine.playWhenReady && !player.states.suppressed) return answer()
+        // Told anew, as iOS may show it playing since the tap.
+        told = null
+        tell()
+        return if (fileAt(song.path) == null) MPRemoteCommandHandlerStatusNoSuchContent else MPRemoteCommandHandlerStatusCommandFailed
     }
 
     private fun pause(): MPRemoteCommandHandlerStatus {
@@ -184,7 +192,9 @@ internal class NowPlaying(
         return answer()
     }
 
-    private fun answer(): MPRemoteCommandHandlerStatus = MPRemoteCommandHandlerStatusSuccess
+    /** Whether there was a song to press a button for; one still being read is waited for. */
+    private fun answer(): MPRemoteCommandHandlerStatus =
+        if (player.engine.loaded.isEmpty() && player.core.ready.value && library.value is LibraryState.Ready) MPRemoteCommandHandlerStatusNoActionableNowPlayingItem else MPRemoteCommandHandlerStatusSuccess
 
     /** After a media services reset. Apple doesn't say whether iOS still has the buttons and the song then. */
     fun again() {
