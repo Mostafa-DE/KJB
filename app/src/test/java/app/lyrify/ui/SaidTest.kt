@@ -109,24 +109,26 @@ class SaidTest {
         }
     }
 
+    private val toasted = ToastState()
+    private val left = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val hinted = MutableStateFlow(false)
+    private val told = PlayerExtras(object : SongStateStorage {
+        override suspend fun load() = SongState()
+        override suspend fun save(state: SongState) = true
+    }, CoroutineScope(Dispatchers.Unconfined))
+    private val refusal = "Can't play now. Are you on a call?"
+    private val hint = "Your last queue is in Recent"
+
     /** The iPhone's refused Play, said by the shared code the shell shows on both: no Android player says it. */
-    @Test
-    fun `a refused Play is read out over the place taken before it and the hint of the queue left comes after it`() {
-        val toasts = ToastState()
-        val left = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-        val told = PlayerExtras(object : SongStateStorage {
-            override suspend fun load() = SongState()
-            override suspend fun save(state: SongState) = true
-        }, CoroutineScope(Dispatchers.Unconfined))
-        val written = MutableStateFlow(false)
+    private fun ownNow() {
         compose.setContent {
-            val base = rememberAndroidUiGraph(toasts)
+            val base = rememberAndroidUiGraph(toasted)
             val graph = remember(base) {
                 object : UiGraph by base {
                     override val extras = told
                     override val settings: SettingsStore = object : SettingsStore {
                         override val settings = flowOf(app.lyrify.settings.Settings())
-                        override suspend fun update(change: (app.lyrify.settings.Settings) -> app.lyrify.settings.Settings) = true.also { written.value = true }
+                        override suspend fun update(change: (app.lyrify.settings.Settings) -> app.lyrify.settings.Settings) = true.also { hinted.value = true }
                     }
                     override val player = object : PlayerUiPort by base.player {
                         override val ui = MutableStateFlow<PlayerUi?>(null)
@@ -136,33 +138,67 @@ class SaidTest {
                     }
                 }
             }
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph) { rememberOwnNow() }
+            CompositionLocalProvider(LocalToasts provides toasted, LocalUiGraph provides graph) { rememberOwnNow() }
         }
-        fun until(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
-            compose.waitForIdle()
-            done()
-        }
-        // What was read off the main thread by now is on it.
-        fun settled() = repeat(20) {
-            Thread.sleep(20)
-            compose.waitForIdle()
-        }
-        val refusal = "Can't play now. Are you on a call?"
         compose.waitForIdle()
+    }
+
+    private fun until(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+        compose.waitForIdle()
+        done()
+    }
+
+    /** What was read off the main thread by now is on it. */
+    private fun settled() = repeat(20) {
+        Thread.sleep(20)
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun `a refused Play is read out over the place taken before it and the hint of the queue left comes after it`() {
+        ownNow()
         told.say(ExtrasSaid.Resumed("Music/Tide Bell.mp3", 62_000))
         told.say(ExtrasSaid.Refused)
-        until("the refusal") { toasts.current?.toast?.text == refusal }
+        until("the refusal") { toasted.current?.toast?.text == refusal }
         settled()
-        assertEquals(refusal, toasts.current?.toast?.text)
+        assertEquals(refusal, toasted.current?.toast?.text)
         left.tryEmit(Unit)
-        until("the hint is said") { written.value }
+        until("the hint is said") { hinted.value }
         settled()
-        assertEquals(refusal, toasts.current?.toast?.text)
-        toasts.current?.dismiss()
-        until("the hint") { toasts.current?.toast?.text == "Your last queue is in Recent" }
-        toasts.current?.dismiss()
+        assertEquals(refusal, toasted.current?.toast?.text)
+        toasted.current?.dismiss()
+        until("the hint") { toasted.current?.toast?.text == hint }
+        toasted.current?.dismiss()
         compose.waitForIdle()
-        assertEquals(null, toasts.current)
+        assertEquals(null, toasted.current)
+    }
+
+    @Test
+    fun `a Play refused late is read out over the hint of the queue left and the hint comes back once`() {
+        ownNow()
+        left.tryEmit(Unit)
+        until("the hint") { toasted.current?.toast?.text == hint }
+        told.say(ExtrasSaid.Refused)
+        until("the refusal") { toasted.current?.toast?.text == refusal }
+        toasted.current?.dismiss()
+        settled()
+        assertEquals(hint, toasted.current?.toast?.text)
+        toasted.current?.dismiss()
+        settled()
+        assertEquals(null, toasted.current)
+    }
+
+    @Test
+    fun `the place a refused Play would have gone on from is not told after the refusal`() {
+        ownNow()
+        told.say(ExtrasSaid.Resumed("Music/Tide Bell.mp3", 62_000))
+        until("the place") { toasted.current?.toast?.text == "Resumed at 1:02" }
+        told.say(ExtrasSaid.Refused)
+        until("the refusal") { toasted.current?.toast?.text == refusal }
+        settled()
+        toasted.current?.dismiss()
+        settled()
+        assertEquals(null, toasted.current)
     }
 
     @Test
