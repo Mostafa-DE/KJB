@@ -4890,9 +4890,12 @@ class Camp(
         return Message.CampSignal("", 0, v.campId, CampSignalType.HERE, hash = getting, leadMs = toldLeadMs, seekLeadMs = seekLeadMs, length = length, drink = drinking)
     }
 
-    /** One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. */
-    private suspend fun sample(): Boolean {
-        if (!lock.withLock { clockRoom.take(bootMs()) }) return false
+    /**
+     * One clock sample, true when kept; once the clock is [CampClock.settled] with a state here, a join is a listener. One
+     * of a join's [more] counts once [clockRoom] gave it.
+     */
+    private suspend fun sample(more: Boolean = false): Boolean {
+        if (!lock.withLock { clockRoom.take(bootMs()).also { if (it && more) samplesMore++ } }) return false
         val doubted = clock.doubted
         val kept = link.serverClock()?.let(clock::add) == true
         lock.withLock {
@@ -4991,10 +4994,7 @@ class Camp(
                         log("camp: join asked again")
                     }
                     // The host's state is here, but the join's own samples were lost with the network: a few more, one a tick.
-                    v.state != null && !clock.settled && sampled === sampling && samplesMore < JOIN_SAMPLES_MORE && resampling?.isActive != true -> {
-                        samplesMore++
-                        resample(1)
-                    }
+                    v.state != null && !clock.settled && sampled === sampling && samplesMore < JOIN_SAMPLES_MORE && resampling?.isActive != true -> resample(more = true)
                 }
                 CampPhase.LISTENING, CampPhase.STEPPED_OUT -> {
                     // A suggestion with no answer for a while is let go (design 2.4).
@@ -5202,15 +5202,15 @@ class Camp(
 
     /**
      * Fresh clock samples, at once: a few as the Camp plays again after Pause for everyone (a phone paused a while may have
-     * moved to another network, or slept), or as one sample is doubted ([sample]); one at a time for a join whose first
-     * [JOIN_SAMPLES] settled no clock ([tick]). Under [lock], while live.
+     * moved to another network, or slept), or as one sample is doubted ([sample]); one at a time ([more]) for a join
+     * whose first [JOIN_SAMPLES] settled no clock ([tick]). Under [lock], while live.
      */
-    private fun resample(times: Int = LATER_SAMPLES) {
+    private fun resample(more: Boolean = false) {
         if (live == null) return
         resampling?.cancel()
         resampling = scope.launch {
-            repeat(times) {
-                sample()
+            repeat(if (more) 1 else LATER_SAMPLES) {
+                sample(more)
                 delay(SAMPLE_GAP_MS)
             }
         }
@@ -5490,7 +5490,8 @@ class Camp(
          * the server's in that, under [SETTLED_MS]). At most [CLOCK_ROOM], one more each [CLOCK_ROOM_MS]: 100 in any 10
          * minutes, however often the network changes, under the server's 120 a socket (huddle-server API.md).
          * A join with its state here and no settled clock after its 16 takes [JOIN_SAMPLES_MORE] more, one each [TICK_MS]:
-         * the 21 of a join given up leave 19 of the room, the next join's 16 and the 3 that settle a clock.
+         * the 21 of a join given up, with no network change, leave 19 of a full room, the next join's 16 and the 3 that
+         * settle a clock.
          */
         private const val JOIN_SAMPLES = 16
         private const val JOIN_SAMPLES_MORE = 5
