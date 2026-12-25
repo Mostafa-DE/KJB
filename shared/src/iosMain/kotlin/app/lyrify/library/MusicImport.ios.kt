@@ -429,7 +429,7 @@ private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>>? =
 
 private const val ORIGIN = "app.lyrify.origin"
 
-/** Three numbers of 20 digits at most, and the spaces between. */
+/** Three numbers of 20 digits at most and the spaces between, or a SHA-256 ([FolderSource.lyricsMark]). */
 private const val ORIGIN_BYTES = 64
 
 /** This error, then each one under it: the first often says no more than "Operation Stopped". */
