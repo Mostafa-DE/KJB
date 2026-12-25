@@ -158,7 +158,11 @@ class IosHuddleGraph(
     /** Huddle's history in plays.db; one that is no database is kept aside first (DriverSql), its note in [folder]. */
     val history = SqlHuddleLog(plays, log = log)
 
-    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, it, clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble) }
+    /** The live link once it is open, till its close is done: so long the server sends this phone no wake-up. */
+    private val link = MutableStateFlow<SocketLink?>(null)
+
+    /** With no linger: iOS stops KJB before a minute is over, and the server would still take it for watching. */
+    internal val socket = sockets?.let { HuddleSocket("wss://$host/ws", userAgent, scope, followed(it), clock = ::now, ticks = ::sinceBootNanos, log = log, jitter = Random::nextDouble, times = SocketTimes(lingerMs = 0)) }
 
     /** The hosts KJB reads invite links of, as Android's HuddleGraph.hosts. */
     val hosts: List<String> = listOf(host, domain)
@@ -387,6 +391,32 @@ class IosHuddleGraph(
 
     private fun now(): Long = Clock.System.now().toEpochMilliseconds()
 
+    /** [port] with the one link open now kept in [link]; one cancelled, which tells nothing, gives way to the next. */
+    private fun followed(port: SocketPort) = SocketPort { url, headers, subprotocol, events ->
+        link.value = null
+        port.open(
+            url,
+            headers,
+            subprotocol,
+            object : SocketEvents by events {
+                override fun opened(link: SocketLink) {
+                    this@IosHuddleGraph.link.value = link
+                    events.opened(link)
+                }
+
+                override fun closing(link: SocketLink, code: Int, reason: String) {
+                    this@IosHuddleGraph.link.compareAndSet(link, null)
+                    events.closing(link, code, reason)
+                }
+
+                override fun failed(link: SocketLink, status: Int?, retryAfter: String?) {
+                    this@IosHuddleGraph.link.compareAndSet(link, null)
+                    events.failed(link, status, retryAfter)
+                }
+            },
+        )
+    }
+
     /** One count of [underWay], taken and given back once however often it is asked to. */
     private inner class Share {
         private val lock = SynchronizedObject()
@@ -493,6 +523,22 @@ class IosHuddleGraph(
     }
 
     /**
+     * Behind the front with no live Camp the live link closes (F-10): under way till that is done, [LINK_CLOSE_MS] at most,
+     * so friends' cards wake this phone again. Main queue only.
+     */
+    private fun closeLink() {
+        if (front.value || camp.view.value.phase in Camp.LIVE || link.value == null) return
+        val share = Share().apply { take() }
+        scope.launch {
+            try {
+                withTimeoutOrNull(LINK_CLOSE_MS) { link.first { it == null } }
+            } finally {
+                share.end()
+            }
+        }
+    }
+
+    /**
      * What is [underWay] is finished in the background (F-22), as KJB leaves the front or the music stops: iOS gives the
      * time for it till the last is done, or till its time is up, once each time. Main queue only.
      */
@@ -532,6 +578,7 @@ class IosHuddleGraph(
                 sync = null
                 front.value = false
                 // Here, not as the flows tell it: iOS may stop KJB soon after this returns.
+                closeLink()
                 finishParts()
             },
         )
@@ -543,6 +590,13 @@ class IosHuddleGraph(
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
+        // A Camp over behind the front let the link go.
+        scope.launch(Dispatchers.Main.immediate) {
+            camp.view.map { it.phase in Camp.LIVE }.distinctUntilChanged().collect {
+                closeLink()
+                finishParts()
+            }
+        }
         scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->
@@ -592,6 +646,7 @@ class IosHuddleGraph(
             favourites: () -> Flow<List<SongRef>> = { IosPlaylists.store().songs },
             arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
+            sockets: () -> SocketPort = { KtorSockets() },
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
@@ -612,7 +667,7 @@ class IosHuddleGraph(
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
                     if (offline != null) NoNetwork else http(),
-                    if (offline != null) null else KtorSockets(),
+                    if (offline != null) null else sockets(),
                     awake = awake,
                     paths = paths,
                     playing = sounding,
@@ -683,6 +738,7 @@ class IosHuddleGraph(
         private const val NO_NAME = "Song from a friend"
         private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
+        private const val LINK_CLOSE_MS: Long = 3_000
 
         /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
         internal const val TELLING_MS: Long = 25_000

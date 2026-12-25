@@ -833,7 +833,7 @@ class Huddle(
      * to [WAIT_MS], and again as soon as one answers, so a friend's play or pause shows in a second (in Library, on the
      * player and the Now bar too); without friends every [FAST_MS]. Both at once share one loop, which stops once both let
      * go. While it runs the live link ([HuddleSocket]) is open, and reads go through it (news pushed the moment it lands),
-     * else the held HTTP read; it closes a minute after. A sync without an answer is tried again after each of [RETRY_MS]'s
+     * else the held HTTP read; it closes [SocketTimes.lingerMs] after. A sync without an answer is tried again after each of [RETRY_MS]'s
      * waits from its end, then each hour until one answers. Each sync is a job of its own in [scope], so one under way
      * runs on when KJB goes, and KJB back in front waits for its answer before asking again ([holding]).
      */

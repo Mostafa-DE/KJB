@@ -272,8 +272,9 @@ class HuddleGraphIosTest {
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
         { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
+        sockets = { sockets },
         awake = { expired ->
             calls.update { it + "asked" }
             expire = expired
@@ -1440,6 +1441,78 @@ class HuddleGraphIosTest {
         network(lost)
         assertEquals(moved, quiet(), "the same one again and none")
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
+    }
+
+    /** Live links to a server that never answers, each close told in [calls] and done, with no answer, once [closes] says so. */
+    private inner class LiveLinks : SocketPort {
+        val opened = MutableStateFlow(0)
+        val closes = MutableStateFlow(false)
+        private val server = CoroutineScope(Dispatchers.Default)
+
+        override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink = object : SocketLink {
+            override fun send(text: String): Boolean = true
+
+            override fun close(code: Int) {
+                val link = this
+                calls.update { it + "close $code" }
+                server.launch {
+                    closes.first { it }
+                    events.failed(link, null, null)
+                }
+            }
+
+            override fun cancel() = Unit
+        }.also { link ->
+            server.launch {
+                events.opened(link)
+                opened.update { it + 1 }
+            }
+        }
+    }
+
+    @Test
+    fun `the live link closes at once as KJB leaves the front in time asked of iOS till that is done`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opened.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
+        assertTrue(mainUntil { "close 1000" in calls.value }, "${calls.value}")
+        assertFalse(mainUntil(500.milliseconds) { tasks.size > 1 }, "given back before the close is done")
+        links.closes.value = true
+        assertTrue(mainUntil(2.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+    }
+
+    @Test
+    fun `a live link whose close is never done keeps iOS's time for three seconds and no longer`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opened.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertFalse(mainUntil(2.seconds) { tasks.size > 1 }, "given up too soon: $tasks")
+        assertTrue(mainUntil(5.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+    }
+
+    @Test
+    fun `a live Camp keeps the live link behind the front and its end closes it in time asked of iOS`() = runBlocking {
+        val links = LiveLinks()
+        val made = camped { launch(started = true, http = SongServer(1), sockets = links) }
+        assertTrue(mainUntil { made.front.value && links.opened.value > 0 }, "no live link")
+
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertFalse(mainUntil(1.seconds) { "close 1000" in calls.value }, "closed under a live Camp")
+        assertEquals(emptyList(), tasks)
+
+        val ending = scope.launch { made.camp.end() }
+        assertTrue(mainUntil { "close 1000" in calls.value && tasks == listOf("asked") }, "${calls.value}")
+        links.closes.value = true
+        assertTrue(mainUntil(2.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
+        assertTrue(mainUntil { ending.isCompleted }, "the Camp's end")
+        assertEquals(CampPhase.ENDED, made.camp.view.value.phase)
     }
 
     /** What Kit's KJB got, in order. */
