@@ -49,6 +49,9 @@ interface CampHold {
      */
     val holds: Boolean
 
+    /** The Camp's follower drives the player: not for a member away on their own music. */
+    val following: Boolean
+
     /** KJB came to the front or left it: the cap counts the time in the background alone. */
     fun front(on: Boolean)
 
@@ -188,6 +191,11 @@ class PhoneStates(
         pause(PausedBy.USER)
     }
 
+    /** The queue was emptied, and no Camp's follower puts another on: a call's end plays nothing put on since. A Play's wait for its songs stays. */
+    fun emptied() {
+        resumes = false
+    }
+
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
@@ -270,8 +278,8 @@ class PhoneStates(
 
     fun interruptionEnded(mayResume: Boolean) {
         if (!held && !resumes) return
-        // An emptied queue would leave the next one to start by itself; a live Camp brings its own songs.
-        if (resumes && mayResume && (holds || engine.loaded.isNotEmpty()) && phone.activate()) {
+        // An emptied queue would leave the next one to start by itself; a Camp this phone follows brings its own songs.
+        if (resumes && mayResume && (camp?.following == true || engine.loaded.isNotEmpty()) && phone.activate()) {
             stops = 0
             return start()
         }

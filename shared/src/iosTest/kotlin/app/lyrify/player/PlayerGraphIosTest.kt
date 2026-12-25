@@ -938,6 +938,7 @@ class PlayerGraphIosTest {
     fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
         val camp = object : CampHold {
             override val holds = true
+            override val following = true
             override val spareMs = PhoneStates.TASK_SPARE_MS
 
             override fun front(on: Boolean) = Unit

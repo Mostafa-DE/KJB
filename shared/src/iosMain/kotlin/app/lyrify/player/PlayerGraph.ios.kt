@@ -90,9 +90,9 @@ class IosPlayerGraph internal constructor(
 
     internal val engine = SlotEngine(newNodes(), Follower(), log, following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) {
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { putOn ->
         // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
-        if (!following()) {
+        if (!putOn || !following()) {
             states.pause()
             parts.queueStopped()
         }
@@ -261,6 +261,8 @@ class IosPlayerGraph internal constructor(
                 engine.seek(0, 0)
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
+            } else if (!following()) {
+                states.emptied()
             }
             parts.ended()
         }
