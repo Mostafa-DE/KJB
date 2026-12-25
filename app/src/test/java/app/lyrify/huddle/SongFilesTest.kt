@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -4633,6 +4634,8 @@ class SongFilesTest {
                 }
                 files.fetch(one.copy(token = "t-camp1"), CampFetch.TEMPORARY)
                 files.fetch(two.copy(token = "t-camp2"), CampFetch.TEMPORARY)
+                // Both cards the Camp's before it ends: a fetch still to write its row then writes none, and has no token to give back.
+                assertNotNull("the Camp took both cards", withTimeoutOrNull(10_000) { files.incoming.first { rows -> listOf(one, two).all { rows[it.fileId]?.card != null } } })
                 withTimeoutOrNull(10_000) { stopped.await() }
                 // Get it on the second during the Camp: that card's own download from now on.
                 files.download(two.fileId)
@@ -7198,8 +7201,10 @@ class SongFilesTest {
             }
         })
         val camp = "k".repeat(22)
-        val (first, second, third) = listOf(131, 132, 133).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        val (first, second, third, fourth) = listOf(131, 132, 133, 134).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
         assertTrue(files.send(first.ref, listOf(wren.id), campId = camp))
+        // Of the first Camp only.
+        assertTrue(files.send(fourth.ref, listOf(wren.id), campId = camp))
         // The Camp is over while the second's file is made on the server.
         server.beforeCreate = {
             files.ended()
@@ -7218,8 +7223,34 @@ class SongFilesTest {
         sender.phone.uploads.clear()
         sender.phone.firsts.clear()
         sender.files(backgroundScope).start()
-        assertEquals("all three go on", sent, sender.phone.uploads.toList())
+        assertEquals("all four go on", sent, sender.phone.uploads.toList())
         assertEquals("the next Camp's two go by the Camp's places", listOf(sent.first(), sent.last()), sender.phone.firsts.toList())
+    }
+
+    @Test
+    fun `after KJB was killed a song whose Camp ended while its file was made does not go ahead of a friend's`() = runTest(timeout = 30.seconds) {
+        val server = FakeFiles { 1_000L }
+        val sender = Side("sender", server, listOf(wren))
+        val files = sender.files(backgroundScope)
+        val (friendsSong, campsSong) = listOf(135, 136).map { sender.song(Random(it).nextBytes(200_000), at = "Music/$it.mp3").also(sender.phone.library::add) }
+        assertEquals(SendAnswer.SENT, files.send(friendsSong, listOf(wren.id)))
+        // The only end of a Camp here, and all it started is over before the file is there.
+        server.beforeCreate = {
+            val before = backgroundScope.coroutineContext.job.children.toSet()
+            files.ended()
+            val end = backgroundScope.coroutineContext.job.children.toSet() - before
+            assertTrue("the end started something", end.isNotEmpty())
+            withContext(Dispatchers.Default) { withTimeout(10_000) { end.joinAll() } }
+        }
+        assertTrue(files.send(campsSong.ref, listOf(wren.id), campId = "k".repeat(22)))
+        val sent = sender.phone.uploads.toList()
+        assertEquals(2, sent.size)
+
+        sender.phone.uploads.clear()
+        sender.phone.firsts.clear()
+        sender.files(backgroundScope).start()
+        assertEquals("both go on, the friend's song first", sent, sender.phone.uploads.toList())
+        assertEquals("the finished Camp's song is not put ahead", emptyList<String>(), sender.phone.firsts.toList())
     }
 
     @Test
