@@ -186,8 +186,8 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on.
-        assertEquals(listOf("huddle", "photos"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on.
+        assertEquals(listOf("huddle", "photos", "player"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -208,8 +208,9 @@ class IosShellTest {
         assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
-    fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
+    fun theIphoneTakesHuddleAndItsIdleCampFromItsGraph() {
         // The process's graph as KJB's launch makes it, here over a folder of its own and offline, let go and deleted after.
+        // Changed on purpose (U3h): it plays now, and its player is not asked for here, where UIKit has no app to give it.
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
         val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-process-${Random.nextLong().toULong()}"
         runBlocking { IosHuddleGraph.close() }
@@ -220,8 +221,6 @@ class IosShellTest {
             assertSame(made.history, IosUiGraph.campLog)
             assertSame(made.unmetered, IosUiGraph.unmetered)
             assertSame(made.matcher, IosUiGraph.cardMatcher)
-            assertNull(IosUiGraph.player.ui.value)
-            assertNull(IosUiGraph.player.campPick.value)
         } finally {
             runBlocking { IosHuddleGraph.close() }
             FileSystem.SYSTEM.deleteRecursively(folder)
@@ -359,9 +358,10 @@ class IosShellTest {
         skipSetup()
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // Everything to tap in the list shown but the songs, which play, and its headers' own buttons.
+        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and (U3h) Playlists'
+        // Queues, which PlayerShellIosTest opens.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and onScreen
+            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))
@@ -421,7 +421,7 @@ class IosShellTest {
         waitForIdle()
         val nav = checkNotNull(newestNavigator)
         val before = nav.state
-        for (page in listOf(Page.Settings(), Page.Queues, Page.ForYou, Page.Listening, Page.Trash)) {
+        for (page in listOf(Page.Settings(), Page.ForYou, Page.Listening, Page.Trash)) {
             runOnUiThread { nav.open(page) }
             waitForIdle()
             assertEquals(before, nav.state, "$page")
@@ -853,23 +853,24 @@ class IosShellTest {
     }
 
     @Test
-    fun aFriendsMenuAndSheetOfferNoCampNoSongToSendNoJoinAndNoPlay() = runComposeUiTest {
-        // U2h-a council r1 J: the iPhone has no Camp, song files or player yet, so neither of a friend's sheets offers them.
+    fun aFriendsMenuAndSheetOfferNoCampNoSongToSendAndNoJoinAndTheirSongPlays() = runComposeUiTest {
+        // U2h-a council r1 J: the iPhone has no Camp or song files yet, so neither of a friend's sheets offers them.
         // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
-        // Tide Line is here, so its Play would show but for the player's switch.
+        // Changed on purpose (U3h): Tide Line is here and the iPhone has its player, so it plays.
         val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
         val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))), cardMatcher = MutableStateFlow(CardMatcher(listOf(here))))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        var opened = 0
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         coverPort = IosCovers
-        val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Wren's Camp", "Join", "Play")
+        val offered = listOf("Start a Camp with Wren", "Send Wren a song", "Wren's Camp", "Join")
         try {
             runBlocking { graph.camp.received(wren, invite()) }
             assertEquals(CampPhase.INVITED, graph.camp.view.value.phase)
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides nav) {
-                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = {}, onPage = {}) { sheet = it } }
+                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = { opened++ }, onPage = {}) { sheet = it } }
                 }
             }
             waitFor(hasText("Remove from Huddle")) { "sheet = $sheet" }
@@ -878,6 +879,9 @@ class IosShellTest {
             sheet = HuddleSheet.Peek(wren.id)
             waitFor(hasText("Tide Line")) { "sheet = $sheet" }
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+            onNodeWithText("Play").performClick()
+            waitForIdle()
+            assertEquals(1, opened)
         } finally {
             graph.close()
         }
@@ -984,9 +988,8 @@ class IosShellTest {
         runBlocking { IosHuddleGraph.close() }
         try {
             IosHuddleGraph.graph({ folder }, plist::get, { Offline }) { false }
-            // The process's graph but for the library (I4) and the player (U3h), which it has not yet.
+            // The process's graph but for the library (I4).
             val graph = object : UiGraph by IosUiGraph {
-                override val features = IosUiGraph.features.copy(player = true)
                 override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(CardMatcher(here))
             }
             setContent {
@@ -1013,15 +1016,6 @@ class IosShellTest {
 
     /** Wren's Camp, free to join. */
     private fun invite() = Message.CampSignal("m1", now(), CAMP, CampSignalType.INVITE, song = tide, startedAt = now(), join = CampJoin.FREE)
-
-    /** Waits up to [timeout] for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
-    private fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 10_000, why: () -> String = { "" }) {
-        try {
-            waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
-        } catch (_: ComposeTimeoutException) {
-            fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
-        }
-    }
 
     @Test
     fun theIphoneAsksToNotifyOnlyWhileIosHasNotAsked() {
@@ -1076,11 +1070,21 @@ class IosShellTest {
         assertFalse(shareFrom({ UIViewController() }, listOf("https://kjb-huddle.test/i#code")), "a controller in no window")
     }
 
-    private companion object {
+    internal companion object {
         const val CAMP = "Y2FtcC1vbmUtMTIzNDU2Nw"
 
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "A".repeat(43) + "=", "A".repeat(43) + "=", "join-f1", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
         val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+    }
+}
+
+/** Waits up to [timeout] for a node [matching]; else fails with [why] and the whole screen, so one run tells the cause. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 10_000, why: () -> String = { "" }) {
+    try {
+        waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
+    } catch (_: ComposeTimeoutException) {
+        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
     }
 }
 

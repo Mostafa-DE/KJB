@@ -374,8 +374,9 @@ class LibraryIosTest {
         assertEquals(0, onAllNodesWithText("Books").fetchSemanticsNodes().size)
         playlists = true
         waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("2 playlists").fetchSemanticsNodes().isNotEmpty() }
-        listOf("Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
-        listOf("Queues", "Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
+        // Changed on purpose (U3h): Queues is there with the player.
+        listOf("Queues", "Favourites", "Recently added").forEach { list -> assertEquals(1, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list) }
+        listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
             assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
         }
         assertEquals(0, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
