@@ -811,6 +811,40 @@ class QueueStoreTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun `a list started while the late queues are tried again is in the file before a place names it`() = runTest {
+        val files = Files().apply {
+            book = book()
+            reads = false
+            writes = false
+        }
+        val core = PlayerCore(files, backgroundScope, wall = { 1_000 + currentTime })
+        advanceTimeBy(1_000)
+        core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
+        files.reads = true
+        advanceTimeBy(31_000)
+
+        val again = CompletableDeferred<Unit>()
+        files.writes = true
+        files.hold = again
+        core.savePlace(core.book.value.current!!.current!!.uid, 4_000)
+        runCurrent()
+        core.switch { it.play(album, 0, albumSource, 1_000 + currentTime) }
+        val next = CompletableDeferred<Unit>()
+        files.hold = next
+        again.complete(Unit)
+        runCurrent()
+        assertFalse("the list just started is not in the file", core.stored)
+        assertNull(files.place)
+
+        next.complete(Unit)
+        runCurrent()
+        assertTrue(core.stored)
+        assertEquals(core.book.value, files.book)
+        assertEquals(core.book.value.currentId, files.place?.queueId)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun `late queues that cannot be written are shown with their Repeat, and one turned off then stays off`() = runTest {
         val kept = PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, Repeat.ALL, at = 60)
         val files = Files().apply {

@@ -34,6 +34,7 @@ class ExtrasDriverTest {
 
     private class MemoryStorage(var stored: SongState = SongState()) : SongStateStorage {
         var saves = 0
+        var reads = true
 
         /** False: every write fails, as on a full disk. */
         var writes = true
@@ -42,7 +43,7 @@ class ExtrasDriverTest {
         /** A write under way waits for it, as one in its retry wait does. */
         var hold: CompletableDeferred<Unit>? = null
 
-        override suspend fun load(): SongState = stored
+        override suspend fun load(): SongState = if (reads) stored else throw IOException("not now")
 
         override suspend fun save(state: SongState): Boolean {
             hold?.await()
@@ -268,6 +269,37 @@ class ExtrasDriverTest {
             assertEquals("${loaded?.path}, plays: $plays", emptyList<Pair<Int, Long>>(), port.seeks)
             assertEquals("${loaded?.path}, plays: $plays", back, extras.state.value.part)
             assertEquals("${loaded?.path}, plays: $plays", back, disk.stored.part)
+        }
+    }
+
+    @Test
+    fun `a place a full disk refused is written once the song is paused there again, read at the start or only later`() = runTest {
+        for (reads in listOf(true, false)) {
+            val storage = MemoryStorage(SongState(places = mapOf(other.path to 10_000L))).apply {
+                this.reads = reads
+                writes = false
+            }
+            val port = FakeExtrasPort()
+            val extras = PlayerExtras(storage, backgroundScope)
+            val run = Run(port, storage, extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+            runCurrent()
+            run.start(long)
+            run.driver.playingChanged(true)
+            port.positionMs = 300_000
+            run.driver.playingChanged(false)
+            storage.reads = true
+            advanceTimeBy(31_000)
+            assertEquals(mapOf(other.path to 10_000L, long.path to 300_000L), extras.state.value.places)
+
+            storage.writes = true
+            advanceTimeBy(3_600_000)
+            assertEquals("tried with nothing said, read at the start: $reads", 0, storage.saves)
+            run.driver.playingChanged(false)
+            runCurrent()
+            assertEquals("read at the start: $reads", extras.state.value, storage.stored)
+            run.driver.playingChanged(false)
+            runCurrent()
+            assertEquals("written again though it is in the file", 1, storage.saves)
         }
     }
 
