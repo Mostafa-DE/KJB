@@ -217,12 +217,12 @@ class IosShellTest {
     fun theIphoneHasHuddleAndNoneOfTheDroppedOrLaterFeatures() {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
-        // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
+        // Changed on purpose (U2h-a): Huddle is on; its song picker (U4b) is not yet. Changed on purpose
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
         // Changed on purpose (U4c): a song's sheets and New playlist are on. Changed on purpose (U4e): Tools has its rows.
-        // Changed on purpose (U2h-b): friends' song files are on, and with them a song to send.
-        assertEquals(listOf("huddle", "photos", "sendSongs", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U2h-b): friends' song files are on, and with them a song to send. Changed on purpose (slice 6): its Camp is on.
+        assertEquals(listOf("huddle", "photos", "camp", "sendSongs", "songFiles", "player", "songSheets", "books", "newPlaylists", "outputPicker", "tools"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -1383,20 +1383,21 @@ class IosShellTest {
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
             onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
             onNodeWithText("sees a file's size, your phone's internet address and which version of KJB you have, never the song.", substring = true).assertExists()
-            onNodeWithText("Camp", substring = true).assertDoesNotExist()
             onNodeWithText("its file goes too", substring = true).assertExists()
             onNodeWithText("in Settings", substring = true).assertExists()
             onNodeWithText("backup", substring = true, ignoreCase = true).assertDoesNotExist()
+            // Changed on purpose (slice 6): the iPhone has the Camp, so what it sends is told too.
+            val camps = listOf("In a Camp, what you do goes sealed to its host.", "A Camp sends song files by itself.", "Friend requests in a Camp go through its host.")
+            assertEquals(camps, camps.filter { onAllNodes(hasText(it, substring = true)).fetchSemanticsNodes().isNotEmpty() })
         } finally {
             graph.close()
         }
     }
 
     @Test
-    fun aFriendsMenuAndSheetOfferNoCampAndNoJoinAndTheirSongPlays() = runComposeUiTest {
-        // U2h-a council r1 J: the iPhone has no Camp yet, so neither of a friend's sheets offers one.
+    fun aFriendsMenuAndSheetOfferACampToStartAndToJoinAndASongToSendAndTheirSongPlays() = runComposeUiTest {
         // Changed on purpose (sendSongs on): the menu sends them a song.
-        // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
+        // Changed on purpose (slice 6): the iPhone has the Camp, so Wren's, open to join, has its row and Join.
         // Changed on purpose (U3h): Tide Line is here and the iPhone has its player, so it plays.
         val here = Song(SongRef("/music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "music/", null, null, 4_000_000, "audio/mpeg")
         val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, 1_700_000_000_000, tide))), cardMatcher = MutableStateFlow(CardMatcher(listOf(here))))
@@ -1405,7 +1406,6 @@ class IosShellTest {
         // The shell's navigator, as IosApp provides it: the sheets' Camp host reads it.
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         coverPort = IosCovers
-        val offered = listOf("Start a Camp with Wren", "Wren's Camp", "Join")
         try {
             runBlocking { graph.camp.received(wren, invite()) }
             assertEquals(CampPhase.INVITED, graph.camp.view.value.phase)
@@ -1415,12 +1415,14 @@ class IosShellTest {
                 }
             }
             waitFor(hasText("Remove from Huddle")) { "sheet = $sheet" }
+            onNodeWithText("Start a Camp with Wren").assertExists()
             onNodeWithText("Send Wren a song").assertExists()
-            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
 
             sheet = HuddleSheet.Peek(wren.id)
             waitFor(hasText("Tide Line")) { "sheet = $sheet" }
-            offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
+            onNode(hasText("Wren's Camp") and hasClickAction()).assertExists()
+            onNode(hasText("Join") and hasClickAction()).assertExists()
+            onNodeWithText("Send Wren a song").assertDoesNotExist()
             onNodeWithText("Play").performClick()
             waitForIdle()
             assertEquals(listOf("playAlong ${here.path} 0 ${QueueSource(SourceKind.HUDDLE, "friend:f1", "Wren")}"), graph.player.taps)
@@ -1560,30 +1562,35 @@ class IosShellTest {
     }
 
     @Test
+    fun joinInAFriendsSheetJoinsTheirCampAndOpensThePlayer() = runComposeUiTest {
+        val graph = OfflineGraph(campServer(), HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Peek(wren.id))
+        var opened = 0
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        try {
+            runBlocking { graph.camp.received(wren, invite()) }
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides nav) {
+                    LyrifyTheme { HuddleSheetsHost(sheet, rememberUpdatedState(LedgerState()), onPlayer = { opened++ }, onPage = {}) { sheet = it } }
+                }
+            }
+            waitFor(hasText("Join") and hasClickAction()) { "sheet = $sheet" }
+            onNode(hasText("Join") and hasClickAction()).performClick()
+            // That the shell then opens the player, Library's Join holds (PlayerShellIosTest).
+            waitUntil("Join asks for the player", 5_000) { opened > 0 }
+            assertEquals(listOf(CampPhase.JOINING, CAMP, 1, null), graph.camp.view.value.let { listOf(it.phase, it.campId, opened, sheet) })
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
-        // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
-        // each other when an answer takes far less than one), and a yes to each message. Its clock keeps pace with this
-        // phone's own: a date being corrected runs off it, and samples that short contradict each other then too.
-        val serverAhead = now() * 1_000_000 - sinceBootNanos()
         val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
-            { request ->
-                when {
-                    request.url.endsWith("/clock") -> {
-                        clockAsked.update { it + now() }
-                        val at = serverAhead + sinceBootNanos()
-                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
-                    }
-                    request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
-                    else -> HttpAnswer.Unsent
-                }
-            },
+            campServer { clockAsked.update { it + now() } },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
-        // The iPhone has the Camp off; the test turns it on for itself.
-        val on = object : UiGraph by graph {
-            override val features = graph.features.copy(camp = true)
-        }
         val camp = graph.camp
         val state = Message.CampState(
             "m2", now(), CAMP, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", autoSend = false,
@@ -1605,7 +1612,7 @@ class IosShellTest {
         }
         try {
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides on, LocalNavigationEventDispatcherOwner provides owner) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
                     IosApp()
                 }
             }
@@ -1782,6 +1789,26 @@ internal fun inviteLink(name: String) = SecureRandom().let { random ->
 /** No network: every request goes nowhere. */
 internal object Offline : HttpPort {
     override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent
+}
+
+/**
+ * The server a Camp needs: its clock, [clockAsked] told of each look at it, and a yes to each message. The clock is in ms
+ * with a fraction, as Huddle's (samples in whole ms can contradict each other when an answer takes far less than one), and
+ * keeps pace with this phone's own: a date being corrected runs off it, and samples that short contradict each other then too.
+ */
+internal fun campServer(clockAsked: () -> Unit = {}): HttpPort {
+    val serverAhead = Clock.System.now().toEpochMilliseconds() * 1_000_000 - sinceBootNanos()
+    return HttpPort { request ->
+        when {
+            request.url.endsWith("/clock") -> {
+                clockAsked()
+                val at = serverAhead + sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+            }
+            request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+            else -> HttpAnswer.Unsent
+        }
+    }
 }
 
 /** No live link: a socket that never opens, so Huddle in front reaches no host; any address but [host]'s is kept in [stray]. */
