@@ -124,6 +124,8 @@ class IosHuddleGraph(
     unlocked: UnlockedFiles = UnlockedFiles(),
     /** Tells the phone's network as it is and at each change, on the main queue, till what it answers is called. */
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
+    /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
+    internal val playing: MutableStateFlow<Boolean> = MutableStateFlow(false),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -172,9 +174,6 @@ class IosHuddleGraph(
 
     /** KJB is in the foreground ([watch]). */
     internal val front = MutableStateFlow(false)
-
-    /** Sound keeps KJB running, the player's or a paused Camp's hold: set by IosPlayerGraph, so song files go on behind it (F-22). */
-    internal val playing = MutableStateFlow(false)
 
     /** The phone's network, for song files ([watch]). */
     internal val network = MutableStateFlow(FileNetwork.NONE)
@@ -453,7 +452,10 @@ class IosHuddleGraph(
         /** The process's graph, made at KJB's launch ([graph]). */
         internal var made: IosHuddleGraph? = null
 
-        /** Whether the player sounds. */
+        /**
+         * [playing] of the process's graph, set by IosPlayerGraph on the main thread. Not in the graph, so a Play or a stop is
+         * told at once: it makes no graph and waits for none.
+         */
         internal val sounding = MutableStateFlow(false)
 
         /**
@@ -494,6 +496,7 @@ class IosHuddleGraph(
                     if (offline != null) null else KtorSockets(),
                     awake = awake,
                     paths = paths,
+                    playing = sounding,
                 )
             }.also { graph ->
                 made = graph
