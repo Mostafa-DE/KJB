@@ -176,7 +176,8 @@ class QueueStoreTest {
         files.writes = false
         core.switch(Move.START) { it.play(listOf(song("Paper Lantern"), song("Tide Bell")), 0, picked, now = 1) }
         files.reads = true
-        while (files.refused == 0) advanceTimeBy(100)
+        for (tenth in 1..600) if (files.refused == 0) advanceTimeBy(100)
+        assertEquals("tries of the songs just played in a minute, late $late", 1, files.refused)
         assertEquals("$late", !late, core.stored)
         return core
     }

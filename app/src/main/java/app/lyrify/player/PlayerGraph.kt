@@ -110,7 +110,7 @@ object PlayerGraph {
     /** Plays songs from any list. */
     fun commands(context: Context): PlaybackCommands = connection(context)
 
-    /** A queue change still waiting is written now ([PlayerCore.flush]): the app going to the background. Nothing before the queues were opened. */
+    /** What is not in the file yet is written now ([PlayerCore.flush]): the app going to the background. Nothing before the queues were opened. */
     @Synchronized
     fun flush() {
         core?.flush()
