@@ -206,8 +206,8 @@ class SongSheetsIosTest {
                     "Cut", "Song info", "Edit tags", "Covers & tags", "Mark as book", "Hide", "Move to trash",
                 )
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
-                waitFor("Hide")
-                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Hide"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                waitFor("Song info")
+                assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
                 onNodeWithText("Share").performClick()
                 waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
                 assertEquals(listOf("Paper Lantern"), sent)
@@ -218,7 +218,7 @@ class SongSheetsIosTest {
                 assertEquals(emptyList(), listOf("Plays", "Last played", "Lyrics", "Edit tags").filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
                 runOnIdle { sheets.show(OpenSheet.More(listOf(lantern.ref))) }
                 waitFor("1 selected")
-                assertEquals(listOf("Song info", "Hide"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
+                assertEquals(listOf("Song info"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
 
                 runOnIdle { sheets.show(OpenSheet.AddTo(listOf(lantern.ref), null, "Paper Lantern")) }
                 waitFor("New playlist")

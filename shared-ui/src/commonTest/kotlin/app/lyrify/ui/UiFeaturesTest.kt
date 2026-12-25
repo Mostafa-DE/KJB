@@ -68,6 +68,7 @@ class UiFeaturesTest {
             on.copy(tagEditing = false) to listOf(SheetRow.EDIT_TAGS),
             on.copy(books = false) to listOf(SheetRow.BOOK),
             on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
+            on.copy(tools = false) to listOf(SheetRow.HIDE),
         )
         for ((features, gone) in rows) assertEquals(gone.toSet(), songRows.filterNot(features::offers).toSet())
         assertEquals(songRows, songRows.filter(on::offers))

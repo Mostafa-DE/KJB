@@ -268,7 +268,7 @@ class SongMenuSheetTest {
             val app = LocalUiGraph.current
             val graph = remember(app, on) {
                 object : UiGraph by app {
-                    override val features = if (on) app.features else app.features.copy(tones = false, tagEditing = false, coversTags = false, trash = false, sendSongs = false, playCounts = false, suggestions = false, books = false, lyricsLookup = false)
+                    override val features = if (on) app.features else app.features.copy(tones = false, tagEditing = false, coversTags = false, trash = false, sendSongs = false, playCounts = false, suggestions = false, books = false, lyricsLookup = false, tools = false)
                     override val songTools = object : SongTools by app.songTools!! {
                         @Composable
                         override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = if (on) app.songTools!!.rememberMoveToTrash() else error("asked for a trash")
@@ -283,11 +283,11 @@ class SongMenuSheetTest {
         // Each sheet's rows, those of the features first.
         val rows = listOf(
             OpenSheet.Menu(bell.ref) to (
-                listOf("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_move_to_trash") to
-                    listOf("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info", "lib_hide")
+                listOf("huddle_send", "suggest_more_like", "suggest_keep_mood", "lib_lyrics", "player_menu_tone", "cut_row", "lib_edit_tags", "tools_covers", "book_mark", "lib_hide", "lib_move_to_trash") to
+                    listOf("player_menu_add_to", "share", "lib_favourite", "player_menu_album", "player_menu_artist", "lib_play_next", "lib_song_info")
                 ),
             OpenSheet.Info(bell.ref) to (listOf("lib_edit_tags", "lib_info_plays", "lib_lyrics") to listOf("lib_info_title", "lib_info_format")),
-            OpenSheet.More(listOf(bell.ref)) to (listOf("lib_edit_tags", "lib_move_to_trash") to listOf("lib_song_info", "lib_hide")),
+            OpenSheet.More(listOf(bell.ref)) to (listOf("lib_edit_tags", "lib_hide", "lib_move_to_trash") to listOf("lib_song_info")),
         )
         for (has in listOf(true, false)) {
             on = has
@@ -492,6 +492,36 @@ class SongMenuSheetTest {
         compose.onNodeWithText(sharedWords("lib_add")).performClick()
         compose.waitForIdle()
         assertEquals(OpenSheet.AddTo(listOf(lantern.ref, bell.ref), QueueSource(SourceKind.PICKED, "picked", "2 songs"), "Picked · 2 songs"), sheets.open)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSelectionsMoreIsThereOnlyWithARowInItsSheet() {
+        var rows by mutableStateOf(setOf<SheetRow>())
+        var picked by mutableStateOf(SongSelection(setOf(lantern.path, bell.path)))
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = object : UiGraph by app {
+                override val features = app.features.copy(tagEditing = SheetRow.EDIT_TAGS in rows, tools = SheetRow.HIDE in rows, trash = SheetRow.MOVE_TO_TRASH in rows)
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell {
+                    SelectionHost(picked, listOf(lantern, bell), loaded = true, ui, SongSheets()) {}
+                    LocalNavigator.current.selectionBar?.invoke()
+                }
+            }
+        }
+        fun mores(): Int {
+            compose.waitForIdle()
+            return compose.onAllNodesWithText(sharedWords("lib_more")).fetchSemanticsNodes().size
+        }
+        assertEquals("two songs, no row", 0, mores())
+        for (row in listOf(SheetRow.EDIT_TAGS, SheetRow.HIDE, SheetRow.MOVE_TO_TRASH)) {
+            rows = setOf(row)
+            assertEquals("two songs, $row", 1, mores())
+        }
+        rows = emptySet()
+        picked = SongSelection(setOf(bell.path))
+        assertEquals("one song, which has Song info", 1, mores())
     }
 
     @Test(timeout = TIMEOUT_MS)

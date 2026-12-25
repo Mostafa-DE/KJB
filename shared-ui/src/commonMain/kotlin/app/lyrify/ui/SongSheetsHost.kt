@@ -251,7 +251,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                         onActed()
                         nav.show(FullScreen.EditTags(songs.map { it.ref }))
                     }) else null,
-                    onHide = { doneLater { actions.hide(songs.map { it.ref }, settings) } },
+                    onHide = if (graph.offers(SheetRow.HIDE)) ({ doneLater { actions.hide(songs.map { it.ref }, settings) } }) else null,
                     onTrash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) ({ sheets.show(OpenSheet.Trash(songs.map { it.ref })) }) else null,
                     onDismiss = sheets::close,
                 )

@@ -452,7 +452,7 @@ private fun InfoRow(icon: Int, label: StringResource, value: String, middleEllip
 
 /** The selection's More: Song info (one song only), Edit tags, Hide and Move to trash; a null one has no row. */
 @Composable
-fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Unit)?, onHide: () -> Unit, onTrash: (() -> Unit)?, onDismiss: () -> Unit) {
+fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Unit)?, onHide: (() -> Unit)?, onTrash: (() -> Unit)?, onDismiss: () -> Unit) {
     LyrifySheet(onDismiss = onDismiss, spacing = 8.dp, padding = 12.dp) {
         Text(
             pluralStringResource(Res.plurals.lib_selected, count, plainNumber(count.toLong())),
@@ -462,7 +462,7 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Uni
         Column {
             onInfo?.let { ActionRow(glyph(Glyph.INFO), stringResource(Res.string.lib_song_info), onClick = it) }
             onEditTags?.let { ActionRow(glyph(Glyph.SELL), stringResource(Res.string.lib_edit_tags), onClick = it) }
-            ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = onHide)
+            onHide?.let { ActionRow(glyph(Glyph.VISIBILITY_OFF), stringResource(Res.string.lib_hide), onClick = it) }
             onTrash?.let { ActionRow(glyph(Glyph.DELETE), stringResource(Res.string.lib_move_to_trash), danger = true, onClick = it) }
         }
     }

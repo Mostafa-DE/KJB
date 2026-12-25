@@ -395,7 +395,7 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
     val outputPicker: Boolean,
-    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
@@ -422,8 +422,9 @@ data class UiFeatures(
         SheetRow.LYRICS -> lyricsLookup
         SheetRow.EDIT_TAGS -> tagEditing
         SheetRow.BOOK -> books
+        SheetRow.HIDE -> tools
         SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS,
-        SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.COVERS_TAGS, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+        SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.COVERS_TAGS, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST,
         -> true
     }
 }
