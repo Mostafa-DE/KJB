@@ -1111,7 +1111,7 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a Camp's follower that puts an earlier song on after the last one is no pause`() {
+    fun `a Camp's follower that puts an earlier song on after the last one is no pause and leaves a sleep timer on`() {
         following = true
         songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
         val player = player()
@@ -1119,10 +1119,12 @@ class PlayerGraphIosTest {
         player.playAll()
         player.next()
         until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.extras.sleep.value = sleepAfter(5)
         player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[0].ref, 0, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null)!!) } }
         until("on the first song alone") { player.engine.loaded.size == 1 }
         pump()
         assertEquals(true, player.engine.playWhenReady, "paused by itself")
+        assertNotNull(player.extras.sleep.value, "the timer ended")
     }
 
     @Test
