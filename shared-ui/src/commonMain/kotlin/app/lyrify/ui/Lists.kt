@@ -201,7 +201,7 @@ fun NavRow(
     lengthMs: Long = 0,
     favourite: FavouriteTarget? = null,
     lead: @Composable () -> Unit,
-    trailing: (@Composable () -> Unit)? = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
+    trailing: (@Composable () -> Unit)? = { RowChevron() },
     onClick: (() -> Unit)?,
 ) {
     val words = description ?: listOfNotNull(title, sub?.ifEmpty { null }, lengthWords(lengthMs).ifEmpty { null }).joinToString(", ")
@@ -231,6 +231,10 @@ fun NavRow(
         trailing?.invoke()
     }
 }
+
+/** The chevron at the end of a row that opens something ([NavRow]). */
+@Composable
+internal fun RowChevron() = Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
 
 /** An icon on a tinted rounded square, in place of a cover. */
 @Composable

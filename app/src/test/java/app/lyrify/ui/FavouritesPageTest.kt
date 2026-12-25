@@ -119,11 +119,11 @@ class FavouritesPageTest {
     @Test
     fun `the tabs read Songs 120, the empty state has its own words, and View all is gone`() {
         // Unit tests run in the module's folder.
-        val strings = File("src/main/res/values/strings_library.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_tab_count">%1${'$'}s %2${'$'}s</string>""" in strings)
         assertTrue("""<string name="lib_fav_empty_title">No favourites yet</string>""" in strings)
         assertFalse("lib_hint_" in strings)
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
         assertFalse("FavouritesAll" in page)
         // The same swiping top tabs as Library's.
         assertTrue("PagerTabs(" in page && "TabPages(" in page)
@@ -133,14 +133,14 @@ class FavouritesPageTest {
 
     @Test
     fun `the head is the small heart tile beside the title and its counts, not the big hero`() {
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = page.substringAfter("internal fun FavouritesPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = page.substringAfter("fun FavouritesPage(").substringBefore("\n}\n")
         assertTrue("FavouritesHead(" in favourites)
         assertFalse("Hero(" in favourites)
-        val head = page.substringAfter("internal fun FavouritesHead(").substringBefore("\n}\n")
+        val head = page.substringAfter("fun FavouritesHead(").substringBefore("\n}\n")
         // Its tile is the list's own (the heart's by default), as the period lists share the head too (below).
         assertTrue("BuiltInTile(list, FAV_TILE)" in head)
-        assertTrue("list: BuiltInList = BuiltInList.FAVOURITES" in page.substringAfter("internal fun FavouritesHead(").substringBefore(") {"))
+        assertTrue("list: BuiltInList = BuiltInList.FAVOURITES" in page.substringAfter("fun FavouritesHead(").substringBefore(") {"))
         assertTrue("heading()" in head)
         assertEquals(56f, FAV_TILE.value)
     }
@@ -166,7 +166,7 @@ class FavouritesPageTest {
     @Test
     fun `Recently added, Recently played and Most played have Favourites' compact head, their chips and Search right under it`() {
         // User 2026-11-22 (r2 phone test): the big tile took the screen; the same small head as Favourites, its sizes too.
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertFalse("Hero(" in page)
         assertTrue("FavouritesHead(title, songsMeta(songs, hours = true), list) {" in page)
         // Shuffle, Play, Add all and the sort in the head, as on Favourites; then the chips and Search, then the songs.
@@ -176,22 +176,22 @@ class FavouritesPageTest {
         // sort ("Open Insights" for TalkBack), not a card above the songs (user 2026-11-22).
         assertEquals(listOf("hero", "periods", "find"), Regex("""item\(key = "([^"]+)"""").findAll(page).map { it.groupValues[1] }.toList().take(3))
         assertFalse("ListeningCard(" in page)
-        assertTrue(page.indexOf("if (list == BuiltInList.MOST_PLAYED) HeaderButton(R.drawable.ic_bar_chart, stringResource(R.string.insights_open), enabled = true, primary = false, label = false) { nav.open(Page.Listening) }") in page.indexOf("ListHeader(songs.size,")..page.indexOf("key = \"periods\""))
+        assertTrue(page.indexOf("if (graph.features.insights && list == BuiltInList.MOST_PLAYED) HeaderButton(glyph(Glyph.BAR_CHART), stringResource(Res.string.insights_open), enabled = true, primary = false, label = false) { nav.open(Page.Listening) }") in page.indexOf("ListHeader(songs.size,")..page.indexOf("key = \"periods\""))
         assertTrue("besideSort: @Composable () -> Unit = {}," in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText())
-        assertTrue(File("src/main/res/values/strings_insights.xml").readText().contains("""<string name="insights_open">Open Insights</string>"""))
+        assertTrue(File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText().contains("""<string name="insights_open">Open Insights</string>"""))
     }
 
     @Test
     fun `Favourites' songs have the period lists' Search in this list, with its filter and its No matches, and no handles while it holds words (the wiring, read from the source)`() {
         // No Compose renderer on the JVM: the filter is findInList's (LibraryListsTest), the field the period lists' own.
-        val screens = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = screens.substringAfter("internal fun FavouritesPage(").substringBefore("\n}\n")
+        val screens = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = screens.substringAfter("fun FavouritesPage(").substringBefore("\n}\n")
         val periods = screens.substringAfter("private fun BuiltInPage(").substringBefore("\n}\n")
         assertTrue(favourites.contains("findInList("))
         // One field for both pages, over Favourites' Songs whether it shows alone or under its tab.
         assertEquals(1, Regex("""FindInListField\(""").findAll(periods).count())
         assertEquals(2, Regex("""FindInListField\(""").findAll(favourites).count())
-        assertEquals(3, Regex("""R\.string\.songs_no_match""").findAll(favourites).count() + Regex("""R\.string\.songs_no_match""").findAll(periods).count())
+        assertEquals(3, Regex("""Res\.string\.songs_no_match""").findAll(favourites).count() + Regex("""Res\.string\.songs_no_match""").findAll(periods).count())
         // A drag among the songs a search leaves would move songs it hides: the handles wait until it is cleared.
         assertTrue(favourites.contains(".takeIf { order.reorders && words.isBlank() }"))
         // The head's line, its count, Shuffle and Play take the songs shown, as on the period lists: while words are typed
@@ -211,8 +211,8 @@ class FavouritesPageTest {
     fun `as a bar item its head leaves the title to the bar's header, so the name shows once`() {
         assertNull(favouritesHeadTitle("Favourites", root = true))
         assertEquals("Favourites", favouritesHeadTitle("Favourites", root = false))
-        val page = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = page.substringAfter("internal fun FavouritesPage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = page.substringAfter("fun FavouritesPage(").substringBefore("\n}\n")
         assertTrue("FavouritesHead(favouritesHeadTitle(title, root)," in favourites)
     }
 
@@ -227,7 +227,7 @@ class FavouritesPageTest {
 
     @Test
     fun `the title shrinks to fit its lines rather than being cut, at any font scale or width`() {
-        val head = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("internal fun FavouritesHead(").substringBefore("\n}\n")
+        val head = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("fun FavouritesHead(").substringBefore("\n}\n")
         assertTrue("autoSize = TextAutoSize.StepBased(" in head)
         assertTrue("maxLines = favouritesTitleLines(title)" in head)
     }
@@ -296,7 +296,7 @@ class FavouritesPageTest {
 
     @Test
     fun `Favourites and a playlist take their rows' keys from the rows they list, never from the entries of now by place`() {
-        val screens = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val screens = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
         assertFalse("entryKeys[" in screens)
         assertEquals(3, Regex("""keys = entries\.map \{ it\.key \}""").findAll(screens).count())
     }

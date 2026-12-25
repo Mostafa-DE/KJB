@@ -1,6 +1,8 @@
 package app.lyrify.books
 
+import app.lyrify.data.ReadAgain
 import app.lyrify.library.Song
+import app.lyrify.player.FROM_THE_START_MS
 import app.lyrify.player.Speed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -13,9 +15,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -50,20 +53,22 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * that file's, as another file of its folder and album may stand in it now.
      */
     fun entryOf(book: Book): BookEntry? {
-        val entry = keysOf(book).mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE } ?: return null
+        val entry = newestOf(keysOf(book.id, book.parts.map { it.path })) ?: return null
         val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
         return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
     }
 
+    private fun newestOf(keys: List<String>): BookEntry? = keys.mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
+
     /**
-     * Where `books.json` may keep [book]: its id first (the one kept when none played later), its id before PF10 when that
-     * entry holds one of its files (another folder's book could have had that id too), then its files' paths.
+     * Where `books.json` may keep the book [id] of the files at [paths]: its id first (the one kept when none played
+     * later), its id before PF10 when that entry holds one of its files (another folder's book could have had that id
+     * too), then its files' paths.
      */
-    private fun keysOf(book: Book): List<String> {
-        val paths = book.parts.map { it.path }
+    private fun keysOf(id: String, paths: List<String>): List<String> {
         val files = paths.toHashSet()
-        val old = oldFolderBookId(book.id)?.takeIf { id -> books[id]?.parts?.any(files::contains) == true }
-        return (listOfNotNull(book.id, old) + paths).distinct()
+        val old = oldFolderBookId(id)?.takeIf { key -> books[key]?.parts?.any(files::contains) == true }
+        return (listOfNotNull(id, old) + paths).distinct()
     }
 
     /**
@@ -165,8 +170,32 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         val kept = entryOf(book)
         val place = placeOf(book)
         val entry = change(kept?.copy(id = book.id, title = now.title, author = now.author, parts = now.parts, place = place, partPath = kept.partPath?.let { book.parts[place.partIndex].path }) ?: now)
-        return copy(books = keepNewest(books - keysOf(book).toSet() + (book.id to entry)))
+        return copy(books = keepNewest(books - keysOf(book.id, book.parts.map { it.path }).toSet() + (book.id to entry)))
     }
+
+    /**
+     * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]). A book's
+     * kept place stays, as one started meanwhile began at its start for want of it; not for one [chosen] meanwhile, by id (the
+     * person went to a place in it, a restart brought its queue's own, a list's tap or an opened file began it elsewhere),
+     * one finished meanwhile, or one kept at its start. The rest set meanwhile wins.
+     */
+    fun over(kept: BookState, chosen: Set<String>): BookState = BookState(
+        keepNewest(
+            books.values.fold(kept.books) { all, now ->
+                val keys = kept.keysOf(now.id, now.parts)
+                val was = kept.newestOf(keys) ?: return@fold all + (now.id to now)
+                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in chosen || was.place == BookPlace())) now else was
+                all - keys.toSet() + (now.id to placed.copy(
+                    id = now.id,
+                    speed = now.speed ?: was.speed,
+                    lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
+                    chapters = now.chapters ?: was.chapters,
+                    chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
+                ))
+            },
+        ),
+        marks.over(kept.marks),
+    )
 
     companion object {
         const val MAX_BOOKS: Int = 200
@@ -195,8 +224,9 @@ interface BookStorage {
 }
 
 /**
- * The books of the whole app, one per process (`BooksGraph.store`): the [state] kept in `books.json`, read once
- * ([ready]); every change is stored. The screens and the player's service change it. Main thread.
+ * The books of the whole app, one per process (`BooksGraph.store`): the [state] kept in `books.json`, read at the start
+ * ([ready]), and again by itself till it can be ([readable]); every change is stored. The screens and the player's service
+ * change it. Main thread.
  */
 class BookStore(private val storage: BookStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(BookState())
@@ -206,7 +236,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     val ready: StateFlow<Boolean> = _ready.asStateFlow()
 
     /**
-     * Whether `books.json` was read: false when it could not be, and then nothing is written over it, so a backup leaves
+     * Whether `books.json` was read: false while it could not be, and then nothing is written over it, so a backup leaves
      * the books out and a restore of them fails.
      */
     var readable: Boolean = false
@@ -218,23 +248,95 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
+    /** The books that stay where they are, whatever place is read later ([chose], [heard]), by id, with what was [kept] here then. */
+    private val chosen = HashMap<String, Triple<BookPlace, Long?, Boolean>>()
+
+    /** By the kept places, once read: whether a book tapped or opened before that stays where it is ([tapped], [opened]), by id. */
+    private val stays = HashMap<String, (BookState) -> Boolean>()
+
+    /** The books heard before their places could be read ([heard]), by id. */
+    private val unplaced = HashMap<String, Book>()
+
     init {
         scope.launch {
-            val read = try {
-                storage.load()
+            val kept = try {
+                ReadAgain().reading<BookState?>(flow { emit(storage.load()) }) { e ->
+                    notRead(e)
+                    null
+                }.filterNotNull().first()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Read as no books, so the library still loads; the file is left as it is, nothing written over it.
-                log("books not read: ${e::class.simpleName}")
-                null
+                return@launch notRead(e)
             }
-            read?.let { _state.value = it }
-            readable = read != null
+            val staying = chosen.keys + stays.filterValues { it(kept) }.keys
+            val before = _state.value
+            val now = before.over(kept, staying)
+            unplaced.values.removeAll { it.id in staying || now.placeOf(it) == before.placeOf(it) }
+            readable = true
+            _state.value = now
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { _state.drop(1).collect { writing.withLock { storage.save(_state.value) } } }
+            launch(start = CoroutineStart.UNDISPATCHED) { _state.dropWhile { it == kept }.collect { writing.withLock { storage.save(_state.value) } } }
             _ready.value = true
         }
+    }
+
+    /**
+     * [book] plays, [from] where it started: while `books.json` could not be read, its start may be for want of its place.
+     * Anywhere else is the queue's own place, as a restart brings it, newer than the kept one: it stays, as a song's does.
+     */
+    fun heard(book: Book, from: BookPlace) {
+        if (!_ready.value || readable || book.id in chosen || book.id in unplaced) return
+        if (book.id in stays || from.partIndex == 0 && from.positionMs < FROM_THE_START_MS) unplaced[book.id] = book else chose(book)
+    }
+
+    /**
+     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by Next, Previous, its chapter or
+     * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
+     */
+    fun chose(book: Book) {
+        if (book.id !in chosen) chosen[book.id] = kept(book)
+        unplaced -= book.id
+    }
+
+    /**
+     * The person tapped a [part] in a list: it plays from its start, or, the kept place in it, from there ([bookStart]),
+     * also when that place is read only later. When the part played already it plays on (not [moved]), so the tap counts
+     * only for a book started for want of its place: one that stays where it is, or was not heard yet, is left so.
+     */
+    fun tapped(part: PlayingBook, moved: Boolean) {
+        if (moved || part.book.id in unplaced) startedAnew(part.book) { it.placeOf(part.book).partIndex != part.partIndex }
+    }
+
+    /**
+     * An "Opened file" queue, last played at [playedAt], goes on as [book]: where it was heard last ([openedAsBook]), also
+     * when the kept place is read only later.
+     */
+    fun opened(book: Book, playedAt: Long) {
+        val newer = { state: BookState -> (state.entryOf(book)?.lastPlayedAt ?: Long.MIN_VALUE) < playedAt }
+        if (newer(_state.value)) startedAnew(book, newer)
+    }
+
+    private fun startedAnew(book: Book, staying: (BookState) -> Boolean) {
+        if (readable) return chose(book)
+        // The last start counts, but once a chosen place was kept, that is the book's: the start went by it.
+        if (chosen[book.id] == kept(book)) chosen -= book.id
+        stays[book.id] = staying
+    }
+
+    private fun kept(book: Book): Triple<BookPlace, Long?, Boolean> =
+        _state.value.entryOf(book).let { Triple(_state.value.placeOf(book), it?.lastPlayedAt, it?.finished == true) }
+
+    /**
+     * Whether [book] was started before its place could be read, and is to go on from the kept one now: till the player
+     * went there ([chose]), where it stands is no place to keep.
+     */
+    fun goesBack(book: Book): Boolean = readable && book.id in unplaced
+
+    /** Read as no books, so the library still loads; the file is left as it is, nothing written over it. */
+    private fun notRead(e: Exception) {
+        log("books not read: ${e::class.simpleName}")
+        _ready.value = true
     }
 
     /**

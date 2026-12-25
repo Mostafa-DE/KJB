@@ -135,7 +135,7 @@ class SongRowsTest {
         // The Songs tab and every page sort off the main thread, and only once the plays they need are read.
         val custom = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CustomOrder.kt").readText()
         assertTrue(custom.contains("withContext(Dispatchers.Default) { inOrderOnce("))
-        listOf(File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText(), File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()).forEach { collections ->
+        listOf(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText(), File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()).forEach { collections ->
             assertTrue("rememberInOrder(" in collections)
             assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
         }
@@ -165,7 +165,7 @@ class SongRowsTest {
         assertEquals(listOf(water, lantern), inOrder(entries, ListSort(SortSongs.PLAY_COUNT), LibrarySettings(), plays) { it.second }.map { it.second }.take(2))
         assertEquals(listOf(true, false, false), listOf(ListSort.OWN, ListSort(SortSongs.TITLE), ListSort(SortSongs.TITLE, reversed = true)).map { it.reorders })
         // The words: labels of three words or fewer.
-        val strings = File("src/main/res/values/strings_library.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_sort_custom">Custom order</string>""" in strings)
         val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library.xml").readText()
         assertTrue("""<string name="lib_move_up">Move up</string>""" in shared)

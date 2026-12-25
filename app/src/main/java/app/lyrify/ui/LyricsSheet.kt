@@ -159,6 +159,7 @@ fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDi
     val now = remember(entry) { System.currentTimeMillis() }
     LyrifySheet(
         onDismiss = onDismiss,
+        room = false,
         footer = if (sync == null && !removable && !pick && !retry && !search) {
             null
         } else {

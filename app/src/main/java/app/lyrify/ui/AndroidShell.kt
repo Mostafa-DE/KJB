@@ -475,8 +475,6 @@ fun LyricsBanners(lyrics: LyricsUi, modifier: Modifier = Modifier, listener: Boo
     }
 }
 
-/** Double-tap to favourite's hearts draw over the page layer (at most 2) and the views. */
-private const val HEARTS_Z = 3f
 private const val DAY_MS: Long = 24 * 60 * 60_000L
 
 private const val WHY = "why"
