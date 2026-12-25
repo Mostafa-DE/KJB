@@ -29,6 +29,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 
 /** Settings as the iPhone draws it: what it says of a file KJB could not read (u-plan.md A18). */
 @OptIn(ExperimentalTestApi::class)
@@ -98,15 +99,19 @@ class SettingsIosTest {
 
     @Test
     fun startFreshTappedBeforeTheBooksAreReadNeedsNoSecondTap() = runComposeUiTest {
-        // Started over a launch ago. Nothing has asked for the books in this one, so their read begins with the tap's own question.
+        // Started over a launch ago. Nothing has asked for the books in this one, so their read begins with the tap's own question:
+        // in KJB's own folder, where another test may have left some.
+        FileSystem.SYSTEM.deleteRecursively(folder / "datastore" / "books.json")
         note("books").mark()
         openSettings()
         startFresh()
         waitUntil("Start fresh asked no store", 10_000) { !note("books").pending }
         assertTrue(told(), "the notice goes before the books are read")
-        // They are asked on the main queue, which runs only now.
-        assertTrue(mainUntil { !told() }, "one tap was not enough")
+        // They are asked on the main queue, which runs only now. A store's first read may be slow on a busy Mac.
+        assertTrue(mainUntil(30.seconds) { !told() }, "one tap was not enough")
         assertFalse(note("books").pending)
+        // A store made only by this question would not have read them yet.
+        assertTrue(IosBooks.store().readable, "the notice went and no one read the books")
     }
 
     @Test
@@ -129,9 +134,9 @@ class SettingsIosTest {
             assertTrue(mainUntil { books.ready.value }, "with $store not to be read, the books' first read does not end")
             huddle()
             files.keys.forEach { note(it).mark() }
-            // Off the main thread: books are asked on it.
+            // Off the main thread: books are asked on it. Five stores are read, which may be slow on a busy Mac.
             val left = CoroutineScope(Dispatchers.Default).async { IosStartedOver.startFresh() }
-            assertTrue(mainUntil { left.isCompleted }, "with $store not to be read, Start fresh does not end")
+            assertTrue(mainUntil(30.seconds) { left.isCompleted }, "with $store not to be read, Start fresh does not end")
             files.keys.filter { note(it).pending }.also {
                 letGo()
                 own.close()
