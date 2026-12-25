@@ -106,7 +106,7 @@ import kotlin.coroutines.suspendCoroutine
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
  * ([IosLibraryGraph.graph]), its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]) and
- * KJB's own player ([IosPlayerGraph.graph]) with its books ([IosBooks]).
+ * KJB's own player ([IosPlayerGraph.graph]) with its books and their files' chapters ([IosBooks]).
  */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
@@ -182,8 +182,7 @@ internal object IosUiGraph : UiGraph {
 
     override val books: BookStore get() = IosBooks.store()
 
-    /** Never asked: no Books tab on the iPhone yet. */
-    override fun readChapters(book: Book) = Unit
+    override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 

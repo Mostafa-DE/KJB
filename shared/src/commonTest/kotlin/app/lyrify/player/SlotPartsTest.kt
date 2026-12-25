@@ -387,6 +387,27 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aBooksPartRepeatingBeforeTheBooksPlaceCouldBeReadIsNoTapAndTheBookGoesToItsPlace() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for (gone in listOf(false, true)) {
+            var unread = true
+            val rig = Rig(this, parts, SongState(part = AbPart(parts[0].path, 589_000, 599_000))) { library ->
+                if (unread) throw IOException("not permitted")
+                BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1)
+            }
+            if (gone) rig.graph.formats -= parts[1].path
+            rig.play(bookSource(rig.library.books.single()))
+            rig.rendered(595_000)
+            rig.toTheEnd()
+            assertEquals(0 to 589_000L, rig.engine.index to rig.engine.positionMs, "the part after it gone: $gone")
+            unread = false
+            advanceTimeBy(2_001)
+            rig.sync()
+            assertEquals(2 to 300_000L, rig.engine.index to rig.engine.positionMs, "the part after it gone: $gone")
+        }
+    }
+
+    @Test
     fun aSongStartedBeforeItsPlaceCouldBeReadGoesThereOnceItCan() = runTest {
         val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
         rig.locked = true

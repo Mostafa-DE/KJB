@@ -912,9 +912,10 @@ class BookPlaybackTest {
         run.store.chose(book)
         run.store.change { it.markFinished(book) }
         run.tap(1)
-        run.hear(5)
+        // Past a save of the place, which finishes it no more.
+        run.hear(20)
         run.readAt()
-        assertEquals(BookPlace(1, 36_000), run.at)
+        assertEquals(BookPlace(1, 51_000), run.at)
     }
 
     @Test
