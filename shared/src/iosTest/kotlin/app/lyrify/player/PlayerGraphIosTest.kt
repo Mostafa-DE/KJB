@@ -930,11 +930,16 @@ class PlayerGraphIosTest {
         val player = playingPast(3_000)
         val left = player.engine.positionMs
         library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
-        until("empty") { player.engine.loaded.isEmpty() }
+        // It plays on till then, however long a slow Mac takes to tell of the songs gone.
+        var last = left
+        until("empty") {
+            if (player.engine.loaded.isNotEmpty()) last = player.engine.positionMs
+            player.engine.loaded.isEmpty()
+        }
         until("the place in the queue") { player.core.book.value.current!!.positionMs >= left }
         library.value = LibraryState.Ready(Library.of(songs, Settings()))
         until("loaded again") { player.engine.loaded.size == 1 }
-        assertTrue(player.engine.positionMs in left..left + 500, "from $left to ${player.engine.positionMs}")
+        assertTrue(player.engine.positionMs in left..last + 500, "from $left, last at $last, to ${player.engine.positionMs}")
         assertFalse(player.engine.playWhenReady)
     }
 

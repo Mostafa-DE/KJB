@@ -355,20 +355,21 @@ fun campSeenOf(view: CampView, huddle: HuddleState): CampSeen? {
  * [FOLD_AGAIN_MS] later, never the Camp this phone is in or joining.
  *
  * On iPhone a look overdue by [resumeGapMs] ([Camp.resumeGapMs]) means a freeze since the look before, which counts as a kill
- * does: none of its time is kept. A Camp that ended in it shows so only once the server answered, so for [LOOK_MS] after that
- * look its end, if the person did not leave it, is the look before the freeze, no new song is kept, and the time since that
- * look is counted once the Camp is known to go on. Null on Android.
+ * does: no time since that look is kept, so up to [LOOK_MS] of the Camp from before it goes too, while a freeze that leaves
+ * the next look less late counts as time in the Camp, at most [LOOK_MS] and [resumeGapMs]. Till the Camp is known to go on
+ * ([CampView.thawing], once its own [gapCheck] saw the freeze) it may have ended in it: its end, whoever makes it, a host's
+ * End and a Leave too, is the look before, of several freezes the first one's, and no new song is kept. Once it goes on, the
+ * time since the first look back counts. Null on Android.
  */
-fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, clock: () -> Long) {
+fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow<HuddleState>, log: CampLog, scope: CoroutineScope, resumeGapMs: Long?, gapCheck: suspend () -> Unit = {}, clock: () -> Long) {
     val work = Channel<suspend () -> Unit>(Channel.UNLIMITED)
     var seen: CampSeen? = null
     var kept: KeptCampSong? = null
     var lookedAt = 0L
     var countedAt = 0L
     var startedAt = 0L
-    // The look before a freeze, while the Camp may have ended in it, and the first look after.
+    // The look before a freeze, while the Camp may have ended in it.
     var before: Long? = null
-    var backAt = 0L
     val fold: suspend () -> Unit = {
         // The newest view's Camp too: one joining, or one a look has not found yet, is not in seen.
         val skip = setOfNotNull(seen?.campId, views.first().takeIf { it.phase == CampPhase.JOINING || it.phase == CampPhase.LISTENING || it.phase == CampPhase.STEPPED_OUT || it.phase == CampPhase.HOSTING }?.campId)
@@ -393,22 +394,22 @@ fun watchCamp(views: Flow<CampView>, reactions: Flow<CampReaction>, huddle: Flow
         }
     }
     scope.launch {
-        combine(views, huddle, ::campSeenOf).distinctUntilChanged().collectLatest { next ->
+        combine(views, huddle) { view, state -> campSeenOf(view, state) to view.thawing }.distinctUntilChanged().collectLatest { (next, told) ->
             while (true) {
+                // This look may come before the Camp's own check, each second, has seen the freeze.
+                val thawing = told || resumeGapMs != null && run {
+                    gapCheck()
+                    views.first().thawing
+                }
                 val now = clock()
                 work.trySend {
                     // A friend let go since this look was taken, and maybe forgotten since, is not written back.
                     val friends = huddle.first().friends.mapTo(HashSet()) { it.id }
                     val last = seen
                     val frozen = last != null && resumeGapMs != null && now - lookedAt >= LOOK_MS + resumeGapMs
-                    if (frozen) {
-                        before = before ?: lookedAt
-                        backAt = now
-                    } else if (now - backAt >= LOOK_MS) {
-                        before = null
-                    }
+                    before = if (thawing) before ?: lookedAt.takeIf { frozen } else null
                     val same = last != null && next?.campId == last.campId
-                    val endedBefore = before?.takeIf { !same && views.first().phase != CampPhase.LEFT }
+                    val endedBefore = before?.takeIf { !same }
                     val waits = same && before != null && !frozen
                     val ms = if (frozen || waits || endedBefore != null) 0 else (now - countedAt).coerceAtLeast(0)
                     // The time since the last look was with the friends in then; a Camp gone ends now, or where a freeze it may have ended in began.

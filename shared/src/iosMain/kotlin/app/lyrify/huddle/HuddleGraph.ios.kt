@@ -198,7 +198,7 @@ class IosHuddleGraph(
      * What is under way now, each with its [Share]: of song files, runs that don't only wait, parts going up, cards not posted
      * yet; and a pause or a stop friends are being told of.
      */
-    private val underWay = MutableStateFlow(0)
+    internal val underWay = MutableStateFlow(0)
 
     /** The files [camp] needs, first to last: none known till it is made below. */
     @Volatile
@@ -279,7 +279,7 @@ class IosHuddleGraph(
         order = { files.sendOrder(camp.view.value.state) }
         openCamp = { camp.openCampId() }
         huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, ::now)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, { camp.gapCheck() }, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
