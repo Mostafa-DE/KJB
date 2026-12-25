@@ -50,7 +50,12 @@ import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVKeyValueStatusLoading
 import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.cancelLoading
+import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
+import platform.AVFoundation.lyrics
 import platform.AVFoundation.metadata
+import platform.AVFoundation.stringValue
 import platform.AVFoundation.resourceLoader
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
 import platform.Foundation.NSCocoaErrorDomain
@@ -333,6 +338,12 @@ class MusicImportIosTest {
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren")
             assertEquals(assertNotNull(PayloadHash.of(file)), PayloadHash.of(temporary / "$name.m4a"), name)
         }
+        for (name in made) {
+            val from = AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null)
+            println("PROBE $name lyrics ${from.lyrics}, items ${from.metadata.map { item -> (item as AVMetadataItem).run { "$identifier ${keySpace()} ${key()} ${stringValue()} $extraAttributes" } }}")
+            println("PROBE $name in KJB: lyrics ${EmbeddedLyrics.read(temporary / "library/Wren - $name.m4a")}")
+        }
+        println("PROBE done")
         val lyrics = assertNotNull(EmbeddedLyrics.read(comet))
         assertEquals(made.associateWith { lyrics }, made.associateWith { EmbeddedLyrics.read(temporary / "library/Wren - $it.m4a") })
     }
