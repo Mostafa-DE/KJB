@@ -564,10 +564,11 @@ data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null
  * screen at once, as Android's Snackbar does: the replaced one's caller hears "no action" (its Undo goes away, its change
  * stays done), but a message with an action only at its own time ([toastMillis]), so what its Undo needs (a backup, a
  * record) is never let go sooner than had it stayed. Only over one that [Toast.holds] its place a newer one waits, the
- * newest of them, and is shown once that has gone. [show] waits until its message has gone and says whether its action
- * was tapped. A message floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the
- * open sheet's or full screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager],
- * stretches each message's time to the phone's accessibility timeout.
+ * newest of them, and is shown once that has gone; the message such a one finds on screen waits the same way, and comes
+ * once more for its whole time. [show] waits until its message has gone and says whether its action was tapped. A message
+ * floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the open sheet's or full
+ * screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager], stretches each message's
+ * time to the phone's accessibility timeout.
  */
 @Stable
 class ToastState private constructor(private val live: Boolean, private val a11y: AccessibilityManager?) {
@@ -608,7 +609,8 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     suspend fun show(toast: Toast): Boolean {
         if (!live || ended) return false
         val shown = Shown(toast, toastMillis(toast, a11y))
-        if (current?.toast?.holds == true && !toast.holds) {
+        val up = current
+        if (up?.toast?.holds == true && !toast.holds) {
             waiting?.run {
                 result.complete(End.REPLACED)
                 begun.complete()
@@ -616,7 +618,8 @@ class ToastState private constructor(private val live: Boolean, private val a11y
             waiting = shown
         } else {
             // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
-            current?.result?.complete(End.REPLACED)
+            // Under one that holds its place it waits.
+            if (toast.holds && up?.toast?.holds == false) waiting = up else up?.result?.complete(End.REPLACED)
             current = shown
             shown.begun.complete()
         }
@@ -745,8 +748,8 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * words, is drawn centred over the content, up from the slot ([ToastFloat.UP], its bottom edge the bottom of [padding]
  * above it) or down from it (the top of [padding] below it), and nothing under it moves. Each slot registers while it is
  * composed and only the newest shows the message, so one raised under an open sheet appears in the sheet. Put the slot
- * after the content it floats over, so it draws on top. A newer message replaces the one shown at once: the old one
- * fades, the new one rises in (the prototype's toastIn).
+ * after the content it floats over, so it draws on top. A newer message replaces the one shown at once, unless that one
+ * [Toast.holds] its place: the old one fades, the new one rises in (the prototype's toastIn).
  */
 @Composable
 fun ToastSlot(
