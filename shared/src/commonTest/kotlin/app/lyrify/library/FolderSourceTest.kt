@@ -949,11 +949,12 @@ class FolderSourceTest {
 
     @Test
     fun `two recordings whose header was never finished are two songs`() = runTest {
-        fun recording(seed: Int) = picked("Recording.wav", TagFixtures.wav(audio = ByteArray(0)) + Random(seed).nextBytes(500))
-        source.importFiles(listOf(recording(1)))
+        fun recordings(seed: Int) = listOf("Hall.wav" to TagFixtures.wav(audio = ByteArray(0)), "Porch.aiff" to TagFixtures.aiff(audio = ByteArray(0)))
+            .map { (name, header) -> picked(name, header + Random(seed).nextBytes(500)) }
+        source.importFiles(recordings(1))
 
-        assertEquals(listOf(SongRef("kjb-docs:/Recording (2).wav")), source.importFiles(listOf(recording(2))).songs)
-        assertEquals(1, source.importFiles(listOf(recording(1))).alreadyThere.size)
+        assertEquals(listOf(SongRef("kjb-docs:/Hall (2).wav"), SongRef("kjb-docs:/Porch (2).aiff")), source.importFiles(recordings(2)).songs)
+        assertEquals(2, source.importFiles(recordings(1)).alreadyThere.size)
     }
 
     /** Known by its audio, by its sound, and by every byte: the three ways a song is read. */
