@@ -253,7 +253,8 @@ class IosHuddleGraph(
         }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(files::wifiOnlyChanged) }
         val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
-            // iOS may stop KJB soon after a pause in the background ([finishParts]), before friends are told.
+            // iOS may stop KJB soon after a pause in the background ([finishParts]), before friends are told. Taken in the
+            // step that tells the pause, while KJB still counts as playing.
             val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
             val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
                 huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
@@ -268,7 +269,8 @@ class IosHuddleGraph(
                 }
             }
         }
-        scope.launch { for (event in events) shared.onEvent(event) }
+        // On the main thread, as on Android, so an event is read as the player tells it, however busy the other threads are.
+        dispatch_async(dispatch_get_main_queue()) { scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) } }
     }
 
     /**
@@ -477,9 +479,9 @@ class IosHuddleGraph(
             sync = huddle.syncWhileInFront()
             front.value = true
         }
-        scope.launch {
-            combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
-        }
+        // At once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs).
+        scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
+        scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->
             network.value = when {
@@ -676,7 +678,7 @@ internal fun pathMonitor(heard: (nw_path_t) -> Unit): () -> Unit {
 
 /** UIApplication's background task; nothing to give back when iOS has no time to give. */
 private fun backgroundTask(expired: () -> Unit): () -> Unit {
-    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("song files", expired)
+    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("Huddle", expired)
     return { if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task) }
 }
 

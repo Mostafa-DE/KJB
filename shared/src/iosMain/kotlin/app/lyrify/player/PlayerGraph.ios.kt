@@ -77,9 +77,9 @@ class IosPlayerGraph internal constructor(
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
     /** Friends sharing's plays (IosHuddleGraph.played): each play but a book's, on the main thread. */
-    shareablePlays: PlayEvents,
+    shareablePlays: PlayEvents = PlayEvents { IosHuddleGraph.played.trySend(it) },
     /** Told whether it plays, on the main thread before its next turn: Huddle's song files go on behind KJB while it does (IosHuddleGraph.sounding). */
-    tellPlaying: (Boolean) -> Unit,
+    tellPlaying: (Boolean) -> Unit = { IosHuddleGraph.sounding.value = it },
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })
@@ -331,7 +331,7 @@ class IosPlayerGraph internal constructor(
         /** The process's player, over the iPhone's library. */
         val graph: IosPlayerGraph by lazy {
             val songs = IosLibraryGraph.graph()
-            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground, shareablePlays = { IosHuddleGraph.played.trySend(it) }, tellPlaying = { IosHuddleGraph.sounding.value = it })
+            IosPlayerGraph(songs.repository.state, songs.source::fileOf, IosBooks.store(), IosSettings.store().settings, front = UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground)
         }
     }
 }

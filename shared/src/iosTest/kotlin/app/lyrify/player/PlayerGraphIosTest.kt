@@ -351,8 +351,8 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.core.setRepeat(Repeat.ONE)
         player.playAll()
-        // A lap's start is at 0, and a Play's first word before 2 s.
-        until("told where it is") { heard.any { it is PlayEvent.Position && it.playing && it.positionMs > 2_000 } }
+        // A lap says it plays once, at its start, and the first play once, as its sound begins.
+        until("told where it is") { heard.filter { it is PlayEvent.Position && it.playing }.groupBy { it.playId }.any { (_, plays) -> plays.size > 1 } }
     }
 
     @Test
