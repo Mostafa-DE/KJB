@@ -107,7 +107,9 @@ internal open class FileCovers(
                 var cover by remember { mutableStateOf(inMemory(path, if (step == 0) STEPS.last() else step)?.cover) }
                 val atOnce = remember { cover != null }
                 val shown = animateFloatAsState(if (cover == null) 0f else 1f, if (atOnce) snap() else motion(tween(Motion.FADE_IN_MS), LocalReducedMotion.current), label = "cover")
-                LaunchedEffect(step) { if (step > 0) load(path, step)?.let { cover = it.cover } }
+                // This frame's step: the effect runs after the layout, which may have raised it, and the next frame would throw away what it began.
+                val now = step
+                LaunchedEffect(now) { if (now > 0) load(path, now)?.let { cover = it.cover } }
                 cover?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { alpha = shown.value }, contentScale = ContentScale.Crop, filterQuality = FilterQuality.Medium) }
             }
         }
