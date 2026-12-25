@@ -29,9 +29,11 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -40,6 +42,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onParent
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
@@ -620,6 +623,48 @@ class ReorderHandleTest {
         compose.waitUntil { compose.onAllNodesWithText("Wren's song out").fetchSemanticsNodes().isNotEmpty() }
         val toast = compose.onNodeWithText("Wren's song out").getUnclippedBoundsInRoot()
         assertTrue(toast.bottom <= compose.onNodeWithText(compose.activity.getString(R.string.camp_add_song)).getUnclippedBoundsInRoot().top)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aLongCampQueuesLastButtonsStandClearOfAMessage() {
+        lastButtonsClearOfAMessage(count = 30)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aLongCampQueuesLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(lastButtonsClearOfAMessage(count = 30) > TOAST_HEIGHT)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortCampQueuesLastButtonsStandClearOfAMessage() {
+        lastButtonsClearOfAMessage(count = 2)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aShortCampQueuesLastButtonsStandClearOfAMessageInLargeWords() {
+        assertTrue(lastButtonsClearOfAMessage(count = 2) > TOAST_HEIGHT)
+    }
+
+    /**
+     * The host's Camp queue of [count] songs scrolled to its end: every heart and Take out ends above a message, so a tap
+     * meant for the last song's never lands on Undo. Gives the message's height.
+     */
+    private fun lastButtonsClearOfAMessage(count: Int): Dp {
+        campQueue(host = true, count = count)
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        // Its title and who controls it, then the songs.
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(count + 1)
+        settle()
+        val message = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
+        val out = compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss $count")).getUnclippedBoundsInRoot()
+        assertTrue("Take out to ${out.bottom}, the message from ${message.top}", out.bottom <= message.top)
+        val hearts = compose.onAllNodesWithContentDescription(sharedWords("player_not_on_phone"))
+        val lowest = List(hearts.fetchSemanticsNodes().size) { hearts[it].getUnclippedBoundsInRoot().bottom }.max()
+        assertTrue("the last heart to $lowest, the message from ${message.top}", lowest <= message.top)
+        return message.bottom - message.top
     }
 
     @Test(timeout = TIMEOUT_MS)

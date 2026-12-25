@@ -15,6 +15,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
@@ -24,6 +26,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.height
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
@@ -57,6 +63,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -471,6 +478,57 @@ class SongMenuSheetTest {
         assertEquals(0 to 0, mores() to holds())
         assertEquals(0, addAlls())
         compose.onNodeWithContentDescription("Tide Bell", substring = true).assertExists()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSheetsLastRowStandsClearOfAMessageAlsoInAShortSheet() {
+        lastRowClearOfAMessage()
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aSheetsLastRowStandsClearOfAMessageInLargeWordsAlsoInAShortSheet() {
+        assertTrue(lastRowClearOfAMessage() > TOAST_HEIGHT)
+    }
+
+    /**
+     * The song sheet, longer than the phone, and a selection's More, a short one, each scrolled to its end: Move to trash,
+     * their last row, ends above a message. Gives the message's height.
+     */
+    private fun lastRowClearOfAMessage(): Dp {
+        val sheets = messageOver(OpenSheet.Menu(bell.ref))
+        val (row, message) = atTheEnd("lib_move_to_trash")
+        assertTrue("the song sheet's to ${row.bottom}, the message from ${message.top}", row.bottom <= message.top)
+        compose.runOnIdle { sheets.show(OpenSheet.More(listOf(bell.ref))) }
+        settle()
+        val (short, over) = atTheEnd("lib_move_to_trash")
+        assertTrue("More's to ${short.bottom}, the message from ${over.top}", short.bottom <= over.top)
+        return message.height
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSheetOfWordsKeepsNoRoomForAMessage() {
+        // Song info: nothing under the message to tap, so its last line ends at the sheet's end as ever.
+        messageOver(OpenSheet.Info(bell.ref))
+        val (line, message) = atTheEnd("lib_lyrics")
+        assertTrue("the last line to ${line.bottom}, the message from ${message.top}", line.bottom > message.top)
+    }
+
+    /** [sheet] open with a message up. */
+    private fun messageOver(sheet: OpenSheet): SongSheets {
+        val toasts = ToastState()
+        val sheets = SongSheets(sheet)
+        compose.setContent { Shell { CompositionLocalProvider(LocalToasts provides toasts) { SongSheetsHost(sheets, ui) } } }
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        return sheets
+    }
+
+    /** Where [last], a row of the open sheet, and the message are once the sheet is scrolled to its end. */
+    private fun atTheEnd(last: String): Pair<DpRect, DpRect> {
+        compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        settle()
+        return compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot() to compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
     }
 
     /** The songs as a list page shows them, with its song sheets. */
