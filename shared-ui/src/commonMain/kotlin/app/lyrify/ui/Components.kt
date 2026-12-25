@@ -417,7 +417,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 lifecycle.withResumed {}
                 // Before it shows: put away as it rises, it is answered.
                 away = false
-                // In a job of its own, as coming in sight ends this one; again if a finger on the sheet refused it.
+                // In a job of its own, as coming in sight ends this one; again if a second finger's lift stopped it unseen.
                 if (!seen) scope.launch { state.show() }
             } while (!seen)
         }

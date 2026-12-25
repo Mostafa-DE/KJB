@@ -33,7 +33,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
-import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -305,10 +304,9 @@ class SheetDismissTest {
         var asked by mutableStateOf(false)
         var works by mutableStateOf(true)
         show { if (asked) LyrifySheet(onDismiss = {}, dismissible = !works) { Text(words) } }
-        // Held by the strip above its content: that finger refuses every show, and its lift leaves the sheet where it is.
-        val drags = listOf("flicked", "held under the screen")
-        val rises = listOf(true, false).flatMap { fromTheStart -> drags.map { fromTheStart to it } }
-        val up = rises.associateWith { (fromTheStart, drag) ->
+        // By one finger, or with a second one still on it: that one's lift, so many frames after the sheet left, can stop the show that brings it back.
+        val rises = listOf(true to null, false to null) + (58..66).map { true to it }
+        val up = rises.associateWith { (fromTheStart, lift) ->
             works = fromTheStart
             compose.settle()
             compose.mainClock.autoAdvance = false
@@ -318,23 +316,25 @@ class SheetDismissTest {
             compose.mainClock.advanceTimeBy(80)
             works = true
             compose.mainClock.advanceTimeByFrame()
-            if (drag == "flicked") {
+            if (lift == null) {
                 compose.onNodeWithText(words).performTouchInput { swipeDown(startY = centerY, endY = centerY + 600f, durationMillis = 100) }
             } else {
                 compose.onNodeWithText(words).performTouchInput {
-                    down(Offset(centerX, -12.dp.toPx()))
-                    repeat(5) { moveBy(Offset(0f, 300f)) }
+                    down(0, center - Offset(20f, 0f))
+                    down(1, center + Offset(20f, 0f))
+                    repeat(6) { moveBy(0, Offset(0f, 100f)) }
+                    up(0)
+                    repeat(3) { moveBy(1, Offset(0f, 60f)) }
                 }
             }
             val left = (1..40).any {
                 compose.mainClock.advanceTimeByFrame()
                 !compose.sheetShows(words)
             }
-            assertTrue("$drag, not to be put away from the start $fromTheStart: it left", left)
-            if (drag != "flicked") {
-                compose.mainClock.advanceTimeBy(1_500)
-                assertFalse("$drag, from the start $fromTheStart: under the finger", compose.sheetShows(words))
-                compose.onNodeWithText(words).performTouchInput { up() }
+            assertTrue("not to be put away from the start $fromTheStart, a second finger's lift $lift: it left", left)
+            lift?.let { frames ->
+                repeat(frames) { compose.mainClock.advanceTimeByFrame() }
+                compose.onNodeWithText(words).performTouchInput { up(1) }
             }
             compose.mainClock.advanceTimeBy(2_000)
             compose.sheetShows(words).also {
