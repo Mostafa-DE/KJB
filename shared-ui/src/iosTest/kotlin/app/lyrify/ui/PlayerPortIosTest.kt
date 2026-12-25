@@ -32,6 +32,7 @@ import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -134,9 +135,13 @@ class PlayerPortIosTest {
             player.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(20.seconds) { player.core.ready.value && saved.fileId in made.files.incoming.value }, "the queues and the files read")
             val picked = QueueSource(SourceKind.PICKED, "picked", "")
-            made.scope.launch {
+            val joined = made.scope.async {
                 made.camp.received(friend, Message.CampSignal("m1", now(), campId, CampSignalType.INVITE, song = tide, startedAt = now(), join = CampJoin.FREE))
-                assertTrue(made.camp.join(campId))
+                made.camp.join(campId)
+            }
+            assertTrue(mainUntil(20.seconds) { joined.isCompleted }, "no answer")
+            assertTrue(runBlocking { joined.await() }, "not joined")
+            made.scope.launch {
                 made.camp.received(friend, Message.CampState("m2", now(), campId, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk"))))
             }
             assertTrue(mainUntil(20.seconds) { made.camp.view.value.phase == CampPhase.LISTENING && port.liveCamp.value == campId }, "${made.camp.view.value}")
