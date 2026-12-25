@@ -412,7 +412,8 @@ private fun ImportSheetView(
             val rows = remember(sheet.plan) { importRows(sheet.plan) }
             val missing = remember(sheet.plan, sheet.chosen) { sheet.plan.missing(sheet.chosen) }
             LyrifySheet(
-                onDismiss = { if (!sheet.importing) onClose() },
+                onDismiss = onClose,
+                dismissible = !sheet.importing,
                 footer = {
                     LyrifyButton(
                         stringResource(R.string.import_now),
@@ -453,7 +454,8 @@ private fun ImportSheetView(
             }
         }
         is ImportSheet.Done -> LyrifySheet(
-            onDismiss = { if (!sheet.undoing) onClose() },
+            onDismiss = onClose,
+            dismissible = !sheet.undoing,
             footer = {
                 if (sheet.outcome.changed) {
                     LyrifyButton(stringResource(R.string.import_undo), onClick = { onUndo(sheet) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_undo, enabled = !sheet.undoing)
