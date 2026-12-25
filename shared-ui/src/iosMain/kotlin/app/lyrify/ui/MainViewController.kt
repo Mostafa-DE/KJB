@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
+import androidx.compose.ui.zIndex
 import app.lyrify.data.LedgerState
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.settings.DisplaySettings
@@ -99,19 +100,17 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
+                                    // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
+                                    // so each page looks each time it comes to the front, not once.
+                                    val shows = LocalLayerHeaded.current
+                                    LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                     when (val page = shown.stack.lastOrNull()) {
-                                        null -> {
-                                            // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the
-                                            // others, so each looks each time it comes to the front, not once.
-                                            val shows = LocalLayerHeaded.current
-                                            LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
-                                            when (shown.tab) {
-                                                DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
-                                                DockTab.PLAYLISTS -> PlaylistsPage()
-                                                DockTab.SEARCH -> SearchPage()
-                                                DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                                else -> MainTopBar(shown.tab, under = false, backdrop = null)
-                                            }
+                                        null -> when (shown.tab) {
+                                            DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                            DockTab.PLAYLISTS -> PlaylistsPage()
+                                            DockTab.SEARCH -> SearchPage()
+                                            DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                            else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                         }
                                         is Page.CollectionPages -> CollectionPage(page)
                                         is Page.SearchAll -> SearchAllPage(page)
@@ -134,7 +133,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             dock = { Dock(items, nav.state.tab, DockStyle.STANDARD, dot = false, onSelect = nav::select, capsule = Modifier, itemTarget = { Modifier }) },
                         )
                     }
-                    HeartPops(doubleTaps)
+                    HeartPops(doubleTaps, Modifier.zIndex(HEARTS_Z))
                 }
                 AddMusic(addMusic) { addMusic = false }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
