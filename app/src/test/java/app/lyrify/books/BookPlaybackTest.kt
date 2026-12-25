@@ -465,6 +465,9 @@ class BookPlaybackTest {
             page.play(parts.map { it.ref }, part, QueueSource(SourceKind.FOLDER, "folder", "Folder Book"))
         }
 
+        /** Next, Previous, a chapter's row or the cover's swipe into the part [index]. */
+        fun chapter(index: Int) = page.toChapter(bookNow(book, this.index, positionMs, store.state.value), index)
+
         fun playMusic() {
             core.switch { it.play(listOf(music.ref), 0, QueueSource(SourceKind.ALBUM, "album", "Harbour Glass"), core.now()) }
             sound()
@@ -846,7 +849,7 @@ class BookPlaybackTest {
             val run = Late(this, keptAt(1, 300_000))
             run.goOn()
             run.hear(5)
-            run.page.toChapter(bookNow(book, run.index, run.positionMs, run.store.state.value), part)
+            run.chapter(part)
             run.hear(5)
             run.readAt()
             assertEquals(BookPlace(part, 36_000), run.at)
@@ -857,26 +860,45 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `a list's tap on the kept part goes to its place after the queue's own place or its chapter, till one of those is kept`() = runTest {
-        for (first in listOf("chapter", "queue, left", "queue, playing")) {
-            val run = Late(this, keptAt(1, 300_000), queues = if (first == "chapter") QueueBook() else bookQueue(1).place(1, 300_000))
-            if (first != "queue, left") run.goOn()
-            if (first == "chapter") run.page.toChapter(bookNow(book, run.index, run.positionMs, run.store.state.value), 1)
-            if (first == "queue, left") run.playMusic()
+    fun `a list's tap on the kept part goes to its place after a chapter or the queue's own place, till one of those is kept`() = runTest {
+        val cases = listOf<Triple<QueueBook, LongRange, (Late) -> Unit>>(
+            // A chapter, right away and after the wrong start was kept.
+            Triple(QueueBook(), 300_000L..331_000L, { run -> run.chapter(1) }),
+            Triple(QueueBook(), 300_000L..331_000L, { run ->
+                run.hear(20)
+                run.chapter(1)
+            }),
+            // The queue's own place, in another part, left for music, and playing: the part playing plays on.
+            Triple(bookQueue(2).place(2, 100_000), 300_000L..331_000L, { }),
+            Triple(bookQueue(1).place(1, 300_000), 336_000L..336_000L, { run -> run.playMusic() }),
+            Triple(bookQueue(1).place(1, 300_000), 341_000L..341_000L, { }),
+        )
+        cases.forEachIndexed { at, (queues, since, first) ->
+            val run = Late(this, keptAt(1, 300_000), queues = queues)
+            run.goOn()
+            first(run)
             run.hear(5)
-            if (first == "chapter") run.tap(2)
+            if (at < 2) run.tap(2)
             run.tap(1)
             run.hear(5)
             run.readAt()
-            assertEquals(first, 1, run.at.partIndex)
-            // At its place already, the queue's plays on.
-            val since = when (first) {
-                "chapter" -> 300_000L..331_000L
-                "queue, left" -> 336_000L..336_000L
-                else -> 341_000L..341_000L
-            }
-            assertTrue("$first: ${run.at}", run.at.positionMs in since)
+            assertEquals("case $at", 1, run.at.partIndex)
+            assertTrue("case $at: ${run.at}", run.at.positionMs in since)
         }
+    }
+
+    @Test
+    fun `Next or Previous after a list's tap, before the place is read, plays that part from its start and stays, the kept one too`() = runTest {
+        val run = Late(this, keptAt(1, 300_000))
+        run.goOn()
+        run.hear(5)
+        run.tap(1)
+        run.hear(5)
+        run.chapter(2)
+        run.chapter(1)
+        run.hear(5)
+        run.readAt()
+        assertEquals(BookPlace(1, 36_000), run.at)
     }
 
     @Test
@@ -887,10 +909,10 @@ class BookPlaybackTest {
             run.hear(1)
             run.goOn()
             run.hear(5)
-            run.page.toChapter(bookNow(book, run.index, run.positionMs, run.store.state.value), 1)
+            run.chapter(1)
             // Past a save of the place: the kept one is this one now.
             run.hear(20)
-            run.tap(2)
+            run.chapter(2)
             run.tap(1)
             run.hear(5)
             run.readAt()
