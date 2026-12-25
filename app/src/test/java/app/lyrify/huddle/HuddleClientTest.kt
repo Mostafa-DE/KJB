@@ -548,6 +548,7 @@ class HuddleClientTest {
             assertEquals("/api/v1/invites/create", request.url.encodedPath)
             assertEquals("application/json", request.headers["Content-Type"])
             assertEquals("KJB/test", request.headers["User-Agent"])
+            assertNull("the phone's languages", request.headers["Accept-Language"])
             assertEquals("${body.size}", request.headers["Content-Length"])
             assertArrayEquals(body, request.body?.toByteArray())
             made as HttpAnswer.Answered

@@ -965,6 +965,7 @@ class HuddleSocketTest {
         val request = nextRequest()
         assertEquals("kjb.huddle.v1", request.headers["Sec-WebSocket-Protocol"])
         assertEquals("KJB/test", request.headers["User-Agent"])
+        assertNull("the phone's languages", request.headers["Accept-Language"])
         assertEquals("opened", events.next(link))
         peer.say(ready)
         assertEquals("text $ready", events.next(link))

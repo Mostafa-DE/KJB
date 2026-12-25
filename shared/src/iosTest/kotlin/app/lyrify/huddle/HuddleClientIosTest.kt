@@ -71,6 +71,19 @@ class HuddleClientIosTest {
     }
 
     @Test
+    fun `the HTTP port tells neither Huddle's server nor the storage the phone's languages`() = serve({
+        routing { route("{...}") { handle { seen += Seen(call); call.respondText("{}") } } }
+    }) { port ->
+        // As HuddleClient makes them: a call to Huddle's server and a part put on the storage and got from it.
+        KtorHttp().exchange(HttpRequest("POST", "http://127.0.0.1:$port/api/v1/messages/inbox", mapOf("Content-Type" to "application/json", "Accept" to "application/json", "User-Agent" to "KJB/test"), "{}".encodeToByteArray(), 1_000, 1_000, 1_024) { true })
+        KtorHttp().exchange(HttpRequest("PUT", "http://127.0.0.1:$port/f/x/0000", mapOf("User-Agent" to "KJB/test"), byteArrayOf(1), 1_000, 1_000, 0) { false })
+        KtorHttp().exchange(HttpRequest("GET", "http://127.0.0.1:$port/f/x/0000", mapOf("User-Agent" to "KJB/test", "Range" to "bytes=0-1"), null, 1_000, 1_000, 1_024) { true })
+        // CI's log shows what else they carry, as it shows no assertion message.
+        seen.forEach { println("sent ${it.line} ${it.headers}") }
+        assertEquals(listOf("*", "*", "*"), seen.map { it.headers[HttpHeaders.AcceptLanguage] })
+    }
+
+    @Test
     fun `the HTTP port reads an error's body and none past its limit and tells no answer from nothing sent`() = serve({
         routing {
             route("/missing") { handle { call.respondText("""{"error":"not_found"}""", status = HttpStatusCode.NotFound) } }
