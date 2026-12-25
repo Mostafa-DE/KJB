@@ -54,15 +54,19 @@ interface NodeGraph {
     fun setRate(rate: Float, pitch: Float, keepPitch: Boolean)
 
     /**
-     * [slot]'s last render; null while it does not play. Before a start [play] set in the future, its frame is negative; past
-     * its segment's end it goes on counting till [stop], as [SlotEngine.tick] ends a song by it.
+     * [slot]'s last render; null while it does not play, and from a [play] till the next one runs: the one before, stamped
+     * ahead of now, would read as that play's. Before a start [play] set in the future, its frame is negative; past its
+     * segment's end it goes on counting till [stop], as [SlotEngine.tick] ends a song by it.
      */
     fun lastRender(slot: Int): Render?
 
     /** From a render to the speaker: the output's latency, its IO buffer and the speed unit's own, in microseconds. */
     val pathDelayUs: Long
 
-    /** The IO buffer alone, in microseconds: how far the render may have run past [lastRender] when a call lands. */
+    /**
+     * The IO buffer alone, in microseconds: how far the render may have run past [lastRender] when a call lands, the most
+     * the place heard goes on after a render, and how far apart the two ways iOS may stamp one are ([SlotEngine]'s heard).
+     */
     val ioBufferUs: Long
 
     /** The host clock in ns (mach host time), monotonic: [Render.hostNs]'s, so a render after a [play] reads later than it did then. */
@@ -174,7 +178,7 @@ class SlotEngine(
      */
     private var heldMs = 0L
 
-    /** Per slot, when its last play was asked: a render from before it is an older song's. */
+    /** Per slot, when its last play was asked: a render stamped before it is an older song's ([NodeGraph.lastRender] tells none stamped ahead). */
     private val playedAtNs = LongArray(2)
 
     /** Per slot, the node sample its last play's player time 0 lands on. */
@@ -594,8 +598,11 @@ class SlotEngine(
 
     private fun starting(): Boolean = current?.let { graph.running && !suppressed && graph.nowNs - playedAtNs[it.slot] < START_WITHIN_NS } == true
 
-    /** Whether iOS stamps a render with when its buffer is out, an IO buffer on, not with when it ran: by the last stamp that told ([heard]). */
+    /** Whether iOS stamps a render with when its buffer is out, an IO buffer on, not with when it ran: by the last stamps that told ([heard]). */
     private var stampsAhead = false
+
+    /** While [stampsAhead], the stamps of the renders since that read as when they ran. */
+    private val ranStamps = HashSet<Long>()
 
     /**
      * The frame of its song [segment] was at [agoUs] before now, at [rate]: [render]'s and the time since it ran, an IO
@@ -604,10 +611,14 @@ class SlotEngine(
     private fun heard(segment: Segment, render: Render, agoUs: Long): Long {
         val stampedUs = (graph.nowNs - render.hostNs) / 1_000
         val bufferUs = graph.ioBufferUs
-        // The two are a whole buffer apart, so only a stamp more than half of one off tells; one older than a buffer is a stall's.
-        if (graph.running) {
-            if (stampedUs < -bufferUs / 2) stampsAhead = true
-            if (stampedUs > bufferUs / 2 && stampedUs <= bufferUs) stampsAhead = false
+        // The two are a whole buffer apart, so only a stamp more than half of one off tells. Ahead by that is never when it ran;
+        // behind by that may be a stall's, so three renders in a row have to say it. One older than a buffer is always a stall's.
+        if (stampedUs < -bufferUs / 2) {
+            stampsAhead = true
+            ranStamps.clear()
+        } else if (graph.running && stampsAhead && stampedUs > bufferUs / 2 && stampedUs <= bufferUs) {
+            ranStamps += render.hostNs
+            stampsAhead = ranStamps.size < 3
         }
         val sinceUs = (if (stampsAhead) stampedUs + bufferUs else stampedUs).coerceIn(0, bufferUs)
         return segment.fromFrame + render.frame - ((agoUs - sinceUs) * segment.format.sampleRate * rate.toDouble() / 1_000_000).toLong()
