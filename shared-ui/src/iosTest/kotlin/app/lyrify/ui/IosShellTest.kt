@@ -1599,7 +1599,7 @@ internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 1
 }
 
 /** A Huddle with [state] already kept in KJB's [folder], as a launch reads huddle.json. */
-private fun keepHuddle(folder: Path, state: HuddleState) {
+internal fun keepHuddle(folder: Path, state: HuddleState) {
     FileSystem.SYSTEM.createDirectories(folder / "huddle")
     FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(state)) }
 }

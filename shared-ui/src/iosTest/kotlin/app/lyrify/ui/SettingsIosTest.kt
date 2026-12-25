@@ -1,13 +1,16 @@
 package app.lyrify.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -15,6 +18,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import app.lyrify.books.IosBooks
 import app.lyrify.data.IosStartedOver
 import app.lyrify.data.StartedOver
+import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.settings.DockTab
@@ -27,6 +31,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 import kotlin.test.AfterTest
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -151,36 +158,99 @@ class SettingsIosTest {
 
     @Test
     fun notificationsRefusedAreToldOfUntilKjbComesBackWithThemAllowed() = runComposeUiTest {
+        befriended()
         refused = true
-        lateinit var front: LifecycleRegistry
-        val owner = object : LifecycleOwner {
-            override val lifecycle: Lifecycle get() = front
-        }
-        front = LifecycleRegistry.createUnsafe(owner).apply { currentState = Lifecycle.State.RESUMED }
-        settings(owner)
+        val phone = Phone()
+        settings(phone)
         waitFor(hasText("Notifications are off", substring = true))
         onNodeWithText("Friends can't reach you while KJB is closed.", substring = true).assertExists()
         assertFalse(told(), "a file not read")
         onNode(hasText("Turn on") and hasClickAction()).performClick()
         waitForIdle()
         assertEquals(1, turnedOn)
-        // Out to the phone's settings, and back.
-        runOnIdle { front.currentState = Lifecycle.State.CREATED }
+        runOnIdle { phone.outAndBack() }
+        waitUntil("KJB came back and Settings did not ask again", 10_000) { looks == 2 }
+        waitForIdle()
+        assertTrue(toldOff(), "back with them still off, the row is gone")
         refused = false
-        runOnIdle { front.currentState = Lifecycle.State.RESUMED }
-        waitUntil("the row stays", 10_000) { !silent() }
+        runOnIdle { phone.outAndBack() }
+        waitUntil("the row stays", 10_000) { !toldOff() }
+    }
+
+    @Test
+    fun anAnswerToAnOlderLookThatComesLastIsNotTaken() = runComposeUiTest {
+        befriended()
+        val asked = mutableListOf<Continuation<Boolean>>()
+        answer = { suspendCoroutine { asked += it } }
+        val phone = Phone()
+        settings(phone)
+        waitUntil("Settings never asked", 10_000) { asked.size == 1 }
+        runOnIdle { phone.outAndBack() }
+        waitUntil("KJB came back and Settings did not ask again", 10_000) { asked.size == 2 }
+        asked[1].resume(true)
+        waitFor(hasText("Notifications are off", substring = true))
+        asked[0].resume(false)
+        waitForIdle()
+        assertTrue(toldOff(), "the older look's answer was taken over the newer one's")
+    }
+
+    @Test
+    fun notificationsRefusedAreNotToldOfWithoutAFriend() = runComposeUiTest {
+        assertFalse(runBlocking { huddle().huddle.state.first() }.standIn)
+        refused = true
+        settings()
+        waitUntil("Settings never asked", 10_000) { looks > 0 }
+        waitForIdle()
+        assertFalse(toldOff(), "it speaks of friends to someone who has none")
+    }
+
+    @Test
+    fun notificationsRefusedAreNotToldOfWhileHuddleCannotBeRead() = runComposeUiTest {
+        // A folder in the file's place.
+        FileSystem.SYSTEM.createDirectories(folder / "huddle" / "huddle.json")
+        assertTrue(runBlocking { huddle().huddle.state.first() }.standIn)
+        refused = true
+        settings()
+        waitUntil("Settings never asked", 10_000) { looks > 0 }
+        waitForIdle()
+        assertFalse(toldOff(), "it speaks of friends KJB cannot read")
+    }
+
+    @Test
+    fun aFileNotReadAndNotificationsRefusedAreToldOfTogetherWithALineBetween() = runComposeUiTest {
+        befriended()
+        playlists.mark()
+        refused = true
+        openSettings()
+        waitFor(hasText("Notifications are off", substring = true))
+        assertEquals(listOf(false, true), listOf("Some of your data could not be read", "Notifications are off").map { title ->
+            val row = onNode(hasText(title, substring = true)).captureToImage().toPixelMap()
+            // The line starts after the icon.
+            val (before, after) = with(density) { 48.dp.roundToPx() to 120.dp.roundToPx() }
+            row[before, 0] != row[after, 0]
+        }, "a line over each row")
+        startFresh()
+        waitUntil("the notice stays", 10_000) { !told() }
+        assertTrue(toldOff(), "Start fresh took the other row too")
     }
 
     @Test
     fun notificationsAllowedAreNotToldOf() = runComposeUiTest {
+        befriended()
         settings()
         waitUntil("Settings never asked", 10_000) { looks > 0 }
         waitForIdle()
-        assertFalse(silent())
+        assertFalse(toldOff())
     }
 
     /** The note of [store], where it leaves it. */
     private fun note(store: String) = StartedOver(FileSystem.SYSTEM, if (store == "huddle") folder / "huddle" else folder, store)
+
+    /** A Huddle with a friend, read by its store. */
+    private fun befriended() {
+        keepHuddle(folder, HuddleState(name = "Auk", friends = listOf(IosShellTest.wren)))
+        assertEquals(1, runBlocking { huddle().huddle.state.first() }.friends.size)
+    }
 
     /** The process's Huddle over its real files, with no network. */
     private fun huddle(): IosHuddleGraph {
@@ -213,8 +283,20 @@ class SettingsIosTest {
     private var refused = false
     private var looks = 0
     private var turnedOn = 0
+    private var answer: suspend () -> Boolean = { refused.also { looks++ } }
     private val graph = object : UiGraph by IosUiGraph {
-        override suspend fun noticesRefused() = refused.also { looks++ }
+        override val huddle get() = this@SettingsIosTest.huddle().huddle
+        override suspend fun noticesRefused() = answer()
+    }
+
+    /** KJB in front, and out to the phone's settings and back. */
+    private class Phone : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry.createUnsafe(this).apply { currentState = Lifecycle.State.RESUMED }
+
+        fun outAndBack() {
+            lifecycle.currentState = Lifecycle.State.CREATED
+            lifecycle.currentState = Lifecycle.State.RESUMED
+        }
     }
 
     private fun ComposeUiTest.settings(owner: LifecycleOwner? = null) = setContent {
@@ -226,7 +308,7 @@ class SettingsIosTest {
         }
     }
 
-    private fun ComposeUiTest.silent() = onAllNodes(hasText("Notifications are off", substring = true)).fetchSemanticsNodes().isNotEmpty()
+    private fun ComposeUiTest.toldOff() = onAllNodes(hasText("Notifications are off", substring = true)).fetchSemanticsNodes().isNotEmpty()
 
     private fun ComposeUiTest.told() = onAllNodes(hasText("Some of your data could not be read")).fetchSemanticsNodes().isNotEmpty()
 

@@ -289,7 +289,7 @@ class SettingsPageTest {
         onBack = {},
     )
 
-    /** As the iPhone draws it (IosTools.kt): no section of its own, and no What's new yet. */
+    /** The shared page as the iPhone asks for it: no section of its own, and no What's new yet. IosSettingsScreen itself is SettingsIosTest's. */
     @Composable
     private fun IphonePage(settings: Settings, section: SettingsSection? = null, above: @Composable () -> Unit = {}) = SettingsScreen(
         settings = settings,

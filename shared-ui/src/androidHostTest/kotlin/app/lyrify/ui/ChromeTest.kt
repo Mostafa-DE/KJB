@@ -514,6 +514,21 @@ class ChromeTest {
     }
 
     @Test
+    fun `the iPhone's Settings ask whether notifications were refused, and Turn on opens KJB's notifications in the phone's settings`() {
+        // iOS's own answer and the way out of KJB end a test binary, so this wiring is read here.
+        val ui = File("src/iosMain/kotlin/app/lyrify/ui")
+        assertTrue("is Page.Settings -> { { IosSettingsScreen(it, page.section) } }" in File(ui, "MainViewController.kt").readText())
+        val settings = File(ui, "IosTools.kt").readText().substringAfter("internal fun IosSettingsScreen(").substringBefore("\n}\n")
+        assertTrue(settings, "onTurnOn: () -> Unit = ::openNoticeSettings)" in settings)
+        assertTrue(settings, "graph.noticesRefused()" in settings && "noticesUndecided" !in settings)
+        val graph = File(ui, "UiGraph.ios.kt").readText()
+        assertTrue("override suspend fun noticesRefused(): Boolean = refused(noticesStatus())" in graph)
+        assertTrue("noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine {" in graph)
+        val opens = File(ui, "AddMusic.ios.kt").readText().substringAfter("internal fun openNoticeSettings() {").substringBefore("\n}\n")
+        assertTrue(opens, "UIApplicationOpenNotificationSettingsURLString" in opens && "{ opened -> if (!opened) openSettings() }" in opens)
+    }
+
+    @Test
     fun `the iPhone's photo picker tells the sheet it reads a photo, through the reads PhotosIosTest tests`() {
         // A test binary has no window to open the picker over, so its one line of wiring is read here.
         val picker = File("src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").readText().substringAfter("internal actual fun rememberPhotoPicker(").substringBefore("\n}\n")
