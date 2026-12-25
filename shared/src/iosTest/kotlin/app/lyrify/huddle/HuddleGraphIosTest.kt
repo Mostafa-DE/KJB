@@ -1811,10 +1811,12 @@ class HuddleGraphIosTest {
     @Test
     fun `a friend's Camp reaches this phone's Camp through Huddle and its now names it and the history keeps it once it ended`() = serve(standInHuddle()) { port ->
         // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
+        // At this phone's own pace: a date being corrected runs off it, and samples that short contradict each other then too.
+        val serverAhead = Clock.System.now().toEpochMilliseconds() * 1_000_000 - sinceBootNanos()
         val clocked = HttpPort { request ->
             if (request.url.endsWith("/clock")) {
-                val at = Clock.System.now()
-                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                val at = serverAhead + sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
             } else {
                 local(port).exchange(request)
             }

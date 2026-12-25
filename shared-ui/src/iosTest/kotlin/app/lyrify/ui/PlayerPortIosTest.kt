@@ -114,11 +114,13 @@ class PlayerPortIosTest {
         FileSystem.SYSTEM.write(huddle / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
         FileSystem.SYSTEM.write(own.songs / "Tide Line.mp3") { writeUtf8("tide") }
         // In ms with a fraction, as Huddle's own: samples in whole ms can contradict each other when an answer takes far less than one.
+        // At this phone's own pace: a date being corrected runs off it, and samples that short contradict each other then too.
+        val serverAhead = now() * 1_000_000 - sinceBootNanos()
         val http = HttpPort { request ->
             when {
                 request.url.endsWith("/clock") -> {
-                    val at = Clock.System.now()
-                    HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                    val at = serverAhead + sinceBootNanos()
+                    HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
                 }
                 request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                 else -> HttpAnswer.Unsent
