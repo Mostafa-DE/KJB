@@ -3557,7 +3557,6 @@ class Camp(
                 // Its sync answered it as a host, so nothing else opens it. A sync still out does, as a member's.
                 if (gate?.answered == true) {
                     gate = null
-                    heardAt(state.serverMs)
                     _view.update { it.copy(thawing = false) }
                 }
                 // No longer writing this Camp: a car pick still reading loses its token, as stop() does.
@@ -3588,11 +3587,16 @@ class Camp(
                 state.closing?.let { _moments.tryEmit(CampMoment.Closed(state.campId, it)) }
                 return
             }
-            // A replaced gate's sync that hands this on late brings no news of now (F-26): only the newest gate's dating moves
-            // the quiet clocks; its state may still be the newest.
+            // A replaced gate's sync that hands this on late brings no news of now (F-26): it moves the quiet clocks to this
+            // state's own time at most, never back, also once no gate is left.
             if (currentCoroutineContext()[Gate].let { it == null || it === gate }) {
                 lastHeard = nowMs()
                 lastHeardBoot = bootMs()
+            } else {
+                val (heard, heardBoot) = lastHeard to lastHeardBoot
+                heardAt(state.serverMs)
+                lastHeard = maxOf(lastHeard, heard)
+                lastHeardBoot = maxOf(lastHeardBoot, heardBoot)
             }
             gate?.let { it.newest = maxOf(it.newest ?: state.serverMs, state.serverMs) }
             // Its time to come (ss1), the server's clock from the host's stamp as it went to now, kept with the others of the
