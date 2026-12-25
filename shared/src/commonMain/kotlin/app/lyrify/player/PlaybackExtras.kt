@@ -21,7 +21,7 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -411,16 +411,16 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 _state.value = it
             }
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep(read) }
             _ready.value = true
             if (!refused) return@launch
             val kept = ReadAgain().reading<SongState?>(flow { emit(storage.load()) }) { null }.filterNotNull().first()
-            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             readable = true
             usualKept = kept.usual
             val now = _state.value.over(kept, unplaced)
             unplaced.retainAll(kept.places.keys)
             _state.value = now
+            keep(kept)
         }
     }
 
@@ -448,7 +448,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         change { if (unread && song.path in it.places) it else it.withPlace(song, positionMs) }
     }
 
-    private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
+    /** Writes the state whenever it is not as [read]: also at once, when a late read changed nothing in it but the file has less. */
+    private suspend fun keep(read: SongState) = _state.dropWhile { it == read }.collect { writing.withLock { storage.save(_state.value) } }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {
