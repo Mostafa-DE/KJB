@@ -1,6 +1,6 @@
 import XCTest
 
-// I2c-b: Huddle starts as KJB launches, Firebase or not (this build has no GoogleService-Info.plist), so its folder in
+// I2c-b: Huddle starts as KJB launches, Firebase only once it has a friend (none here, nor its config), so its folder in
 // Application Support is made, and nothing of KJB's is in Documents, which the Files app shows (I4d), but the file that says what it's for (U4m). On the simulator this runner can read the app's files, in the container beside its own.
 final class HuddleStartTest: XCTestCase {
     func testTheLaunchStartsHuddleWithoutFirebase() {

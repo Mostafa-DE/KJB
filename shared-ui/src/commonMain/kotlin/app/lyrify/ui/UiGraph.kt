@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -15,6 +16,7 @@ import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -36,6 +38,8 @@ import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
+import app.lyrify.player.Suggested
+import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.Settings
@@ -97,6 +101,9 @@ interface UiGraph {
     /** Friends' song files ([FriendSongButton], the Camp's sheets, Huddle's sheets and Sent to you). */
     val songFiles: SongFilesPort
 
+    /** Whether KJB on this phone plays a file with this [ending], without its dot: a friend's song that it can't play is not offered. */
+    fun plays(ending: String): Boolean
+
     /** KJB's player (the Camp's sheets, Huddle's sheets and Sent to you). */
     val player: PlayerUiPort
 
@@ -109,23 +116,14 @@ interface UiGraph {
     /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
     fun readChapters(book: Book)
 
+    /** Whether a song's file has chapters, for its sheet's Mark as book. */
+    val chapterReader: ChapterReader
+
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
 
-    /**
-     * Move to trash's sheets, placed once where a screen asks for them (the Camp's Delete mine); [onActed] once one went
-     * ahead. Asked only while [UiFeatures.trash] is on (u-plan.md 8.1's Slots rule): Android's are SongSheetsHost.kt's, till
-     * U4c moves them and drops this.
-     */
-    @Composable
-    fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
-
-    /**
-     * The sheets and dialogs a page of songs or the player opens ([SongSheets]), placed once on it; [onActed] once one did
-     * something. A slot till U4c's c-3 moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
-     */
-    @Composable
-    fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
+    /** What only the app of this phone does with a song; null where it does none of it (the iPhone), so no row of it is drawn ([offers]). */
+    val songTools: SongTools?
 
     /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
     @Composable
@@ -199,6 +197,9 @@ interface UiGraph {
      */
     @Composable
     fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare?
+
+    /** Opens the phone's share sheet with [song]'s lyrics, as text or as their `.lrc` ([file]): asked only for what [rememberLyricsShare] gave. */
+    suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared
 
     /**
      * "Search myself" for [track], a song without lyrics; asked only while [UiFeatures.lyricsLookup] is on. A slot
@@ -278,6 +279,12 @@ interface UiGraph {
     /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
     fun playOn(): Boolean
 
+    /**
+     * The system's own button that opens its output picker, on a phone where nothing else opens it (the iPhone): the whole
+     * "Play on" tile, in the tile's colour and with its name. Null where a tap on KJB's tile opens it ([playOn]).
+     */
+    val outputButton: (@Composable (Modifier, Color) -> Unit)?
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 
@@ -325,14 +332,6 @@ interface ShareSheet {
      * beside the file's. How it went is the caller's to say ([say]).
      */
     suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared
-}
-
-/** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */
-@HiddenFromObjC
-interface TrashSheets {
-    val open: Boolean
-
-    fun show(songs: List<SongRef>)
 }
 
 /** What [UiGraph.rememberArtistEdits] placed: [rename] opens the dialog, [merge] the sheet. */
@@ -384,17 +383,19 @@ data class UiFeatures(
     val playCounts: Boolean,
     /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
-    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till U4c's c-3 brings them. */
+    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till its player (U3h), whose bookmarks and queues they read. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
     /** Books: Library's tab and the bar's, and Mark as book in a folder's menu. */
     val books: Boolean,
-    /** New playlist: off on the iPhone till U4c brings its dialog. */
+    /** New playlist, whose dialog is the song sheets' ([songSheets]): the two go on together. */
     val newPlaylists: Boolean,
     /** Playlists written to files and read from them: off on the iPhone till U4k. */
     val backupFiles: Boolean,
+    /** What only Android's player does to the sound: Volume levelling, its boost and the Gapless playback switch. Off on the iPhone in release 1. */
+    val playerSound: Boolean,
     /** Android's media service: what a headset's presses do, the notification's buttons and audio offload; iOS does its own. */
     val mediaService: Boolean,
     /** What Android asks the user to turn on in the phone's settings: notification access, All files access, no battery limits. */
@@ -407,9 +408,9 @@ data class UiFeatures(
     val selectLyrics: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
-    /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
+    /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
@@ -424,19 +425,21 @@ data class UiFeatures(
     /** Whether Library may have [tab] at all: Books only where its feature is. */
     fun offers(tab: LibraryTab): Boolean = tab != LibraryTab.BOOKS || books
 
-    /** Whether the player's "⋯" ([playerMenuRows]) may have [row] at all: only where its feature is. */
+    /** Whether the player's "⋯" ([playerMenuRows]) or a song's sheet ([sheetRows], which asks for [coversTags] itself) may have [row] at all: only where its feature is, and for a row the song sheets open, where they are ([songSheets]). */
     fun offers(row: SheetRow): Boolean = when (row) {
         SheetRow.ADD_TO, SheetRow.SONG_INFO -> songSheets
-        SheetRow.SEND -> sendSongs
-        SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD -> suggestions
+        SheetRow.SEND -> songSheets && sendSongs
+        SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> suggestions
         SheetRow.PLAY_ON -> outputPicker
         SheetRow.EQUALIZER -> equalizer
-        SheetRow.TONE, SheetRow.CUT -> tones
-        SheetRow.MOVE_TO_TRASH -> trash
+        SheetRow.TONE, SheetRow.CUT -> songSheets && tones
+        SheetRow.MOVE_TO_TRASH -> songSheets && trash
+        SheetRow.LYRICS -> lyricsLookup
+        SheetRow.EDIT_TAGS -> tagEditing
+        SheetRow.BOOK -> books
+        SheetRow.HIDE -> tools
         SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS,
-        // The lists' own, never in the player's menu.
-        SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.LYRICS, SheetRow.EDIT_TAGS,
-        SheetRow.COVERS_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+        SheetRow.FAVOURITE, SheetRow.PLAY_NEXT, SheetRow.COVERS_TAGS, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST,
         -> true
     }
 }
@@ -461,3 +464,51 @@ var uiGraph: UiGraph
     }
 
 internal var appGraph: UiGraph? = null
+
+/**
+ * What the song sheets ([SongSheetsHost]) open that is still in :app (u-plan.md 8.1's Slots rule). A member leaves this
+ * once both phones have it.
+ */
+@HiddenFromObjC
+interface SongTools {
+    /**
+     * Move to trash once the user said yes to KJB's own dialog ([SongTrashDialog]): asks the phone for its songs, null when
+     * one left the library meanwhile, `onActed` as it asks, and says what stopped it.
+     */
+    @Composable
+    fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit
+
+    /** [song]'s plays as Song info shows them; null while they load. */
+    @Composable
+    fun rememberSongPlays(song: SongRef): PlaysInfo?
+
+    /** A song's lyrics, their status and what to do about them. */
+    @Composable
+    fun LyricsSheet(entry: LedgerEntry?, song: Song?, onPickLyrics: () -> Unit, onDismiss: () -> Unit)
+
+    /** The Tone editor for [song], and the cutter; [onSaved] with the message to show. */
+    @Composable
+    fun ToneEditorFor(song: Song, entry: LedgerEntry?, onSaved: (Toast) -> Unit, onClose: () -> Unit)
+
+    @Composable
+    fun CutEditorFor(song: Song, onSaved: (Toast) -> Unit, onClose: () -> Unit)
+
+    /** Why this? for [song], [after] another and put in its queue [by]; [onHold] with Not now or Never. */
+    @Composable
+    fun WhySheet(song: Song, after: Song?, by: Suggested?, onDismiss: () -> Unit, onHold: (never: Boolean) -> Unit)
+
+    /** Not now or [never] on [song], said in [toasts] with an Undo that takes back [taken] too (the song taken out of its queue). */
+    suspend fun hold(toasts: ToastState, song: SongRef, never: Boolean, taken: Undo?)
+
+    /** Covers & tags from [song]'s own sheet: as [UiGraph.openAlbumCoversTags], with [song] ticked. */
+    fun openSongCoversTags(song: Song, nav: Navigator)
+}
+
+/** Whether a song's sheets and the player's "⋯" have [row]: its feature is on and, for a row the app's own tools answer, they are here ([UiGraph.songTools]). */
+fun UiGraph.offers(row: SheetRow): Boolean = features.offers(row) && when (row) {
+    SheetRow.LYRICS, SheetRow.TONE, SheetRow.CUT, SheetRow.COVERS_TAGS, SheetRow.MOVE_TO_TRASH, SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY -> songTools != null
+    SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, SheetRow.FAVOURITE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.MORE_LIKE, SheetRow.PLAY_NEXT, SheetRow.KEEP_MOOD,
+    SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS, SheetRow.PLAY_ON, SheetRow.EQUALIZER,
+    SheetRow.SONG_INFO, SheetRow.EDIT_TAGS, SheetRow.BOOK, SheetRow.REMOVE_FROM_QUEUE, SheetRow.REMOVE_FROM_PLAYLIST, SheetRow.HIDE,
+    -> true
+}

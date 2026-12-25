@@ -5,7 +5,6 @@ import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -361,8 +360,6 @@ class PlayerExtrasRowTest {
             made.set(PlayerGraph, connection)
             LibraryGraph.putRepository(library)
         }
-        // The player's first opening says "Tap the cover for lyrics" for 3 s: in a sheet it floats over the last row and takes its tap.
-        runBlocking { Lyrify.settings(activity).update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) } }
         val core = PlayerGraph.core(activity)
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -569,8 +566,7 @@ class PlayerExtrasRowTest {
                 }
             }
 
-            @Composable
-            override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = BasicText("sheet ${sheets.open}")
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(playing), Settings())))
         }
         val item = QueueItem(uid = 1, song = playing.ref)
         val queue = Queue("q", QueueSource(SourceKind.SONGS, "songs", ""), listOf(item))
@@ -585,7 +581,7 @@ class PlayerExtrasRowTest {
         route(PlayerRoute.SONG_INFO)
         compose.waitUntil(10_000) {
             shadowOf(Looper.getMainLooper()).idle()
-            compose.onAllNodesWithText("sheet ${OpenSheet.Info(playing.ref)}").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodes(hasText(sharedWords("lib_info_title")) and hasText("Copper Sky")).fetchSemanticsNodes().isNotEmpty()
         }
         route(PlayerRoute.SHARE)
         // A song the library does not know has no file to share: the player says so.
@@ -606,11 +602,7 @@ class PlayerExtrasRowTest {
         val before = made.get(StatsGraph)
         made.set(StatsGraph, InteractionLog(kept, noting))
         try {
-            // The app's own graph, without the song sheet itself.
-            val graph = object : UiGraph by AndroidUiGraph(activity, activity.resources, toasts) {
-                @Composable
-                override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
-            }
+            val graph = AndroidUiGraph(activity, activity.resources, toasts)
             val ui = moodUi(seed)
             val sheets = sheets(ui, graph)
             compose.runOnIdle { assertTrue(sheets.route(PlayerRoute.SONG_INFO, ui, Settings().library, null)) }
@@ -834,6 +826,8 @@ class PlayerExtrasRowTest {
         val starts = mutableListOf<Pair<Long, Long?>>()
         val folder = createTempDirectory("kjb-books").toFile()
         try {
+            // As on a fresh install: "Tap the cover for lyrics" is up when the book's sheet opens, whose last row keeps clear of it.
+            runBlocking { Lyrify.settings(compose.activity).update { it.copy(playerUi = it.playerUi.copy(showLyrics = false, flipHintShown = false)) } }
             // A device test's file (tools/make_book_fixtures.py).
             val file = File("src/androidTest/assets/books/lantern-qt-only.m4b").copyTo(File(folder, "Lantern Tale.m4b"))
             val tale = song("Audiobooks/Lantern Tale.m4b", durationMs = 12_000).copy(ref = SongRef(file.path))

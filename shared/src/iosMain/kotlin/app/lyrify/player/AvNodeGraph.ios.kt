@@ -207,6 +207,8 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
+    override fun start(): Boolean = rendering()
+
     override fun rest() = engine.pause()
 
     /** After a media services reset too: Apple asks that the orphaned objects go, whatever errors that gives (QA1749). */

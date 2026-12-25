@@ -368,6 +368,7 @@ class ContrastTest {
         // The dim under a page or a view while another goes over it.
         "AppShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         "AndroidShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
+        "MainViewController.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         // The fades at a list's edges: masks (DstIn), never drawn.
         "LyricsLines.kt" to Regex("BlendMode\\.DstIn"),
         "PlayerCover.kt" to Regex("BlendMode\\.DstIn"),

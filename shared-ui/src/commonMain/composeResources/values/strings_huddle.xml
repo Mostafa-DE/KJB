@@ -20,6 +20,8 @@
     <string name="huddle_file_saved">Saved, adding to your library</string>
     <!-- A song in a format the iPhone can't play (.opus, .ogg, .mka), which its library never lists. -->
     <string name="huddle_file_cannot_play">Saved, but it can't play on this phone</string>
+    <!-- The same song while its file is neither here nor on its way: on its chip, and instead of Download, Get it, Try again and Ask to send it again. -->
+    <string name="huddle_file_never_plays">It can't play on this phone</string>
     <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
     <string name="huddle_file_expired">This song expired</string>
@@ -313,6 +315,7 @@
     <string name="camp_ran_out_text">Add a song to keep the Camp going.</string>
     <!-- A song tapped in a Camp. -->
     <string name="camp_add">Add to the Camp</string>
+    <string name="camp_add_to_text">Plays for everyone in the Camp</string>
     <string name="camp_add_text">Plays for everyone, after songs friends added before.</string>
     <string name="camp_play_now">Play it now in the Camp</string>
     <string name="camp_play_now_text">Everyone hears it now.</string>

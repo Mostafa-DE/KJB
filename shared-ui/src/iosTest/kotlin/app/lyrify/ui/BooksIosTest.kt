@@ -33,8 +33,10 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerExtras
+import app.lyrify.player.QueueSource
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlin.test.BeforeTest
@@ -116,7 +118,7 @@ class BooksIosTest {
         // The Continue row, then its card.
         for (at in 0..1) {
             cards("Chapter 2 of 3", 2)[at].performClick()
-            waitUntil("the book plays from its place", 10_000) { player.taps == listOf("playFrom ${part.path} 400000") }
+            waitUntil("the book plays from its place", 10_000) { player.taps == listOf("playFrom ${part.path} 400000 ${QueueSource(SourceKind.BOOK, book.id, "Lantern Keeper")}") }
             assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views)
             runOnIdle {
                 nav.close(FullScreen.Player)
@@ -184,6 +186,7 @@ class BooksIosTest {
         assertTrue(mainUntil { chapters() != null }, "no chapters read")
         assertEquals(listOf(Chapter(0, 4_000, null)), chapters())
         assertEquals(IosBooks.store(), IosUiGraph.books, "the graph's books")
+        assertEquals(listOf(Chapter(0, 4_000, null)), runBlocking { IosUiGraph.chapterReader.read(kept.parts.single().path, 4_000) }, "for the song sheet")
     }
 
     @Test

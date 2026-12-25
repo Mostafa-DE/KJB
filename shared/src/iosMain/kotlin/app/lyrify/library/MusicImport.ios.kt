@@ -2,13 +2,28 @@
 
 package app.lyrify.library
 
+import app.lyrify.phoneLog
+import app.lyrify.player.AppTasks
+import app.lyrify.player.BackgroundTasks
 import kotlinx.atomicfu.atomic
 import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CFunction
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.toKString
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -34,9 +49,30 @@ import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataCoverArt
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataDiscNumber
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataLyrics
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataReleaseDate
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataSongName
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataTrackNumber
+import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
+import platform.AVFoundation.AVMetadataItem
+import platform.AVFoundation.AVMutableMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.lyrics
+import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
+import platform.CoreFoundation.CFRetain
+import platform.CoreFoundation.CFStringRef
+import platform.CoreMedia.kCMMetadataBaseDataType_JPEG
+import platform.CoreMedia.kCMMetadataBaseDataType_PNG
+import platform.CoreMedia.kCMMetadataBaseDataType_RawData
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSCocoaErrorDomain
+import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
 import platform.Foundation.NSFileAccessIntent
@@ -51,30 +87,37 @@ import platform.Foundation.NSFileWriteOutOfSpaceError
 import platform.Foundation.NSNumber
 import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSPOSIXErrorDomain
+import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsDirectoryKey
 import platform.Foundation.NSUnderlyingErrorKey
 import platform.Foundation.URLByResolvingSymlinksInPath
+import platform.Foundation.create
 import platform.Foundation.lastPathComponent
 import platform.MediaPlayer.MPMediaItem
 import platform.MediaPlayer.MPMediaLibrary
 import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
+import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusRestricted
 import platform.MediaPlayer.MPMediaQuery
-import platform.UIKit.UIApplication
 import platform.UIKit.UIBackgroundTaskInvalid
 import platform.UniformTypeIdentifiers.UTType
 import platform.UniformTypeIdentifiers.UTTypeImage
 import platform.UniformTypeIdentifiers.UTTypeSourceCode
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.UniformTypeIdentifiers.conformsToType
+import platform.darwin.NSObject
 import platform.posix.ENOSPC
+import platform.posix.RTLD_DEFAULT
+import platform.posix.dlsym
+import platform.posix.errno
+import platform.posix.strerror
 import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
-/** A song of the Music app. Its [audio] is null for a protected song or one not on this iPhone, which can't be added (S-6). */
+/** A song of the Music app. [id] is the Music app's own. Its [audio] is null for a protected song or one not on this iPhone, which can't be added (S-6). */
 @HiddenFromObjC
-class MusicAppSong(val id: ULong, val title: String?, val artist: String?, val audio: NSURL?)
+class MusicAppSong(val id: ULong, val title: String?, val artist: String?, val lengthMs: Long, val audio: NSURL?)
 
 /** Music being added, or how that ended until the person has seen it ([MusicImport.seen]). */
 @HiddenFromObjC
@@ -92,7 +135,7 @@ sealed interface Adding {
  * iOS for a file, whatever it is: one still in iCloud or with another app is brought here first.
  */
 @HiddenFromObjC
-class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
+class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = { backgroundTime() }) {
     private val manager = NSFileManager.defaultManager
     private val state = MutableStateFlow<Adding?>(null)
     private var job: Job? = null
@@ -144,24 +187,32 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     /** What is already in KJB's folder stays as it is. */
     internal suspend fun files(urls: List<NSURL>, onSong: (Int, Int, Imported) -> Unit = { _, _, _ -> }): Imported {
         val unread = mutableListOf<String>()
-        var full = 0
+        var full = false
+        var uncounted = false
         val picked = withContext(Dispatchers.IO) {
             urls.flatMap { url ->
                 try {
                     // The first with no room ends the import, as in importFiles: what was picked after it isn't asked for.
-                    if (full > 0) throw NoRoomException()
+                    if (full) throw NoRoomException()
                     fetch(url)
                     list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
                 } catch (_: NoRoomException) {
-                    full++
-                    emptyList()
+                    full = true
+                    // A folder's songs can be counted only once iOS has brought it here.
+                    if ((url.promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue != false) {
+                        uncounted = true
+                        emptyList()
+                    } else {
+                        val path = checkNotNull(url.URLByResolvingSymlinksInPath?.path)
+                        listOf(Picked(path.substringBeforeLast('/'), path.substringAfterLast('/')) { throw NoRoomException() })
+                    }
                 } catch (e: IOException) {
                     unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
                     emptyList()
                 }
             }
         }
-        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
+        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = added.noRoom.takeUnless { uncounted })
         return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
     }
 
@@ -170,13 +221,20 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         val allowed = suspendCancellableCoroutine { done -> MPMediaLibrary.requestAuthorization { done.resume(it == MPMediaLibraryAuthorizationStatusAuthorized) } }
         if (!allowed) return null
         return withContext(Dispatchers.IO) { MPMediaQuery.songsQuery().items.orEmpty().filterIsInstance<MPMediaItem>()
-            .map { item -> MusicAppSong(item.persistentID, item.title, item.artist, item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }) } }
+            .map { item -> MusicAppSong(item.persistentID, item.title, item.artist, (item.playbackDuration * 1_000).toLong(), item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }) } }
     }
 
-    /** Named "Artist - Title" as received songs are. */
+    /** Whether the person can't give that permission themselves: Screen Time or a company holds the switch. */
+    fun restricted(): Boolean = MPMediaLibrary.authorizationStatus() == MPMediaLibraryAuthorizationStatusRestricted
+
+    /**
+     * Named "Artist - Title" as received songs are. Told from others by its id and its length: iOS keeps the id only while the
+     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. Nor does it count once
+     * the file here has another size. A song that comes in twice is better than one wrongly taken for another.
+     */
     private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
-        Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a") { path ->
-            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path)
+        Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a", origin = "${song.id} ${song.lengthMs}") { path ->
+            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path, song.title, song.artist)
         }
     }, onSong)
 
@@ -253,27 +311,33 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
-         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS then
-         * translates the song's tags into an M4A's, and leaves out an MP3's given to it as they are. [run] runs an export and
-         * gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no
-         * reason to encode.
+         * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
+         * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; what is encoded
+         * gets them from [tags], with [title] and [artist] where the file has none; [reader] is what reads them, another only in
+         * tests. [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that
+         * and a full phone are no reason to encode.
          */
-        suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
+        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
+            val own by lazy { tags(asset, to, title, artist, reader) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped just as the first way failed: nobody would end the second.
+                // Stopped just as the first way failed: no tags to wait for.
                 currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
+                    if (preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
-                error = run(session() ?: continue) ?: return
+                val session = session() ?: continue
+                // Stopped while the tags were read: nobody would end this one.
+                currentCoroutineContext().ensureActive()
+                error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
                 if (cut(error)) {
+                    val again = session() ?: break
                     currentCoroutineContext().ensureActive()
-                    error = run(session() ?: break) ?: return
+                    error = run(again) ?: return
                     FileSystem.SYSTEM.delete(to)
                 }
                 if (cut(error) || error.noRoom()) break
@@ -281,7 +345,54 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
-        private suspend fun exported(session: AVAssetExportSession): NSError? {
+        /**
+         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes.
+         * What isn't there is left out, and so are synced lyrics (SYLT) and ReplayGain. Tags that don't load in time, or at all,
+         * leave [title] and [artist].
+         */
+        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?, open: (AVURLAsset) -> AvTagReader): List<AVMetadataItem> {
+            fun item(identifier: String?, value: NSObject, type: CFStringRef? = null) = AVMutableMetadataItem().apply {
+                setIdentifier(identifier)
+                setValue(value)
+                if (type != null) setDataType(CFBridgingRelease(CFRetain(type)) as String)
+            }
+            fun text(identifier: String?, value: String?) = value?.takeIf(String::isNotBlank)?.let { item(identifier, NSString.create(string = it)) }
+            fun data(bytes: ByteArray): NSData = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
+            /** A track or disc as an M4A has it: [size] bytes, the number in the third and fourth, and how many there are, which KJB doesn't read, left 0. */
+            fun number(identifier: String?, value: Int?, size: Int) = value?.let { number ->
+                item(identifier, data(ByteArray(size).also { it[2] = (number shr 8).toByte(); it[3] = number.toByte() }), kCMMetadataBaseDataType_RawData)
+            }
+            // Opened once more: the reader cancels an asset whose tags hang, and [asset] is still to be exported.
+            val opened = AVURLAsset(uRL = asset.URL, options = null)
+            val reader = open(opened)
+            // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
+            val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
+            val read = reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read
+            if (read == null) phoneLog("import: a song's tags didn't load, so it has the Music app's title and artist alone")
+            val song = read?.song ?: untagged
+            // An M4A's cover is one of these two; a wrong type could fail the export.
+            val cover = read?.let { reader.artwork(to) }?.let { bytes ->
+                when {
+                    bytes.size > 1 && bytes[0] == 0x89.toByte() -> kCMMetadataBaseDataType_PNG
+                    bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> kCMMetadataBaseDataType_JPEG
+                    else -> null
+                }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
+            }
+            return listOfNotNull(
+                text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
+                text(AVMetadataIdentifieriTunesMetadataArtist, song.artist ?: artist),
+                text(AVMetadataIdentifieriTunesMetadataAlbum, song.album),
+                text(AVMetadataIdentifieriTunesMetadataAlbumArtist, song.albumArtist),
+                text(AVMetadataIdentifieriTunesMetadataUserGenre, song.genre),
+                text(AVMetadataIdentifieriTunesMetadataReleaseDate, song.year?.toString()),
+                number(AVMetadataIdentifieriTunesMetadataTrackNumber, song.track, size = 8),
+                number(AVMetadataIdentifieriTunesMetadataDiscNumber, song.disc, size = 6),
+                cover,
+                text(AVMetadataIdentifieriTunesMetadataLyrics, read?.let { opened.lyrics }),
+            )
+        }
+
+        internal suspend fun exported(session: AVAssetExportSession): NSError? {
             suspendCancellableCoroutine { done ->
                 done.invokeOnCancellation { session.cancelExport() }
                 session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
@@ -292,6 +403,34 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.chain()?.joinToString(" under ") { "${it.domain} ${it.code} ${it.localizedDescription}" }}")
     }
 }
+
+/** What [keepOrigin] kept with the file at [path]. */
+internal fun originOf(path: Path): String? = memScoped {
+    val read = getAttribute ?: return@memScoped null
+    val bytes = allocArray<ByteVar>(ORIGIN_BYTES)
+    val length = read(path.toString().cstr.ptr, ORIGIN.cstr.ptr, bytes, ORIGIN_BYTES.toULong(), 0u, 0)
+    if (length > 0) bytes.readBytes(length.toInt()).decodeToString() else null
+}
+
+/** Keeps [origin] with the file at [path] as an extended attribute, which a move, a new name and a copy take along. */
+internal fun keepOrigin(path: Path, origin: String): Unit = memScoped {
+    val write = setAttribute ?: return@memScoped
+    val failed = write(path.toString().cstr.ptr, ORIGIN.cstr.ptr, origin.cstr.ptr, origin.length.toULong(), 0u, 0) != 0
+    // Its next import looks at its audio, as for a song without one.
+    if (failed) phoneLog("import: where a song came from isn't kept with it: ${strerror(errno)?.toKString()}")
+}
+
+private val getAttribute by lazy { attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Long>("getxattr") }
+private val setAttribute by lazy { attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Int>("setxattr") }
+
+/** sys/xattr.h's function [name], which Kotlin's own libraries leave out. Without it every song is known by its audio. */
+private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>>? =
+    dlsym(RTLD_DEFAULT, name)?.reinterpret<CFunction<T>>().also { if (it == null) phoneLog("import: this iOS has no $name") }
+
+private const val ORIGIN = "app.lyrify.origin"
+
+/** Three numbers of 20 digits at most, and the spaces between. */
+private const val ORIGIN_BYTES = 64
 
 /** This error, then each one under it: the first often says no more than "Operation Stopped". */
 private fun NSError.chain(): Sequence<NSError> = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }
@@ -307,12 +446,16 @@ internal fun NSError.noRoom(): Boolean = chain().any {
 }
 
 /** Asks iOS to let KJB run on for a while once it is left; what comes back ends that. */
-private fun backgroundTime(): () -> Unit {
+internal fun backgroundTime(tasks: BackgroundTasks = AppTasks("add music")): () -> Unit {
     val task = atomic(UIBackgroundTaskInvalid)
+    val over = atomic(false)
     fun end() {
+        over.value = true
         val open = task.getAndSet(UIBackgroundTaskInvalid)
-        if (open != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(open)
+        if (open != UIBackgroundTaskInvalid) tasks.end(open)
     }
-    task.value = UIApplication.sharedApplication.beginBackgroundTaskWithName("add music", ::end)
+    task.value = tasks.begin(::end)
+    // iOS may have ended it before it was kept here.
+    if (over.value) end()
     return ::end
 }

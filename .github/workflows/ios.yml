@@ -52,11 +52,11 @@ jobs:
           # No cache in build: a clean runner and a cold build (design.md 10.3).
           cache-disabled: true
       - name: Gradle heap (design.md 10.3)
-        # The value the i0 spike's archive ran green with on this runner, set here so the repo's gradle.properties never
-        # changes CI; the archive step's memory log (A-45) decides whether it can go lower.
+        # The release link runs inside Gradle's daemon and has outgrown 4 GB (Java heap space, run 51739622849). The runner
+        # has 7 GB and swaps past that. Set here so the repo's gradle.properties never changes CI.
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          echo "org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 -Xlog:gc:file=$RUNNER_TEMP/gc-%p.log" >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
@@ -112,8 +112,8 @@ jobs:
           fi
       - name: Archive, ad-hoc signed with the entitlements file
         run: |
-          # A-45: the lowest free memory while Gradle, the Kotlin/Native link and Xcode run.
-          ( while sleep 15; do memory_pressure -Q | grep -oE '[0-9]+%'; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          # A-45: free memory and swap while Gradle, the Kotlin/Native link and Xcode run.
+          ( while sleep 15; do echo "$(memory_pressure -Q | tail -1) $(sysctl -n vm.swapusage)"; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
           sampler=$!
           /usr/bin/time -l xcodebuild archive \
             -project iosApp/KJB.xcodeproj -scheme KJB -configuration Release \
@@ -125,8 +125,31 @@ jobs:
             CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + BUILD_OFFSET)) MARKETING_VERSION="$KJB_VERSION" \
             KJB_BUILD_DAY="$KJB_BUILD_DAY"
           kill "$sampler"
-          echo "lowest free memory: $(sort -n "$RUNNER_TEMP/memory.log" | head -1)"
           df -h "$RUNNER_TEMP"
+      - name: What the release link needed (A-45)
+        # Also after a failed archive. Read before each landing.
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -I - <<'PY'
+          import glob, os, re
+          def read(name):
+              return "".join(open(path).read() for path in glob.glob(f"{os.environ['RUNNER_TEMP']}/{name}"))
+          def newest(path):
+              return max((os.path.getmtime(file) for file in glob.glob(path, recursive=True) if os.path.isfile(file)), default=None)
+          pauses = [(int(held), float(ms), kind) for kind, held, ms in
+                    re.findall(r"Pause (\w+).*?\d+M->(\d+)M\(\d+M\) ([\d.]+)ms", read("gc-*.log"))]
+          # What a full collection leaves is what is really held; without one, the fullest after any is an upper bound.
+          held = max([pause for pause in pauses if pause[2] == "Full"] or pauses, default=(0, 0, "no"))
+          compiled = newest("shared-ui/build/classes/kotlin/iosArm64/main/klib/**")
+          linked = newest("shared-ui/build/bin/iosArm64/releaseFramework/Shared.framework/Shared")
+          memory = read("memory.log")
+          free = min(map(int, re.findall(r"(\d+)%", memory)), default=-1)
+          swap = max(map(float, re.findall(r"used = ([\d.]+)M", memory)), default=-1)
+          print(f"release link: {f'{linked - compiled:.0f} s' if linked and compiled else 'unfinished'}, "
+                f"heap held {held[0]} MB after a {held[2]} pause, {sum(pause[1] for pause in pauses) / 1000:.0f} s of pauses, "
+                f"lowest free memory {free}%, most swap {swap:.0f} MB")
+          print("::group::Collections", read("gc-*.log"), "::endgroup::", sep="\n")
+          PY
       - name: Entitlements and Info.plist in the archive (A-56, F-A3, T-I1-3)
         # A hard stop on purpose: a missing entitlement here is A-56's answer, and the sign job never gets this archive.
         # If A-56 fails, the A-57 fallback changes this step with the archive step.

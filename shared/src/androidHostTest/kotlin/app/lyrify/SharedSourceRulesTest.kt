@@ -19,13 +19,15 @@ import javax.xml.parsers.DocumentBuilderFactory
  * nothing on Kotlin/Native (atomicfu's `synchronized` and `kotlin.concurrent.Volatile` instead). Read as text, comments
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
- * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
- * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. Only the
- * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The iPhone's share sheet is
- * made in one place, and in no test. The sets are listed from the folders on disk, so a new one is read too. And what the
- * iPhone app tells Apple of itself: its privacy manifest names exactly the uses written down here, and its two purpose
- * strings aren't empty.
+ * header, ios/spike CI cb3a1095). Every test class of :shared's that only the iPhone has ends in IosTest, one without a
+ * clock too: shared/build.gradle.kts runs those alone, as Apple's network and player keep real time and fail beside the
+ * long CPU-bound tests, and a test's name is all its filter can go by. :shared-ui's sources keep the same rules, but they
+ * may use Compose, which :shared's may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's
+ * invite), Lifecycle and repeatOnLifecycle (the player's clock), an owner and registry of a test's own and
+ * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
+ * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
+ * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the uses written
+ * down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -142,10 +144,11 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
-        // Of the rest of lifecycle, lifecycleScope, Lifecycle and repeatOnLifecycle alone.
+        // Of the rest of lifecycle, lifecycleScope, Lifecycle, its owner and registry, and repeatOnLifecycle alone.
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
-        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleOwner", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.LifecycleOwner\nimport androidx.lifecycle.LifecycleRegistry", UI_IMPORTS))
+        assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleService", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.Lifecycle", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.repeatOnLifecycle", UI_IMPORTS))
@@ -166,6 +169,39 @@ class SharedSourceRulesTest {
 
         listOf("NSDocumentDirectory", "FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)", "URL.documentsDirectory", "home / \"Documents\"", "\"${'$'}home/Documents/songs\"").forEach { assertTrue(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
         listOf("// KJB's Documents folder", "NSApplicationSupportDirectory", "const val DOCUMENTS = \"kjb-docs:/\"").forEach { assertFalse(it, DOCUMENTS.containsMatchIn(codeOf(it))) }
+    }
+
+    @Test
+    fun `Swift hands on a delete's own Messaging code as it is and starts Firebase and asks Apple only when Kotlin asks`() {
+        // SwiftTokens reads 6, "no address to delete", which the public MessagingError leaves out: by its cases it would come as unknown.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val delete = firebase.substringAfter("func deleteToken(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(delete, "answer((error as NSError?).map { KotlinInt(int: $0.domain == MessagingErrorDomain ? Int32(truncatingIfNeeded: $0.code) : 0) })" in delete)
+
+        for ((call, step) in listOf("FirebaseApp.configure" to "start", "registerForRemoteNotifications" to "register")) {
+            val calls = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { codeOf(it.readText()).split(call).size - 1 }
+            assertEquals("one $call in all of the app's Swift", 1, calls)
+            assertTrue("$call in the step Kotlin asks for", call in firebase.substringAfter("func $step(").substringBefore("\n    }\n"))
+        }
+    }
+
+    @Test
+    fun `Apple's token come before Firebase is started is kept in Swift and handed over as it starts`() {
+        // Asked for before its start, Firebase Messaging ends the app.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val come = firebase.substringAfter("func registered(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(come, "if started { Messaging.messaging().apnsToken = token } else { early = token }" in come)
+        val start = firebase.substringAfter("func start(").substringBefore("\n    }\n").substringAfter("FirebaseApp.configure")
+        assertTrue(start, "if let early = self.early { Messaging.messaging().apnsToken = early }" in start)
+        val given = File("../iosApp/Sources").walkTopDown().filter { it.extension == "swift" }.sumOf { Regex("""apnsToken\s*=[^=]""").findAll(codeOf(it.readText())).count() }
+        assertEquals("Apple's token is handed over in these two places alone", 2, given)
+
+        // One answer held, the last one asked for: the try before has given up.
+        assertTrue("private var registering: ((KotlinBoolean) -> Void)?" in firebase)
+        val register = firebase.substringAfter("func register(").substringBefore("\n    }\n")
+        assertTrue("self.registering = answer" in register)
+        assertEquals("asked for, given at once, or held: nowhere else", 3, Regex("""\banswer\b""").findAll(register).count())
+        assertTrue(come, come.trimEnd().endsWith("registering?(KotlinBoolean(bool: token != nil)) registering = nil"))
     }
 
     @Test
@@ -231,6 +267,58 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `a test class only the iPhone runs is named IosTest, so it runs alone before the others`() {
+        val found = iosSources(File("src"), "Test").filterNot { "/commonTest/" in it.path }.flatMap { misnamed(it.readText()) }
+        assertEquals("rename each to end in IosTest: shared/build.gradle.kts runs only those by themselves, away from the load of the others", emptyList<String>(), found)
+        val probe = """
+            |@OptIn(ExperimentalForeignApi::class) class AukIosTest {
+            |    @Test
+            |    fun a() = Unit
+            |    class Inner { @Test fun b() = Unit }
+            |}
+            |private class Fake
+            |class KiteTest {
+            |    @Test fun c() = Unit
+            |}
+            |@OptIn(ExperimentalForeignApi::class) class WrenTest {
+            |    @Test fun d() = Unit
+            |}
+            |@Suppress("unused", names = arrayOf("x")) internal class RookTest {
+            |    @Test fun e() = Unit
+            |}
+            |object KitTest {
+            |    @Test fun f() = Unit
+            |}
+            |object Nest {
+            |    class LarkTest {
+            |        @Test fun g() = Unit
+            |    }
+            |}
+        """.trimMargin()
+        assertEquals(listOf("KiteTest", "WrenTest", "RookTest", "KitTest", "Nest"), misnamed(probe))
+    }
+
+    @Test
+    fun `the iPhone's test run names each module with tests for it`() {
+        val modules = File("..").listFiles().orEmpty().filter { module ->
+            module.resolve("src").listFiles().orEmpty().any { set -> forIphone(set, "Test") && set.walkTopDown().any { it.extension == "kt" && "@Test" in it.readText() } }
+        }.map { it.name }.sorted()
+        val workflow = File("../.github/workflows/ios-test.yml").readText()
+        assertEquals("name them in ios-test.yml's Gradle command and its count", emptyList<String>(), unnamed(workflow, modules))
+        assertEquals(listOf("command: [shared, shared-ui]", "count: [shared, shared-ui]"), unnamed(workflow, modules + "shared-wren"))
+    }
+
+    @Test
+    fun `the parts of the iPhone's tests are there and name tests that exist`() {
+        val build = File("build.gradle.kts").readText()
+        val tests = iosSources(File("src"), "Test").map { it.readText() }
+        assertEquals(emptyList<String>(), brokenParts(build, tests))
+        PARTS.forEach { assertEquals(listOf("gone: $it"), brokenParts(build.replace(it, ""), tests)) }
+        assertEquals(listOf("no test: app.lyrify.huddle.WrenTest.*"), brokenParts(build.replace("TimelineCheckTest", "WrenTest"), tests))
+        assertEquals(listOf("no test: app.lyrify.huddle.CampRuleDTest.Wren case*"), brokenParts(build.replace("T-A11-17 case", "Wren case"), tests))
+    }
+
+    @Test
     fun `every source set the iPhone compiles is read, Android's are not`() {
         listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
@@ -250,9 +338,30 @@ class SharedSourceRulesTest {
 
     /** The Kotlin files of [src]'s source sets the iPhone compiles, main and test ones, or those whose names end in [kind]. */
     private fun iosSources(src: File, kind: String = ""): List<File> {
-        val sets = src.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("android") && it.name.endsWith(kind) }.sorted()
+        val sets = src.listFiles().orEmpty().filter { forIphone(it, kind) }.sorted()
         assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
         return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+    }
+
+    private fun forIphone(set: File, kind: String): Boolean = set.isDirectory && !set.name.startsWith("android") && set.name.endsWith(kind)
+
+    /** The places of ios-test.yml that name other modules than [modules]: its Gradle command, and its count of the tests that ran. */
+    private fun unnamed(workflow: String, modules: List<String>): List<String> {
+        val code = workflow.lines().filterNot { it.trimStart().startsWith("#") }.joinToString("\n")
+        val counted = Regex("""for module in \(([^)]*)\):""").find(code)?.groupValues?.get(1).orEmpty()
+        return listOf("command" to Regex(""":([\w-]+):iosSimulatorArm64Test\b""").findAll(code), "count" to Regex("""["]([\w-]+)["]""").findAll(counted))
+            .map { (place, names) -> place to names.map { it.groupValues[1] }.sorted().toList() }
+            .filter { (_, names) -> names != modules }.map { (place, names) -> "$place: $names" }
+    }
+
+    /** What [build], shared/build.gradle.kts, has lost of its [PARTS], and the parts' names no test of [tests] has. */
+    private fun brokenParts(build: String, tests: List<String>): List<String> {
+        val code = codeOf(build)
+        val lost = PARTS.filterNot { it in code }.map { "gone: $it" }
+        return lost + Regex("""["]([\w.]+)\.(\w+)\.([^"*]*)\*["]""").findAll(code).filter { part ->
+            val (home, name, test) = part.destructured
+            tests.none { "package $home\n" in it && Regex("(?m)^class $name\\b[\\s\\S]*\\bfun `?${Regex.escape(test)}").containsMatchIn(it) }
+        }.map { "no test: ${it.value.trim('"')}" }
     }
 
     /**
@@ -294,6 +403,10 @@ class SharedSourceRulesTest {
             depth == 0
         } ?: walk.length
     }
+
+    /** The top-level classes and objects of [text] with a test in them or in a class of theirs that shared/build.gradle.kts's run of `*IosTest` would miss. */
+    private fun misnamed(text: String): List<String> = codeOf(text).split(Regex("(?m)^(?=$TOP_LEVEL)")).filter { "@Test" in it }
+        .map { Regex(TOP_LEVEL).find(it)!!.groupValues[1] }.filterNot { it.endsWith("IosTest") }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
     private fun broken(text: String, imports: Regex = IMPORTS): List<String> {
@@ -349,13 +462,19 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|LifecycleOwner|LifecycleRegistry|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
         val DOCUMENTS = Regex("""NSDocumentDirectory|\.documentDirectory\b|\bdocumentsDirectory\b|"[^"\n]*\bDocuments\b""")
         val SHARE_SHEET = Regex("""(\bshareSheetOn\(\s*\w+,\s*)?(?:\bUIActivityViewController\(|::UIActivityViewController\b)""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
+
+        /** What makes :shared's iPhone tests run in parts (shared/build.gradle.kts): the real clocks' filter, and the parts after them. */
+        val PARTS = listOf("val real = \"*IosTest.*\"", "filter.includeTestsMatching(real)", "main.configure { finalizedBy(part) }")
+
+        /** A class or object with the annotations and modifiers on its line, and its name. */
+        const val TOP_LEVEL: String = """(?:@[\w.]+(?:\((?:[^()\n]|\([^()\n]*\))*\))? +|\w+ +)*(?:class|object) +(\w+)"""
 
         /** What the iPhone's Regex reads wrong above U+FFFF; not `\p{Cc}`, `\p{Z}`, `\s` and `\d`, which half a character never is. */
         val KIND = Regex("""\\(?:[bBwW]|[pP]\{(?!Cc}|Z}))""")

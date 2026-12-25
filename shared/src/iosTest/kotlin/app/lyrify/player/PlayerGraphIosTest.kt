@@ -11,6 +11,7 @@ import app.lyrify.books.FileChapters
 import app.lyrify.books.bookFixtures
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
+import app.lyrify.huddle.CampAction
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -23,7 +24,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -74,6 +78,10 @@ class PlayerGraphIosTest {
     private var output = OfflineOutput()
     private var following = false
     private val liveCamp = MutableStateFlow<String?>(null)
+
+    /** What the Camp was asked to take, and whether it does. */
+    private val taps = mutableListOf<Pair<CampAction, Long?>>()
+    private var takes = false
     private val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
     private val settings = MutableStateFlow(Settings())
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
@@ -116,7 +124,13 @@ class PlayerGraphIosTest {
     private var player: IosPlayerGraph? = null
 
     /** What Huddle's song files were told of the player's sound. */
-    private val told = mutableListOf<Boolean>()
+    private val told = MutableStateFlow(emptyList<Boolean>())
+
+    /** They were told off the main thread. */
+    private val toldElsewhere = MutableStateFlow(false)
+
+    /** Another thread is slow: a telling there waits. */
+    private val held = MutableStateFlow(false)
 
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -191,12 +205,19 @@ class PlayerGraphIosTest {
             },
             { following },
             liveCamp,
+            campTap = { action, toMs -> takes.also { taps += action to toMs } },
             newPhone = { told ->
                 expired = told
                 FakePhone()
             },
             front = front,
-            tellPlaying = { told += it },
+            tellPlaying = { plays ->
+                if (!NSThread.isMainThread) {
+                    toldElsewhere.value = true
+                    runBlocking { held.first { !it } }
+                }
+                told.update { it + plays }
+            },
         ).also { player = it }
     }
 
@@ -221,6 +242,7 @@ class PlayerGraphIosTest {
 
     @AfterTest
     fun close() {
+        held.value = false
         closed()
         scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
@@ -267,11 +289,25 @@ class PlayerGraphIosTest {
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
-        until("told it plays") { player.playing.value }
+        until("told it plays") { told.value.lastOrNull() == true }
         player.next()
         until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
         player.setPlayWhenReady(false)
-        assertEquals(listOf(false, true, false), told)
+        until("told it stopped") { told.value.lastOrNull() == false }
+        assertEquals(listOf(false, true, false), told.value)
+    }
+
+    @Test
+    fun `a stop is told to Huddle's song files before the pause returns`() {
+        // Huddle may look in what the main queue runs next whether KJB may be stopped (finishParts, Share.begin).
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { told.value.lastOrNull() == true }
+        held.value = true
+        player.setPlayWhenReady(false)
+        assertEquals(false to false, toldElsewhere.value to told.value.last(), "told off the main thread, playing as the pause returns")
     }
 
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
@@ -310,6 +346,29 @@ class PlayerGraphIosTest {
         } finally {
             stillAt = null
         }
+    }
+
+    @Test
+    fun `a live Camp is asked first for Next and Previous and a seek and only what it leaves moves this player`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.transport.value.playing }
+        takes = true
+        player.next()
+        player.previous()
+        player.seekTo(60_000)
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 60_000L), taps)
+        assertEquals(0, player.engine.index)
+        assertTrue(player.engine.positionMs < 30_000, "at ${player.engine.positionMs}")
+        takes = false
+        player.next()
+        assertEquals(1, player.engine.index)
+        player.seekTo(4_000)
+        assertEquals(4_000L, player.engine.positionMs)
+        player.previous()
+        assertEquals(0L, player.engine.positionMs)
     }
 
     @Test
@@ -982,9 +1041,12 @@ class PlayerGraphIosTest {
     fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
         val camp = object : CampHold {
             override val holds = true
+            override val following = true
             override val spareMs = PhoneStates.TASK_SPARE_MS
 
             override fun front(on: Boolean) = Unit
+
+            override fun rerouted() = Unit
 
             override fun start() = true
 
@@ -995,7 +1057,7 @@ class PlayerGraphIosTest {
         for (reset in listOf(false, true)) {
             val scope = MainScope()
             val states = PhoneStates(SlotEngine(SlotEngineTest.FakeNodeGraph(), object : SlotListener {}), FakePhone(), scope, player = {}, rebuild = {}, refused = {}, nowMs = { 0 }, log = {}, camp = camp)
-            val notices = phoneNotices(states) {}
+            val notices = phoneNotices(states, left = {}) {}
             post(UIApplicationDidEnterBackgroundNotification)
             if (reset) {
                 post(AVAudioSessionMediaServicesWereResetNotification)
@@ -1061,6 +1123,22 @@ class PlayerGraphIosTest {
         player.setPlayWhenReady(false)
         pump()
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a song's place still waiting for its write is stored as KJB is left`() {
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        fun stored() = (folder / "queues.json").takeIf(FileSystem.SYSTEM::exists)?.let { QueuesJson.decode(FileSystem.SYSTEM.read(it) { readUtf8() })?.current?.index }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        fun writtenAt() = checkNotNull(FileSystem.SYSTEM.metadata(folder / "queues.json").lastModifiedAtMillis)
+        until("the queue stored") { stored() == 0 }
+        val before = writtenAt()
+        player.core.change { it.at(it.current!!.items[1].uid, player.core.now()) }
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil(20.seconds, turns = 0) { stored() == 1 }, "not stored, the file is on song ${stored()}")
+        // By itself 10 s after the write before, which these 20 s on a slow Mac would take for KJB's leaving.
+        assertTrue(writtenAt() - before < 9_000, "written by itself, ${writtenAt() - before} ms after the write before")
     }
 
     @Test
@@ -1152,6 +1230,75 @@ class PlayerGraphIosTest {
         pump()
         assertEquals(false, player.engine.playWhenReady, "started by itself")
         assertEquals(emptyList(), asked)
+    }
+
+    @Test
+    fun `a Camp's follower that puts an earlier song on after the last one is no pause and leaves a sleep timer on`() {
+        following = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        player.next()
+        until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.extras.sleep.value = sleepAfter(5)
+        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[0].ref, 0, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null)!!) } }
+        until("on the first song alone") { player.engine.loaded.size == 1 }
+        pump()
+        assertEquals(true, player.engine.playWhenReady, "paused by itself")
+        assertNotNull(player.extras.sleep.value, "the timer ended")
+    }
+
+    @Test
+    fun `the last song taken out by the person stops the player also while a Camp's follower drives it`() {
+        following = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        player.next()
+        until("in the last song") { player.engine.index == 1 && player.playing.value }
+        player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        until("on the first song alone") { player.engine.loaded.size == 1 }
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "played on by itself")
+    }
+
+    @Test
+    fun `a queue put on in a call after the one it had paused was emptied stays silent at the call's end`() {
+        val player = playingPast(1_000)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        post(UIApplicationDidEnterBackgroundNotification)
+        expired()
+        assertEquals(PausedBy.PHONE to false, player.states.pausedFor to player.engine.playWhenReady)
+        others = true
+        post(UIApplicationWillEnterForegroundNotification)
+        player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        until("empty") { player.engine.loaded.isEmpty() }
+        player.core.change { book -> book.playNext(songs.map { it.ref }, pickedSource(""), 1)!!.book }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        others = false
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "started by itself")
+    }
+
+    @Test
+    fun `the queue put on after one gone in a call with Repeat all stays silent at the call's end`() {
+        val player = playingPast(1_000)
+        player.core.setRepeat(Repeat.ALL)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan)
+        until("held") { player.states.suppressed }
+        output.engine.stop()
+        player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        until("empty") { player.engine.loaded.isEmpty() }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        until("loaded") { player.engine.loaded.size == songs.size }
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        pump()
+        assertEquals(false, player.engine.playWhenReady, "started by itself")
     }
 
     @Test

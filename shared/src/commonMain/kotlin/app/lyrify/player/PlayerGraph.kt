@@ -97,8 +97,19 @@ internal class OkioQueueFiles(
         withPlace(book, place) to (place?.repeat ?: Repeat.OFF)
     }
 
+    /** A write of the queues failed since the last one that worked: told once, not at each try. */
+    private var failing = false
+
     override suspend fun saveBook(book: QueueBook): Boolean =
-        writeWithRetries(onFailure = { log("queues not written: ${it::class.simpleName}") }) { store.updateData { book } }
+        writeWithRetries(onFailure = {
+            if (!failing) log("queues not written: ${it::class.simpleName}")
+            failing = true
+        }) { store.updateData { book } }.also { written ->
+            if (written && failing) {
+                failing = false
+                log("queues written again")
+            }
+        }
 
     /** Aside, then moved over: the place before stays when it cannot be written. */
     override suspend fun savePlace(place: PlaybackPlace) {
@@ -179,12 +190,12 @@ class PlayerCore(
     private val _stored = MutableStateFlow(true)
 
     /**
-     * False while the queues could not be read ([readLater]), or were and are not in the file yet with what this run made:
-     * nothing is written over them, no place is told, and nothing they name is let go.
+     * False while the queues could not be read, so nothing is written over them, or were read late ([readLater]) and are not
+     * in the file yet with what this run made ([keep] writes them): no place is told, and nothing they name is let go.
      */
     val stored: Boolean get() = _stored.value
 
-    /** Counts [flush]es: [keep] writes a change still waiting when it moves. */
+    /** Counts [flush]es: [keep] writes what is not in the file yet when it moves. */
     private val flushes = MutableStateFlow(0L)
 
     /** One write of the queues at a time, each of them as they are then: older ones never land after newer ones. */
@@ -222,30 +233,23 @@ class PlayerCore(
      */
     private suspend fun readLater() {
         val (kept, repeat) = ReadAgain().read(storage::load)
-        while (true) {
-            val before = _book.value
-            // The place first: [over] says the queue playing played now, which is newer than its place.
-            val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
-            var said = live.value
-            // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
-            var written = book === kept || storage.saveBook(book)
-            if (_book.value !== before) continue
-            _book.value = book
-            if (_repeat.value == Repeat.OFF) _repeat.value = repeat
-            var last = book
-            // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
-            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told, and a book
-            // changed as it was written is written again first.
-            while (!written || _book.value !== last) {
-                combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
-                last = _book.value
-                said = live.value
-                written = storage.saveBook(last)
-            }
-            _stored.value = true
-            setRepeat(_repeat.value)
-            return keep(last)
-        }
+        val before = _book.value
+        // The place first: [over] says the queue playing played now, which is newer than its place.
+        val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
+        _book.value = book
+        if (_repeat.value == Repeat.OFF) _repeat.value = repeat
+        if (book === kept) inFile()
+        keep(kept)
+    }
+
+    /**
+     * The queues read late are in the file with what this run made: places are told from now on. Not before: both books
+     * count their ids from 1, so a place of the new one must not meet the old one.
+     */
+    private fun inFile() {
+        if (stored) return
+        _stored.value = true
+        setRepeat(_repeat.value)
     }
 
     /**
@@ -253,17 +257,21 @@ class PlayerCore(
      * songs, names and lists, the queue playing) is written at once. One that only moves places ([placesOnly]: a song
      * starting, skips) is written at once after a calm, then at most every [PLACES_EVERY_MS] (the last one always), or at
      * once on a [flush]: a run of skips is two writes, not one each. A kill can lose places only, and `playback.json`
-     * holds the one playing.
+     * holds the one playing. A book not written (a full disk) waits the same way for its next try, by itself after that
+     * calm, then twice as long each time up to [REFUSED_MAX_MS].
      */
     private suspend fun keep(read: QueueBook) {
         var written = read
+        // The wait after a book not written, none after one that was.
+        var again = 0L
         while (true) {
             _book.first { it !== written }
             val asked = flushes.value
             // The book as it is once the lock is held (a restore's write may have held it), and the calm counts from it.
-            val book = writing.withLock { _book.value.also { storage.saveBook(it) } }
-            written = book
-            withTimeoutOrNull(PLACES_EVERY_MS) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
+            val book = writing.withLock { _book.value.also { if (storage.saveBook(it)) written = it } }
+            again = if (written === book) 0 else (again * 2).coerceIn(PLACES_EVERY_MS, REFUSED_MAX_MS)
+            if (written === book && placesOnly(book, _book.value)) inFile()
+            withTimeoutOrNull(maxOf(again, PLACES_EVERY_MS)) { combine(_book, flushes) { now, flushed -> flushed != asked || !placesOnly(book, now) }.first { it } }
         }
     }
 
@@ -298,7 +306,7 @@ class PlayerCore(
         }
     }
 
-    /** A change still waiting to be written ([keep]) is written now: the player pausing, the app going to the background, the service ending. */
+    /** What is not in the file yet is written now, a change still waiting or a book a full disk refused ([keep]): the player pausing, the app going to the background, the service ending. */
     fun flush() {
         flushes.value++
     }
@@ -371,7 +379,7 @@ class PlayerCore(
      */
     fun switch(move: Move = Move.PICK, change: (QueueBook) -> Switched?): Boolean = switched(move, guard = true, change)
 
-    /** The Camp follower's own writes of this phone's copy of its Camp queue, a host's or a member's (CampPart only, u3 fix 3): [switch] unguarded. */
+    /** The Camp follower's own writes of this phone's copy of its Camp queue, a host's or a member's (Android's CampPart, the iPhone's SlotFollow and SlotCamp only, u3 fix 3): [switch] unguarded. */
     fun campWrite(move: Move? = null, change: (QueueBook) -> Switched?) {
         switched(move, guard = false, change)
     }
@@ -524,6 +532,9 @@ class PlayerCore(
 
 /** A book change that only moves places waits at most this long after the write before ([PlayerCore.flush] sooner). */
 private const val PLACES_EVERY_MS: Long = 10_000
+
+/** The longest wait before a book not written is tried again by itself ([PlayerCore.keep]). */
+private const val REFUSED_MAX_MS: Long = 5 * 60_000
 
 /**
  * Whether [after] is [before] with only places moved: each queue's song, position and last play, and both jump counts,

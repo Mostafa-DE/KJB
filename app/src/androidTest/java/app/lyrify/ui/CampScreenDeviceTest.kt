@@ -322,11 +322,11 @@ class CampScreenDeviceTest {
         var cancelled = 0
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
         compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { pick, _ -> picked += pick }, onDismiss = { cancelled++ }) } }
-        compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
+        compose.onNodeWithText(sharedWords("camp_add")).performClick()
         compose.onNodeWithText(sharedWords("camp_just_me")).performClick()
         compose.onNodeWithText(sharedWords("camp_no_adding", "Korrimandel")).assertDoesNotExist()
         picks = listOf(CampPick.JUST_ME)
-        compose.onNodeWithText(context.getString(R.string.camp_add)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_add")).assertDoesNotExist()
         assertWhole(sharedWords("camp_no_adding", "Korrimandel"), "why not")
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
         compose.runOnIdle {

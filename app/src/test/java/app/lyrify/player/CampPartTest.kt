@@ -76,6 +76,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.File
 import java.time.Duration
+import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 
@@ -647,7 +648,7 @@ class CampPartTest {
      * time. The queues follow the player and the player the queues as the service has them ([QueueBridge], a song start
      * moving the queue's place); the Camp hears what [asked] notes.
      */
-    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }, filler: (except: String?) -> SongRef? = { null }) {
+    private class Loop(private val test: TestScope, val songs: List<Song> = tones(4), private val decoded: Map<Int, Long> = emptyMap(), copy: (Queue) -> Boolean = { false }, filler: (except: String?) -> SongRef? = { null }, bridged: CoroutineContext = Dispatchers.Unconfined) {
         val clock: () -> Long = { test.testScheduler.currentTime }
         val core = PlayerCore(Unstored, test.backgroundScope, wall = clock, copy = copy)
         val slots = mutableListOf<FakeSlot>()
@@ -694,7 +695,7 @@ class CampPartTest {
             )
             engine.setCrossfade(0)
             val bridge = QueueBridge(engine)
-            test.backgroundScope.launch(Dispatchers.Unconfined) { core.book.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            test.backgroundScope.launch(bridged) { core.book.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
                     starts += clock() to songs.indexOf(songOf(uid))
@@ -888,6 +889,22 @@ class CampPartTest {
         assertTrue(loop.engine.isPlaying)
         assertTrue("in step: ${loop.positionMs} vs ${loop.timelineIn(1, state)}", abs(loop.positionMs - loop.timelineIn(1, state)) <= 400)
         assertEquals(emptyList<String>(), loop.asked.filter { it != "played" })
+    }
+
+    @Test
+    fun `a member's silent player loads the song it fills in with before it is asked to play, and plays that one on (the iPhone's pattern, SlotFollowTest)`() = runTest {
+        val songs = tones(4)
+        // The queue's change reaches the player after the turn.
+        val loop = Loop(this, songs, filler = { except -> listOf(songs[2].ref, songs[3].ref).first { it.path != except } }, bridged = StandardTestDispatcher(testScheduler))
+        val view = loop.view().let { it.copy(copies = it.copies - songs[0].path) }
+        loop.turn(view)
+        assertFalse(loop.engine.playWhenReady)
+        assertEquals(Player.STATE_BUFFERING, loop.engine.playbackState)
+        loop.follow(view, 5_000)
+        assertTrue(loop.engine.isPlaying)
+        assertEquals(listOf(2), loop.heard.map { it.second }.distinct())
+        loop.engine.setPlayWhenReady(false)
+        assertEquals("paused, it stays loaded", Player.STATE_READY, loop.engine.playbackState)
     }
 
     @Test
@@ -1479,7 +1496,7 @@ class CampPartTest {
     private fun queue(songs: List<Song>, index: Int = 0) = Queue("q-1", SongsTabSource, songs.mapIndexed { at, song -> QueueItem(100L + at, song.ref) }, index)
 
     private suspend fun picked(songs: List<Song>, hashes: Map<String, String?>, hash: String, nth: Int, index: Int = 0, library: List<Song> = songs): Long? =
-        CampPart.picked(queue(songs, index), { path -> library.firstOrNull { it.path == path } }, { hashes[it.title] }, hash, nth)
+        picked(queue(songs, index), { path -> library.firstOrNull { it.path == path } }, { hashes[it.title] }, hash, nth)
 
     @Test
     fun `a member's player fades out for a move's start, holds the new song silent, and starts it at the start, never heard before (in2, ss1 through the turn)`() = runTest {
@@ -2461,11 +2478,11 @@ class CampPartTest {
         val songs = listOf(lanternSong, podcast, book, gone)
         val lib = Library.of(songs - gone, Settings())
         val queue = queue(songs)
-        assertEquals(lanternSong.path, CampPart.campMusic(queue, lib, 100)?.path)
-        assertNull("a podcast", CampPart.campMusic(queue, lib, 101))
-        assertNull("an audiobook", CampPart.campMusic(queue, lib, 102))
-        assertNull("not in the library", CampPart.campMusic(queue, lib, 103))
-        assertNull("not in the queue", CampPart.campMusic(queue, lib, 999))
+        assertEquals(lanternSong.path, campMusic(queue, lib, 100)?.path)
+        assertNull("a podcast", campMusic(queue, lib, 101))
+        assertNull("an audiobook", campMusic(queue, lib, 102))
+        assertNull("not in the library", campMusic(queue, lib, 103))
+        assertNull("not in the queue", campMusic(queue, lib, 999))
     }
 
     @Test
@@ -2476,9 +2493,9 @@ class CampPartTest {
         val bell = song("Brass Bell")
         val songs = listOf(podcast, book, lanternSong, bell)
         val lib = Library.of(songs, Settings())
-        assertEquals(2, CampPart.campStart(queue(songs), lib, 0))
-        assertEquals(3, CampPart.campStart(queue(songs), lib, 3))
-        assertNull("no music", CampPart.campStart(queue(listOf(podcast, book)), lib, 0))
+        assertEquals(2, campStart(queue(songs), lib, 0))
+        assertEquals(3, campStart(queue(songs), lib, 3))
+        assertNull("no music", campStart(queue(listOf(podcast, book)), lib, 0))
     }
 
     @Test
@@ -2487,11 +2504,11 @@ class CampPartTest {
         val (lantern, bell, ferry) = listOf(song("Paper Lantern"), song("Brass Bell"), song("Night Ferry")).map { it.ref }
         // Its player ran on into the bell at the lantern's end, a moment before its Camp's line did.
         val ranOn = QueueBook().play(listOf(lantern, bell), 1, camp, now = 1).book
-        val ended = ranOn.playNext(CampPart.campPlaysOn(listOf(lantern, bell, ferry), bell.path), camp, now = 2)!!.book
+        val ended = ranOn.playNext(campPlaysOn(listOf(lantern, bell, ferry), bell.path), camp, now = 2)!!.book
         assertEquals(listOf(lantern, bell, ferry), ended.current!!.items.map { it.song })
         assertEquals(1, ended.current!!.index)
         val inStep = QueueBook().play(listOf(lantern, bell), 0, camp, now = 1).book
-        val onLantern = inStep.playNext(CampPart.campPlaysOn(listOf(lantern, bell, ferry), lantern.path), camp, now = 2)!!.book
+        val onLantern = inStep.playNext(campPlaysOn(listOf(lantern, bell, ferry), lantern.path), camp, now = 2)!!.book
         assertEquals(listOf(lantern, bell, ferry), onLantern.current!!.items.map { it.song })
         assertEquals(0, onLantern.current!!.index)
     }

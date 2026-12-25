@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -121,8 +120,6 @@ import app.lyrify.sharedui.queues_select
 import app.lyrify.sharedui.queues_title
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.getPluralString
-import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -161,10 +158,13 @@ private fun QueuesPage(root: Boolean) {
     val ticked = picked.orEmpty().filter { it in others }
     var more by remember { mutableStateOf<String?>(null) }
     var dialog by remember { mutableStateOf<QueuesDialog?>(null) }
-    // Messages in the activity's scope, as a queue page's Delete, so they and their Undo outlive the sheet, the dialog or
-    // the bar that asked for them, and this page too when it was opened from the queue sheet and goes back.
-    val say: (suspend () -> String, Int, Undo?) -> Unit = { text, icon, undo ->
-        lifecycle.launch { if (toasts.show(Toast(text(), icon, action = undo?.let { getString(Res.string.player_undo) }))) undo?.undo() }
+    // Messages in KJB's own screen's scope, as a queue page's Delete, so they and their Undo outlive the sheet, the dialog or
+    // the bar that asked for them, and this page too when it was opened from the queue sheet and goes back. Their words are
+    // read before the queues change, so a read that fails can't leave a queue gone with no Undo.
+    val deleted = stringResource(Res.string.queue_deleted)
+    val undoWord = stringResource(Res.string.player_undo)
+    val say: (String, Int, Undo?) -> Unit = { text, icon, undo ->
+        lifecycle.launch { if (toasts.show(Toast(text, icon, action = undoWord.takeIf { undo != null }))) undo?.undo() }
     }
     if (root) ReselectToTop(nav.state.reselectsOf(DockTab.QUEUES)) { list.animateScrollToItem(0) }
     BackHandler(enabled = picked != null) { picked = null }
@@ -200,18 +200,19 @@ private fun QueuesPage(root: Boolean) {
             picked = picked,
             onPick = { picked = it },
             onMore = { more = it.id },
-            onDelete = { queue -> connection.delete(queue.id)?.let { say({ getString(Res.string.queue_deleted) }, glyph(Glyph.DELETE), it) } },
+            onDelete = { queue -> connection.delete(queue.id)?.let { say(deleted, glyph(Glyph.DELETE), it) } },
             onClearAll = { dialog = QueuesDialog.CLEAR_ALL },
         ) { nav.open(Page.Queue(it)) }
     }
     // While it selects, Keep selected and Delete selected stand in for the Now bar and the dock.
     val bar: @Composable () -> Unit = {
+        val said = pluralStringResource(Res.plurals.queues_deleted, ticked.size, plainNumber(ticked.size.toLong()))
         GlassSurface(null, CircleShape, Modifier.fillMaxWidth().padding(horizontal = 12.dp), solid = true) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(8.dp)) {
                 LyrifyButton(stringResource(Res.string.queues_keep_selected), { dialog = QueuesDialog.KEEP }, Modifier.weight(1f), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.CHECK), enabled = ticked.isNotEmpty())
                 LyrifyButton(stringResource(Res.string.queues_delete_selected), {
                     picked = null
-                    connection.deleteAll(ticked)?.let { say({ getPluralString(Res.plurals.queues_deleted, ticked.size, plainNumber(ticked.size.toLong())) }, glyph(Glyph.DELETE), it) }
+                    connection.deleteAll(ticked)?.let { say(said, glyph(Glyph.DELETE), it) }
                 }, Modifier.weight(1f), kind = ButtonKind.DESTRUCTIVE, icon = glyph(Glyph.DELETE), enabled = ticked.isNotEmpty())
             }
         }
@@ -227,6 +228,7 @@ private fun QueuesPage(root: Boolean) {
     when (dialog) {
         QueuesDialog.CLEAR_ALL -> {
             val gone = book.clearable
+            val said = pluralStringResource(Res.plurals.queues_deleted, gone.size, plainNumber(gone.size.toLong()))
             ConfirmDialog(
                 title = stringResource(Res.string.queues_clear_title),
                 text = pluralStringResource(Res.plurals.queues_clear_text, gone.size, plainNumber(gone.size.toLong())),
@@ -235,13 +237,14 @@ private fun QueuesPage(root: Boolean) {
                 icon = glyph(Glyph.CLEAR_ALL),
                 onConfirm = {
                     dialog = null
-                    connection.deleteAll(gone)?.let { say({ getPluralString(Res.plurals.queues_deleted, gone.size, plainNumber(gone.size.toLong())) }, glyph(Glyph.DELETE), it) }
+                    connection.deleteAll(gone)?.let { say(said, glyph(Glyph.DELETE), it) }
                 },
                 onDismiss = { dialog = null },
             )
         }
         QueuesDialog.KEEP -> {
             val gone = book.keepOnly(ticked.toSet())
+            val said = pluralStringResource(Res.plurals.queues_deleted, gone.size, plainNumber(gone.size.toLong()))
             ConfirmDialog(
                 title = pluralStringResource(Res.plurals.queues_keep_title, ticked.size, plainNumber(ticked.size.toLong())),
                 text = pluralStringResource(Res.plurals.queues_keep_text, gone.size, plainNumber(gone.size.toLong())),
@@ -251,7 +254,7 @@ private fun QueuesPage(root: Boolean) {
                 onConfirm = {
                     dialog = null
                     picked = null
-                    connection.deleteAll(gone)?.let { say({ getPluralString(Res.plurals.queues_deleted, gone.size, plainNumber(gone.size.toLong())) }, glyph(Glyph.DELETE), it) }
+                    connection.deleteAll(gone)?.let { say(said, glyph(Glyph.DELETE), it) }
                 },
                 onDismiss = { dialog = null },
             )
@@ -270,10 +273,10 @@ private val PickedQueues = Saver<Set<String>?, ArrayList<String>>(save = { it?.l
  * A queue's More on the Queues page (its row swiped to the start): Rename, Pin to the top (Unpin when pinned) and Play
  * next, which puts its songs next in the queue playing, as Play next does for a song or an album, or while this phone
  * hosts its Camp adds them to the Camp (tl3). The queue playing has Rename only, and says it is never deleted. What it
- * did is said in the activity's scope ([say]), as the sheet goes.
+ * did is said by the page ([say]), as the sheet goes.
  */
 @Composable
-private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPort, say: (suspend () -> String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
+private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPort, say: (String, Int, Undo?) -> Unit, onDismiss: () -> Unit) {
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     val camp = rememberCamp()
@@ -282,6 +285,8 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPo
     var renaming by remember { mutableStateOf(false) }
     val playing = queue.id == book.currentId
     val pinned = queue.id in book.pinned
+    val pinSaid = stringResource(if (pinned) Res.string.queue_unpinned_toast else Res.string.queue_pinned_toast)
+    val nextSaid = stringResource(Res.string.queue_play_next_done)
     if (renaming) {
         QueueDialogs(QueueDialog.RENAME, queue, book, connection, onDone = onDismiss, onDeleting = {})
         return
@@ -294,7 +299,7 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPo
                 ActionRow(glyph(Glyph.PUSH_PIN), stringResource(if (pinned) Res.string.queue_unpin else Res.string.queue_pin), supporting = stringResource(if (pinned) Res.string.queue_unpin_line else Res.string.queue_pin_line)) {
                     onDismiss()
                     connection.pin(queue.id, on = !pinned)
-                    say({ getString(if (pinned) Res.string.queue_unpinned_toast else Res.string.queue_pinned_toast) }, glyph(Glyph.PUSH_PIN), null)
+                    say(pinSaid, glyph(Glyph.PUSH_PIN), null)
                 }
                 if (playNext != null) ActionRow(glyph(Glyph.QUEUE_PLAY_NEXT), stringResource(Res.string.lib_play_next), supporting = stringResource(Res.string.queue_play_next_line)) {
                     onDismiss()
@@ -306,7 +311,7 @@ private fun QueueMoreSheet(queue: Queue, book: QueueBook, connection: PlayerUiPo
                             toasts.show(Toast(campAddedWords(added, minOf(songs.distinctBy { it.path }.size, Messages.CAMP_ADD_MAX), title), glyph(Glyph.LOCAL_FIRE_DEPARTMENT)))
                         }
                     } else {
-                        connection.playNext(songs)?.let { say({ getString(Res.string.queue_play_next_done) }, glyph(Glyph.QUEUE_PLAY_NEXT), it) }
+                        connection.playNext(songs)?.let { say(nextSaid, glyph(Glyph.QUEUE_PLAY_NEXT), it) }
                     }
                 }
             }
@@ -404,7 +409,7 @@ fun QueuesList(
  * out from under it, or a lock saying "Playing" for the queue playing, which is never deleted. One row is open at a time
  * ([open], set through [onOpen] by the queue's [id]): another opening, or Select ([enabled] off), shuts it. TalkBack has
  * More and Delete as actions of the row [content] draws, the stop it reads. KJB's first row that swipes open to actions
- * rather than away ([SwipeToDismissBox] only goes all the way), so it settles on two anchors of its own
+ * rather than away (`SwipeToDismissBox` only goes all the way), so it settles on two anchors of its own
  * ([AnchoredDraggableState]); in a right-to-left language the drag and the offset both mirror on their own.
  */
 @Composable

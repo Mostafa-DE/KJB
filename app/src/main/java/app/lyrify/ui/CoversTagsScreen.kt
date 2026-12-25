@@ -275,7 +275,7 @@ private data class Asked(val path: String, val fromSong: Boolean)
 
 private val asked = MutableStateFlow<Asked?>(null)
 
-/** The song sheet's "Covers & tags" ([SongSheetSlots.coversTags]): the review of [song]'s album, with only [song] ticked. */
+/** The song sheet's "Covers & tags" ([SongTools.openSongCoversTags]): the review of [song]'s album, with only [song] ticked. */
 fun openCoversTags(song: Song, nav: Navigator) {
     asked.value = Asked(song.path, fromSong = true)
     nav.open(Page.CoversTags)

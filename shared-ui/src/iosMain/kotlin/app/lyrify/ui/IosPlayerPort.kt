@@ -46,8 +46,8 @@ import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 
 /**
- * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. No
- * Camp till I2d wires it, and no files other apps opened till I5. Main thread only.
+ * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. An
+ * idle Camp while [UiFeatures.camp] is off, and no files other apps opened till I5. Main thread only.
  */
 internal class IosPlayerPort(
     private val player: IosPlayerGraph,

@@ -70,8 +70,8 @@ internal interface BackgroundTasks {
     val leftSeconds: Double
 }
 
-private object AppTasks : BackgroundTasks {
-    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName("player", expired)
+internal class AppTasks(private val name: String) : BackgroundTasks {
+    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName(name, expired)
 
     override fun end(task: ULong) = UIApplication.sharedApplication.endBackgroundTask(task)
 
@@ -81,7 +81,7 @@ private object AppTasks : BackgroundTasks {
 /** [Phone] over AVAudioSession and [tasks]; [expired] is called as iOS ends the task early. Main thread only. */
 internal class IosPhone(
     private val expired: () -> Unit,
-    private val tasks: BackgroundTasks = AppTasks,
+    private val tasks: BackgroundTasks = AppTasks("player"),
     private val nowMs: () -> Long = { sinceBootNanos() / 1_000_000 },
 ) : Phone {
     private val session = AVAudioSession.sharedInstance()
@@ -115,8 +115,8 @@ internal class IosPhone(
         task = UIBackgroundTaskInvalid
     }
 
-    /** iOS tells no end to it till KJB is in the background, so never more than one task's time. */
-    override val taskLeftMs: Long get() = minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
+    /** iOS tells no end to it till KJB is in the background, so never more than one task's time; none with no task given. */
+    override val taskLeftMs: Long get() = if (task == UIBackgroundTaskInvalid) 0 else minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
 
     private fun done(what: String, call: (CPointer<ObjCObjectVar<NSError?>>) -> Boolean): Boolean = memScoped {
         val error = alloc<ObjCObjectVar<NSError?>>()
@@ -139,8 +139,8 @@ internal fun outputOf(type: String?, name: String): OutputKey = when (type) {
     else -> OutputKey(OutputKind.OTHER)
 }
 
-/** What iOS tells of the sound and of the front, into [states] on the main thread, till each one here is removed. */
-internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSObjectProtocol> {
+/** What iOS tells of the sound and of the front, into [states] on the main thread, and [left] as KJB is left, till each one here is removed. */
+internal fun phoneNotices(states: PhoneStates, left: () -> Unit, log: (String) -> Unit): List<NSObjectProtocol> {
     val center = NSNotificationCenter.defaultCenter
 
     val lock = SynchronizedObject()
@@ -159,6 +159,7 @@ internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSOb
         fun tell() {
             while (true) (next() ?: break)()
             states.inFront(front)
+            if (!front) left()
         }
         if (NSThread.isMainThread) tell() else dispatch_async(dispatch_get_main_queue()) { tell() }
     }

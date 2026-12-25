@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -9,7 +11,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -35,6 +42,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -85,9 +93,10 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
 import app.lyrify.player.PlayerExtras
-import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.QueueSource
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -135,6 +144,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.fail
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -188,8 +198,9 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on.
-        assertEquals(listOf("huddle", "photos", "player", "books"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
+        // Play on has Apple's picker.
+        assertEquals(listOf("huddle", "photos", "player", "books", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -599,8 +610,38 @@ class IosShellTest {
         onNodeWithText("From your Music app").assertExists()
     }
 
+    /**
+     * Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as here,
+     * are tried again at the first of them, and that is a change as well.
+     */
+    private fun ComposeUiTest.waitForTheLastLook() {
+        val library = IosLibraryGraph.graph().repository.state
+        var last = library.value
+        var since = TimeSource.Monotonic.markNow()
+        waitUntil(timeoutMillis = 60_000) {
+            if (library.value !== last) {
+                last = library.value
+                since = TimeSource.Monotonic.markNow()
+            }
+            since.elapsedNow() > 5.seconds
+        }
+    }
+
+    private fun ComposeUiTest.copyIn(name: String) {
+        waitForTheLastLook()
+        FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+    }
+
+    private fun ComposeUiTest.pullDown(from: SemanticsMatcher) {
+        onNode(from).performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
+    }
+
     @Test
-    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
@@ -611,12 +652,6 @@ class IosShellTest {
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own next look (3 s after a change), which would find the song too.
-        fun copyIn(name: String) {
-            val since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
-            FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
-        }
         copyIn("Tide")
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
@@ -627,6 +662,55 @@ class IosShellTest {
         copyIn("Lamp")
         onNode(added).performClick()
         waitFor(hasContentDescription("Lamp, No artist", substring = true) and onScreen)
+    }
+
+    @Test
+    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest(testTimeout = 4.minutes) {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        waitFor(hasText("No songs yet"))
+        copyIn("Tide")
+        pullDown(hasText("No songs yet"))
+        val tide = hasContentDescription("Tide, No artist", substring = true) and onScreen
+        waitFor(tide)
+        // From a song's row too.
+        copyIn("Glass")
+        pullDown(tide)
+        waitFor(hasContentDescription("Glass, No artist", substring = true) and onScreen)
+        // And from Albums' grid.
+        onNode(hasText("Albums") and isSelectable() and onScreen).performClick()
+        waitFor(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        copyIn("Lamp")
+        pullDown(hasContentDescription("Unknown album, 2 songs") and onScreen)
+        waitFor(hasContentDescription("Unknown album, 3 songs") and onScreen)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest(testTimeout = 2.minutes) {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        chmod(own.songs.toString(), 0u)
+        try {
+            own.start()
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            waitFor(hasText("Can't read your songs"))
+            waitForTheLastLook()
+        } finally {
+            chmod(own.songs.toString(), 0x1C0u) // 0700
+        }
+        pullDown(hasText("Can't read your songs"))
+        waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
 
     @Test
@@ -951,6 +1035,7 @@ class IosShellTest {
             offered.forEach { onNode(hasText(it) or hasContentDescription(it)).assertDoesNotExist() }
             onNodeWithText("Play").performClick()
             waitForIdle()
+            assertEquals(listOf("playAlong ${here.path} 0 ${QueueSource(SourceKind.HUDDLE, "friend:f1", "Wren")}"), graph.player.taps)
             assertEquals(1, opened)
         } finally {
             graph.close()
@@ -976,7 +1061,7 @@ class IosShellTest {
             },
             HuddleState(name = "Auk", friends = listOf(wren), self = "s-auk"),
         )
-        // With the Camp on, as U3h will have it.
+        // The iPhone has the Camp off; the test turns it on for itself.
         val on = object : UiGraph by graph {
             override val features = graph.features.copy(camp = true)
         }
@@ -1154,7 +1239,7 @@ internal fun ComposeUiTest.waitFor(matching: SemanticsMatcher, timeout: Long = 1
     try {
         waitUntil(timeoutMillis = timeout) { onAllNodes(matching).fetchSemanticsNodes().isNotEmpty() }
     } catch (_: ComposeTimeoutException) {
-        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString()}")
+        fail("${matching.description} never showed ${why()}\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
     }
 }
 
@@ -1220,7 +1305,7 @@ internal class OfflineGraph(
     override val cardMatcher = cardMatcher ?: made.matcher
 
     /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
-    override val player: PlayerUiPort = FakePlayer()
+    override val player = FakePlayer()
 
     override val extras = PlayerExtras(object : SongStateStorage {
         override suspend fun load() = SongState()
@@ -1231,6 +1316,9 @@ internal class OfflineGraph(
         override suspend fun load() = BookState()
         override suspend fun save(state: BookState) = true
     }, CoroutineScope(Dispatchers.Unconfined))
+
+    /** Compose's tests have no place for a UIView, so a box stands for Apple's button. */
+    override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
 
     override val huddle get() = made.huddle
 

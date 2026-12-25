@@ -243,7 +243,7 @@ class PlayerShellIosTest {
                     val shown = words()
                     val opened = (shown - before).filterNot { it == "Back" || it == "Pause" || it.startsWith("Open the player, ") || says.startsWith(it) }
                     val bar = player.asked.size > plays && shown.any { it.startsWith("Open the player, ") }
-                    assertTrue(opened.isNotEmpty() || bar, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString()}")
+                    assertTrue(opened.isNotEmpty() || bar, "$place: ${if (held) "held" else "tapped"}, \"$says\" opened nothing\n${onAllNodes(isRoot()).printToString(maxDepth = Int.MAX_VALUE)}")
                 }
             } while (++at < new.size)
         }
@@ -341,7 +341,8 @@ class PlayerShellIosTest {
         val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
         waitFor(bar)
         assertEquals(tide.ref, player.ui.value?.item?.song)
-        assertEquals(music.map { it.ref }.toSet(), player.book.value.current?.items?.map { it.song }?.toSet())
+        // Songs is sorted by title.
+        assertEquals(listOf(bell, lantern, tide).map { it.ref }, player.book.value.current?.items?.map { it.song })
         tap(hasContentDescription("Pause") and onScreen)
         waitForIdle()
         assertEquals(listOf("play", "pause"), player.asked)
@@ -367,6 +368,59 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun theNowBarStaysOnHuddlesPages() = runComposeUiTest {
+        val wren = IosShellTest.wren
+        show(graph(HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, Clock.System.now().toEpochMilliseconds(), IosShellTest.tide)))))
+        tap(hasContentDescription("Tide Line, Kit Calloway", substring = true) and onScreen)
+        val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
+        waitFor(bar)
+        // Library's Huddle row, which only Library has.
+        val face = hasContentDescription("Wren, played", substring = true) and onScreen
+        waitFor(face)
+        for ((page, says) in listOf(Page.Huddle() to "Listening now", Page.HuddleThread(wren.id) to "You and Wren")) {
+            runOnUiThread { nav().open(page) }
+            waitFor(hasText(says) and onScreen) { "on $page" }
+            settle()
+            assertEquals(0 to 1, onAllNodes(face).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "Library's row and the Now bar on $page")
+        }
+    }
+
+    @Test
+    fun aListsPlayItsShuffleAndASongOfItEachPlayThatList() = runComposeUiTest {
+        // Not in the walk: a player that does nothing has all three to tap too.
+        show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))
+        // Songs is sorted by title, the playlist keeps its own order.
+        for ((page, inOrder, source) in listOf(
+            Triple(null, listOf(bell, lantern, tide), SongsTabSource),
+            Triple(Page.Playlist("p1"), listOf(tide, lantern), QueueSource(SourceKind.PLAYLIST, "p1", "Night drive")),
+        )) {
+            val list = inOrder.map { it.ref }
+            page?.let { runOnUiThread { nav().open(it) } }
+            // Each with the song it starts at; Shuffle's may be any.
+            for ((own, first) in listOf(hasContentDescription("Play") to list.first(), hasContentDescription("Shuffle") to null, hasContentDescription("Paper Lantern, Kit Calloway", substring = true) to lantern.ref)) {
+                val on = "${own.description} on ${page ?: "Songs"}"
+                runOnUiThread { player.play(listOf(bell.ref), 0, QueueSource(SourceKind.ALBUM, "album:low water", "Low Water")) }
+                waitForIdle()
+                // The Now bar's button says "Pause" by then, so the only "Play" is the list's.
+                waitFor(hasContentDescription("Pause") and onScreen) { "before $on" }
+                tap(own and hasClickAction() and onScreen)
+                waitForIdle()
+                val queue = checkNotNull(player.book.value.current)
+                val queued = queue.items.map { it.song }
+                assertEquals(source, queue.source, on)
+                assertEquals(first == null, queue.shuffled, "$on: shuffled")
+                if (first == null) {
+                    assertEquals(list.toSet(), queued.toSet(), on)
+                } else {
+                    assertEquals(list, queued, on)
+                    assertEquals(first, queue.current?.song, on)
+                }
+                waitFor(hasContentDescription("Open the player, ${player.ui.value?.song?.title}", substring = true) and onScreen) { "after $on" }
+            }
+        }
+    }
+
+    @Test
     fun thePlayersArtistAndAlbumOpenTheirPagesAndBackIsThePlayer() = runComposeUiTest {
         show(graph())
         runOnUiThread {
@@ -387,13 +441,15 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun fullLyricsOpenOverThePlayer() = runComposeUiTest {
+    fun theLyricsOnThePlayersCoverOpenInFullOverIt() = runComposeUiTest {
         show(graph())
         runOnUiThread {
             player.play(music.map { it.ref }, 0, SongsTabSource)
             nav().show(FullScreen.Player)
-            nav().show(FullScreen.FullLyrics)
         }
+        tap(hasContentDescription("Show the lyrics") and inPlayer)
+        waitForIdle()
+        tap(hasText("Full screen") and inPlayer)
         tap(hasContentDescription("Back to the player") and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
@@ -416,12 +472,13 @@ class PlayerShellIosTest {
     }
 
     @Test
-    fun aBooksFileInAPlaylistPlaysItsBookFromItsPlaceWithNoShuffleOrRepeat() = runComposeUiTest {
+    fun aBooksFileInItsFolderPlaysItsBookFromItsPlaceWithNoShuffleOrRepeat() = runComposeUiTest {
         val book = assertNotNull(songs.bookOf(orchard.path))
         kept = BookState().withPlace(book, BookPlace(0, 420_000), now = 6)
-        show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, orchard.ref), createdAt = 1))))
-        runOnUiThread { nav().open(Page.Playlist("p1")) }
-        tap(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
+        show(graph())
+        // A folder is the only list with a book's file in it.
+        runOnUiThread { nav().open(Page.Folder("Stories")) }
+        tap(hasContentDescription("Quiet Orchard, Auk Tern", substring = true) and hasClickAction() and onScreen)
         tap(hasContentDescription("Open the player, Quiet Orchard", substring = true) and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
         assertEquals(bookSource(book), player.book.value.current?.source)
@@ -460,6 +517,24 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun playOnInThePlayersMenuIsTheSystemsButtonAndATapOnItIsNotKjbs() = runComposeUiTest {
+        show(graph())
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        tap(hasContentDescription("More options") and inPlayer)
+        settle()
+        val asked = player.asked.toList()
+        onNode(hasContentDescription("AirPlay")).performScrollTo().performClick()
+        settle()
+        // The menu stays, and KJB neither asks for a picker of its own nor says that none opened.
+        onNode(hasContentDescription("AirPlay")).assertExists()
+        assertEquals(emptyList(), words().filter { "output picker" in it || it == "Play on" })
+        assertEquals(asked, player.asked.toList())
+    }
+
+    @Test
     fun thePlayerItsMenuAndItsQueueOfferNoCampWhileTheIphoneHasNone() = runComposeUiTest {
         show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
         runOnUiThread {
@@ -481,7 +556,10 @@ class PlayerShellIosTest {
         onNode(hasContentDescription("Queue") and inPlayer).performClick()
         waitFor(hasText("All queues") and onScreen)
         noCamp("the queue")
-        tap(hasContentDescription("Close the queue") and onScreen)
+        // Shut as VoiceOver does it.
+        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
+        onNode(queue).performSemanticsAction(SemanticsActions.Dismiss)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isEmpty() }
         tap(hasContentDescription("More options") and inPlayer)
         settle()
         assertFalse(before.containsAll(words()), "the menu showed nothing")

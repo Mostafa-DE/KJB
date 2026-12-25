@@ -70,8 +70,8 @@ import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
- * :shared-ui's Library tab, never in Swift's header.
+ * or one of its pages comes to the front, as the Files app and Finder change them behind it, when Library is pulled down,
+ * and [NEXT_LOOK] after each change. Public for :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
 class IosLibraryGraph internal constructor(
@@ -92,6 +92,8 @@ class IosLibraryGraph internal constructor(
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
         move = ::moveWithoutReplacing,
+        originOf = ::originOf,
+        keepOrigin = ::keepOrigin,
     )
 
     val repository = LibraryRepository(
@@ -168,7 +170,7 @@ class IosLibraryGraph internal constructor(
                     writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
                 }
             } catch (_: IOException) {
-                // safe: the next start tries again, but on a full phone the file may stay, empty; its name says it all
+                // safe: the next start tries again, unless a full phone left the file empty: then it stays so, and its name says it all
             }
         }
 

@@ -2,6 +2,7 @@
 
 package app.lyrify.player
 
+import app.lyrify.books.playsAsBook
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAt
 import app.lyrify.huddle.CampFiles
@@ -11,10 +12,13 @@ import app.lyrify.huddle.CampSeek
 import app.lyrify.huddle.CampStep
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SPEED_FROM_MS
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.filler
+import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +41,14 @@ import kotlinx.coroutines.withTimeoutOrNull
  * leads.
  */
 fun campIntents(view: CampView): Boolean = view.phase == CampPhase.HOSTING && !view.ownQueue && view.away != StepOut.OWN
+
+/**
+ * Where a seek on this phone's player goes on the Camp's timeline ([state] at [serverNow]): as far from the Camp's place
+ * now as [toMs] is from [fromMs], this phone's own place (paused just for itself it stands still, filling in it plays
+ * another song), and within the Camp's song. Null while the Camp has no song.
+ */
+fun campSeek(state: Message.CampState, serverNow: Long, fromMs: Long, toMs: Long): Long? =
+    campPlace(state, serverNow)?.let { place -> (place.positionMs + toMs - fromMs).coerceIn(0, place.song.durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE) }
 
 /**
  * The id of the Camp whose copy this phone keeps now ([SourceKind.CAMP], [app.lyrify.player.QueueBook.campNext]): a host
@@ -133,6 +145,32 @@ fun campEnded(state: PlayerState, atItemEnd: Boolean, playWhenReady: Boolean, pa
  * as the library says, so every phone, 4.2's too, moves on to the next song where the host's player does (cs1 item 4).
  */
 fun campCard(song: Song, decodedMs: Long): CardSong = Messages.song(song).let { if (decodedMs > 0) it.copy(durationMs = decodedMs) else it }
+
+/** Whether [song] is a Camp's kind: no audiobook and no podcast. */
+fun music(song: Song): Boolean = !song.isAudiobook && !song.isPodcast
+
+/**
+ * The library's song of [queue]'s item [uid] when it is the Camp's: music in [lib], not a book's part
+ * ([playsAsBook]); null for anything else (a podcast, an audiobook, an opened file, a song gone). What a host's state
+ * names ([app.lyrify.huddle.CampPlayer.playing]), and the only move of the host's own its Camp takes (council round 4, P1).
+ */
+fun campMusic(queue: Queue, lib: Library, uid: Long): Song? =
+    queue.items.firstOrNull { it.uid == uid }?.takeUnless { playsAsBook(queue, lib, uid) }?.let { lib.song(it.song.path) }?.takeIf(::music)
+
+/** The index of [queue]'s item a Camp starts at from [at]: that one when it is music, else the next music after it (5.1: a podcast or a book plays); null for none. */
+fun campStart(queue: Queue, lib: Library, at: Int): Int? = (at until queue.items.size).firstOrNull { campMusic(queue, lib, queue.items[it].uid) != null }
+
+/** A Camp's [songs] its host plays on with at End past the one at [playing], the player's song: it ran on into it at a song's end. */
+fun campPlaysOn(songs: List<SongRef>, playing: String?): List<SongRef> = songs.drop(songs.indexOfFirst { it.path == playing } + 1)
+
+/**
+ * The uid of [queue]'s next song of [hash] with [nth] more of it after it (pk1), among its next songs as the Camp's
+ * state names them ([app.lyrify.huddle.CampPlayer.playing]): of [song]'s, by path, the music after the song playing, the first
+ * [Messages.CAMP_NEXT_MAX]; null for none. Apart from the player, for tests.
+ */
+suspend fun picked(queue: Queue, song: (String) -> Song?, hashOf: suspend (Song) -> String?, hash: String, nth: Int): Long? =
+    queue.items.drop(queue.index + 1).mapNotNull { item -> song(item.song.path)?.takeIf(::music)?.let { item to it } }.take(Messages.CAMP_NEXT_MAX)
+        .filter { (_, next) -> hashOf(next) == hash }.asReversed().getOrNull(nth)?.first?.uid
 
 /**
  * The host's own move waiting for its start (ss1): its [number] ([CampNow.move]), the song ([uid]) and place it goes to,
@@ -584,6 +622,8 @@ class CampTurns(
  * - A player suppressed (a call) for [SUPPRESS_LIMIT_MS] reads as paused by the phone ([PausedBy.PHONE]), as Media3 does.
  * - [apply] keeps CampHands.apply's order: a pause before the gain comes back from a fade or a dip; the hold before the
  *   host's own move is made and its release after it; a start let go only on the Camp's queue song.
+ * - A song put on for a player not asked to play yet reads as [CampPlayerNow.buffering] while it loads: else a filler is no
+ *   song to wait for, and the gain comes back up before the first note.
  */
 interface FollowPort {
     fun now(): CampPlayerNow

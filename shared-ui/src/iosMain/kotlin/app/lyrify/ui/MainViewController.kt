@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -41,6 +45,7 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.IosSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -82,8 +87,8 @@ fun MainViewController(): UIViewController {
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
  * Playlists (U4b), Search (U4d), Huddle (U2h-a), Queues and Books (U3h) have their screens; any other tab offered shows its
  * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
- * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The
- * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
+ * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The Camp's bars, messages, sheets and recap are in
+ * it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -128,7 +133,8 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val settings = rememberSettings()
             val own = rememberOwnNow()
             val bar = nowBarShows(own.now, other = null, otherPlaying = false)
-            val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+            // Huddle opens on Tools' stack, whose pages have no bar on Android; with no Tools to go back to here, it keeps the bar.
+            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
             val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
             val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
@@ -149,12 +155,28 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
                                     // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
-                                    // so each page looks each time it comes to the front, not once.
+                                    // so each page looks each time it comes to the front, not once. Library also looks when it is pulled down.
                                     val shows = LocalLayerHeaded.current
                                     LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                     val page = shown.stack.lastOrNull()
                                     if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
-                                        DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                        DockTab.LIBRARY -> {
+                                            // For the person already on it. A look gives no answer: the ring stays long enough to be seen.
+                                            var looking by remember { mutableStateOf(false) }
+                                            LaunchedEffect(looking) {
+                                                if (!looking) return@LaunchedEffect
+                                                IosLibraryGraph.graph().repository.look()
+                                                delay(LOOK_SHOWS_MS)
+                                                looking = false
+                                            }
+                                            val pulled = rememberPullToRefreshState()
+                                            PullToRefreshBox(
+                                                isRefreshing = looking,
+                                                onRefresh = { looking = true },
+                                                state = pulled,
+                                                indicator = { PullToRefreshDefaults.Indicator(pulled, looking, Modifier.align(Alignment.TopCenter).statusBarsPadding()) },
+                                            ) { LibraryPage(onAddMusic = { addMusic = true }) }
+                                        }
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
                                         DockTab.BOOKS -> BooksPage()
@@ -217,6 +239,9 @@ internal fun IosApp(dock: List<DockItemSetting>) {
         }
     }
 }
+
+/** How long the ring of a pulled-down Library turns. */
+private const val LOOK_SHOWS_MS = 600L
 
 /** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
 private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {

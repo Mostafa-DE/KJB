@@ -105,7 +105,7 @@ class SettingsPageTest {
         show(iphone) { IphonePage(all) }
         assertEquals(
             listOf(
-                SettingItem.CLIPS,
+                SettingItem.REMEMBER, SettingItem.CLIPS, SettingItem.SKIPS,
                 SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
             ),
@@ -127,10 +127,10 @@ class SettingsPageTest {
     }
 
     @Test
-    fun `once the iPhone's player is in, what it plays by has its rows, Advanced among them`() {
-        show(iphone.copy(player = true)) { IphonePage(all) }
+    fun `once the iPhone's player levels the sound, that has its rows, Advanced among them`() {
+        show(iphone.copy(playerSound = true)) { IphonePage(all) }
         compose.onNodeWithText("Advanced").performClick()
-        val added = listOf(SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS, SettingItem.BOOST)
+        val added = listOf(SettingItem.LEVELLING, SettingItem.GAPLESS, SettingItem.BOOST)
         assertEquals(added, drawn().filter { it in added })
         assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
     }

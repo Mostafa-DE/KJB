@@ -11,7 +11,7 @@ class UiFeaturesTest {
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
-        books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
         lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
     )
 
@@ -45,7 +45,8 @@ class UiFeaturesTest {
     @Test
     fun eachRowOfThePlayersMenuGoesWithItsOwnFeatureAlone() {
         val rows = mapOf(
-            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            // The sheets' host opens these too.
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
             on.copy(sendSongs = false) to listOf(SheetRow.SEND),
             on.copy(suggestions = false) to listOf(SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
             on.copy(outputPicker = false) to listOf(SheetRow.PLAY_ON),
@@ -54,6 +55,24 @@ class UiFeaturesTest {
             on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
         )
         for ((features, gone) in rows) assertEquals(gone, playerRows.filterNot(features::offers))
+    }
+
+    @Test
+    fun eachRowOfASongsSheetGoesWithItsOwnFeatureAlone() {
+        val songRows = sheetRows(SheetPlace.Queue("q", 1), album = true, artist = true, coversTags = true, cut = true, suggested = true)
+        val rows = mapOf(
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SEND, SheetRow.TONE, SheetRow.CUT, SheetRow.SONG_INFO, SheetRow.MOVE_TO_TRASH),
+            on.copy(sendSongs = false) to listOf(SheetRow.SEND),
+            on.copy(suggestions = false) to listOf(SheetRow.NOT_NOW, SheetRow.NEVER, SheetRow.WHY, SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
+            on.copy(lyricsLookup = false) to listOf(SheetRow.LYRICS),
+            on.copy(tones = false) to listOf(SheetRow.TONE, SheetRow.CUT),
+            on.copy(tagEditing = false) to listOf(SheetRow.EDIT_TAGS),
+            on.copy(books = false) to listOf(SheetRow.BOOK),
+            on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
+            on.copy(tools = false) to listOf(SheetRow.HIDE),
+        )
+        for ((features, gone) in rows) assertEquals(gone.toSet(), songRows.filterNot(features::offers).toSet())
+        assertEquals(songRows, songRows.filter(on::offers))
     }
 
     @Test
@@ -68,7 +87,7 @@ class UiFeaturesTest {
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
             lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS - DockTab.TOOLS, DockTab.entries.filter(none::offers))

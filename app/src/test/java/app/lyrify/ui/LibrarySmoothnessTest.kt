@@ -656,7 +656,8 @@ class LibrarySmoothnessTest {
         }
         val album = arrayOf("lib_play_next", "lib_add_to", "huddle_send", "player_menu_artist", "tools_covers", "lib_edit_album")
         val artist = arrayOf("lib_play_next", "lib_add_to", "edit_rename_artist", "edit_merge_with")
-        val less = app.features.copy(songSheets = false, sendSongs = false, coversTags = false, tagEditing = false, suggestions = false, books = false)
+        // Send to a friend opens the song sheets' host: gone with it.
+        val less = app.features.copy(songSheets = false, coversTags = false, tagEditing = false, suggestions = false, books = false)
 
         open("lib_more_album", "lib_play_next")
         compose.onNodeWithText("5 songs · 16 min").assertExists()
