@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalForeignApi::class)
+
 package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
@@ -17,10 +19,17 @@ import app.lyrify.huddle.CampView
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEvent
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -54,12 +63,33 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonNoSuitableRouteForCatego
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOverride
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonUnknown
+import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSThread
+import platform.MediaPlayer.MPMediaItemArtwork
+import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
+import platform.MediaPlayer.MPMediaItemPropertyArtist
+import platform.MediaPlayer.MPMediaItemPropertyArtwork
+import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
+import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
+import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
+import platform.MediaPlayer.MPRemoteCommand
+import platform.MediaPlayer.MPRemoteCommandCenter
+import platform.MediaPlayer.MPRemoteCommandHandlerStatus
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusCommandFailed
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoActionableNowPlayingItem
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusNoSuchContent
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIGraphicsImageRenderer
+import platform.UIKit.UIGraphicsImageRendererFormat
+import platform.UIKit.UIImage
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
@@ -69,6 +99,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -122,6 +153,9 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
+    /** What friends sharing heard of the player's plays. */
+    private val heard = mutableListOf<PlayEvent>()
+
     /** What Huddle's song files were told of the player's sound. */
     private val told = MutableStateFlow(emptyList<Boolean>())
 
@@ -142,7 +176,16 @@ class PlayerGraphIosTest {
     private var stillAt: Long? = null
     private var clockAsked = false
 
-    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else fixture(it) }
+    /** What each of iOS's buttons does now, for a test to press. */
+    private val pressed = mutableMapOf<MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus>()
+
+    /** iOS gives KJB no sound. */
+    private var refuses = false
+
+    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged else fixture(it) }
+
+    /** A song with a cover. */
+    private val tagged: Path get() = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
 
     /** The fixtures' tone as AAC, under [name]. */
     private fun m4b(name: String) = (folder / "songs" / name).also {
@@ -185,7 +228,7 @@ class PlayerGraphIosTest {
         override val taskLeftMs = 30_000L
         override val othersSound: Boolean get() = others
 
-        override fun activate(): Boolean = true.also { asked += "activate" }
+        override fun activate(): Boolean = !refuses.also { asked += "activate" }
 
         override fun deactivate() {
             asked += "deactivate, engine running ${this@PlayerGraphIosTest.output.engine.running}"
@@ -237,6 +280,7 @@ class PlayerGraphIosTest {
                 FakePhone()
             },
             front = front,
+            shareablePlays = { heard += it },
             tellPlaying = { plays ->
                 if (!NSThread.isMainThread) {
                     toldElsewhere.value = true
@@ -244,6 +288,7 @@ class PlayerGraphIosTest {
                 }
                 told.update { it + plays }
             },
+            listen = { button, does -> { pressed.remove(button); Unit }.also { pressed[button] = does } },
         ).also {
             player = it
             if (attached) it.attach(camp)
@@ -342,6 +387,82 @@ class PlayerGraphIosTest {
         assertEquals(false to false, toldElsewhere.value to told.value.last(), "told off the main thread, or not as it rests")
     }
 
+    /** Two songs of 8 s playing, 2 s into the first. */
+    private fun twoSecondsIn(): IosPlayerGraph {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        return player().also { player ->
+            until("the queues read") { player.core.ready.value }
+            player.playAll()
+            until("2 s in") { player.playing.value && player.engine.positionMs >= 2_000 }
+        }
+    }
+
+    @Test
+    fun `friends sharing hears a Next where the song was left and the next song at once as playing and then the pause`() {
+        val player = twoSecondsIn()
+        player.next()
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(songs.map { it.ref to it.durationMs }, started.map { it.song to it.durationMs })
+        val (first, second) = started
+        val left = heard.filterIsInstance<PlayEvent.Ended>().single()
+        assertTrue(left.playId == first.playId && left.positionMs >= 2_000 && left.how != PlayEnd.FINISHED, "$left")
+        until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
+        assertEquals(emptyList(), heard.filter { it is PlayEvent.Position && it.playId == second.playId && !it.playing }, "a pause nobody made")
+        player.setPlayWhenReady(false)
+        until("told it stopped") { !player.playing.value }
+        assertEquals(false, (heard.last() as PlayEvent.Position).playing)
+    }
+
+    @Test
+    fun `friends sharing hears a seek and where the song was as another queue is played`() {
+        val player = twoSecondsIn()
+        player.seekTo(5_000)
+        assertEquals(5_000, (heard.lastOrNull() as? PlayEvent.Seeked)?.toMs, "the last heard is ${heard.lastOrNull()}")
+        until("6 s in") { player.engine.positionMs >= 6_000 }
+        player.core.switch(Move.START) { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
+        until("the other queue") { player.engine.loaded.size == 1 }
+        val left = heard.filterIsInstance<PlayEvent.Ended>().single()
+        assertTrue(left.positionMs >= 6_000, "$left")
+    }
+
+    @Test
+    fun `friends sharing hears where the song is every few seconds while it plays`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.setRepeat(Repeat.ONE)
+        player.playAll()
+        // A lap says it plays once, at its start, and the first play once, as its sound begins.
+        until("told where it is") { heard.filter { it is PlayEvent.Position && it.playing }.groupBy { it.playId }.any { (_, plays) -> plays.size > 1 } }
+    }
+
+    @Test
+    fun `friends sharing hears the queue's end and its only song played again as a play of its own`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        until("parked") { !player.engine.playWhenReady && !player.playing.value }
+        assertEquals(listOf(PlayEnd.FINISHED), heard.filterIsInstance<PlayEvent.Ended>().map { it.how })
+        player.setPlayWhenReady(true)
+        until("told it plays again") { player.playing.value }
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(2, started.map { it.playId }.distinct().size, "$started")
+        val again = started.last()
+        assertEquals(again.playId to true, (heard.last() as PlayEvent.Position).let { it.playId to it.playing })
+    }
+
+    @Test
+    fun `friends sharing never hears of a book`() {
+        songs = listOf(song("Stories/Quiet Orchard.m4b", durationMs = 300), song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("in the song after it") { player.engine.index == 1 && player.playing.value }
+        assertEquals(setOf(songs[1].ref), heard.map { it.song }.toSet())
+    }
+
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
 
     @Test
@@ -374,7 +495,7 @@ class PlayerGraphIosTest {
             assertTrue(mainUntil(turns = 0) { clockAsked || !transport.value.playing }, "no tick")
             assertTrue(transport.value.playing, "told a stop before the sound")
             // The start may be more than a second old by the real clock: no tick comes before this sound.
-            output.render(4)
+            this@PlayerGraphIosTest.output.render(4)
         } finally {
             stillAt = null
         }
@@ -1151,6 +1272,7 @@ class PlayerGraphIosTest {
             until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
             assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
             if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
+            assertEquals(OutputKey.SPEAKER, player.output.value, "reason $reason")
         }
     }
 
@@ -1461,5 +1583,245 @@ class PlayerGraphIosTest {
         until("loaded") { player.engine.loaded.size == songs.size }
         pump()
         assertEquals(false, player.engine.playWhenReady, "started by itself")
+    }
+
+    /** What iOS shows as playing. */
+    private val shown: Map<Any?, *>? get() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo
+
+    private fun shownNumber(key: String): Double? = (shown?.get(key) as? NSNumber)?.doubleValue
+
+    private fun shownSeconds(): Double = assertNotNull(shownNumber(MPNowPlayingInfoPropertyElapsedPlaybackTime), "$shown")
+
+    private fun shownRate(): Double? = shownNumber(MPNowPlayingInfoPropertyPlaybackRate)
+
+    private val buttons get() = MPRemoteCommandCenter.sharedCommandCenter()
+
+    private fun press(button: MPRemoteCommand, seconds: Double? = null): MPRemoteCommandHandlerStatus = pressed.getValue(button)(seconds)
+
+    /** A queue of [songs] loaded, nothing asked to play. */
+    private fun paused(source: QueueSource = QueueSource(SourceKind.PICKED, "picked", "")): IosPlayerGraph = player().also { player ->
+        until("the queues read") { player.core.ready.value }
+        player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, source, 1) }
+        until("loaded") { player.transport.value.uid == player.uids()[0] }
+    }
+
+    @Test
+    fun `the lock screen shows the song playing and its place at each Play and Pause and seek and Next and nothing of an empty queue`() {
+        songs = listOf(
+            song("Music/long-48000-0.wav", title = "Tide Line", artist = "Kit Calloway", album = "Harbour Glass", durationMs = 8_100),
+            song("Music/long-44100-1.wav", title = "Glass Kite", artist = null),
+        )
+        val player = paused()
+        assertEquals(listOf<Any?>("Tide Line", "Kit Calloway", "Harbour Glass"), listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyAlbumTitle).map { shown?.get(it) })
+        assertEquals(listOf<Double?>(8.1, 0.0, 0.0), listOf(MPMediaItemPropertyPlaybackDuration, MPNowPlayingInfoPropertyElapsedPlaybackTime, MPNowPlayingInfoPropertyPlaybackRate).map(::shownNumber))
+        player.setPlayWhenReady(true)
+        until("told it plays") { player.playing.value }
+        assertEquals(1.0, shownRate())
+        player.seekTo(4_000)
+        assertEquals(4.0, shownSeconds(), 0.5)
+        player.setPlayWhenReady(false)
+        assertEquals(0.0, shownRate())
+        assertEquals(player.engine.positionMs / 1_000.0, shownSeconds(), 0.05)
+        player.next()
+        assertEquals(listOf<Any?>("Glass Kite", null, null), listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyAlbumTitle).map { shown?.get(it) })
+        assertEquals(0.0, shownSeconds())
+        player.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        until("empty") { player.engine.loaded.isEmpty() }
+        assertNull(shown)
+    }
+
+    @Test
+    fun `ticks tell the lock screen nothing`() {
+        val player = playingPast(500)
+        pump(300.milliseconds)
+        val told = shownSeconds()
+        val at = player.engine.positionMs
+        until("2 s on") { player.engine.positionMs > at + 2_000 }
+        assertEquals(told, shownSeconds())
+        player.setPlayWhenReady(false)
+        val paused = shownSeconds()
+        assertTrue(paused > told + 1.5, "the pause is told at $paused s")
+    }
+
+    @Test
+    fun `a longer queue tells the lock screen nothing while its count of the place is right`() {
+        val player = playingPast(500)
+        // iOS counts by the real clock, so a runner that stalls may put it off: once without is enough.
+        val places = mutableListOf<Pair<Double, Double>>()
+        val right = (1..5).any {
+            player.seekTo(0)
+            player.seekTo(4_000)
+            val told = shownSeconds()
+            until("a little on and told so") { player.engine.positionMs > 4_300 && player.transport.value.positionMs > 4_000 }
+            val said = player.transport.value
+            player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("Music/gone $it.wav")))).book }
+            until("told with the longer queue") { player.transport.value != said }
+            places += told to shownSeconds()
+            told == shownSeconds()
+        }
+        assertTrue(right, "told each time: $places")
+    }
+
+    @Test
+    fun `the lock screen has a book's speed and in a live Camp 1 whatever its drift`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues and the extras read") { player.core.ready.value && player.extras.ready.value }
+        player.extras.change { it.withSpeed(null) { Speed(0.95f) } }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        fun rates() = listOf(MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingInfoPropertyDefaultPlaybackRate).map { shownNumber(it)?.toFloat() }
+        assertEquals(listOf<Float?>(0.95f, 0.95f), rates())
+        // Beside the player's own, which tells no more while it only plays.
+        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), MutableStateFlow(Speed(0.95f)), { null }, scope) { _, _ -> { } }
+        assertEquals(listOf<Float?>(1f, 1f), rates())
+        inCamp.close()
+    }
+
+    @Test
+    fun `a live Camp's held start shows on the lock screen as playing as on KJB's own button`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        until("told as playing") { player.transport.value.playing }
+        assertEquals(1.0, shownRate())
+        player.setPlayWhenReady(false)
+        assertEquals(0.0, shownRate())
+    }
+
+    @Test
+    fun `the lock screen follows a song's new name and Show file names`() {
+        songs = listOf(song("Music/first-48-mono.wav", title = "Tide Line", id = 1))
+        val player = paused()
+        library.value = LibraryState.Ready(Library.of(listOf(song("Music/first-48-mono.wav", title = "Tide Lines", id = 1)), Settings()))
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyTitle) == "Tide Lines" }, "$shown")
+        settings.value = Settings(library = LibrarySettings(showFileNames = true))
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyTitle) == "first-48-mono.wav" }, "$shown")
+        assertFalse(player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `the lock screen's and the headphones' buttons do what KJB's own do also with KJB behind`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = paused()
+        assertEquals(listOf(true, true, true, false, false), buttons.run { listOf(nextTrackCommand, previousTrackCommand, changePlaybackPositionCommand, skipForwardCommand, skipBackwardCommand) }.map { it.enabled })
+        post(UIApplicationDidEnterBackgroundNotification)
+        asked.clear()
+        press(buttons.playCommand)
+        assertTrue("activate" in asked, "no sound asked for: $asked")
+        until("heard") { player.playing.value }
+        press(buttons.pauseCommand)
+        assertFalse(player.engine.playWhenReady)
+        press(buttons.togglePlayPauseCommand)
+        assertTrue(player.engine.playWhenReady)
+        until("told it plays") { player.transport.value.playing }
+        press(buttons.togglePlayPauseCommand)
+        assertFalse(player.engine.playWhenReady)
+        press(buttons.changePlaybackPositionCommand, 4.5)
+        assertEquals(4_500L, player.engine.positionMs)
+        press(buttons.nextTrackCommand)
+        assertEquals(1, player.engine.index)
+        press(buttons.previousTrackCommand)
+        assertEquals(0, player.engine.index)
+        camp.takes = true
+        press(buttons.nextTrackCommand)
+        press(buttons.previousTrackCommand)
+        press(buttons.changePlaybackPositionCommand, 2.0)
+        assertEquals(listOf(CampAction.NEXT to null, CampAction.PREVIOUS to null, CampAction.SEEK to 2_000L), camp.taps.takeLast(3))
+        assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
+    }
+
+    @Test
+    fun `a book goes 30 s back and forward by its own buttons and by Next and Previous`() {
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        wav(folder / "songs" / "long-8000-0.wav", 8_000, List(8_000 * 70) { 0.0 })
+        songs = listOf("long-8000-0.wav", "long-48000-0.wav").map { song("Audiobooks/Quiet Orchard/$it") }
+        val player = paused(QueueSource(SourceKind.BOOK, "book", "Quiet Orchard"))
+        val both = buttons.run { listOf(skipForwardCommand, skipBackwardCommand) }
+        assertEquals(listOf(true, true), both.map { it.enabled })
+        assertEquals(listOf(listOf(30.0), listOf(30.0)), both.map { it.preferredIntervals.map { seconds -> (seconds as NSNumber).doubleValue } })
+        val places = buttons.run { listOf(skipForwardCommand, nextTrackCommand, skipBackwardCommand, previousTrackCommand, previousTrackCommand) }.map { button ->
+            press(button)
+            player.engine.index to player.engine.positionMs
+        }
+        assertEquals(listOf(30_000L, 60_000L, 30_000L, 0L, 0L).map { 0 to it }, places)
+    }
+
+    @Test
+    fun `the lock screen gets a song's cover and never the one of a song skipped past`() {
+        songs = listOf(song("Music/first-48-mono.wav"), song("Music/kelp.mp3", title = "Kelp Lighthouse"), song("Music/second-44-stereo.wav"))
+        val player = paused()
+        player.next()
+        assertEquals<List<Any?>>(listOf("Kelp Lighthouse", null), listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtwork).map { shown?.get(it) }, "the words wait for no cover")
+        // Its cover's read began, and is not waited for.
+        player.next()
+        assertFalse(mainUntil(1.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "the cover of the song skipped past")
+        player.previous()
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
+        val cover = shown?.get(MPMediaItemPropertyArtwork) as MPMediaItemArtwork
+        assertNotNull(cover.imageWithSize(cover.bounds.useContents { CGSizeMake(size.width, size.height) }))
+        player.next()
+        assertNull(shown?.get(MPMediaItemPropertyArtwork), "the cover of the song before")
+    }
+
+    @Test
+    fun `a button pressed with nothing to play or a song whose file is gone answers so`() {
+        val empty = player(read = false)
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand), "the songs are not read yet")
+        library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        until("the queues read") { empty.core.ready.value }
+        assertEquals(8, pressed.size)
+        assertEquals(setOf(MPRemoteCommandHandlerStatusNoActionableNowPlayingItem), pressed.values.map { it(1.0) }.toSet())
+        closed()
+
+        songs = listOf(song("Music/gone.wav"))
+        val gone = paused()
+        assertEquals(MPRemoteCommandHandlerStatusNoSuchContent, press(buttons.playCommand))
+        assertEquals(false to 0.0, gone.engine.playWhenReady to shownRate())
+    }
+
+    @Test
+    fun `a Play iOS gives no sound for shows paused again`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        refuses = true
+        for (button in listOf(buttons.playCommand, buttons.togglePlayPauseCommand)) {
+            // As iOS may show it from the tap on.
+            MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = assertNotNull(shown) + (MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = 1.0))
+            assertEquals(MPRemoteCommandHandlerStatusCommandFailed, press(button))
+            assertEquals(false to 0.0, player.engine.playWhenReady to shownRate())
+        }
+        refuses = false
+        assertEquals(MPRemoteCommandHandlerStatusSuccess, press(buttons.playCommand))
+        assertTrue(player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a cover for the lock screen is small and whole and what is no picture is none`() {
+        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
+        fun made(width: Double, height: Double) = UIGraphicsImageRenderer(CGSizeMake(width, height), format).PNGDataWithActions { }.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) }
+        fun sizeOf(cover: UIImage?) = assertNotNull(cover).size.useContents { width to height }
+        assertEquals(1_024.0 to 512.0, sizeOf(lockCover(made(3_000.0, 1_500.0))))
+        assertEquals(300.0 to 200.0, sizeOf(lockCover(made(300.0, 200.0))))
+        assertNull(lockCover(ByteArray(100)))
+        assertNull(lockCover(ByteArray(0)))
+    }
+
+    @Test
+    fun `after a services reset the lock screen has the song paused and its buttons and a closed player leaves none`() {
+        val player = playingPast(2_000)
+        val before = pressed.toMap()
+        assertEquals(8, before.size)
+        player.rebuild()
+        assertEquals(before.keys, pressed.keys)
+        assertTrue(before.all { (button, does) -> pressed[button] !== does }, "not listened to anew")
+        assertEquals(0.0, shownRate())
+        assertEquals(player.engine.positionMs / 1_000.0, shownSeconds(), 0.05)
+        press(buttons.playCommand)
+        assertTrue(player.engine.playWhenReady)
+        closed()
+        assertEquals(emptySet(), pressed.keys)
+        assertNull(shown)
+        assertFalse(buttons.nextTrackCommand.enabled)
     }
 }

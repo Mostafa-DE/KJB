@@ -67,7 +67,12 @@ class PhoneStatesTest {
             front = on
         }
 
-        override fun rerouted() = Unit
+        /** The output known at each word that it moved. */
+        val reroutes = mutableListOf<OutputKey>()
+
+        override fun rerouted() {
+            reroutes += states.route.value
+        }
 
         override fun start(): Boolean {
             if (on) return true
@@ -1535,6 +1540,37 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `the output is known as it changes while KJB is paused as at a Play once KJB is opened and when nobody chose it`() {
+        val wired = OutputKey(OutputKind.WIRED)
+        val buds = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
+        engine.load(items, 0, 0)
+        assertEquals(wired, states.route.value)
+        val changes = listOf<Triple<String, OutputKey, () -> Unit>>(
+            Triple("connected", buds) { states.outputChanged(lost = false) },
+            Triple("gone", OutputKey.SPEAKER) { states.outputChanged(lost = true) },
+            Triple("at a Play", buds) { states.play() },
+            Triple("KJB opened", wired) { states.inFront(true) },
+            Triple("nobody chose it", OutputKey.SPEAKER) { states.routed() },
+        )
+        for ((what, now, happens) in changes) {
+            phone.output = now
+            happens()
+            assertEquals(now, states.route.value, what)
+        }
+    }
+
+    @Test
+    fun `the Camp's follower hears once of an output that came and of one that went away and the new one is known by then`() {
+        engine.load(items, 0, 0)
+        phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
+        states.outputChanged(lost = false)
+        assertEquals(listOf(phone.output), camp.reroutes)
+        phone.output = OutputKey.SPEAKER
+        states.outputChanged(lost = true)
+        assertEquals(listOf(OutputKey(OutputKind.BLUETOOTH, "Harbour Buds"), OutputKey.SPEAKER), camp.reroutes)
+    }
+
+    @Test
     fun `the speaker the person chose plays on and one fallen back to with no reason told pauses`() {
         // Chosen: the reason comes before the configuration change, or in the wait.
         for (first in listOf(true, false)) {
@@ -1552,6 +1588,7 @@ class PhoneStatesTest {
         phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
         playing()
         phone.output = OutputKey.SPEAKER
+        states.routed()
         configurationChanges()
         after(1_000)
         assertPaused(PausedBy.USER)

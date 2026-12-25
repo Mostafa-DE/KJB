@@ -62,6 +62,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.SecureRandom
+import app.lyrify.audio.OutputKey
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
@@ -729,10 +730,9 @@ class IosShellTest {
         runOnUiThread { registry = null }
         waitForIdle()
         runOnUiThread { registry = SaveableStateRegistry(kept) { true } }
-        waitFor(hasContentDescription("Tools") and isSelectable())
-        // Covers & tags is a page of Tools: without it Tools itself is there, where Back from it goes.
-        assertEquals(here.select(DockTab.TOOLS), checkNotNull(newestNavigator).state)
-        onNode(hasContentDescription("Tools") and isSelectable()).assertIsSelected()
+        waitFor(hasContentDescription("Playlists") and isSelectable())
+        assertEquals(here, checkNotNull(newestNavigator).state)
+        onNode(hasContentDescription("Playlists") and isSelectable()).assertIsSelected()
     }
 
     @Test
@@ -1358,6 +1358,35 @@ class IosShellTest {
     }
 
     @Test
+    fun theHuddlePageNamesApplesPushBesideGooglesAndNoBackupFile() = runComposeUiTest {
+        val graph = OfflineGraph(state = HuddleState(name = "Auk"))
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        try {
+            setContent {
+                CompositionLocalProvider(
+                    LocalToasts provides rememberToastState(null),
+                    LocalUiGraph provides graph,
+                    LocalNavigator provides nav,
+                    LocalLedger provides rememberUpdatedState(LedgerState()),
+                ) {
+                    LyrifyTheme { HuddlePage(onBack = {}) }
+                }
+            }
+            waitFor(hasText("Paste invite"))
+            onNodeWithContentDescription("More options").performClick()
+            waitFor(hasText("What leaves your phone"))
+            onNodeWithText("Backup passphrase").assertDoesNotExist()
+            onNodeWithText("What leaves your phone").performClick()
+            waitFor(hasText("Google's Firebase and Apple's push service", substring = true))
+            onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
+            onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
+            onNodeWithText("Camp", substring = true).assertDoesNotExist()
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun aFriendsMenuAndSheetOfferNoCampNoSongToSendAndNoJoinAndTheirSongPlays() = runComposeUiTest {
         // U2h-a council r1 J: the iPhone has no Camp or song files yet, so neither of a friend's sheets offers them.
         // Changed on purpose (U2h-b): Wren's Camp is open to join, so its row and Join would show but for the Camp's switch.
@@ -1650,13 +1679,15 @@ internal class OfflineGraph(
     private val made = run {
         state?.let { keepHuddle(folder, it) }
         if (locked) allow(0u)
-        IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
+        IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
     override val cardMatcher = cardMatcher ?: made.matcher
 
     /** The iPhone's own asks UIKit's app for its player, and a test binary has none. */
     override val player = FakePlayer()
+
+    override val output = MutableStateFlow(OutputKey.SPEAKER)
 
     override val extras = PlayerExtras(object : SongStateStorage {
         override suspend fun load() = SongState()

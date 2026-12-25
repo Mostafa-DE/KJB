@@ -130,8 +130,16 @@ import app.lyrify.sharedui.huddle_paste
 import app.lyrify.sharedui.huddle_paste_none
 import app.lyrify.sharedui.huddle_played
 import app.lyrify.sharedui.huddle_privacy
+import app.lyrify.sharedui.huddle_privacy_camp
 import app.lyrify.sharedui.huddle_privacy_camp_requests
+import app.lyrify.sharedui.huddle_privacy_invite
+import app.lyrify.sharedui.huddle_privacy_lyrics
+import app.lyrify.sharedui.huddle_privacy_plays
+import app.lyrify.sharedui.huddle_privacy_plays_no_camp
+import app.lyrify.sharedui.huddle_privacy_server
 import app.lyrify.sharedui.huddle_privacy_title
+import app.lyrify.sharedui.huddle_privacy_wake
+import app.lyrify.sharedui.huddle_privacy_wake_iphone
 import app.lyrify.sharedui.huddle_private
 import app.lyrify.sharedui.huddle_private_nobody
 import app.lyrify.sharedui.huddle_private_row_forever
@@ -315,9 +323,9 @@ private fun NewNameDialog(state: HuddleState, onDone: () -> Unit) {
  * Huddle's page (Mix 2 of the approved mockup): your name first of all, the first time ([NameGate]); then Listen
  * privately, Listening now (each friend playing as a big card, then Invite), Sent to you (what friends sent as postcards,
  * the newest first), the friends not playing, Past friends (once one left), and the invites waiting. Its "⋯" holds Paste
- * invite, Your name, Backup passphrase and What leaves your phone. With no friend yet, an empty card invites, and an
- * example postcard shows what a song from a friend looks like. On the bar ([onBack] null) it is a root; from Tools it has
- * Back.
+ * invite, Your name, Backup passphrase (where KJB makes backups) and What leaves your phone. With no friend yet, an empty
+ * card invites, and an example postcard shows what a song from a friend looks like. On the bar ([onBack] null) it is a
+ * root; from Tools it has Back.
  */
 @Composable
 fun HuddlePage(onBack: (() -> Unit)?) {
@@ -391,10 +399,12 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                                 open = false
                                 profile = true
                             })
-                            MenuRow(stringResource(Res.string.huddle_passphrase_title), glyph(Glyph.LOCK), detail = stringResource(if (state.backupKey != null) Res.string.huddle_backup_on else Res.string.huddle_backup_off), onClick = {
-                                open = false
-                                passphrase = true
-                            })
+                            if (graph.features.backupFiles) {
+                                MenuRow(stringResource(Res.string.huddle_passphrase_title), glyph(Glyph.LOCK), detail = stringResource(if (state.backupKey != null) Res.string.huddle_backup_on else Res.string.huddle_backup_off), onClick = {
+                                    open = false
+                                    passphrase = true
+                                })
+                            }
                             MenuRow(stringResource(Res.string.huddle_privacy_title), glyph(Glyph.INFO), onClick = {
                                 open = false
                                 privacy = true
@@ -690,7 +700,23 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     if (passphrase) PassphraseDialog(onDismiss = { passphrase = false })
-    if (privacy) HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })
+    if (privacy) {
+        val features = graph.features
+        val leaves = listOfNotNull(
+            Res.string.huddle_privacy,
+            if (features.camp) Res.string.huddle_privacy_plays else Res.string.huddle_privacy_plays_no_camp,
+            Res.string.huddle_privacy_server,
+            if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
+            Res.string.huddle_privacy_camp.takeIf { features.camp },
+            Res.string.huddle_privacy_lyrics,
+            Res.string.huddle_privacy_invite,
+        )
+        HelpSheet(
+            stringResource(Res.string.huddle_privacy_title),
+            *listOfNotNull(leaves.map { stringResource(it) }.joinToString(" "), stringResource(Res.string.huddle_privacy_camp_requests).takeIf { features.camp }).toTypedArray(),
+            onDismiss = { privacy = false },
+        )
+    }
     pasted?.let {
         AcceptInviteSheet(it, onDismiss = { pasted = null }) { received ->
             playNow = true

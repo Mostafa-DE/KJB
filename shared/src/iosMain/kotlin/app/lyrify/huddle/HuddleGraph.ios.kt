@@ -4,13 +4,18 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.library.AvTagReader
 import app.lyrify.library.IosLibraryGraph
+import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.phoneLog
+import app.lyrify.player.CoverFound
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
+import app.lyrify.stats.PlayEvent
 import app.lyrify.stats.PlaysSchema
 import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -18,6 +23,9 @@ import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -26,6 +34,8 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.ReceiveChannel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,12 +51,15 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.Path
 import okio.Path.Companion.toPath
 import okio.Sink
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSBundle
 import platform.Foundation.NSData
@@ -76,7 +89,11 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationState
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIBackgroundTaskInvalid
+import platform.UIKit.UIGraphicsImageRenderer
+import platform.UIKit.UIGraphicsImageRendererFormat
+import platform.UIKit.UIGraphicsImageRendererFormatRangeStandard
 import platform.UIKit.UIImage
+import platform.UIKit.UIImageJPEGRepresentation
 import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
@@ -93,12 +110,12 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches; its Camp isn't plugged into Huddle yet ([camp]); Android's SharedPlays comes with the
- * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
- * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
- * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
- * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
- * [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in Swift's header.
+ * ([graph]), made as KJB launches. Its files are in [folder] (I2c-D3):
+ * plays.db with the started-over notes, card-answers.json and huddle-photos; huddle.json, which holds the keys, and the
+ * song files' book and parts (I2d) in a folder of their own that iCloud backups leave out, as Android keeps keys out of its
+ * backups. The folder carries the mark: a file's would go with DataStore's next write, which puts a new file in its place.
+ * Songs received are saved into [documents], [library]'s folder. Public for :shared-ui's Huddle tab (U2h-a), never in
+ * Swift's header.
  */
 @HiddenFromObjC
 class IosHuddleGraph(
@@ -106,6 +123,8 @@ class IosHuddleGraph(
     documents: Path,
     library: IosLibraryGraph,
     settings: Flow<Settings>,
+    /** The favourite songs. */
+    favourites: Flow<List<SongRef>>,
     host: String,
     domain: String,
     /** The app's version, as KJB's User-Agent names it (app/Lyrify.kt's USER_AGENT). */
@@ -120,6 +139,8 @@ class IosHuddleGraph(
     private val paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
     /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22). [graph] gives the process's graph [sounding]; given none, it stays false. */
     internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
+    /** The player's plays without a book's, in its order: the process's are [played]. */
+    private val events: ReceiveChannel<PlayEvent> = Channel(),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -144,6 +165,10 @@ class IosHuddleGraph(
 
     private val client = HuddleClient(host, userAgent, http, ::now, ::sinceBootNanos, log)
 
+    /** The Camp friends may join, named in each now: none till [camp] is made below. */
+    @Volatile
+    private var openCamp: () -> String? = { null }
+
     val huddle = Huddle(
         OkioHuddleFiles(FileSystem.SYSTEM, keys / "huddle.json", keys, scope, ::now, ::syncFile, log),
         client,
@@ -155,6 +180,7 @@ class IosHuddleGraph(
         history,
         log,
         socket,
+        openCamp = { openCamp() },
         photos = photos,
         // One claiming over 1024 px a side opens here, yet :shared-ui's NowCover.picture draws none, so its face keeps its letter.
         opens = { cover -> cover.jpeg.isNotEmpty() && cover.jpeg.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = cover.jpeg.size.toULong())) } != null },
@@ -169,7 +195,10 @@ class IosHuddleGraph(
     /** A part of a song file may begin: KJB is in front or [playing] (F-22). */
     private val open = combine(front, playing) { front, playing -> front || playing }.stateIn(scope, SharingStarted.Eagerly, false)
 
-    /** What is under way of song files now, each with its [Share]: runs that don't only wait, parts going up, cards not posted yet. */
+    /**
+     * What is under way now, each with its [Share]: of song files, runs that don't only wait, parts going up, cards not posted
+     * yet; and a pause or a stop friends are being told of.
+     */
     private val underWay = MutableStateFlow(0)
 
     /** The files [camp] needs, first to last: none known till it is made below. */
@@ -232,8 +261,7 @@ class IosHuddleGraph(
 
     /**
      * The Camp as Android's HuddleGraph makes it, with what an iPhone adds as KJB comes back from a freeze (state table F-26).
-     * Not plugged into Huddle: it hears no invite till U2h-b plugs it in. [scope] is a SupervisorJob, so work that fails there
-     * ends nothing of the Camp.
+     * [scope] is a SupervisorJob, so work that fails there ends nothing of the Camp.
      */
     val camp = Camp(
         campLink(huddle),
@@ -250,6 +278,9 @@ class IosHuddleGraph(
 
     init {
         order = { files.sendOrder(camp.view.value.state) }
+        openCamp = { camp.openCampId() }
+        huddle.plug(camp)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
@@ -263,6 +294,36 @@ class IosHuddleGraph(
 
     /** Today's file of a [received] song: asked for at every open, as Save moves it ([SongFiles.file]). */
     internal fun fileOf(path: String): Path? = (if (path.startsWith("$SONG_FILE_SCHEME://")) files.file(path) else path)?.let(phone::fileAt)
+
+    /** What friends are told of the plays, on the main thread ([watch]). */
+    private val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
+        // iOS may stop KJB soon after a pause in the background, before friends are told: held, and iOS asked, in the step
+        // that tells the pause, its last sound out ([playing]) or not.
+        val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
+        val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
+            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
+        }
+        if (share != null) {
+            finishParts()
+            scope.launch {
+                try {
+                    withTimeoutOrNull(TELLING_MS) { telling.join() }
+                } finally {
+                    share.end()
+                }
+            }
+        }
+    }
+
+    /**
+     * The cover the song at [path] has in its own file, as friends get it: as Android's HuddleGraph.plays makes it, square
+     * from its middle, at the best of [Messages.COVER_QUALITIES] within [Messages.COVER_MAX_BYTES]. Null when its file is not
+     * there now.
+     */
+    private fun cover(library: IosLibraryGraph, path: String): CoverFound<ByteArray>? {
+        val file = library.source.fileOf(SongRef(path)) ?: return null
+        return AvTagReader().artwork(file)?.let(::friendsCover)?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
+    }
 
     /** Firebase over KJBApp.swift, and this phone's wake-up address over that, once KJB's launch handed it over ([keepAddress]). */
     @Volatile
@@ -432,8 +493,8 @@ class IosHuddleGraph(
     }
 
     /**
-     * What is under way of song files is finished in the background (F-22), as KJB leaves the front or the music stops: iOS
-     * gives the time for it till the last is done, or till its time is up, once each time. Main queue only.
+     * What is [underWay] is finished in the background (F-22), as KJB leaves the front or the music stops: iOS gives the
+     * time for it till the last is done, or till its time is up, once each time. Main queue only.
      */
     private fun finishParts() {
         if (front.value || playing.value || underWay.value == 0) {
@@ -478,9 +539,11 @@ class IosHuddleGraph(
             sync = huddle.syncWhileInFront()
             front.value = true
         }
-        scope.launch {
-            combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
-        }
+        // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
+        // however busy the other threads are.
+        scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
+        scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
+        scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->
             network.value = when {
@@ -509,6 +572,9 @@ class IosHuddleGraph(
          */
         internal val sounding = MutableStateFlow(false)
 
+        /** The process's player's plays, told by IosPlayerGraph as [sounding] is: kept here till the graph is made and hears them. */
+        internal val played = Channel<PlayEvent>(Channel.UNLIMITED)
+
         /**
          * The process's graph over Application Support's KJB folder ([kjbFolder]) and the host in Info.plist (I2c-D4), and its
          * front rule; what makes it is read only then. A debug build launched with [OFFLINE] in its
@@ -523,6 +589,7 @@ class IosHuddleGraph(
             documents: (home: Path) -> Path = { home -> IosLibraryGraph.documents(home) },
             library: (documents: Path) -> IosLibraryGraph = { documents -> IosLibraryGraph.graph { documents } },
             settings: () -> Flow<Settings> = { IosSettings.store().settings },
+            favourites: () -> Flow<List<SongRef>> = { IosPlaylists.store().songs },
             arguments: () -> List<String> = { NSProcessInfo.processInfo.arguments.filterIsInstance<String>() },
             debug: Boolean = kotlin.native.Platform.isDebugBinary,
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
@@ -540,6 +607,7 @@ class IosHuddleGraph(
                     songs,
                     library(songs),
                     settings(),
+                    favourites(),
                     host,
                     info(plist, "KJBHuddleDomain", HUDDLE_DOMAIN),
                     info(plist, "CFBundleShortVersionString", ""),
@@ -548,6 +616,7 @@ class IosHuddleGraph(
                     awake = awake,
                     paths = paths,
                     playing = sounding,
+                    events = played,
                 )
             }.also { graph ->
                 made = graph
@@ -614,6 +683,9 @@ class IosHuddleGraph(
         private const val NO_NAME = "Song from a friend"
         private const val RESUME_GAP_MS: Long = 5_000
         private const val CARD_AGAIN_MS: Long = 2_000
+
+        /** How long a pause no friend can be told of (no network) is tried in the background: iOS gives about 30 s. */
+        internal const val TELLING_MS: Long = 25_000
     }
 }
 
@@ -643,7 +715,7 @@ internal fun pathMonitor(heard: (nw_path_t) -> Unit): () -> Unit {
 
 /** UIApplication's background task; nothing to give back when iOS has no time to give. */
 private fun backgroundTask(expired: () -> Unit): () -> Unit {
-    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("song files", expired)
+    val task = UIApplication.sharedApplication.beginBackgroundTaskWithName("Huddle", expired)
     return { if (task != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(task) }
 }
 
@@ -661,6 +733,25 @@ fun startHuddle(firebase: SwiftFirebase) {
  */
 fun pushToken(token: String?) {
     if (token != null) IosHuddleGraph.graph().told(token)
+}
+
+/** [own], a song's cover, square from its middle, at most [Messages.COVER_PX] wide, as a JPEG within [Messages.COVER_MAX_BYTES]; null when none is. */
+internal fun friendsCover(own: ByteArray): ByteArray? = autoreleasepool {
+    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
+    val (width, height) = cover.size.useContents { width to height }
+    val side = minOf(width, height, Messages.COVER_PX.toDouble())
+    val times = side / minOf(width, height)
+    // Never the whole cover decoded: some are of 100 megapixels.
+    val small = cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times)) ?: return@autoreleasepool null
+    val format = UIGraphicsImageRendererFormat().apply {
+        scale = 1.0
+        opaque = true
+        preferredRange = UIGraphicsImageRendererFormatRangeStandard
+    }
+    val square = UIGraphicsImageRenderer(CGSizeMake(side, side), format).imageWithActions { small.drawInRect(CGRectMake((side - width * times) / 2, (side - height * times) / 2, width * times, height * times)) }
+    Messages.COVER_QUALITIES.firstNotNullOfOrNull { quality ->
+        UIImageJPEGRepresentation(square, quality / 100.0)?.takeIf { it.length.toInt() in 1..Messages.COVER_MAX_BYTES }?.let { it.bytes?.readBytes(it.length.toInt()) }
+    }
 }
 
 /** A UI test's network: every request goes nowhere. */

@@ -106,7 +106,8 @@ class SettingsIosTest {
         openSettings()
         startFresh()
         waitUntil("Start fresh asked no store", 10_000) { !note("books").pending }
-        // They are asked on the main queue, which each wait here runs too. A store's first read may be slow on a busy Mac.
+        assertTrue(told(), "the notice goes before the books are read")
+        // They are asked on the main queue, which runs only now. A store's first read may be slow on a busy Mac.
         assertTrue(mainUntil(30.seconds) { !told() }, "one tap was not enough")
         assertFalse(note("books").pending)
         // Had the tap asked no store, the one made by the next line would not have read them yet. A tap that asks and does not

@@ -179,7 +179,7 @@ internal fun phoneNotices(states: PhoneStates, left: () -> Unit, log: (String) -
             when (reason) {
                 AVAudioSessionRouteChangeReasonOldDeviceUnavailable -> states.outputChanged(lost = true)
                 // Nobody chose it: a fall back to the speaker then pauses (PhoneStates).
-                null, AVAudioSessionRouteChangeReasonUnknown, AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory -> Unit
+                null, AVAudioSessionRouteChangeReasonUnknown, AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory -> states.routed()
                 else -> states.outputChanged(lost = false)
             }
         },

@@ -116,7 +116,9 @@ class SlotCamp(
         get() = field && camp.view.value.phase in Camp.LIVE
         private set(on) {
             // Empty here as it followed: a call's end, or a held start let go on no song, would play the next songs put on.
-            if (field && !on && engine.loaded.isEmpty()) if (engine.playWhenReady) phone().pause() else phone().emptied()
+            if (field && !on && engine.loaded.isEmpty()) {
+                if (engine.playWhenReady) phone().pause() else phone().emptied()
+            }
             field = on
         }
 

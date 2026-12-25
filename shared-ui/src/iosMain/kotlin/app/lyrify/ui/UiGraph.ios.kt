@@ -126,7 +126,7 @@ internal object IosUiGraph : UiGraph {
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
         books = true, newPlaylists = true, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, tools = true,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = true,
     )
 
     override val settings: SettingsStore
@@ -199,7 +199,7 @@ internal object IosUiGraph : UiGraph {
 
     override val chapterReader: ChapterReader get() = IosBooks.reader
 
-    override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
+    override val output: StateFlow<OutputKey> get() = IosPlayerGraph.graph.output
 
     /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
     override val songTools: SongTools? = null
