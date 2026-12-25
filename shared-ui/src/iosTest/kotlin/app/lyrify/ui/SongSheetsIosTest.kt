@@ -1,14 +1,22 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -104,15 +112,30 @@ class SongSheetsIosTest {
 
     @Test
     fun playOnIsTheSystemsOwnButtonAndNothingBesideIt() = runComposeUiTest {
-        // Compose's tests have no place for a UIView, so words stand for Apple's button in the menu.
+        // Compose's tests have no place for a UIView, so a box in the colour it is given stands for Apple's button.
+        var given: Color? = null
+        var tiles: Color? = null
         val graph = object : UiGraph by IosUiGraph {
-            override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, _ -> Text("AirPlay", modifier) }
+            override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->
+                given = tile
+                tiles = MaterialTheme.colorScheme.surfaceContainerHigh
+                Box(modifier.background(tile).semantics { contentDescription = "AirPlay" })
+            }
         }
         val rows = mutableListOf<SheetRow>()
         show(graph) {
             SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) { rows += it }
         }
-        onNodeWithText("AirPlay").performClick()
+        waitForIdle()
+        assertEquals(assertNotNull(tiles), given)
+        // KJB's speaker, a gap and KJB's words are drawn on it, from the left.
+        val shot = onNodeWithContentDescription("AirPlay").captureToImage().toPixelMap()
+        fun ink(from: Int, to: Int): Boolean {
+            val columns = (from * density.density).toInt()..<(to * density.density).toInt()
+            return columns.flatMap { x -> (shot.height / 4..shot.height * 3 / 4).map { y -> shot[x, y] } }.distinct().size > 1
+        }
+        assertEquals(listOf(true, false, true), listOf(ink(8, 30), ink(32, 44), ink(46, 90)))
+        onNodeWithContentDescription("AirPlay").performClick()
         assertEquals(emptyList(), rows)
         onNodeWithText("Play on").assertDoesNotExist()
     }

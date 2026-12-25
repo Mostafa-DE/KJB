@@ -848,7 +848,7 @@ class PlayerViewTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndATapElsewhere() {
+    fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndKjbsOwnTileElsewhere() {
         // The iPhone's picker opens from Apple's button alone.
         val button: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
         var own by mutableStateOf(true)
