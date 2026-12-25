@@ -118,7 +118,8 @@ class SwiftTokensTest {
     @Test
     fun `with no answer to Firebase's start the try ends`() = runTest {
         config = null
-        assertNotNull(withTimeoutOrNull(5 * 60_000) { listOf(tokens.token()) }, "the start is waited on for good")
+        assertEquals(listOf(null), withTimeoutOrNull(5 * 60_000) { listOf(tokens.token()) }, "the start is waited on for good")
+        assertEquals(90_000, currentTime)
         assertEquals(listOf("start"), asked)
     }
 
@@ -143,6 +144,8 @@ class SwiftTokensTest {
             deleted = { error }
             assertEquals(false, tokens.deleteToken(), "error $error")
         }
+        deleted = { 6 }
+        assertEquals(true, tokens.deleteToken(), "none to delete")
     }
 
     @Test
