@@ -139,9 +139,14 @@ class WorkflowRulesTest {
         val wrappers = listOf(
             GOOD.replace(write, "if \"\$@\"; then") + "\n          $write echo a; fi",
             GOOD.replace("exit 1", "\"\$@\""),
+            GOOD.replace("exit 1", "\"\${@:1}\""),
+            GOOD.replace("shift", "shift; command=(\"\$@\")").replace("exit 1", "eval \"\${command[*]}\""),
             "$GOOD\n          step() { \"\$@\"; }",
+            "$GOOD\n          function step { \"\$@\"; }",
         )
         wrappers.forEach { text -> assertEquals(tools.map { "sign: signing tool not logged to a file: $it" }, broken(text).filterNot { "names the log" in it }) }
+        // A line past the closing brace is not the wrapper's.
+        assertEquals(emptyList<String>(), broken("$GOOD\n          \"\$@\""))
     }
 
     @Test
@@ -216,7 +221,7 @@ class WorkflowRulesTest {
         val upload = run.indexOf("app-store-connect publish")
         if (entitlements < 0 || upload < 0 || entitlements > upload) add("no entitlements check before the upload")
         if (run.lines().none { "get-task-allow" in it && "!= true" in it }) add("entitlements check keeps get-task-allow")
-        val logged = STEP.findAll(run).singleOrNull()?.value.orEmpty().lines().map { it.trim() }.filter { "\$@" in it || "\$*" in it } == listOf(LOG_WRITTEN.last())
+        val logged = STEP.findAll(run).singleOrNull()?.value?.lines()?.map { it.trim() } == WRAPPER
         run.lines().map { it.trim() }.filter { TOOL.containsMatchIn(it) }
             .filterNot { logged && it.startsWith("step ") }
             .forEach { add("signing tool not logged to a file: $it") }
@@ -327,8 +332,8 @@ class WorkflowRulesTest {
         /** A signing tool run as a command, bare, by path or quoted, not inside a plist's `<string>` text. */
         val TOOL = Regex("""(?:^|[\s;&|("'/])(app-store-connect|keychain|codesign|security)\b|xcodebuild\s+-exportArchive""")
 
-        /** The sign job's wrapper with its body, defined once: the one line that runs the command sends both streams to the log ([LOG_WRITTEN]). */
-        val STEP = Regex("""\bstep\s*\(\)[\s\S]*?(\n\s*\}|\z)""")
+        /** The sign job's wrapper to its closing brace, defined once and with [WRAPPER]'s lines. */
+        val STEP = Regex("""(\bstep\s*\(\)|\bfunction\s+step\b)[\s\S]*?(\n\s*\}|\z)""")
 
         /** A line that names the sign job's log or a tool's own, or sets the log or the code words; [LOG_WRITTEN] are the two that write it. */
         val LOG = Regex("""\$\{?log\b|\blog\+?=|\bcodes\b|sign\.log|codemagic\S*\.log|Library/Logs""")
@@ -341,7 +346,13 @@ class WorkflowRulesTest {
             """grep -oE "['\"](${'$'}codes)(\.[A-Z_]+)*['\"]" "${'$'}log" | tr -d "'\"" | sort -u""",
         )
 
-        /** A line that reads a plist, or names the team or the profile, and the ones ios.yml has: into a variable, a file or the log. */
+        /** The wrapper as ios.yml has it, without its comment: a change is one in both. */
+        val WRAPPER = listOf("step() {", "name=\$1", "shift", LOG_WRITTEN.last(), "echo \"\$name: pass\"", "else", "echo \"\$name: fail (\$?)\"") + LOG_READ + listOf("exit 1", "fi", "}")
+
+        /**
+         * A line that reads a plist, or names the team or the profile, and the ones ios.yml has: into /dev/null, a variable,
+         * a file, `test`'s arguments or, through the wrapper, the log.
+         */
         val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|profile_name)\b""")
         val PLIST_READ = listOf(
             """if plutil -lint -s "${'$'}config" > /dev/null 2>&1; then echo "firebase config: pass"; else echo "firebase config: fail"; exit 1; fi""",
@@ -389,16 +400,7 @@ class WorkflowRulesTest {
             |          KEY: ${'$'}{{ secrets.ASC_PRIVATE_KEY }}
             |        run: |
             |          log="${'$'}RUNNER_TEMP/sign.log"
-            |          step() {
-            |            name=${'$'}1
-            |            shift
-            |            if "${'$'}@" >> "${'$'}log" 2>&1; then
-            |              echo "${'$'}name: pass"
-            |            else
-            ${LOG_READ.joinToString("\n") { "|              $it" }}
-            |              exit 1
-            |            fi
-            |          }
+            ${WRAPPER.joinToString("\n") { "|          $it" }}
             |          step keychain keychain initialize
             |          echo '<key>method</key><string>app-store-connect</string>' > export.plist
             |          step export xcodebuild -exportArchive -archivePath KJB.xcarchive
