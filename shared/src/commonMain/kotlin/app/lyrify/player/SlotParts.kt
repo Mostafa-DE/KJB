@@ -79,15 +79,16 @@ internal class SlotParts(
 
     /**
      * A song whose file is gone is told once the engine is on the one after it: it ends the song before it and is the
-     * book's part tapped, as on Android, but takes no place and unparks nothing, which would be the next song's.
+     * book's part tapped, as on Android, but takes no place and unparks nothing, which would be the next song's. After a
+     * part repeating the engine is back in the song before, and so is the book.
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
-        val passed = uid != playingUid()
+        val at = playingUid()
         if (natural) sleep.songEnded()
         val parked = extras.parked
         driver.songStarted(uid, lap, natural)
-        if (passed) extras.parked = parked
-        started = uid
+        if (uid != at) extras.parked = parked
+        started = uid.takeIf { it != at && playingUid() == at }
         book.songStarted(uid, lap, natural)
         started = null
     }

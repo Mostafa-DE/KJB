@@ -193,7 +193,7 @@ class SlotEngine(
     /** How fast it plays; 1 as recorded. */
     val speed: Float get() = rate
 
-    /** The length of the song playing or paused, as its file has it; 0 till it was opened. */
+    /** The length of the song playing or paused, as its file has it; 0 unless it is the song last opened. */
     val durationMs: Long
         get() {
             entry(::promoteIfStarted)
@@ -221,6 +221,7 @@ class SlotEngine(
         promoteIfStarted()
         val before = currentUid()
         this.items = items
+        // A restored queue may name another song by the same uid.
         opened = null
         failedInARow = 0
         if (items.isEmpty() || index < 0) {
