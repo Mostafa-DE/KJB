@@ -202,11 +202,13 @@ class LicencesTest {
             File(IPHONE_TEXTS).list().orEmpty().toSet() - "NOTICE.txt",
             Regex(""""([\w.-]+\.txt)"""").findAll(own).map { it.groupValues[1] }.toSet() + (KOTLIN_SHIPPED + ART_SHIPPED + KJB_LICENCE).flatMap { it.texts },
         )
-        File(IPHONE_TEXTS).listFiles().orEmpty().forEach { text ->
+        File(IPHONE_TEXTS).listFiles().orEmpty().filter { it.name != "NOTICE.txt" }.forEach { text ->
             val words = paragraphs(text.readText()).joinToString(" ")
-            assertTrue("${text.name} is its licence's own words", text.name == "NOTICE.txt" || LICENCE_WORDS.entries.single { text.name.startsWith(it.key) }.value in words)
+            val (grant, end) = LICENCE_WORDS.entries.single { text.name.startsWith(it.key) }.value
+            assertTrue("${text.name} is its licence's own words", grant in words)
+            assertTrue("${text.name} is there to its end", words.trimEnd('.').endsWith(end))
             // A text Android ships too is that same file.
-            if (text.name != "NOTICE.txt" && File(folder, text.name).isFile) assertEquals(File(folder, text.name).canonicalFile, text.canonicalFile)
+            if (File(folder, text.name).isFile) assertEquals(File(folder, text.name).canonicalFile, text.canonicalFile)
         }
         assertTrue("firebase-ios-sdk ${FIREBASE_IOS.find(File("../iosApp/project.yml").readText())?.groupValues?.get(1)}" in own)
     }
@@ -217,6 +219,14 @@ class LicencesTest {
         val listed = IPHONE_SHIPS.values.flatten()
         assertEquals(emptyList<String>(), linked.filter { module -> listed.none { module.startsWith(it) } })
         assertEquals(emptyList<String>(), listed.filter { row -> linked.none { it.startsWith(row) } })
+        // Each version a row says is one its libraries are linked at, and the NOTICE says the row's first.
+        val parts = Regex("""Shipped\(\s*"([^"]+)",\s*"([^"]+)"""").findAll(File(IPHONE_LIST).readText()).associate { it.groupValues[1] to it.groupValues[2] } + KOTLIN_SHIPPED.associate { it.name to it.parts }
+        val notice = File(IPHONE_TEXTS, "NOTICE.txt").readText()
+        IPHONE_SHIPS.filterValues { it.isNotEmpty() }.forEach { (name, modules) ->
+            val said = Regex("""\d+(\.\d+)+""").findAll(parts.getValue(name)).map { it.value }.toList()
+            assertEquals(name, emptyList<String>(), said - linked.filter { module -> modules.any { module.startsWith(it) } }.map { it.substringAfterLast(':') }.toSet())
+            assertTrue("$name ${said.first()} in the NOTICE", said.first() in notice)
+        }
     }
 
     @Test
@@ -307,23 +317,24 @@ class LicencesTest {
             "Material Symbols", "Bricolage Grotesque", "Roboto Flex", "Noto Animated Emoji", "Noto Emoji",
         ).associateWith { emptyList<String>() }
 
-        /** Words of each licence's grant, by how its file's name begins: a file that only points to the licence lacks them. */
-        val LICENCE_WORDS: Map<String, String> = mapOf(
-            "apache-" to "You may reproduce and distribute copies of the Work",
-            "bsd-" to "Redistribution and use in source and binary forms",
-            "bsl-" to "Permission is hereby granted, free of charge, to any person or organization",
-            "cc-by-" to "the Licensor hereby grants You a worldwide, royalty-free",
-            "dng-sdk" to "Adobe hereby grants you a non-exclusive",
-            "gpl-" to "You may convey verbatim copies of the Program's source code as you receive it",
-            "ijg-" to "Permission is hereby granted to use, copy, modify, and distribute this software",
-            "kjb-" to "grant you additional permission to convey the resulting work",
-            "libjpeg-turbo" to "Redistribution and use in source and binary forms",
-            "libpng" to "Permission is hereby granted to use, copy, modify, and distribute this source code",
-            "mit-" to "Permission is hereby granted, free of charge, to any person obtaining a copy",
-            "ofl-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software",
-            "old-mit-" to "Permission is hereby granted, without written agreement",
-            "unicode-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of data files",
-            "zlib" to "Permission is granted to anyone to use this software for any purpose",
+        /** Words of each licence's grant and its last ones, by how its file's name begins: a file that only points to the licence lacks the first, a cut one the last. */
+        val LICENCE_WORDS: Map<String, Pair<String, String>> = mapOf(
+            "apache-" to ("You may reproduce and distribute copies of the Work" to "See the License for the specific language governing permissions and limitations under the License"),
+            "bsd-2-" to ("Redistribution and use in source and binary forms" to "either expressed or implied, of Dmitry Vyukov"),
+            "bsd-3-" to ("Redistribution and use in source and binary forms" to "EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE"),
+            "bsl-" to ("Permission is hereby granted, free of charge, to any person or organization" to "THE USE OR OTHER DEALINGS IN THE SOFTWARE"),
+            "cc-by-" to ("the Licensor hereby grants You a worldwide, royalty-free" to "Creative Commons may be contacted at creativecommons.org"),
+            "dng-sdk" to ("Adobe hereby grants you a non-exclusive" to "which shall remain valid and enforceable according to its terms"),
+            "gpl-" to ("You may convey verbatim copies of the Program's source code as you receive it" to "But first, please read <https://www.gnu.org/licenses/why-not-lgpl.html>"),
+            "ijg-" to ("Permission is hereby granted to use, copy, modify, and distribute this software" to "Please send bug reports, offers of help, etc. to jpeg-info@jpegclub.org"),
+            "kjb-" to ("grant you additional permission to convey the resulting work" to "grant you additional permission to convey the resulting work"),
+            "libjpeg-turbo" to ("Redistribution and use in source and binary forms" to "granted to the IJG for code derived from their software"),
+            "libpng" to ("Permission is hereby granted to use, copy, modify, and distribute this source code" to "acknowledgment is not required but would be appreciated"),
+            "mit-" to ("Permission is hereby granted, free of charge, to any person obtaining a copy" to "THE USE OR OTHER DEALINGS IN THE SOFTWARE"),
+            "ofl-" to ("Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software" to "OR FROM OTHER DEALINGS IN THE FONT SOFTWARE"),
+            "old-mit-" to ("Permission is hereby granted, without written agreement" to "MAINTENANCE, SUPPORT, UPDATES, ENHANCEMENTS, OR MODIFICATIONS"),
+            "unicode-" to ("Permission is hereby granted, free of charge, to any person obtaining a copy of data files" to "THE USE OR OTHER DEALINGS IN THE SOFTWARE"),
+            "zlib" to ("Permission is granted to anyone to use this software for any purpose" to "This notice may not be removed or altered from any source distribution"),
         )
 
         /** The rows Android's NOTICE names otherwise. */
