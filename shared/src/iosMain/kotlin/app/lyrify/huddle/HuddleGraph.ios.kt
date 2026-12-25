@@ -406,7 +406,7 @@ class IosHuddleGraph(
     private var networks: (() -> Unit)? = null
     private var observers = emptyList<NSObjectProtocol>()
 
-    /** Gives back the background time [finishParts] asked for; null while it has none. Main queue only. */
+    /** Gives back the background time [finishParts] asked for; [usedUp] once that ran out with nothing playing, null while it may ask. Main queue only. */
     private var finishing: (() -> Unit)? = null
 
     /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
