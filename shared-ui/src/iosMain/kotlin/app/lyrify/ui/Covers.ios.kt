@@ -133,7 +133,7 @@ internal open class FileCovers(
 
     /**
      * The cover of the song at [path] for a place of [step], from memory while the file is as it was; null when the file can't be
-     * found or read now, which is asked again the next time. A place that goes gives its turn back at once while it waits for its
+     * found or read now: the place keeps what it shows, and it is asked again the next time. A place that goes gives its turn back at once while it waits for its
      * turn, its read or the scaling, and once done while its cover is scaled.
      */
     private suspend fun load(path: String, step: Int): Kept? = turns.withPermit {
