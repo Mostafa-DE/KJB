@@ -343,10 +343,14 @@ class CampFollower(private val ticks: () -> Long) {
     /**
      * The player is back in the Camp's timeline ([back]: a Play after a pause, a Rejoin; a call over), and its next step
      * that finds it playing places it at once, no settle and no second read, so the place it stopped at is never played on
-     * (cs1 item 14). [wasHeld], the last step found it held by the phone.
+     * (cs1 item 14). It waits while the Camp's song cannot play here ([otherMusic]). [wasHeld], the last step found it held
+     * by the phone.
      */
     private var placeNow = false
     private var wasHeld = false
+
+    /** The last step found the Camp's song not playable here, so what plays plays on, heard: it has no place to wait for. */
+    private var otherMusic = false
 
     /** When (server ms) the Camp's song started by the last step's playing timeline, or null after a pause ([moved]). */
     private var startedAt: Long? = null
@@ -480,6 +484,7 @@ class CampFollower(private val ticks: () -> Long) {
         fill: (CardSong, Long) -> SongRef?,
     ): CampStep {
         onSong = null
+        otherMusic = false
         val place = campPlace(state, serverNow) ?: run {
             // A named song playing past its end (a boundary wait, 13.4): awake for the start its host stamps, so long at most (14.6).
             val past = pastEndMs(state, serverNow)
@@ -565,6 +570,7 @@ class CampFollower(private val ticks: () -> Long) {
         // Not here, or still arriving and not yet at the live place: what plays plays on (no silence, no waiting); with
         // nothing playing, a filler, again as one ends.
         if (copy == null || !onIt && copy.path.startsWith(ARRIVING) && !ready(place.hash, aim, place.song.durationMs)) {
+            otherMusic = true
             // Still looked for among this phone's songs ([pending]: its hash read, the library not read yet; cs1 item 7):
             // no song missing yet, so no filler, and what plays plays on without filling in for it.
             if (copy == null && pending(place.hash)) return if (at.playing || at.buffering || at.suppressed) CampStep(done = done) else CampStep(playing = false, done = done)
@@ -881,14 +887,17 @@ class CampFollower(private val ticks: () -> Long) {
 
     /**
      * The player comes back to the timeline (a Play after a pause of its own or another app's, a Rejoin): its next step
-     * places it at once ([placing]; cs1 item 14).
+     * places it at once, or the first one that finds the Camp's song playable here ([placing]; cs1 item 14).
      */
     fun back() {
         placeNow = true
     }
 
-    /** A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain down). */
-    val placing: Boolean get() = placeNow
+    /**
+     * A step back in the Camp has still to place the player ([back]): it is not heard yet (CampPart keeps the Camp's gain
+     * down), but for other music that plays on meanwhile ([otherMusic]).
+     */
+    val placing: Boolean get() = placeNow && !otherMusic
 
     /**
      * The last step found the timeline moved: another song, or over [SEEK_OVER_MS] in it while it plays (a host's seek, a
