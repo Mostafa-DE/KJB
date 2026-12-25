@@ -16,6 +16,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -29,7 +30,8 @@ class PlayerExtrasTest {
 
     @Test
     fun `song state DataStore could not start over is read again by itself`() = runTest {
-        val reads = Reads(times = 1)
+        // The second read comes at once.
+        val reads = Reads(times = 2)
         val kept = SongState(usual = Speed(1.25f))
         var file = kept
         val extras = PlayerExtras(object : SongStateStorage {
@@ -38,6 +40,7 @@ class PlayerExtrasTest {
             override suspend fun save(state: SongState): Boolean = true.also { file = state }
         }, backgroundScope)
         advanceTimeBy(500)
+        assertFalse(extras.readable)
         extras.change { it.copy(usual = Speed(1.5f)) }
         assertEquals(kept, file)
         advanceTimeBy(2_000)
