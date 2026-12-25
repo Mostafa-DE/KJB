@@ -53,7 +53,7 @@ class HuddleScreenTest {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
         assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = true))
-        assertEquals("the iPhone, before it sends songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
+        assertEquals("a phone that sends no songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
         assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList(), sendSongs = true))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
@@ -669,10 +669,10 @@ class HuddleScreenTest {
         assertTrue(withoutFile(auk, sendsFile = true))
         assertFalse(withoutFile(ouzel, sendsFile = true))
         assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(auk, sendsFile = false))
-        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Auk alone hides it); her row
+        // The sheet: the switch's choice for one song not too big, of a format that goes, shown or not (Send back to Auk alone hides it); her row
         // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("fun SendToFriendSheet(", "fun SendToFriendSheet(" in it) }.substringAfter("fun SendToFriendSheet(").also { assertTrue("fun ReceivedHost(", "fun ReceivedHost(" in it) }.substringBefore("fun ReceivedHost(")
-        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
+        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && CutFormats.reads(first.path) && settings.huddle.sendFile"))
         assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(Res.string.camp_invite_old) else null,"))
         // TalkBack hears it too (the Grok review, round 2): the row's description replaces its words.
         assertTrue(sheet.contains("description = listOfNotNull(stringResource(Res.string.huddle_send_to, friend.shownName), stringResource(Res.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(\", \"),"))

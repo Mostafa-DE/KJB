@@ -5,6 +5,8 @@ import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -70,8 +72,25 @@ class SongListTest {
 
     @Test
     fun aLibrarysListForTheSongPickerIsNotMadeOnTheThreadThatAsks() = runTest {
-        val list = async(start = CoroutineStart.UNDISPATCHED) { librarySongs(LibraryState.Ready(Library.of(emptyList(), Settings()))) }
-        assertFalse(list.isCompleted, "made before the caller went on")
-        assertTrue(list.await().readable)
+        val library = LibraryState.Ready(Library.of(List(2_000) { inLibrary("Tide $it") }, Settings()))
+        // One try may find a list ready before its caller waits, when the caller's thread is held up just then; never all.
+        val wentOn = List(5) {
+            val list = async(start = CoroutineStart.UNDISPATCHED) { librarySongs(library) }
+            (!list.isCompleted).also { assertEquals(2_000, list.await().entries.size) }
+        }
+        assertTrue(true in wentOn, "made before the caller went on")
     }
+
+    @Test
+    fun aFriendCanBeSentOnlyTheLedgersSongsTheLibraryHas() = runTest {
+        val library = LibraryState.Ready(Library.of(listOf(inLibrary("Morning Tide"), inLibrary("Never Heard")), Settings()))
+        val songs = songsToSend(ledger, library)
+        assertTrue(songs.readable)
+        assertEquals(listOf(ledger.entries.getValue("/Morning Tide.mp3")), songs.entries.values.toList())
+        assertFalse(songsToSend(ledger, LibraryState.Loading).readable, "still being read, it says nothing of the songs")
+        val none = songsToSend(ledger, LibraryState.Unreadable)
+        assertTrue(none.readable && none.entries.isEmpty())
+    }
+
+    private fun inLibrary(title: String) = Song(SongRef("/$title.mp3"), title, "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
 }

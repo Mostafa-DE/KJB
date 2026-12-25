@@ -685,6 +685,31 @@ class HuddleHostTest {
         assertEquals("once, and the picker is asked for again", listOf(HuddleSheet.SendTo(wren.id, gone.path), HuddleSheet.SendTo(wren.id)), steps)
     }
 
+    @Test
+    fun aLibraryThatCantBeReadAfterThePickBringsTheSongPickerBack() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val ready = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        val library = MutableStateFlow<LibraryState>(ready)
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id, tide.path))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide)) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        val sendTo = sharedWords("huddle_send_to", "Wren")
+        val search = sharedWords("search_hint")
+        fun says(told: List<String>, at: String) {
+            fun said() = listOf(sendTo, search).filter(::shown)
+            runCatching { pumped(5_000) { said() == told } }
+            assertEquals(at, told, said())
+        }
+        says(listOf(sendTo), "picked")
+        library.value = LibraryState.Unreadable
+        says(listOf(search), "the library can't be read")
+        library.value = ready
+        says(listOf(sendTo), "read again")
+    }
+
     /** The lyrics list keeps songs the library leaves out, and Send to finds none of those. */
     @Test
     fun theSongPickerForAFriendHasNoSongTheLibraryLeavesOut() {
@@ -727,6 +752,8 @@ class HuddleHostTest {
             assertEquals(at, told, said())
         }
         waitFor(sharedWords("search_hint"))
+        // A list made of the unread library would say so within this second.
+        runCatching { pumped(1_000) { shown(none) || shown(yet) } }
         says(emptyList(), "the library is being read")
         library.value = hides
         says(listOf(none), "its song is hidden")
@@ -745,13 +772,17 @@ class HuddleHostTest {
     fun sendToAFriendForASongGoneMeanwhileSaysSoAndCloses() {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
         var closed = 0
+        var songs by mutableStateOf(listOf(tide))
         lateinit var toasts: ToastState
         compose.setContent {
             Shell {
                 toasts = LocalToasts.current
-                SendToFriendSheet(emptyList(), CardKind.SONG, null) { closed++ }
+                SendToFriendSheet(songs, CardKind.SONG, null) { closed++ }
             }
         }
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        assertEquals("open with its song", 0, closed)
+        songs = emptyList()
         runCatching { pumped(5_000) { toasts.current != null } }
         assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
         assertEquals(1, closed)

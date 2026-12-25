@@ -1457,9 +1457,12 @@ class IosShellTest {
         // The send runs on the main queue, which Compose's own wait does not run.
         mainUntil(10.seconds) { waitForIdle(); toasts.current != null }
         assertEquals("Sent to Wren", toasts.current?.toast?.text)
-        assertFalse(mainUntil(1.seconds) { waitForIdle(); asked.value.any { it.url.endsWith("/files/create") } || cardsToWren(asked.value).isNotEmpty() }, "gone while Undo shows")
+        // Longer than the 6 s Undo stays by itself: a send that counts them and not the message has gone by then.
+        assertFalse(mainUntil(7.seconds) { waitForIdle(); asked.value.any { it.url.endsWith("/files/create") } || cardsToWren(asked.value).isNotEmpty() }, "gone while Undo shows")
         runOnUiThread { toasts.current?.dismiss() }
         mainUntil(20.seconds) { waitForIdle(); cardsToWren(asked.value).isNotEmpty() }
+        // The rest of the send runs on after its card: a second one, or a word that it failed, would come now.
+        mainUntil(2.seconds) { waitForIdle(); toasts.current != null || cardsToWren(asked.value).size > 1 }
         val card = cardsToWren(asked.value).single()
         assertEquals(listOf("SONG", "Tide", FILE, "mp3"), listOf(card.kind.name, card.songs.single().title, card.file?.fileId, card.file?.ext))
         assertEquals(1, asked.value.count { it.url.endsWith("/files/create") }, "files made for one song")

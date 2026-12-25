@@ -161,6 +161,23 @@ class SongPickerTest {
     }
 
     @Test
+    fun `on a phone whose songs are the KJB folder's, the first songs to come never show as No matches`() {
+        val read = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(emptyList(), Settings())))
+        show(emptyList(), object : UiGraph by folderPhone(LibraryState.Loading) {
+            override val library = read
+        })
+        shown("No songs yet")
+        val songs = (1..20_000).map { song("Music/tide$it.mp3", title = "Made-up Tide $it", artist = "Wren", durationMs = 300_000) }
+        read.value = LibraryState.Ready(Library.of(songs, Settings()))
+        var said = false
+        compose.waitUntil("the songs show", 30_000) {
+            said = said || compose.onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty()
+            compose.onAllNodesWithContentDescription("Made-up Tide", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        assertEquals("No matches shown", false, said)
+    }
+
+    @Test
     fun `on a phone whose songs are the KJB folder's, a library that can't be read says what Library says`() {
         show(emptyList(), object : UiGraph by folderPhone(LibraryState.Unreadable) {
             @Composable

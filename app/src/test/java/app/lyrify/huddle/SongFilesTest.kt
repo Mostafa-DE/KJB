@@ -8604,7 +8604,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a song no KJB plays sent from the library to a friend whose ask waits names the song as their ask does (Grok review)`() = runTest(timeout = 30.seconds) {
+    fun `a friend's ask for a song no KJB plays is never answered by its card alone, and stays`() = runTest(timeout = 30.seconds) {
         val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
         val sender = Side("sender", FakeFiles { 1_000L }, listOf(kit))
         val files = sender.files(backgroundScope)
@@ -8613,11 +8613,28 @@ class SongFilesTest {
         sender.phone.askFirst = true
         val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
         files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
-        assertEquals(listOf(kit.id), files.asks.value.map { it.friendId })
-        assertEquals(SendAnswer.SENT, files.send(song, listOf(kit.id)))
-        val card = sender.friends.cards.single().second
-        assertNull(card.file)
-        assertEquals(remaster, card.songs.single())
+        val ask = files.asks.value.single()
+        assertEquals(kit.id to remaster, ask.friendId to ask.song)
+        assertEquals("the ask's own Send", false, files.sendAgain(ask))
+        assertEquals("sent from the library", SendAnswer.NOT_READ, files.send(song, listOf(kit.id)))
+        assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
+        assertEquals(listOf(ask), files.asks.value)
+        // With Send automatically, the friend hears it is not here, as of one too big.
+        sender.phone.askFirst = false
+        files.received(kit, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = remaster))
+        assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
+        assertEquals(CampSignalType.NOT_HERE, (sender.friends.posts.last().third as Message.CampSignal).type)
+    }
+
+    @Test
+    fun `a Camp's NEED for a song no KJB plays sends no card, and is no send`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val host = Side("host", server, listOf(wren))
+        val song = host.song(Random(91).nextBytes(100_000), at = "Paper Lantern.aiff")
+        host.phone.library += song
+        assertFalse(host.files(backgroundScope).send(song.ref, listOf(wren.id), campId = "c".repeat(22)))
+        assertEquals(emptyList<String>(), host.friends.cards.map { it.first })
+        assertTrue(server.files.isEmpty())
     }
 
     @Test

@@ -921,6 +921,27 @@ class PeekSheetTest {
     }
 
     @Test
+    fun sendToOffersNoFileOfAFormatThatNeverGoes() {
+        val old = wren.copy(id = "f-auk", name = "Auk", level = 1)
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren, old)) } }
+        var song by mutableStateOf(tide)
+        compose.setContent { Shell { SendToFriendSheet(listOf(song), CardKind.SONG, null, onDismiss = {}) } }
+        val toAuk = sharedWords("huddle_send_to", "Auk")
+        // The switch, and the word that Auk's KJB takes no file.
+        fun offered() = compose.onAllNodes(hasText("Send the song file too", substring = true)).fetchSemanticsNodes().size to compose.onAllNodes(hasContentDescription("$toAuk, ${sharedWords("camp_invite_old")}")).fetchSemanticsNodes().size
+        fun drawn(title: String, offer: Pair<Int, Int>) {
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(title, substring = true)).fetchSemanticsNodes().isNotEmpty() && offered() == offer } }
+            assertEquals(title, offer, offered())
+        }
+        drawn(tide.title, 1 to 1)
+        for (ext in listOf("aif", "aiff", "m4b")) {
+            song = song("Music/Made up/Made-up $ext.$ext")
+            drawn("Made-up $ext", 0 to 0)
+            assertEquals(ext, 1, compose.onAllNodes(hasContentDescription(toAuk)).fetchSemanticsNodes().size)
+        }
+    }
+
+    @Test
     fun listenPrivatelySaysWhenAnHourEndsAsTheAppDidBeforeTheMove() {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
         fun until() = "Until ${DateFormat.getTimeFormat(compose.activity).format(Date(System.currentTimeMillis() + Huddle.HOUR_MS))}"
