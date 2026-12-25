@@ -11,11 +11,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -69,6 +72,7 @@ import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import java.io.File
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -311,6 +315,78 @@ class ChromeTest {
         toasts.end()
         assertEquals(false, withTimeoutOrNull(1_000) { waits.await() })
         assertNull(toasts.current)
+    }
+
+    /** On the main thread a caller goes on within the call that ends its message, so before [ToastState.end] has let the next go. */
+    @Test
+    fun `the screen's end lets the message on it and the waiting one go where callers go on at once`() {
+        val toasts = ToastState()
+        val callers = CoroutineScope(Dispatchers.Unconfined)
+        val refused = callers.async { toasts.show(refusal) }
+        val waits = callers.async { toasts.show("Your Camp is on") }
+        assertEquals(refusal, toasts.current?.toast)
+
+        toasts.end()
+
+        assertFalse(refused.isActive)
+        assertFalse(waits.isActive)
+        assertNull(toasts.current)
+    }
+
+    /** What a [ToastSlot] shows of [toasts], its clock moved by the test alone; the scope for their callers. */
+    private fun slot(toasts: ToastState): CoroutineScope {
+        lateinit var callers: CoroutineScope
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            callers = rememberCoroutineScope()
+            LyrifyTheme { Box { ToastSlot(state = toasts) } }
+        }
+        return callers
+    }
+
+    @Test
+    fun `a message whose time ends as it fades behind a refusal comes back for its whole time, as one put behind sooner`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (shownFor in listOf(2_000L, 2_950L)) {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(shownFor)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.mainClock.advanceTimeBy(3_000)
+            assertEquals("back after $shownFor ms", "Your last queue is in Recent", toasts.current?.toast?.text)
+            compose.onNodeWithText("Your last queue is in Recent").assertExists()
+            compose.mainClock.advanceTimeBy(2_400)
+            assertTrue("its whole time after $shownFor ms", hint.isActive)
+            compose.mainClock.advanceTimeBy(600)
+            assertFalse("once after $shownFor ms", hint.isActive)
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message sent away as it fades behind a refusal still comes back, and its action tapped there acts`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (action in listOf(SemanticsActions.Dismiss, SemanticsActions.OnClick)) {
+            val up = callers.async { toasts.show(Toast("Song moved to trash", action = "Undo")) }
+            compose.mainClock.advanceTimeBy(1_000)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(48)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.onNodeWithText(if (action == SemanticsActions.OnClick) "Undo" else "Song moved to trash").performSemanticsAction(action)
+            compose.mainClock.advanceTimeBy(3_500)
+            if (action == SemanticsActions.OnClick) {
+                assertTrue(up.getCompleted())
+            } else {
+                assertEquals("Song moved to trash", toasts.current?.toast?.text)
+                toasts.current?.dismiss()
+                compose.mainClock.advanceTimeBy(500)
+                assertFalse(up.getCompleted())
+            }
+            assertNull(toasts.current)
+        }
     }
 
     // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
