@@ -72,7 +72,8 @@ interface CampHold {
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
- * a Play got no sound (S-12): a call holds it, or, inCall false, iOS gave none and said no more. Every call on the main thread.
+ * a Play got no sound (S-12): a call holds it, or, inCall false, iOS gave none, perhaps for a call that began while KJB was
+ * paused. Every call on the main thread.
  */
 @HiddenFromObjC
 class PhoneStates(
