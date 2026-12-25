@@ -698,7 +698,7 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
         )
 

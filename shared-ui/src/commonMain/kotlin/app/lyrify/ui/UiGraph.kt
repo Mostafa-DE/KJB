@@ -48,7 +48,7 @@ import kotlinx.datetime.YearMonth
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
- * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph is idle until its screens come.
+ * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph answers for the screens it has and is idle for the rest.
  */
 @HiddenFromObjC
 interface UiGraph {
@@ -154,7 +154,7 @@ interface UiGraph {
 
     /**
      * [lines] as one text to select words in, with Quote and Copy all lyrics ([StillLyrics], and [SyncedLyrics] once a line
-     * is [held]); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
+     * is [held], only while [UiFeatures.selectLyrics] is on); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
      * LyricsSelection.kt's SelectableLyrics, till U3f's f-4 moves it and drops this.
      */
     @Composable
@@ -330,6 +330,8 @@ data class UiFeatures(
     val suggestions: Boolean,
     /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
     val lyricsLookup: Boolean,
+    /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
+    val selectLyrics: Boolean,
     /** The Books tab: off on the iPhone till U3d. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
