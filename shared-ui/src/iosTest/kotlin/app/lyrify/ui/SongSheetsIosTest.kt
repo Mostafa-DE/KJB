@@ -118,6 +118,13 @@ class SongSheetsIosTest {
     }
 
     @Test
+    fun theIphonesOwnGraphOffersPlayOnWithTheSystemsButton() {
+        val graph: UiGraph = IosUiGraph
+        assertTrue(graph.features.offers(SheetRow.PLAY_ON))
+        assertNotNull(graph.outputButton, "without it the row asks playOn, which opens nothing here")
+    }
+
+    @Test
     fun songInfoWithNoPlaysCountedLeavesTheirTwoLinesOut() = runComposeUiTest {
         val plays = mutableStateOf<PlaysInfo?>(null)
         show { SongInfoSheet(lantern, ui, plays.value, onEditTags = {}, onDismiss = {}) }
