@@ -177,8 +177,11 @@ class IosPlayerGraph(
         scope,
         player = ::drive,
         rebuild = ::rebuild,
-        // IosPhone logs iOS's code just before.
-        refused = { inCall -> log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}") },
+        refused = { inCall ->
+            // IosPhone logs iOS's code just before.
+            log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}")
+            if (states.tappedInFront) extras.say(ExtrasSaid.Refused(inCall))
+        },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
         front = front,
@@ -268,7 +271,7 @@ class IosPlayerGraph(
             // A queue just chosen is loaded before the sound starts, so none of the one before is heard.
             val songs = (library.value as? LibraryState.Ready)?.library
             if (songs != null) sync(core.book.value, songs)
-            states.play()
+            states.play(tapped)
         } else {
             states.pause()
         }
