@@ -1,6 +1,7 @@
 # KJB's iPhone tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
 # pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's and
 # :shared-ui's simulator tests (I-gate a), then the app's launch test (T-I1-1).
+# PROBE, never lands: no test, only ios.yml's archive, ad-hoc signed and not uploaded, and what its release link needed.
 name: iOS tests
 
 on:
@@ -43,91 +44,73 @@ jobs:
           # repository's 10 GB that the Android gate's caches need.
           cache-disabled: true
       - name: Gradle heap (design.md 10.3)
-        # The value the i0 spike's jobs ran green with on this runner, set here so the repo's gradle.properties never
-        # changes CI; the build job's memory log (A-45) decides whether it can go lower.
+        # The release link needs nearly 6 GB, so Kotlin/Native's compiler runs in a process of its own and has them alone;
+        # Gradle's own used 0.7 GB at most (run 51765495460). The runner has 7 GB and swaps past that. Set here so the repo's
+        # gradle.properties never changes CI.
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-          # Only the modules asked for are configured, here and in Xcode's build: :taglib's would install the NDK.
-          echo 'org.gradle.configureondemand=true' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          {
+            echo "org.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.native.jvmArgs=-Xmx6g -Xlog:gc:file=$RUNNER_TEMP/gc-%p.log"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
-      - name: Simulator
-        run: |
-          # An iPhone 17 on the iOS 26.5 runtime: Kotlin's default simulator name may not exist on this image.
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Simulator tests
-        # Downloads as android-gate.yml's: 5 tries each, 2 s backoff doubling.
-        run: >-
-          ./gradlew --continue
-          -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000
-          :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
-      - name: Simulator test cases
-        # Each Kotlin test by name, result and time, from the XML of every part (shared/build.gradle.kts splits :shared's
-        # tests), then the check that the parts together ran each test of the binary once, and that each passed: a
-        # skipped one did not run.
-        if: ${{ !cancelled() }}
-        run: |
-          python3 -I - <<'PY'
-          import glob, os, subprocess, sys, xml.etree.ElementTree as ET
-          bad = []
-          for module in ("shared", "shared-ui"):
-              ran = []
-              for file in sorted(glob.glob(f"{module}/build/test-results/iosSimulatorArm64*Test/*.xml")):
-                  for case in ET.parse(file).getroot().iter("testcase"):
-                      result = "FAILED" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
-                      run, name = case.get("classname").split(".", 1)
-                      print(f"{result}  {case.get('classname')} > {case.get('name')}  {case.get('time')} s")
-                      ran.append(f"{name}.{case.get('name').removesuffix('[iosSimulatorArm64]')}")
-                      if result != "passed":
-                          bad.append(f"{module}: {result}: {ran[-1]}")
-              binary = f"{module}/build/bin/iosSimulatorArm64/debugTest/test.kexe"
-              if not os.path.exists(binary):
-                  bad.append(f"{module}: no test binary")
-                  continue
-              listed, suite = [], ""
-              for line in subprocess.run(["xcrun", "simctl", "spawn", "--standalone", os.environ["SIMULATOR"], os.path.abspath(binary), "--", "--ktest_list_tests"], check=True, capture_output=True, text=True).stdout.splitlines():
-                  if line.startswith("  "):
-                      listed.append(suite + line[2:])
-                  else:
-                      suite = line
-              print(f"{module}: {len(ran)} tests ran, the binary has {len(listed)}")
-              if not listed or sorted(ran) != sorted(listed):
-                  bad.append(f"{module}: not run: {sorted(set(listed) - set(ran))[:20]}, not in the binary: {sorted(set(ran) - set(listed))[:20]}, {len(ran) - len(set(ran))} ran twice")
-          if bad:
-              sys.exit("\n".join(bad))
-          PY
-      - name: Launch test (T-I1-1)
+      - name: Release archive, as ios.yml makes it
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-          "$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)" generate --spec iosApp/project.yml
-          project=iosApp/KJB.xcodeproj
-          pinned=()
-          if [ -f iosApp/Package.resolved ]; then
-            # As ios.yml's build job (A-48): the package versions the archive uses.
-            resolved=$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
-            mkdir -p "$(dirname "$resolved")"
-            cp iosApp/Package.resolved "$resolved"
-            pinned=(-onlyUsePackageVersionsFromResolvedFile)
-          fi
-          xcodebuild test -project "$project" -scheme KJB -destination "id=$SIMULATOR" "${pinned[@]}" \
-            -retry-tests-on-failure -test-iterations 2 \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -skipPackagePluginValidation -skipMacroValidation \
-            -resultBundlePath "$RUNNER_TEMP/LaunchTest.xcresult" \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
-      - name: Launch test screenshots
+          xcodegen=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          "$xcodegen" --version
+          "$xcodegen" generate --spec iosApp/project.yml
+          # The generator must leave the committed entitlements as they are.
+          git diff --exit-code iosApp/KJB.entitlements
+          # The package versions the committed file pins.
+          resolved=iosApp/KJB.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+          mkdir -p "$(dirname "$resolved")"
+          cp iosApp/Package.resolved "$resolved"
+          xcodebuild -resolvePackageDependencies -project iosApp/KJB.xcodeproj -scheme KJB \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -onlyUsePackageVersionsFromResolvedFile
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          # A-45: free memory and swap while Gradle, the Kotlin/Native link and Xcode run.
+          ( while sleep 15; do echo "$(memory_pressure -Q | tail -1) $(sysctl -n vm.swapusage)"; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          sampler=$!
+          /usr/bin/time -l xcodebuild archive \
+            -project iosApp/KJB.xcodeproj -scheme KJB -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KJB.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -disableAutomaticPackageResolution \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            CURRENT_PROJECT_VERSION=1 MARKETING_VERSION="$version" \
+            KJB_BUILD_DAY="$(date -u +%F)"
+          kill "$sampler"
+          df -h "$RUNNER_TEMP"
+      - name: What the release link needed (A-45)
+        # Also after a failed archive. Read before each landing.
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: launch-test-xcresult
-          path: ${{ runner.temp }}/LaunchTest.xcresult
-          retention-days: 14
+        run: |
+          python3 -I - <<'PY'
+          import glob, os, re
+          def read(name):
+              return "".join(open(path).read() for path in glob.glob(f"{os.environ['RUNNER_TEMP']}/{name}"))
+          def newest(path):
+              return max((os.path.getmtime(file) for file in glob.glob(path, recursive=True) if os.path.isfile(file)), default=None)
+          pauses = [(int(held), float(ms), kind) for kind, held, ms in
+                    re.findall(r"Pause (\w+).*?\d+M->(\d+)M\(\d+M\) ([\d.]+)ms", read("gc-*.log"))]
+          # What a full collection leaves is what is really held; without one, the fullest after any is an upper bound.
+          held = max([pause for pause in pauses if pause[2] == "Full"] or pauses, default=(0, 0, "no"))
+          compiled = newest("shared-ui/build/classes/kotlin/iosArm64/main/klib/**")
+          linked = newest("shared-ui/build/bin/iosArm64/releaseFramework/Shared.framework/Shared")
+          memory = read("memory.log")
+          free = min(map(int, re.findall(r"(\d+)%", memory)), default=-1)
+          swap = max(map(float, re.findall(r"used = ([\d.]+)M", memory)), default=-1)
+          print(f"release link: {f'{linked - compiled:.0f} s' if linked and compiled else 'unfinished'}, "
+                f"heap held {held[0]} MB after a {held[2]} pause, {sum(pause[1] for pause in pauses) / 1000:.0f} s of pauses, "
+                f"lowest free memory {free}%, most swap {swap:.0f} MB")
+          print("::group::Collections", read("gc-*.log"), "::endgroup::", sep="\n")
+          PY
