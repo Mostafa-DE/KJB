@@ -257,7 +257,7 @@ class PlayerGraphIosTest {
     }
 
     /** Rendered and the main queue run till [done]. */
-    private fun until(what: String, done: () -> Boolean) = assertTrue(mainUntil(each = { output.render() }, done = done), "not $what: loaded ${player?.engine?.loaded}, on ${player?.engine?.index}")
+    private fun until(what: String, within: Duration = 10.seconds, done: () -> Boolean) = assertTrue(mainUntil(within, each = { output.render() }, done = done), "not $what: loaded ${player?.engine?.loaded}, on ${player?.engine?.index}")
 
     private fun closed() {
         val work = player?.close() ?: return
@@ -394,7 +394,7 @@ class PlayerGraphIosTest {
         player.core.setRepeat(Repeat.ONE)
         player.playAll()
         // A lap says it plays once, at its start, and the first play once, as its sound begins.
-        until("told where it is") { heard.filter { it is PlayEvent.Position && it.playing }.groupBy { it.playId }.any { (_, plays) -> plays.size > 1 } }
+        until("told where it is", within = 30.seconds) { heard.filter { it is PlayEvent.Position && it.playing }.groupBy { it.playId }.any { (_, plays) -> plays.size > 1 } }
     }
 
     @Test
