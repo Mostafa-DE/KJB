@@ -11,6 +11,8 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
 import okio.Buffer
 import okio.EOFException
+import okio.FileNotFoundException
+import okio.FileSystem
 import okio.ForwardingSource
 import okio.IOException
 import okio.Path
@@ -124,8 +126,8 @@ private class LocalizedKey(private val name: String) : CollationKey() {
 }
 
 /**
- * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. When something has that name (false),
- * or it can't be moved (an [IOException]), such as to another volume, both files stay as they were.
+ * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. False when something has that name;
+ * an [IOException] for anything else, such as another volume. Either way both files stay as they were.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal fun moveWithoutReplacing(from: Path, to: Path): Boolean {
@@ -152,6 +154,13 @@ internal actual fun syncFile(path: Path) {
     } finally {
         close(fd)
     }
+}
+
+// Okio's open here throws FileNotFoundException for ENOENT alone.
+internal actual fun readIfThere(path: Path): ByteArray? = try {
+    FileSystem.SYSTEM.read(path) { readByteArray() }
+} catch (_: FileNotFoundException) {
+    null
 }
 
 // mach_continuous_time: the awake clock's base plus sleep (design.md F-T1), never Darwin's CLOCK_MONOTONIC on another base.

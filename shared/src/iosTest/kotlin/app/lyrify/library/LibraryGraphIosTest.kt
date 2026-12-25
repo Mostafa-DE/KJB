@@ -3,6 +3,7 @@
 package app.lyrify.library
 
 import app.lyrify.NormalForm
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
@@ -156,7 +157,10 @@ class LibraryGraphIosTest {
 
     @Test
     fun `KJB's songs are in the app's Documents folder`() {
-        assertTrue(IosLibraryGraph.documents().toString().endsWith("/Documents"), IosLibraryGraph.documents().toString())
+        val phones = IosLibraryGraph.documents(IosHuddleGraph.kjbFolder())
+        assertTrue(phones.toString().endsWith("/Documents") && !phones.toString().startsWith(IosHuddleGraph.kjbFolder().toString()), phones.toString())
+        assertEquals(phones, IosLibraryGraph.documents())
+        assertEquals(folder / "Documents", IosLibraryGraph.documents(folder), "a test's own")
     }
 
     @Test
@@ -277,15 +281,16 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a broken file is not read and lists by its name`() {
+    fun `a broken file is not read and lists by its name and an empty one is left out`() {
+        // No song till it has bytes (FolderSource): never asked for its tags.
         write("empty.mp3", ByteArray(0))
         write("cut.m4a", bytes(tagged / "northbound-tide.m4a").copyOf(2_000))
         write("noise.flac", Random(2).nextBytes(20_000))
         val read = mutableListOf<TagsRead>()
         val listed = songs { path, song, limitMs -> AvTagReader().read(path, song, limitMs).also { synchronized(lock) { read += it } } }
 
-        assertEquals(listOf("cut", "empty", "noise"), listed.map { it.title })
-        assertEquals(List<TagsRead>(3) { TagsRead.Unreadable }, read)
+        assertEquals(listOf("cut", "noise"), listed.map { it.title })
+        assertEquals(List<TagsRead>(2) { TagsRead.Unreadable }, read)
     }
 
     @Test

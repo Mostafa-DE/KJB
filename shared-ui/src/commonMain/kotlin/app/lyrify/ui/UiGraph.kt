@@ -358,7 +358,7 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
+    /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing, and Welcome's sentence on it. */
     val lyricsLookup: Boolean,
     /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
     val selectLyrics: Boolean,
