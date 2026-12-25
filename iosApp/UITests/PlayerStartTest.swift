@@ -59,13 +59,13 @@ final class PlayerStartTest: XCTestCase {
         let chevron = close.frame
         app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - chevron.midX, dy: chevron.midY)).tap()
         let playOn = app.buttons["Play on"]
-        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button")
+        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button\n\(app.debugDescription)")
         XCTAssertGreaterThanOrEqual(playOn.frame.height, 44, "the whole tile")
         shoot("U3h the player's menu")
         XCTAssertEqual(app.state, .runningForeground, "KJB runs on with Apple's button in the menu")
         // Dragged down by a tile that isn't Apple's, till below the screen's middle, the menu goes away.
         let tile = speed("Speed", app)
-        XCTAssertTrue(tile.waitForExistence(timeout: 30), "the menu's Speed")
+        XCTAssertTrue(tile.waitForExistence(timeout: 30), "the menu's Speed\n\(app.debugDescription)")
         tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
         XCTAssertTrue(playOn.waitForNonExistence(timeout: 30), "the menu closes")
         // The chevron can be in the tree behind the menu too: only its tap says the player is on top again.
