@@ -3262,7 +3262,7 @@ class Camp(
     private fun frozen(gap: Long): Boolean = nowMs() - checkedTicks - TICK_MS >= gap || bootMs() - checkedBoot >= gap
 
     /**
-     * F-26's gap check, first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
+     * F-26's gap check, each second and first on every tick and send path while live, and [resumed]'s ([thawed]): either clock moved
      * [resumeGapMs] past a tick's wait since the last check, so this process was frozen. Frozen with the phone awake,
      * [lastHeard] moves on by the time frozen, so a member's quiet counts only the time it ran; a gap on the clock since boot
      * alone (a doze) moves no timer. Then the socket from before the freeze is dropped, and the gate closed with its own
@@ -5115,6 +5115,13 @@ class Camp(
         hold = link.hold()
         sampling = sampleClock()
         live = scope.launch {
+            // A tick waits for its posts, 15 s for one on a bad network: that is no freeze.
+            if (resumeGapMs != null) launch {
+                while (true) {
+                    delay(TICK_MS)
+                    gapCheck()
+                }
+            }
             while (true) {
                 // A host its gate holds after a freeze sends no heartbeat, nor one whose End is on its way, so the one overdue
                 // would bring a tick each ms (F-26).
