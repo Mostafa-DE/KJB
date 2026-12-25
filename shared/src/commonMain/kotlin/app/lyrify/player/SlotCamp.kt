@@ -23,6 +23,9 @@ import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -107,7 +110,7 @@ class SlotCamp(
     private val stirred = MutableStateFlow(0L)
     private var driver: CampDriver? = null
 
-    /** The Camp's live link was let go as KJB went to sleep ([lastJobs]). */
+    /** The Camp's live link was let go in a call ([lastJobs]). */
     private var rested = false
 
     override val view: StateFlow<CampView> get() = camp.view
@@ -236,28 +239,25 @@ class SlotCamp(
     override val spareMs: Long get() = PhoneStates.TASK_SPARE_MS + if (camp.view.value.phase == CampPhase.HOSTING) Camp.ACK_WAIT_MS else 0
 
     /**
-     * Rule D for a host (state table 2c, with no step 0); a member is only quiet, no step-out. Then the live link
-     * is let go, that of a host whose Camp is over, or of whoever is still in one unless KJB was opened meanwhile.
+     * Rule D for a host (state table 2c, S8 at E19, with no step 0): begun, it is finished though the call ends meanwhile. A
+     * member is only quiet, no step-out. Then whoever is still in the Camp lets the live link go.
      */
     override suspend fun lastJobs() {
         if (camp.view.value.phase == CampPhase.HOSTING) {
-            if (camp.idleNow()) camp.end(whenIdle = true)
-            if (camp.view.value.phase == CampPhase.HOSTING) camp.handOver()
-            if (camp.view.value.phase !in Camp.LIVE) {
-                // The link's close asks iOS for time of its own before the player's ends.
-                camp.rest()
-                return phone().emptied()
+            withContext(NonCancellable) {
+                if (camp.idleNow()) camp.end(whenIdle = true)
+                if (camp.view.value.phase == CampPhase.HOSTING) camp.handOver()
             }
+            currentCoroutineContext().ensureActive()
+            if (camp.view.value.phase !in Camp.LIVE) return phone().emptied()
         }
-        if (front || camp.view.value.phase !in Camp.LIVE) return
         rested = true
         camp.rest()
-        heldAgain()
     }
 
-    /** KJB sounds again, or was opened: the live link is the Camp's once more. */
+    /** The call is over, or KJB sounds again: the live link is the Camp's once more. */
     private fun heldAgain() {
-        if (!rested || !engine.running && !front) return
+        if (!rested || !engine.running) return
         rested = false
         scope.launch { camp.resumed() }
     }
