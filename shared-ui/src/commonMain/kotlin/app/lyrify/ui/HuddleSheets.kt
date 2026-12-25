@@ -427,6 +427,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
+            room = false,
             footer = {
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.

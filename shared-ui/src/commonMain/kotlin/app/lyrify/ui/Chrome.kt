@@ -691,7 +691,7 @@ fun toastMillis(toast: Toast, a11y: AccessibilityManager?): Long {
 /** Which way a message floats from its [ToastSlot]: up from it (above a dock or buttons), or down from it (under a top bar). */
 enum class ToastFloat { UP, DOWN }
 
-/** A message's pill: one line, this high (the phone test of 2026-11-11 found the old two-line card too big). */
+/** A message's pill: one line, at least this high (the phone test of 2026-11-11 found the old two-line card too big). */
 val TOAST_HEIGHT = 40.dp
 
 /** How far a sheet's message floats above the sheet's buttons, or its end. */

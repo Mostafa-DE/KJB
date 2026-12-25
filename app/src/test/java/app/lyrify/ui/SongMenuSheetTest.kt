@@ -514,11 +514,25 @@ class SongMenuSheetTest {
         assertTrue("the last line to ${line.bottom}, the message from ${message.top}", line.bottom > message.top)
     }
 
-    /** [sheet] open with a message up. */
-    private fun messageOver(sheet: OpenSheet): SongSheets {
+    @Test(timeout = TIMEOUT_MS)
+    fun aSheetsRowsStayWhereTheyAreAsAMessageComes() {
+        // A short sheet stands on its end: room that came with the message would lift its rows under the finger.
+        fun trash() = compose.onNodeWithText(sharedWords("lib_move_to_trash")).getUnclippedBoundsInRoot()
+        lateinit var before: DpRect
+        messageOver(OpenSheet.More(listOf(bell.ref))) {
+            settle()
+            before = trash()
+        }
+        settle()
+        assertEquals(before, trash())
+    }
+
+    /** [sheet] open with a message up, [before] run while there is none yet. */
+    private fun messageOver(sheet: OpenSheet, before: () -> Unit = {}): SongSheets {
         val toasts = ToastState()
         val sheets = SongSheets(sheet)
         compose.setContent { Shell { CompositionLocalProvider(LocalToasts provides toasts) { SongSheetsHost(sheets, ui) } } }
+        before()
         compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
         compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
         return sheets

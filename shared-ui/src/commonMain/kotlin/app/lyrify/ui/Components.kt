@@ -429,7 +429,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 /**
  * A sheet's scrolling content with its [room] for a message, its toast slot ([toasts]) and its pinned footer. A drag down
  * from anywhere on them closes the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the
- * strip above (phone test 2026-11-11).
+ * strip above (phone test 2026-11-11). A sheet with its own [list] has to keep the room itself, as that list's end
+ * padding ([toastRoom]): it gets none here.
  */
 @Composable
 private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, room: Boolean, content: @Composable ColumnScope.() -> Unit) {
