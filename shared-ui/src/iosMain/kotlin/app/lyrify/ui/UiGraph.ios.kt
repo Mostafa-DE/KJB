@@ -89,7 +89,7 @@ import kotlin.coroutines.suspendCoroutine
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
  * ([IosLibraryGraph.graph]), its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the
- * rest idle until U2h-b, U3h, U4m.
+ * rest idle until U2h-b and U3h.
  */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */

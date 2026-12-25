@@ -128,7 +128,7 @@ fun LibraryPage(
     val head = rememberLibraryHead(ui.settings, opensOn)
     val reselect = nav.state.reselectsOf(DockTab.LIBRARY)
     val sheets = rememberSongSheets()
-    // The Playlists tab's "⋯" rows (B1).
+    // The rows only the Playlists tab's "⋯" has (B1).
     val fileRows = if (graph.features.backupFiles) graph.rememberPlaylistFileRows() else null
     val pager = rememberTabPager(tabs, tabs.indexOf(tab)) { at -> tabs.getOrNull(at)?.let { pickLibraryTabAt(nav, it, opensOn) } }
     // A kept tab that is the one Library opens on (the tour's Songs, "Open here first" on the tab shown) is forgotten,
@@ -152,15 +152,15 @@ fun LibraryPage(
         TabsFrame(pager, topBar) { shown ->
             when (shown) {
                 LibraryTab.SONGS -> SongsTab(ui, library, head, reselect, topBar, songMark, onAddMusic)
+                LibraryTab.FOLDERS -> FoldersTab(ui, library, head, reselect, topBar)
                 else -> PageFrame(topBar = topBar) { padding ->
                     when (shown) {
                         LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)
                         LibraryTab.ALBUMS -> AlbumsTab(ui, library, head, padding, reselect)
                         LibraryTab.ARTISTS -> ArtistsTab(ui, library, head, padding, reselect)
-                        LibraryTab.FOLDERS -> FoldersTab(library, head, padding, reselect)
                         LibraryTab.GENRES -> GenresTab(library, head, padding, reselect)
                         LibraryTab.BOOKS -> graph.BooksTab(library, padding, reselect, head)
-                        LibraryTab.SONGS -> Unit
+                        LibraryTab.SONGS, LibraryTab.FOLDERS -> Unit
                     }
                 }
             }
@@ -203,8 +203,8 @@ fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolea
     settings.tabs.filter { it.shown && libraryTabShows(it.tab, library, books) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
- * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
- * under its own top bar. Tapping Playlists again goes to the top of the list.
+ * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯" but
+ * for Library's Add music, under its own top bar. Tapping Playlists again goes to the top of the list.
  */
 @Composable
 fun PlaylistsPage() {
@@ -227,12 +227,13 @@ fun PlaylistsPage() {
 }
 
 /**
- * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]), so both, and Settings in
- * Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour points at them by [mark].
+ * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]) and the phone has them, so both,
+ * and Settings in Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour
+ * points at them by [mark].
  */
 @Composable
 private fun OffBarButtons(bar: DockBar, mark: (DockTab) -> Modifier, onSelect: (DockTab) -> Unit) {
-    offBar(bar.items).forEach { tab ->
+    offBar(bar.items).filter(LocalUiGraph.current.features::offers).forEach { tab ->
         val dot = tab == DockTab.TOOLS && bar.toolsDot
         val name = dockItemName(stringResource(tab.label), if (dot) stringResource(Res.string.nav_attention) else null)
         Box(mark(tab)) {

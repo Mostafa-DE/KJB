@@ -40,6 +40,7 @@ import app.lyrify.sharedui.lib_noun_albums
 import app.lyrify.sharedui.lib_noun_artists
 import app.lyrify.sharedui.lib_noun_folders
 import app.lyrify.sharedui.lib_noun_genres
+import app.lyrify.sharedui.lib_noun_songs
 import app.lyrify.sharedui.lib_songs
 import app.lyrify.sharedui.lib_sort_albums
 import app.lyrify.sharedui.lib_sort_artists
@@ -202,27 +203,32 @@ fun ArtistsTab(ui: LibraryUi, library: Library, head: LibraryHead?, padding: Pad
     }
 }
 
-/** Folders: the top folders that hold music, a chain of folders with one subfolder each as one row. */
+/**
+ * Folders: the top folders that hold music, a chain of folders with one subfolder each as one row, then the songs in no
+ * folder, as [FolderPage] shows a folder's own. Play plays them all; the count is the songs' when there is no folder.
+ */
 @Composable
-fun FoldersTab(library: Library, head: LibraryHead?, padding: PaddingValues, reselect: Int) {
-    val playback = rememberPlayback()
+fun FoldersTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit) {
     val rows = remember(library) { library.root.rows }
-    val songs = library.root.allSongs
+    val own = library.root.songs
     val source = QueueSource(SourceKind.FOLDER, "", stringResource(Res.string.library_tab_folders))
     val state = rememberLazyListState()
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
-    IndexedList(rememberListIndex(rows) { IndexKey.Name(it.names.first()) }, state, padding) {
-        LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
-            // Nothing until what leads the list is known, so it never moves in above the folders.
-            if (head == null) return@LazyColumn
-            recapCard(LibraryTab.FOLDERS, head)
-            huddleFriends(LibraryTab.FOLDERS, head)
-            item(key = "header", contentType = "header") {
-                Box(rowMotion(reduced)) { ListHeader(rows.size, pluralStringResource(Res.plurals.lib_noun_folders, rows.size), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size) }
-            }
-            folderRows(rows, reduced)
+    // The strip goes by the longer part, so a stray song in no folder never takes the folders' letters away.
+    val bySongs = own.size > rows.size
+    val index = if (bySongs) rememberSongIndex(own, null, ui.settings.library) else rememberListIndex(rows) { IndexKey.Name(it.names.first()) }
+    SongListFrame(ui, library.root.allSongs, source, topBar, state, index = index, after = if (bySongs) 0 else own.size) { list ->
+        // Nothing until what leads the list is known, so it never moves in above the folders.
+        if (head == null) return@SongListFrame
+        recapCard(LibraryTab.FOLDERS, head)
+        huddleFriends(LibraryTab.FOLDERS, head)
+        item(key = "header", contentType = "header") {
+            val count = if (rows.isEmpty()) own.size else rows.size
+            Box(rowMotion(reduced)) { ListHeader(count, pluralStringResource(if (rows.isEmpty()) Res.plurals.lib_noun_songs else Res.plurals.lib_noun_folders, count), list::shuffle, { list.play() }, songs = list.songs.size) }
         }
+        folderRows(rows, reduced)
+        songRows(list, own)
     }
 }
 

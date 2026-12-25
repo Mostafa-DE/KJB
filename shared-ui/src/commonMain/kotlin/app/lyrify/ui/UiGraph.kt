@@ -326,11 +326,12 @@ data class UiFeatures(
     /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
         DockTab.BOOKS -> books
+        DockTab.TOOLS -> tools
         else -> true
     }
 

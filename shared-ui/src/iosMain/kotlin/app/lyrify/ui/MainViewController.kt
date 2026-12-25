@@ -100,25 +100,25 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
                                     when (val page = shown.stack.lastOrNull()) {
-                                        null -> when (shown.tab) {
-                                            DockTab.LIBRARY -> {
-                                                // Nothing tells KJB of a song copied in while it is in front. Library stays composed behind
-                                                // the other tabs, so it looks each time it comes to the front, not once.
-                                                val shows = LocalLayerHeaded.current
-                                                LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
-                                                LibraryPage(onAddMusic = { addMusic = true })
+                                        null -> {
+                                            // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the
+                                            // others, so each looks each time it comes to the front, not once.
+                                            val shows = LocalLayerHeaded.current
+                                            LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                            when (shown.tab) {
+                                                DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                                DockTab.PLAYLISTS -> PlaylistsPage()
+                                                DockTab.SEARCH -> SearchPage()
+                                                DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                                else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                             }
-                                            DockTab.PLAYLISTS -> PlaylistsPage()
-                                            DockTab.SEARCH -> SearchPage()
-                                            DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                            else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                         }
                                         is Page.CollectionPages -> CollectionPage(page)
                                         is Page.SearchAll -> SearchAllPage(page)
                                         is Page.Huddle -> HuddlePage { nav.back() }
                                         is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // The pages the iPhone lacks yet: no row it shows opens one (IosShellTest).
-                                        else -> PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop) { nav.back() } }) {}
+                                        // No row the iPhone shows opens another (IosShellTest).
+                                        else -> error("No page for $page on the iPhone: ask UiFeatures first")
                                     }
                                 }
                             }
