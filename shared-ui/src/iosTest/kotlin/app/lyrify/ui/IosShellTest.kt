@@ -210,6 +210,7 @@ class IosShellTest {
             assertSame(made.camp, IosUiGraph.camp)
             assertSame(made.history, IosUiGraph.campLog)
             assertSame(made.unmetered, IosUiGraph.unmetered)
+            assertSame(made.matcher, IosUiGraph.cardMatcher)
             assertNull(IosUiGraph.player.ui.value)
             assertNull(IosUiGraph.player.campPick.value)
         } finally {
@@ -606,17 +607,13 @@ class IosShellTest {
 
     @Test
     fun theIphoneHasNoSongFilesYetSoAFriendsSongAsksNoOneAndSaysSo() = runComposeUiTest {
-        // u-plan.md D4: the iPhone's song files go nowhere until U2h-b and its matcher is not made. The wait ends in an
-        // assertion. Changed on purpose (U2h-a): its Huddle and Camp are read now, so no longer fail.
+        // u-plan.md D4: the iPhone's song files go nowhere until U2h-b. The wait ends in an assertion. Changed on purpose
+        // (U2h-a): its Huddle and Camp are read now, so no longer fail; (U3h) its matcher is made.
         val toasts = ToastState()
         val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1, level = 2)
-        var matcher: CardMatcher? = null
-        var read = false
         setContent {
-            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides offline) {
                 LyrifyTheme {
-                    matcher = rememberCardMatcher()
-                    read = true
                     FriendSongButton(wren, CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), PeekOffer.Missing, CopyState.Offer, onPlay = {})
                 }
             }
@@ -624,8 +621,6 @@ class IosShellTest {
         onNodeWithText("Get Wren's copy").performClick()
         runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
         assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
-        assertTrue(read)
-        assertNull(matcher)
     }
 
     @Test
@@ -1127,7 +1122,7 @@ internal class OfflineGraph(
     http: HttpPort = Offline,
     state: HuddleState? = null,
     override val shareSheet: ShareSheet = IosUiGraph.shareSheet,
-    override val cardMatcher: StateFlow<CardMatcher?> = IosUiGraph.cardMatcher,
+    cardMatcher: StateFlow<CardMatcher?>? = null,
     /** Its huddle.json can't be read until [unlock], as before the iPhone's first unlock. */
     locked: Boolean = false,
 ) : UiGraph by IosUiGraph {
@@ -1138,6 +1133,8 @@ internal class OfflineGraph(
         if (locked) allow(0u)
         IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
+
+    override val cardMatcher = cardMatcher ?: made.matcher
 
     override val huddle get() = made.huddle
 

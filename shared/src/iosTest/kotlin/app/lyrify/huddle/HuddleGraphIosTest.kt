@@ -548,6 +548,23 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `a friend's song is found by the file saved for it and another by a Yes`() = runBlocking {
+        befriend()
+        val library = library()
+        val made = launch(started = true, http = friendsSong(audio(300_000)), library = library)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        val lantern = CardSong("Paper Lantern", "Rook", null, 200_000)
+        val tide = CardSong("Tide Bell", "Kit Calloway", null, 180_000)
+
+        assertTrue(mainUntil(20.seconds) { made.matcher.value?.match(lantern) is Match.Found }, "${made.files.incoming.value}, ${made.matcher.value?.match(lantern)}")
+        val here = song(library)
+        assertEquals(listOf(Match.Found(here), Match.Missing), listOf(lantern, tide).map { made.matcher.value?.match(it) })
+        made.answer(tide, here.path, yes = true)
+        assertTrue(mainUntil { made.matcher.value?.match(tide) == Match.Found(here) }, "${made.matcher.value?.match(tide)}")
+    }
+
+    @Test
     fun `a song a Camp needs while its job waits in the background comes in time asked of iOS`() = runBlocking {
         befriend()
         val server = friendsSong(audio(300_000)).apply {

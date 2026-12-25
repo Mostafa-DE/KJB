@@ -246,6 +246,9 @@ class IosHuddleGraph(
         scope.launch { answers.answered(song, path, yes) }
     }
 
+    /** The library's matcher for friends' songs, as Android's HuddleGraph.matcher; null till the library is read. */
+    val matcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
+
     /**
      * Whether the phone's network is Wi-Fi or another unmetered one, as Android's: never cellular, a personal hotspot, or
      * one in Low Data Mode, the iPhone's word for a network to treat as metered. False until the phone tells ([watch]).
