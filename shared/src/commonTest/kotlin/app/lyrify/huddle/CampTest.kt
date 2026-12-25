@@ -4119,22 +4119,51 @@ class CampTest {
     }
 
     @Test
-    fun `a join whose network changes takes 16 anew and then only what is left of its 5 more`() = runTest {
+    fun `a third join 5 s after two given up gets in on the samples that come back while it waits`() = runTest {
         val net = Net(this, listOf("wren", "kit"))
         val kit = net["kit"]
         net["wren"].player.now = playing
         assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
         runCurrent()
         kit.link.rttMs = 2_000
+        repeat(2) {
+            assertTrue(kit.camp.join(camp(net)))
+            wait(Camp.JOIN_WAIT_MS + 1_000)
+            assertEquals(CampPhase.INVITED, kit.view.phase, "given up")
+        }
+        wait(5_000)
+        kit.link.rttMs = 40
         assertTrue(kit.camp.join(camp(net)))
-        wait(4_000)
-        assertEquals(16 + 2, kit.link.clockReads)
-        kit.camp.networkChanged()
-        wait(2_500)
-        assertEquals(18 + 16, kit.link.clockReads, "none beside the new 16")
-        wait(7_500)
-        assertEquals(CampPhase.JOINING, kit.view.phase)
-        assertEquals(34 + 3, kit.link.clockReads, "5 more in all")
+        wait(10_000)
+        assertEquals(CampPhase.JOINING, kit.view.phase, "two samples settle no clock")
+        assertEquals(42 + 2, kit.link.clockReads)
+        wait(4_500)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "in on the third")
+        assertEquals(42 + 3, kit.link.clockReads)
+    }
+
+    @Test
+    fun `a join whose network changes takes 16 anew and then only what is left of its 5 more which are enough to get in`() = runTest {
+        for (good in listOf(false, true)) {
+            val net = Net(this, listOf("wren", "kit"))
+            val kit = net["kit"]
+            net["wren"].player.now = playing
+            assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+            runCurrent()
+            kit.link.rttMs = 2_000
+            assertTrue(kit.camp.join(camp(net)))
+            wait(4_000)
+            assertEquals(16 + 2, kit.link.clockReads)
+            kit.camp.networkChanged()
+            wait(2_500)
+            assertEquals(18 + 16, kit.link.clockReads, "none beside the new 16")
+            if (good) kit.link.rttMs = 40
+            wait(7_500)
+            assertEquals(if (good) CampPhase.LISTENING else CampPhase.JOINING, kit.view.phase)
+            assertEquals(34 + 3, kit.link.clockReads, "5 more in all")
+            net["wren"].camp.end()
+            runCurrent()
+        }
     }
 
     @Test
