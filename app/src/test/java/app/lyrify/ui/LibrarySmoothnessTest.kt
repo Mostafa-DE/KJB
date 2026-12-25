@@ -591,9 +591,6 @@ class LibrarySmoothnessTest {
                     }
 
                     override fun openAlbumCoversTags(song: Song, nav: Navigator) { asked += "covers ${song.title}" }
-
-                    @Composable
-                    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Text("book ${folder.name}")
                 }
             }
             Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(page, has) { CollectionPage(page) } } }
@@ -622,7 +619,7 @@ class LibrarySmoothnessTest {
         assertEquals(listOf("covers Kit made-up song 1", "rename Made-up artist", "merge Made-up artist"), asked)
         compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
         open("lib_more_folder", "lib_hide_folder")
-        compose.onNodeWithText("book Made up").assertExists()
+        compose.onNodeWithText(sharedWords("book_mark")).assertExists()
 
         compose.runOnIdle { has = less; page = Page.Album(albumKey(songs.first())!!) }
         open("lib_more_album", "lib_play_next")
@@ -632,7 +629,7 @@ class LibrarySmoothnessTest {
         assertEquals(listOf("lib_play_next"), shown(*artist, "suggest_more_like"))
         compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
         open("lib_more_folder", "lib_hide_folder")
-        assertEquals(0, compose.onAllNodesWithText("book Made up").fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText(sharedWords("book_mark")).fetchSemanticsNodes().size)
     }
 
     /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */

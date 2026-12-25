@@ -13,6 +13,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
@@ -22,7 +23,6 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -101,8 +101,11 @@ interface UiGraph {
     /** The player's extras: speeds, the part repeating, bookmarks and the sleep timer (PlayerChips.kt). */
     val extras: PlayerExtras
 
-    /** The books, for the speed of the one playing ([rememberBookSpeed]). */
+    /** The books: the Books tab, and the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
+
+    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
+    fun readChapters(book: Book)
 
     /** The output music plays on, for its own "My speaker is late" (Camp settings). */
     val output: StateFlow<OutputKey>
@@ -116,8 +119,8 @@ interface UiGraph {
     fun rememberTrashSheets(onActed: () -> Unit): TrashSheets
 
     /**
-     * The sheets and dialogs a page of songs opens ([SongSheets]), placed once on it; [onActed] once one did something. A
-     * slot till U4c's c-3 moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
+     * The sheets and dialogs a page of songs or the player opens ([SongSheets]), placed once on it; [onActed] once one did
+     * something. A slot till U4c's c-3 moves SongSheetsHost.kt: Android's is its `SongSheetsHost`, the iPhone's draws nothing.
      */
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
@@ -227,17 +230,6 @@ interface UiGraph {
     @Composable
     fun rememberOnRepeatLine(library: Library): String
 
-    /** Library's Books tab: asked only while [UiFeatures.books] is on; a slot till U3d. */
-    @Composable
-    fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
-
-    /**
-     * Mark as book or Not a book for [folder]'s own files, a row of its page's "⋯"; [close] shuts the menu. Asked only while
-     * [UiFeatures.books] is on; a slot till U3d.
-     */
-    @Composable
-    fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit)
-
     /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
      * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
@@ -248,6 +240,12 @@ interface UiGraph {
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
     fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
+
+    /** Song info of the song at [path] opened from the player, for what the user looks at. */
+    fun songOpened(path: String)
+
+    /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
+    fun playOn(): Boolean
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
@@ -360,7 +358,7 @@ data class UiFeatures(
     val lyricsLookup: Boolean,
     /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
     val selectLyrics: Boolean,
-    /** The Books tab: off on the iPhone till U3d. */
+    /** The Books tab: off on the iPhone till U3h, whose player plays them. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,

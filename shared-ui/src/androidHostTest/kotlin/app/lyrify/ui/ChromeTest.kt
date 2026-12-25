@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
@@ -39,7 +40,6 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -776,9 +776,6 @@ class ChromeTest {
         override fun openAlbumCoversTags(song: Song, nav: Navigator) = error("ChromeTest shows no album")
 
         @Composable
-        override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = error("ChromeTest shows no folder")
-
-        @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
 
         @Composable
@@ -823,8 +820,7 @@ class ChromeTest {
         @Composable
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
-        @Composable
-        override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = error("ChromeTest shows no Library")
+        override fun readChapters(book: Book) = error("ChromeTest shows no Library")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
@@ -833,6 +829,10 @@ class ChromeTest {
         override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+
+        override fun songOpened(path: String) = error("ChromeTest opens no song")
+
+        override fun playOn(): Boolean = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

@@ -233,6 +233,8 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
     Glyph.SELL -> R.drawable.ic_sell
     Glyph.SPEAKER -> R.drawable.ic_speaker
+    Glyph.REMOVE -> R.drawable.ic_remove
+    Glyph.RESUME -> R.drawable.ic_resume
     Glyph.AUTO_AWESOME -> R.drawable.ic_auto_awesome
     Glyph.BACKUP -> R.drawable.ic_backup
     Glyph.BATTERY_FULL -> R.drawable.ic_battery_full
@@ -241,7 +243,6 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.MOVIE -> R.drawable.ic_movie
     Glyph.NOTIFICATIONS -> R.drawable.ic_notifications
     Glyph.REFRESH -> R.drawable.ic_refresh
-    Glyph.RESUME -> R.drawable.ic_resume
     Glyph.SETTINGS_BACKUP_RESTORE -> R.drawable.ic_settings_backup_restore
     Glyph.SYSTEM_UPDATE -> R.drawable.ic_system_update
     Glyph.TAB -> R.drawable.ic_tab

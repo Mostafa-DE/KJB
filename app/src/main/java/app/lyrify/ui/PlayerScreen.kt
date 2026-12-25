@@ -228,7 +228,7 @@ fun PlayerView(settings: Settings) {
     fun footIn(row: LayoutCoordinates) = details.value?.localPositionOf(row, Offset(0f, row.size.height.toFloat()))?.y?.roundToInt() ?: 0
     val steer = rememberCampSteer(campView, ui) { campSheet = CampSheet.Next }
     val startsCamp = rememberHuddleState()?.friends?.isNotEmpty() == true && book == false && !inCamp && !campRejoin(campView)
-    // Book mode (BooksScreen.kt): the chapter playing, and the chapter sheet.
+    // Book mode: the chapter playing (PlayerControls.kt), and the chapter sheet (PlayerSheets.kt).
     val bookNow = rememberBookNow(ui)
     var chapterSheet by remember { mutableStateOf(false) }
 

@@ -108,8 +108,8 @@ import org.jetbrains.compose.resources.stringResource
 
 // The player's extras on the player itself (milestone P2): the chips row (speed, A-B, and the sleep timer while it runs;
 // its row is in the player's "⋯" since 3.1), the A and B handles above the progress bar, and the bar's bookmark ticks
-// and part. The bookmarks' lists and note dialog are BookmarksScreen.kt's; the other sheets and actions are :app's:
-// PlayerSheets.kt, and SuggestionSheets.kt for Why this?.
+// and part. The bookmarks' lists and note dialog are BookmarksScreen.kt's; the other sheets and actions are
+// PlayerSheets.kt's, and Why this? is :app's SuggestionSheets.kt.
 
 // What the chips say
 

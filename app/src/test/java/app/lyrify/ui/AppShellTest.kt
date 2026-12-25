@@ -5,9 +5,12 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
+import android.media.MediaRouter2
 import android.os.Looper
+import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.activity.BackEventCompat
@@ -98,6 +101,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import java.lang.reflect.Proxy
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -124,6 +128,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
@@ -664,6 +669,52 @@ class AppShellTest {
         assertEquals("Join me", chooser?.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)?.getStringExtra(Intent.EXTRA_TEXT))
         assertTrue(graph.copyText("Huddle", "https://kjb-huddle.up.railway.app/i/abc"))
         assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
+    }
+
+    // Android 11, as beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen.
+    @Test
+    @Config(sdk = [30])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun playOnOpensTheOutputPanelElseBluetoothsSettingsElseSaysNoneOpened() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        assertTrue(graph.playOn())
+        val panel = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", panel?.action)
+        assertEquals(app.packageName, panel?.getStringExtra("com.android.settings.panel.extra.PACKAGE_NAME"))
+        // A phone without the panel, then one without either.
+        Shadows.shadowOf(app.application).checkActivities(true)
+        assertFalse(graph.playOn())
+        val settings = ComponentName("com.android.settings", "com.android.settings.Bluetooth")
+        Shadows.shadowOf(app.packageManager).run {
+            addActivityIfNotPresent(settings)
+            addIntentFilterForActivity(settings, IntentFilter(PhoneSettings.ACTION_BLUETOOTH_SETTINGS).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        }
+        assertTrue(graph.playOn())
+        assertEquals(PhoneSettings.ACTION_BLUETOOTH_SETTINGS, Shadows.shadowOf(app).nextStartedActivity?.action)
+    }
+
+    // Android 15, this class's own, takes 14's branch too: another SDK would keep a sandbox of its own (see below).
+    @Test
+    fun playOnFromAndroid14OpensTheSystemsSwitcherAndThePanelOnlyWhenItSaysNo() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        var opens = true
+        // Robolectric's switcher always says no, so the phone's service behind it is stood in for.
+        val service = Class.forName("android.media.IMediaRouterService")
+        val answers = Proxy.newProxyInstance(service.classLoader, arrayOf(service)) { _, method, _ -> if (method.name == "showMediaOutputSwitcherWithRouter2") opens else null }
+        val router = MediaRouter2.getInstance(app)
+        val before = ReflectionHelpers.getField<Any?>(router, "mMediaRouterService")
+        ReflectionHelpers.setField(router, "mMediaRouterService", answers)
+        try {
+            assertTrue(graph.playOn())
+            assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
+            opens = false
+            assertTrue(graph.playOn())
+            assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
+        } finally {
+            ReflectionHelpers.setField(router, "mMediaRouterService", before)
+        }
     }
 
     // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps

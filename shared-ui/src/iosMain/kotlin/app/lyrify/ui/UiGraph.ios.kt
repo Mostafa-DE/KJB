@@ -20,6 +20,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
 import app.lyrify.data.LedgerEntry
@@ -34,7 +35,6 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
@@ -232,6 +232,9 @@ internal object IosUiGraph : UiGraph {
     override val books: BookStore
         get() = error("No player on the iPhone's screens yet: IosUiGraph gets the books with I3's engine at U3h (u-plan.md D4).")
 
+    /** Never asked till U3h: no Books tab on the iPhone. */
+    override fun readChapters(book: Book) = Unit
+
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
     /** Never asked: no app trash on the iPhone (UiFeatures.trash off) till U4c, so it draws nothing. */
@@ -311,6 +314,12 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
+    /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
+    override fun songOpened(path: String) = Unit
+
+    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    override fun playOn(): Boolean = false
+
     /** Never asked till U4i: Insights is off on the iPhone. */
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = error("No recap on the iPhone: ask only while UiFeatures.insights is on.")
@@ -324,14 +333,6 @@ internal object IosUiGraph : UiGraph {
 
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = ""
-
-    /** Never asked till U3d: no Books tab on the iPhone. */
-    @Composable
-    override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = Unit
-
-    /** Never asked till U3d: no books on the iPhone's screens. */
-    @Composable
-    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Unit
 
     /** Never asked till U4k: no playlist files on the iPhone. */
     @Composable

@@ -155,7 +155,7 @@ fun LibraryPage(
                         LibraryTab.ARTISTS -> ArtistsTab(ui, library, head, padding, reselect)
                         LibraryTab.FOLDERS -> FoldersTab(library, head, padding, reselect)
                         LibraryTab.GENRES -> GenresTab(library, head, padding, reselect)
-                        LibraryTab.BOOKS -> graph.BooksTab(library, padding, reselect, head)
+                        LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true, head)
                         LibraryTab.SONGS -> Unit
                     }
                 }

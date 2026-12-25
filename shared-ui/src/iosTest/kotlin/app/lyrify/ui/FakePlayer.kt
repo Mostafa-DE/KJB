@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.StateFlow
 internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     val taps = mutableListOf<String>()
 
-    override val ui: StateFlow<PlayerUi?> = MutableStateFlow(null)
+    override val ui = MutableStateFlow<PlayerUi?>(null)
     override val book: StateFlow<QueueBook> = MutableStateFlow(QueueBook())
     override val campPick: StateFlow<CampPicked?> = MutableStateFlow(null)
     override val library: StateFlow<Library?> = MutableStateFlow(null)
@@ -45,6 +45,18 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
         taps += "seekBy $deltaMs"
     }
 
+    override fun play() {
+        taps += "play"
+    }
+
+    override fun seekTo(positionMs: Long) {
+        taps += "seekTo $positionMs"
+    }
+
+    override fun jumpTo(song: SongRef, positionMs: Long) {
+        taps += "jumpTo ${song.path} $positionMs"
+    }
+
     override fun cycleRepeat(): Repeat = Repeat.ALL.also { taps += "repeat" }
     override fun cycleShuffle(): ShuffleStep = ShuffleStep.SHUFFLE.also { taps += "shuffle" }
 
@@ -56,14 +68,12 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override suspend fun awaitNothingLoaded() = Unit
     override fun attach() = Unit
     override fun detach() = Unit
-    override fun play() = Unit
-    override fun seekTo(positionMs: Long) = Unit
     override fun plainShuffle(): Boolean = false
     override fun keepMood(on: Boolean): Boolean = false
-    override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) = Unit
-    override fun jumpTo(song: SongRef, positionMs: Long) {
-        taps += "jumpTo ${song.path} $positionMs"
+    override fun playFrom(songs: List<SongRef>, start: Int, positionMs: Long, source: QueueSource) {
+        taps += "playFrom ${songs[start].path} $positionMs"
     }
+
     override fun rename(queueId: String, name: String): Boolean = false
     override fun delete(queueId: String): Undo? = null
     override fun deleteAll(ids: Collection<String>): Undo? = null
@@ -71,7 +81,10 @@ internal class FakePlayer : PlayerUiPort, PlaybackCommands by NoPlayback {
     override fun resume(queueId: String) = Unit
     override fun playFromStart(queueId: String) = Unit
     override fun jump(queueId: String, index: Int) = Unit
-    override fun toChapter(book: BookNow, index: Int) = Unit
+    override fun toChapter(book: BookNow, index: Int) {
+        taps += "toChapter ${book.book.title} $index"
+    }
+
     override fun move(queueId: String, from: Int, to: Int): Boolean = false
     override fun remove(queueId: String, uid: Long): Undo? = null
 }
