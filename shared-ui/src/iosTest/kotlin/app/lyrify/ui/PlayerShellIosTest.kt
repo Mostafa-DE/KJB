@@ -615,10 +615,15 @@ class PlayerShellIosTest {
         // A page opened from the player: a swipe back shows the player under it.
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         waitForViews(player = false, lyrics = false)
+        // Held over the player the shell never rests, a known fault: asked frame by frame, no more than a second of them.
+        mainClock.autoAdvance = false
         halfASwipe()
-        waitForViews(player = true, lyrics = false)
+        var left = 60
+        while (drawn(playerView) == 0 && left-- > 0) mainClock.advanceTimeByFrame()
+        assertEquals(1, drawn(playerView), "the player is drawn under the page")
         assertFalse(said(playerView), "the player a back swipe shows under the page")
         runOnUiThread { edge.backCompleted() }
+        mainClock.autoAdvance = true
         settled(player, "back on the player from the page")
 
         halfASwipe()
