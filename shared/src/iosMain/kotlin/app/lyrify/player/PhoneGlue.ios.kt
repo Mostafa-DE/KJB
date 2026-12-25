@@ -139,8 +139,8 @@ internal fun outputOf(type: String?, name: String): OutputKey = when (type) {
     else -> OutputKey(OutputKind.OTHER)
 }
 
-/** What iOS tells of the sound and of the front, into [states] on the main thread, till each one here is removed. */
-internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSObjectProtocol> {
+/** What iOS tells of the sound and of the front, into [states] on the main thread, and [left] as KJB is left, till each one here is removed. */
+internal fun phoneNotices(states: PhoneStates, left: () -> Unit, log: (String) -> Unit): List<NSObjectProtocol> {
     val center = NSNotificationCenter.defaultCenter
 
     val lock = SynchronizedObject()
@@ -159,6 +159,7 @@ internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSOb
         fun tell() {
             while (true) (next() ?: break)()
             states.inFront(front)
+            if (!front) left()
         }
         if (NSThread.isMainThread) tell() else dispatch_async(dispatch_get_main_queue()) { tell() }
     }

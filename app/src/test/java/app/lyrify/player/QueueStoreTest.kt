@@ -109,7 +109,10 @@ class QueueStoreTest {
 
         /** False: every write of the queues fails, as on a full disk. */
         var writes = true
-        private var refused = 0
+        var refused = 0
+
+        /** Called as a write is refused, before its answer. */
+        var refusing: () -> Unit = {}
         var written = 0
         val landed = mutableListOf<QueueBook>()
 
@@ -126,6 +129,7 @@ class QueueStoreTest {
             if (!writes) {
                 // Refused at once, so a loop here would hang the test: no time passes.
                 assertTrue("a refused write is tried without end", ++refused < 1_000)
+                refusing()
                 return false
             }
             written++
@@ -158,6 +162,127 @@ class QueueStoreTest {
         assertTrue(core.writeNow())
         assertEquals(1, files.written)
         assertEquals(core.book.value, files.book)
+    }
+
+    /**
+     * A player whose two songs a full disk has just refused for the first time; [late], beside queues that could not be read
+     * at the start.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private fun TestScope.refused(files: Files, late: Boolean): PlayerCore {
+        files.reads = !late
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        advanceTimeBy(1_000)
+        files.writes = false
+        core.switch(Move.START) { it.play(listOf(song("Paper Lantern"), song("Tide Bell")), 0, picked, now = 1) }
+        files.reads = true
+        for (tenth in 1..600) if (files.refused == 0) advanceTimeBy(100)
+        assertEquals("tries of the songs just played in a minute, late $late", 1, files.refused)
+        assertEquals("said to be in the file, late $late", !late, core.stored)
+        return core
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues a full disk refuses are tried again after 10 s, then twice as long each time up to 5 minutes, and at once at a pause`() = runTest {
+        for (late in listOf(false, true)) {
+            val files = Files()
+            val core = refused(files, late)
+            val uids = core.book.value.current!!.items.map { it.uid }
+            // At 0, 10, 30, 70, 150 and 310 s: the songs play on, and no song's start nor place makes a try.
+            repeat(60) { tens ->
+                if (tens % 6 == 0) core.started(uids[tens / 6 % 2], currentTime) else core.savePlace(uids[tens / 6 % 2], tens % 6 * 10_000L)
+                advanceTimeBy(10_000)
+            }
+            assertEquals("tries in 10 minutes, late $late", 6, files.refused)
+            advanceTimeBy(20_000)
+            assertEquals(7, files.refused)
+
+            // In a wait of 5 minutes.
+            files.writes = true
+            core.flush()
+            runCurrent()
+            assertEquals("not written at the pause, late $late", core.book.value, files.book)
+            assertTrue(core.stored)
+
+            // Then from 10 s anew, and by itself.
+            files.writes = false
+            core.change { it.rename(it.currentId!!, "Sunday chores") }
+            advanceTimeBy(10_001)
+            assertEquals(9, files.refused)
+            files.writes = true
+            advanceTimeBy(20_000)
+            assertEquals("not written by itself, late $late", core.book.value, files.book)
+            core.flush()
+            advanceTimeBy(3_600_000)
+            assertEquals("written again though it is in the file", 2, files.written)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues a full disk refused are written by themselves once there is room`() = runTest {
+        val files = Files()
+        val core = refused(files, late = true)
+        files.writes = true
+        advanceTimeBy(9_000)
+        assertFalse(core.stored)
+        assertNull(files.place)
+        advanceTimeBy(2_000)
+        assertEquals(core.book.value, files.book)
+        assertTrue(core.stored)
+        assertEquals(core.book.value.currentId, files.place?.queueId)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a change of the queues never waits for the next try of ones a full disk refused`() = runTest {
+        for (late in listOf(false, true)) {
+            val files = Files()
+            val core = refused(files, late)
+            // In a wait of 5 minutes.
+            advanceTimeBy(620_000)
+            assertEquals("tries before the change, late $late", 7, files.refused)
+            files.writes = true
+            core.change { it.rename(it.currentId!!, "Sunday chores") }
+            runCurrent()
+            assertEquals("late $late", core.book.value, files.book)
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `a change or a pause just as a full disk refuses the queues is tried at once`() = runTest {
+        for ((what, act) in listOf<Pair<String, (PlayerCore) -> Unit>>("a change" to { it.change { book -> book.rename(book.currentId!!, "Sunday chores") } }, "a pause" to { it.flush() })) {
+            for (late in listOf(false, true)) {
+                val files = Files()
+                val core = refused(files, late)
+                files.refusing = {
+                    files.writes = true
+                    act(core)
+                }
+                // Its second try, by itself.
+                advanceTimeBy(10_001)
+                assertEquals("$what, late $late", 2, files.refused)
+                assertEquals("$what, late $late", core.book.value, files.book)
+            }
+        }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues a full disk refuses are logged once, and once more when they are written again`() = runTest {
+        val disk = queuesStore(File(folder.root, "queues.json"), folder.root, scope, clock = { 7 }) {}
+        var full = true
+        val store = object : DataStore<QueueBook> by disk {
+            override suspend fun updateData(transform: suspend (t: QueueBook) -> QueueBook): QueueBook = if (full) throw IOException("no space") else disk.updateData(transform)
+        }
+        val files = QueueFiles(store, PlaceFile(File(folder.root, "playback.json")), StandardTestDispatcher(testScheduler)) { logs += it }
+        repeat(3) { assertFalse(files.saveBook(book())) }
+        assertEquals(listOf("queues not written: IOException"), logs)
+        full = false
+        repeat(2) { assertTrue(files.saveBook(book())) }
+        assertEquals(listOf("queues not written: IOException", "queues written again"), logs)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -601,6 +726,7 @@ class QueueStoreTest {
         advanceTimeBy(31_000)
         val kept = withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60))
         assertEquals(kept, core.book.value)
+        assertTrue("never said to be stored", swept.isCompleted)
         assertEquals("said to be stored with the book of before", kept, swept.await())
         assertEquals(Repeat.ALL, core.repeat.value)
 
@@ -827,6 +953,7 @@ class QueueStoreTest {
         files.writes = true
         files.hold = again
         core.savePlace(core.book.value.current!!.current!!.uid, 4_000)
+        core.flush()
         runCurrent()
         core.switch { it.play(album, 0, albumSource, 1_000 + currentTime) }
         val next = CompletableDeferred<Unit>()
