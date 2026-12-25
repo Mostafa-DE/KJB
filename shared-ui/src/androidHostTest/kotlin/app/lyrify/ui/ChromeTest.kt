@@ -167,7 +167,7 @@ class ChromeTest {
 
     // Toasts: one that holds its place, as an iPhone's refused Play
 
-    private val refusal = Toast("Can't play right now.", holds = true)
+    private val refusal = Toast("Can't play now.", holds = true)
 
     @Test
     fun `a message that comes while one holds its place waits and is shown once that one has gone`() = runTest {
