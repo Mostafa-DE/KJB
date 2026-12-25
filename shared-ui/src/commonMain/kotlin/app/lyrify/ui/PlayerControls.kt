@@ -400,10 +400,11 @@ fun PointerInputChange.takeMoveX(): Float {
  * Back N s, Previous, Play/Pause, Next, Forward N s: the seek buttons smaller, showing the chosen amounts. In a [book],
  * 30 s each way, and Previous and Next go by chapter ([chapterStep]), with the chapter icons ([stepIcons]). In a Camp,
  * [steer] takes Previous, Next and the seeks where the Camp says (CampScreen.kt); Play/Pause stays this phone's own.
- * With nothing loaded (no [ui], in a Camp whose song is not here) only Previous and Next stay on, and only with [steer].
+ * With nothing loaded (no [ui], in a Camp whose song is not here) the seeks are off, Previous and Next go to [steer], and
+ * Play is on only for one who paused here, back into the Camp ([onRejoin]).
  */
 @Composable
-fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null) {
+fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: BookNow? = null, steer: ((CampAction, Long?) -> Unit)? = null, onRejoin: (() -> Unit)? = null) {
     val back = if (book != null) BOOK_SKIP_S else settings.playback.skipBackSeconds
     val forward = if (book != null) BOOK_SKIP_S else settings.playback.skipForwardSeconds
     val icons = stepIcons(book != null)
@@ -425,12 +426,12 @@ fun MainRow(ui: PlayerUi?, settings: Settings, connection: PlayerUiPort, book: B
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .alpha(if (ui != null) 1f else DISABLED_ALPHA)
+                    .alpha(if (ui != null || onRejoin != null) 1f else DISABLED_ALPHA)
                     .size(76.dp)
                     .shadow(12.dp, CircleShape, ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)
                     .clip(CircleShape)
                     .background(chrome.action, CircleShape)
-                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), enabled = ui != null, role = Role.Button, onClick = connection::playPause)
+                    .clickable(interactionSource = null, indication = PressIndication(tint = chrome.onAction), enabled = ui != null || onRejoin != null, role = Role.Button, onClick = onRejoin ?: connection::playPause)
                     .semantics { contentDescription = label },
             ) {
                 PlayPauseIcon(ui?.playing == true, tint = chrome.onAction, modifier = Modifier.size(40.dp))

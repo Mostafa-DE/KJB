@@ -177,7 +177,6 @@ import app.lyrify.sharedui.camp_dedication_note
 import app.lyrify.sharedui.camp_drink_said
 import app.lyrify.sharedui.camp_end
 import app.lyrify.sharedui.camp_ended_by
-import app.lyrify.sharedui.camp_ended_by_silent
 import app.lyrify.sharedui.camp_ended_card
 import app.lyrify.sharedui.camp_ended_empty
 import app.lyrify.sharedui.camp_ended_recap
@@ -624,8 +623,8 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 /**
  * Where the player's Next, Previous and seeks go in a Camp ([campTap]): null while they are the player's own; else to the
  * Camp's timeline (a seek on [ui]'s bar or buttons from the Camp's place, [campSeek]), or, for a member while only the
- * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls. With nothing loaded (no
- * [ui]) only the Camp's timeline is left to act on.
+ * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls. None of it needs a
+ * song on this phone but a seek (no [ui]).
  */
 @Composable
 fun rememberCampSteer(view: CampView, ui: PlayerUi?, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
@@ -643,7 +642,7 @@ fun rememberCampSteer(view: CampView, ui: PlayerUi?, onAsk: () -> Unit): ((CampA
                 campSeek(state, camp.serverNow() ?: Clock.System.now().toEpochMilliseconds(), ui.positionAt(sinceBootNanos() / 1_000_000), at)?.let { scope.launch { camp.control(action, it) } }
             }
         }
-        CampTap.ASK -> if (ui == null) null else { action, _ ->
+        CampTap.ASK -> { action, _ ->
             if (action == CampAction.NEXT) onAsk() else scope.launch { toasts.show(Toast(getString(Res.string.camp_host_controls, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))) }
         }
     }
@@ -2001,7 +2000,7 @@ fun CampHost() {
         val player = FullScreen.Player in nav.state.views
         val campId = pending ?: view.campId
         pending = campId
-        val ended = Toast(getString(if (graph.player.ui.value != null) Res.string.camp_ended_by else Res.string.camp_ended_by_silent, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
+        val ended = Toast(if (graph.player.ui.value != null) getString(Res.string.camp_ended_by, view.hostName.orEmpty()) else getString(Res.string.camp_ended_recap), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
         if (fresh && member && player) launch { toasts.show(ended) }
         // The closing line's time from the end: a late look has already had it.
         val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }

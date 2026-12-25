@@ -73,6 +73,7 @@ import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -197,6 +198,7 @@ fun PlayerView(settings: Settings) {
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // Here, so a sheet stays open as the Camp's first song loads under it.
     CampSheetsHost(campSheet) { campSheet = it }
+    val scope = rememberCoroutineScope()
     // The last Camp here, still shown while the player slides away from it.
     val lastCamp = remember { Kept<CampView?>(null) }
     if (inCamp) lastCamp.value = campView else if (ui != null) lastCamp.value = null
@@ -209,7 +211,10 @@ fun PlayerView(settings: Settings) {
                     CampBars()
                     Spacer(Modifier.weight(1f))
                     Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                        MainRow(ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) {})
+                        MainRow(
+                            ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) { campSheet = CampSheet.Next },
+                            onRejoin = if (shown.away == StepOut.PAUSED) ({ scope.launch { camp.rejoin() } }) else null,
+                        )
                         CampRow(shown, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (shown.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
                     }
                 }
@@ -220,7 +225,6 @@ fun PlayerView(settings: Settings) {
         }
         return
     }
-    val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on

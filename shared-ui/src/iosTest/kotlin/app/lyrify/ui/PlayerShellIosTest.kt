@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
@@ -761,7 +762,9 @@ class PlayerShellIosTest {
     fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
         joinedWithNothingPlayed(sends = true)
         waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
-        for (button in listOf("Play", "Previous", "Next", "Back 30 seconds", "Forward 10 seconds")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        // Previous and Next go to the Camp.
+        for (button in listOf("Previous", "Next")) onNode(hasContentDescription(button) and inPlayer).assertIsEnabled()
+        for (button in listOf("Play", "Back 30 seconds", "Forward 10 seconds")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
         // The heart and More name no song's action: there is none.
         val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
         waits.assertCountEquals(2)

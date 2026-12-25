@@ -5236,7 +5236,7 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         // Greyed, a tap on each does nothing; a seek button offers TalkBack none either.
         val seeks = listOf(sharedPlural("player_back_seconds", 30, "30"), sharedPlural("player_forward_seconds", 10, "10"))
-        for (label in listOf(R.string.player_play, R.string.player_previous, R.string.player_next).map(activity::getString) + seeks) button(label).assertIsNotEnabled().performTouchInput { click() }
+        for (label in seeks + activity.getString(R.string.player_play)) button(label).assertIsNotEnabled().performTouchInput { click() }
         compose.runOnIdle { assertEquals(emptyList<String>(), asked) }
         for (label in seeks) button(label).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         // The heart and More name no song's action: there is none.
@@ -5245,6 +5245,15 @@ class CampPlayerLayoutTest {
         for (at in 0..1) waits[at].assertIsNotEnabled()
         compose.onNode(hasContentDescription(activity.getString(R.string.lib_favourite_song)) and inPlayer).assertDoesNotExist()
         button(sharedWords("player_queue")).assertIsEnabled()
+        // Only Kit controls: Next asks them, and needs no song here.
+        button(activity.getString(R.string.player_next)).assertIsEnabled().performClick()
+        shows(hasText(sharedWords("camp_ask_skip")))
+        val cancel = hasText(sharedWords("remove_cancel")) and hasClickAction()
+        compose.onNode(cancel).performClick()
+        compose.waitUntil("the ask is closed", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            compose.onAllNodes(cancel).fetchSemanticsNodes().isEmpty()
+        }
         button(sharedWords("camp_leave")).performClick()
         // Leave goes on through the main looper, which a wait on no node does not run.
         compose.waitUntil("the Camp is left", 10_000) {
@@ -5253,6 +5262,28 @@ class CampPlayerLayoutTest {
         }
         says(sharedWords("camp_left_card"))
         closes(nav, "the Camp left, the player")
+    }
+
+    @Test
+    fun aMemberWhoPausedWithNothingLoadedPlaysBackIntoTheCamp() = joinedWithNothingLoaded(sends = true) { camp, nav, follows ->
+        runBlocking { camp.paused() }
+        compose.waitForIdleAnyTime()
+        assertEquals(StepOut.PAUSED, camp.view.value.away)
+        follows()
+        assertEquals("paused here", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        compose.onNode(hasText(sharedWords("camp_sync_paused_here")) and inPlayer, useUnmergedTree = true).assertExists()
+        button(sharedWords("camp_leave")).assertIsEnabled()
+        val play = button(compose.activity.getString(R.string.player_play))
+        play.assertIsEnabled().performClick()
+        runCatching {
+            compose.waitUntil("back in the Camp", 10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                camp.view.value.away == null
+            }
+        }
+        assertEquals("Play goes to the Camp, not to a player with no song", null to CampPhase.LISTENING, camp.view.value.let { it.away to it.phase })
+        compose.runOnIdle { assertEquals(emptyList<String>(), asked) }
+        play.assertIsNotEnabled()
     }
 
     @Test
@@ -5382,7 +5413,7 @@ class CampPlayerLayoutTest {
             compose.runOnUiThread { nav.show(FullScreen.Player) }
             camp(member)
             camp(member.copy(phase = CampPhase.ENDED))
-            says("Kit ended the Camp.")
+            says(sharedWords("camp_ended_recap"))
         }
     }
 
