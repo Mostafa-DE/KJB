@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
@@ -116,8 +118,7 @@ class BookmarksIosTest {
         assertEquals(emptyList(), extras.state.value.bookmarksOf(song.path))
         onNodeWithText("No bookmarks yet").assertExists()
         onNodeWithText("Undo").performClick()
-        waitForIdle()
-        assertEquals(listOf(62_000L to "Tide out"), extras.state.value.bookmarksOf(song.path).map { it.positionMs to it.note })
+        waitUntil(timeoutMillis = 10_000) { extras.state.value.bookmarksOf(song.path).map { it.positionMs to it.note } == listOf(62_000L to "Tide out") }
     }
 
     @Test
@@ -127,7 +128,10 @@ class BookmarksIosTest {
         val queue = Queue("q1", SongsTabSource, listOf(item))
         val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, song, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = null)
         var closed = 0
-        show { BookmarksSheet(ui) { closed++ } }
+        var open by mutableStateOf(false)
+        show { if (open) BookmarksSheet(ui) { closed++ } }
+        // Over a page already there, as in the app: composed together, the page's slot is the newer one and takes the toast.
+        runOnIdle { open = true }
         onNodeWithContentDescription("Play from 1:02, No note").performClick()
         waitForIdle()
         assertEquals(1 to listOf("jumpTo ${song.path} 62000"), closed to player.taps)
@@ -136,8 +140,7 @@ class BookmarksIosTest {
         // In the sheet, the slot on top.
         waitFor("Undo")
         onNodeWithText("Undo").performClick()
-        waitForIdle()
-        assertEquals(listOf(62_000L), extras.state.value.bookmarksOf(song.path).map { it.positionMs })
+        waitUntil(timeoutMillis = 10_000) { extras.state.value.bookmarksOf(song.path).map { it.positionMs } == listOf(62_000L) }
     }
 
     @Test
