@@ -5139,6 +5139,19 @@ class CampPlayerLayoutTest {
         assertEquals("in the Camp", listOf<FullScreen>(FullScreen.Player), nav.state.views)
         camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.ENDED))
         assertEquals("the Camp over", emptyList<FullScreen>(), nav.state.views)
+        // Open on this phone's own song before the Camp, and that song gone in it.
+        compose.runOnUiThread {
+            core.change { QueueBook().play(songs, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+            nav.show(FullScreen.Player)
+        }
+        compose.waitForIdle()
+        compose.onNode(hasText(TITLE) and inPlayer).assertExists()
+        camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.LISTENING))
+        compose.runOnUiThread { core.change { QueueBook() } }
+        compose.waitForIdle()
+        assertEquals("its song gone in the Camp", listOf<FullScreen>(FullScreen.Player), nav.state.views)
+        camp(HuddleGraph.camp(compose.activity).view.value.copy(phase = CampPhase.ENDED))
+        assertEquals("that Camp over", emptyList<FullScreen>(), nav.state.views)
         // Out of a Camp, as before.
         compose.runOnUiThread { nav.show(FullScreen.Player) }
         compose.waitForIdle()
