@@ -46,7 +46,7 @@ class SheetDismissTest {
         compose.waitForIdle()
     }
 
-    private fun show() {
+    private fun show(next: (String) -> String? = { null }) {
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides remember { ToastState() }) {
                 LyrifyTheme {
@@ -54,7 +54,7 @@ class SheetDismissTest {
                         LyrifySheet(
                             onDismiss = {
                                 turnedAway += name
-                                asked = null
+                                asked = next(name)
                             },
                         ) { Text("$name asks to join") }
                     }
