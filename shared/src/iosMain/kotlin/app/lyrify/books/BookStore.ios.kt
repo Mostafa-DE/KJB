@@ -3,6 +3,7 @@
 package app.lyrify.books
 
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.phoneLog
 import app.lyrify.syncFile
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -36,7 +37,7 @@ object IosBooks {
 
     /** The single files' chapters, read by KJB and kept in `books.json`, as Android's BooksGraph.chapters. */
     fun chapters(): BookChapters = synchronized(lock) {
-        chapters ?: made { IosHuddleGraph.launchFolder() }.let { (store, scope) -> BookChapters(store, FileChapters(phoneLog), scope, phoneLog) }.also { chapters = it }
+        chapters ?: made { IosHuddleGraph.launchFolder() }.let { (store, scope) -> BookChapters(store, FileChapters(phoneLog) { IosLibraryGraph.graph().source.fileOf(it) }, scope, phoneLog) }.also { chapters = it }
     }
 
     private fun made(folder: () -> Path): Pair<BookStore, CoroutineScope> =

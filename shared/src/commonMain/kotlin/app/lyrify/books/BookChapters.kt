@@ -425,11 +425,13 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else the chapters of the ID3 tag any file may start with, else
  * a FLAC's comments. The chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play, and those
  * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone.
+ * [fileOf] is today's file of a song, null while it has none, asked on that thread too.
  */
 class FileChapters(private val log: (String) -> Unit = {}, private val fileOf: (SongRef) -> Path? = { it.path.toPath() }) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
-            PayloadHash.handle(path.toPath()).use { file ->
+            val today = fileOf(SongRef(path)) ?: return@withContext null
+            PayloadHash.handle(today).use { file ->
                 val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
                 if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
             }
