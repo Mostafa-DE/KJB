@@ -79,7 +79,10 @@ class IosPlayerGraph internal constructor(
 
     internal val engine = SlotEngine(newNodes(), Follower(), log, following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { states.pause() }
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) {
+        // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
+        if (!following()) states.pause()
+    }
 
     /** What calls, outputs and the background do to the player ([phoneNotices] tells it). */
     internal val states: PhoneStates = PhoneStates(

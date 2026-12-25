@@ -142,7 +142,7 @@ class SlotCampTest {
 
         init {
             slot.connect()
-            val bridge = QueueBridge(engine) { states.pause() }
+            val bridge = QueueBridge(engine) { if (!slot.following) states.pause() }
             own.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             scope.backgroundScope.launch {
                 while (true) {
