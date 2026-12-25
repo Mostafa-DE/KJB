@@ -1421,7 +1421,9 @@ class HuddleGraphIosTest {
         val clocked = HttpPort { request ->
             if (request.url.endsWith("/clock")) {
                 clocks.update { it + 1 }
-                HttpAnswer.Answered(200, emptyMap(), """{"now":${1_800_000_000_000 + sinceBootNanos() / 1_000_000}}""".encodeToByteArray())
+                // With a fraction, as Huddle's own: whole ms contradict each other here, and each doubt asks for more, till the clock's room is spent.
+                val at = sinceBootNanos()
+                HttpAnswer.Answered(200, emptyMap(), "{\"now\":${1_800_000_000_000 + at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
             } else {
                 http.exchange(request)
             }
