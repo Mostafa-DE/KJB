@@ -54,7 +54,6 @@ import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVKeyValueStatusLoaded
 import platform.AVFoundation.AVMediaTypeAudio
-import platform.AVFoundation.AVMetadataIdentifierID3MetadataUnsynchronizedLyric
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
@@ -68,7 +67,10 @@ import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataUserGenre
 import platform.AVFoundation.AVMetadataItem
 import platform.AVFoundation.AVMutableMetadataItem
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.cancelLoading
 import platform.AVFoundation.formatDescriptions
+import platform.AVFoundation.key
+import platform.AVFoundation.keySpace
 import platform.AVFoundation.lyrics
 import platform.AVFoundation.metadata
 import platform.AVFoundation.stringValue
@@ -324,24 +326,25 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }
 
         /**
-         * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's as it is), else encoded
+         * Writes [asset] to [to] as an M4A: its own audio when iOS passes it on (AAC, Apple Lossless, a WAV's or an AIFF's as it is), else encoded
          * again, also when iOS said it could pass the audio on and then failed. An M4A passed on keeps its tags; plain
          * samples ([linearPcm]) and what is encoded get them from [tags], with [title] and [artist] where the file has none, but
-         * samples go without them rather than be encoded. [reader] is what reads the tags, another only in tests. [run] runs an
-         * export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are
-         * no reason for another way.
+         * samples go without them rather than be encoded. [reader] is what reads the tags and [open] what makes a session, others
+         * only in tests. [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once
+         * more; that and a full phone are no reason for another way.
          */
-        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
+        suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, open: (AVURLAsset, String) -> AVAssetExportSession? = { from, preset -> AVAssetExportSession.exportSessionWithAsset(from, preset) }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
             val own by lazy { tags(asset, to, title, artist, reader) }
-            val pcm = linearPcm(asset)
+            // Opened once more: a look at a song that hangs is cancelled, and [asset] is still to be exported.
+            val pcm = linearPcm(AVURLAsset(uRL = asset.URL, options = null))
             var error: NSError? = null
             // Each preset, and whether it is given the tags.
             val ways = listOfNotNull(AVAssetExportPresetPassthrough to pcm, (AVAssetExportPresetPassthrough to false).takeIf { pcm }, AVAssetExportPresetAppleM4A to true)
             for ((preset, tagged) in ways) {
                 // Stopped before this way, maybe just as the one before it failed: no tags to wait for.
                 currentCoroutineContext().ensureActive()
-                fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
+                fun session(): AVAssetExportSession? = open(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
                     if (tagged) metadata = own
@@ -363,22 +366,26 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
-        /** Whether [asset]'s audio is plain samples, as a WAV's and an AIFF's: iOS passes those on without the file's tags. False when it doesn't tell in time. */
+        /** Whether [asset]'s audio is plain samples, as a WAV's and an AIFF's: iOS passes those on without the file's tags. False when it doesn't tell in time. [asset] is of no use afterwards. */
         internal suspend fun linearPcm(asset: AVURLAsset): Boolean {
             suspend fun loaded(key: String, from: AVAsynchronousKeyValueLoadingProtocol): Boolean {
                 withTimeoutOrNull(FolderSource.SONG_MS) { suspendCancellableCoroutine { done -> from.loadValuesAsynchronouslyForKeys(listOf(key)) { done.resume(Unit) } } }
                 // Also after the time, as AvTagReader does.
-                return (from.statusOfValueForKey(key, null) == AVKeyValueStatusLoaded).also { if (!it) phoneLog("import: a song's $key didn't load, so a WAV or AIFF would lose its tags") }
+                return (from.statusOfValueForKey(key, null) == AVKeyValueStatusLoaded).also { if (!it) phoneLog("import: a song's $key didn't load, so whether iOS would leave its tags out isn't known") }
             }
-            val track = if (loaded("tracks", asset)) asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack else null
-            return track != null && loaded("formatDescriptions", track) && track.formatDescriptions.any { description ->
-                val format = CFBridgingRetain(description)
-                (CMFormatDescriptionGetMediaSubType(format?.reinterpret()) == kAudioFormatLinearPCM).also { CFRelease(format) }
+            try {
+                val track = if (loaded("tracks", asset)) asset.tracksWithMediaType(AVMediaTypeAudio).firstOrNull() as? AVAssetTrack else null
+                return track != null && loaded("formatDescriptions", track) && track.formatDescriptions.any { description ->
+                    val format = CFBridgingRetain(description)
+                    (CMFormatDescriptionGetMediaSubType(format?.reinterpret()) == kAudioFormatLinearPCM).also { CFRelease(format) }
+                }
+            } finally {
+                asset.cancelLoading()
             }
         }
 
         /**
-         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes or passes a WAV on.
+         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes a song or passes a WAV or an AIFF on.
          * What isn't there is left out, and so are synced lyrics (SYLT) and ReplayGain. Tags that don't load in time, or at all,
          * leave [title] and [artist].
          */
@@ -410,9 +417,9 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                     else -> null
                 }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
             }
-            // An asset's lyrics leave out a WAV's.
+            // An asset's lyrics leave out a WAV's: USLT, or ULT in an older tag.
             val lyrics = read?.let {
-                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.identifier == AVMetadataIdentifierID3MetadataUnsynchronizedLyric }?.stringValue() }
+                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { reader.name(it.identifier, it.keySpace(), it.key())?.uppercase() in setOf("ID3/USLT", "ID3/ULT") }?.stringValue() }
             }
             return listOfNotNull(
                 text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
