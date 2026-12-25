@@ -42,6 +42,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Deleted
 import app.lyrify.library.FolderSource
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
@@ -203,6 +204,8 @@ internal object IosUiGraph : UiGraph {
 
     /** No trash, plays, lyrics lookup, tones, cutter, suggestions or Covers & tags here yet. */
     override val songTools: SongTools? = null
+
+    override val deleteSongs: (suspend (List<Song>) -> Deleted?)? = null
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable

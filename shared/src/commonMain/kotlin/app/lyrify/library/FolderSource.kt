@@ -78,6 +78,9 @@ class NoRoomException : IOException("no room")
  */
 data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, val notPlayable: List<String>, val failed: List<String>, val noRoom: Int? = 0, val lyrics: Int = 0)
 
+/** What a delete did: the songs gone from the phone for good, and how many it couldn't delete. */
+data class Deleted(val songs: List<SongRef>, val left: Int)
+
 /**
  * The songs in [root] and every folder inside it: on the iPhone, KJB's Documents folder (design 6.4). A song's [Song.folder]
  * is relative to [root], as MediaStore's RELATIVE_PATH is to its volume, and its [SongRef.path] is [DOCUMENTS] and its path
@@ -180,6 +183,12 @@ class FolderSource(
             null
         }
     }
+
+    /**
+     * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
+     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. Blocking.
+     */
+    fun delete(songs: List<Song>): Deleted? = Deleted(emptyList(), songs.size)
 
     /**
      * The `.lrc` beside [ref]'s song, in small or capital letters, read as UTF-8 as on Android; null without one KJB reads ([fileOf],

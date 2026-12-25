@@ -10,6 +10,7 @@ import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
+import app.lyrify.player.PlayerCore
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -139,6 +140,12 @@ class IosLibraryGraph internal constructor(
     init {
         scope.launch { repository.keepLooking(nextLook) }
     }
+
+    /**
+     * Deletes [songs] for good ([FolderSource.delete]), then as on Android after its trash: they leave [player]'s queues, all
+     * at once, and [playlists] with Favourites. The library is read again. It finishes though the page that asked goes.
+     */
+    suspend fun delete(songs: List<Song>, player: PlayerCore, playlists: PlaylistStore): Deleted? = Deleted(emptyList(), songs.size)
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()

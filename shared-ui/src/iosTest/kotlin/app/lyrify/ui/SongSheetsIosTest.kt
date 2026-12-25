@@ -35,6 +35,7 @@ import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.ChapterReader
 import app.lyrify.data.LedgerState
+import app.lyrify.library.Deleted
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -42,9 +43,18 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.Bookmark
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.PlayerExtras
+import app.lyrify.player.Queue
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueItem
+import app.lyrify.player.QueueSource
+import app.lyrify.player.QueueStorage
+import app.lyrify.player.Repeat
 import app.lyrify.player.SongState
 import app.lyrify.player.SongStateStorage
+import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -230,8 +240,8 @@ class SongSheetsIosTest {
         onNodeWithText("Hide").performClick()
         shown.value = 2
         waitForIdle()
-        onNodeWithText("Move 1 song to trash?").assertExists()
-        onNodeWithText("Move to trash").performClick()
+        onNodeWithText("Delete 1 song?").assertExists()
+        onNodeWithText("Delete from phone").performClick()
         waitForIdle()
         assertEquals(listOf("GO_TO_ARTIST", "hide", "trash"), done)
     }
@@ -288,7 +298,7 @@ class SongSheetsIosTest {
                 waitFor("Song info")
                 waitFor("Bridge")
                 // The song's head has its artist's and album's links; its bookmark is by its time.
-                assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "Hide", "1:01"), rows())
+                assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "Hide", "Delete from phone", "1:01"), rows())
                 onNodeWithText("Bookmarks").assertExists()
                 onNodeWithText("Share").performClick()
                 waitTill("the song is shared") { sent.isNotEmpty() }
@@ -300,7 +310,7 @@ class SongSheetsIosTest {
                 assertEquals(setOf("Title", "Artist", "Album", "Track", "Length", "File", "Format"), rows())
                 runOnIdle { sheets.show(OpenSheet.More(listOf(lantern.ref))) }
                 waitFor("1 selected")
-                assertEquals(setOf("Song info", "Hide"), rows())
+                assertEquals(setOf("Song info", "Hide", "Delete from phone"), rows())
 
                 // Last of the song's own sheets, as its message shows over the next one.
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }
@@ -321,6 +331,73 @@ class SongSheetsIosTest {
                 // The sheet closes first, then the playlist is written.
                 waitTill("the playlist holds the song") { runBlocking { graph.playlists.state.first() }.playlists.map { it.songs } == listOf(listOf(lantern.ref)) }
             }
+        } finally {
+            offline.close()
+            own.close()
+        }
+    }
+
+    @Test
+    fun aSongDeletedFromItsSheetIsGoneFromItsFolderTheLibraryItsQueueItsPlaylistAndFavourites() {
+        val own = OwnSettings(library = true)
+        own.start()
+        val offline = OfflineGraph()
+        // The iPhone's own player asks UIKit's app for its scenes, and a test binary has none.
+        val core = PlayerCore(
+            object : QueueStorage {
+                override suspend fun load() = QueueBook() to Repeat.OFF
+                override suspend fun saveBook(book: QueueBook) = true
+                override suspend fun savePlace(place: PlaybackPlace) = Unit
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+            wall = { 0 },
+        )
+        val graph = object : UiGraph by offline {
+            override val deleteSongs: suspend (List<Song>) -> Deleted? = { IosLibraryGraph.graph().delete(it, core, playlists) }
+        }
+        val sheets = SongSheets()
+        lateinit var toasts: ToastState
+        fun files() = FileSystem.SYSTEM.list(own.songs).map { it.name }.filter { it.endsWith(".mp3") }
+        fun listed() = (graph.library.value as? LibraryState.Ready)?.library?.all.orEmpty().map { it.ref }.sortedBy { it.path }
+        try {
+            listOf("Paper Lantern.mp3", "Tide Bell.mp3").forEach { name -> FileSystem.SYSTEM.write(own.songs / name) { writeUtf8("made-up song") } }
+            val (kept, bell) = listOf("Paper Lantern", "Tide Bell").map { SongRef("kjb-docs:/$it.mp3") }
+            IosLibraryGraph.graph().repository.refresh()
+            assertTrue(mainUntil(10.seconds) { listed() == listOf(kept, bell) }, "listed ${listed()}")
+            core.change { QueueBook(listOf(Queue("q", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, bell), QueueItem(2, kept)))), currentId = "q") }
+            runBlocking {
+                assertNotNull(graph.playlists.create("Night Ferry", listOf(bell, kept)))
+                assertTrue(graph.playlists.update { it.copy(favouriteSongs = listOf(bell)) })
+            }
+            runComposeUiTest {
+                setContent {
+                    CompositionLocalProvider(
+                        LocalToasts provides rememberToastState(null),
+                        LocalUiGraph provides graph,
+                        LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                        LocalLedger provides remember { mutableStateOf(LedgerState()) },
+                    ) {
+                        toasts = LocalToasts.current
+                        LyrifyTheme { SongSheetsHost(sheets) }
+                    }
+                }
+                fun shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+                runOnIdle { sheets.show(OpenSheet.Menu(bell)) }
+                assertTrue(mainUntil(10.seconds) { shows("Song info") }, "the sheet: ${lines()}")
+                assertTrue(shows("Delete from phone"), "no way to delete: ${lines()}")
+                onNodeWithText("Delete from phone").performScrollTo().performClick()
+                assertTrue(mainUntil(10.seconds) { shows("Delete 1 song?") }, "the question: ${lines()}")
+                assertEquals(listOf("Paper Lantern.mp3", "Tide Bell.mp3"), files(), "before the yes")
+                onNodeWithText("Delete from phone").performClick()
+                assertTrue(mainUntil(10.seconds) { waitForIdle(); toasts.current?.toast?.text == "Song deleted" }, "said ${toasts.current?.toast?.text}")
+                assertNull(sheets.open)
+            }
+            assertEquals(listOf("Paper Lantern.mp3"), files())
+            assertEquals(listOf(kept), core.book.value.queues.single().items.map { it.song })
+            assertTrue(mainUntil(10.seconds) { listed() == listOf(kept) }, "listed ${listed()}")
+            val lists = runBlocking { graph.playlists.state.first { it.playlists.isNotEmpty() } }
+            assertEquals(listOf(kept) to emptyList(), lists.playlists.single().songs to lists.favouriteSongs)
+            assertNotNull(IosUiGraph.deleteSongs, "the iPhone's own graph deletes")
         } finally {
             offline.close()
             own.close()
