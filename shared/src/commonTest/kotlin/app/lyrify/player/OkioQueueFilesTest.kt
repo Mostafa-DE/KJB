@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.job
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
@@ -249,6 +250,57 @@ class OkioQueueFilesTest {
         assertTrue(core.stored)
         assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertEquals(emptyList(), logged)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues a full disk refused are written with the place once the same song is paused after there is room`() = runTest {
+        write(queuesFile, ANDROID_QUEUES)
+        var locked = true
+        var room = false
+        var tries = 0
+        val disk = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+
+            override fun atomicMove(source: Path, target: Path) {
+                if (target.name == queuesFile.name) tries++
+                if (!room) throw IOException("no space")
+                super.atomicMove(source, target)
+            }
+        }
+        val io = StandardTestDispatcher(testScheduler)
+        val run = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job))
+        val core = PlayerCore(queues(fileSystem = disk, scope = run, io = io), run, wall = { 1_000 + testScheduler.currentTime })
+        advanceTimeBy(60_000)
+        core.switch { it.play(listOf(song("Loose Thread")), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1_000 + testScheduler.currentTime) }
+        val made = checkNotNull(core.book.value.current)
+        val playing = checkNotNull(made.current)
+        locked = false
+        advanceTimeBy(60_000)
+        assertEquals(book().queues.size + 1, core.book.value.queues.size, "not shown")
+        assertFalse(core.stored)
+
+        // Bounded: one try for each place said, none by itself.
+        val before = tries
+        advanceTimeBy(3_600_000)
+        assertEquals(before, tries, "tried with nothing said")
+        core.savePlace(playing.uid, 10_000)
+        advanceTimeBy(3_600_000)
+        assertEquals(2 * before, tries, "not tried once as the place was said")
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
+        assertFalse(files.exists(placeFile))
+
+        room = true
+        core.savePlace(playing.uid, 55_000)
+        advanceTimeBy(1_000)
+        assertTrue(core.stored, "never written")
+        // Killed.
+        run.cancel()
+        advanceTimeBy(1_000)
+        val next = PlayerCore(queues(scope = backgroundScope, io = io), backgroundScope, wall = { 0 })
+        advanceTimeBy(1_000)
+        assertEquals(core.book.value.queues.map { it.items }, next.book.value.queues.map { it.items })
+        assertEquals(Triple(made.id, playing, 55_000L), next.book.value.current?.let { Triple(it.id, it.current, it.positionMs) })
     }
 
     @Test

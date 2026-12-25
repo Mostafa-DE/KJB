@@ -31,14 +31,19 @@ class PlayerExtrasTest {
     fun `song state DataStore could not start over is read again by itself`() = runTest {
         val reads = Reads(times = 1)
         val kept = SongState(usual = Speed(1.25f))
+        var file = kept
         val extras = PlayerExtras(object : SongStateStorage {
-            override suspend fun load(): SongState = reads.of(kept)
+            override suspend fun load(): SongState = reads.of(file)
 
-            override suspend fun save(state: SongState): Boolean = true
+            override suspend fun save(state: SongState): Boolean = true.also { file = state }
         }, backgroundScope)
+        advanceTimeBy(500)
+        extras.change { it.copy(usual = Speed(1.5f)) }
+        assertEquals(kept, file)
         advanceTimeBy(2_000)
         assertTrue(extras.readable)
-        assertEquals(kept, extras.state.value)
+        assertEquals(kept.usual, extras.usualKept)
+        assertEquals(SongState(usual = Speed(1.5f)), file)
     }
 
     @Test

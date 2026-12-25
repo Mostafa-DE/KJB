@@ -22,12 +22,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -550,7 +547,7 @@ class QueueStoreTest {
     fun `queues json that can be read only after the start is read by itself then, and what plays meanwhile plays on with it`() = runTest {
         val file = File(folder.root, "queues.json")
         val stored = book()
-        val disk = FailingRead(queuesStore(file, folder.root, scope, clock = { 7 }) {}.also { it.updateData { stored } })
+        val disk = FailingRead(queuesStore(file, folder.root, backgroundScope, clock = { 7 }) {}.also { it.updateData { stored } })
         val places = PlaceFile(File(folder.root, "playback.json"))
         places.save(PlaybackPlace(stored.currentId, stored.current!!.items[2].uid, 90_000, Repeat.ALL, at = 60))
         val core = PlayerCore(QueueFiles(disk, places, StandardTestDispatcher(testScheduler)) { logs += it }, backgroundScope, wall = { 1_000 + currentTime }, log = { logs += it })
@@ -560,9 +557,7 @@ class QueueStoreTest {
         core.follow { PlayerAt(made.current!!.items[0].uid, 4_000) }
 
         disk.fails = false
-        // DataStore reads the file on threads of its own: a wait in real time, with an end.
-        assertNotNull("not read again", withContext(Dispatchers.Default) { withTimeoutOrNull(30_000) { core.book.first { it !== made } } })
-        runCurrent()
+        advanceTimeBy(31_000)
 
         val book = core.book.value
         assertTrue(core.stored)
