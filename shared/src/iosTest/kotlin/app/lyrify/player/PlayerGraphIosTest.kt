@@ -7,6 +7,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSource
+import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.song
@@ -126,7 +127,13 @@ class PlayerGraphIosTest {
     private var stillAt: Long? = null
     private var clockAsked = false
 
-    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
+    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else fixture(it) }
+
+    /** The fixtures' tone as AAC, under [name]. */
+    private fun m4b(name: String) = (folder / "songs" / name).also {
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        FileSystem.SYSTEM.copy(fixture("first-44-mono.m4a"), it)
+    }
 
     private inner class FakePhone : Phone {
         override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
@@ -508,6 +515,35 @@ class PlayerGraphIosTest {
         assertEquals(1.25f, player.transport.value.speed)
         player.setPlayWhenReady(false)
         assertEquals(BookPlace(1, player.engine.positionMs), books.state.value.placeOf(book))
+    }
+
+    @Test
+    fun `an m4b tapped in a list sounds and goes on from its kept place after music`() {
+        // As the iPhone's screens start one ([IosPlayerPort]) while it has no Books tab: from Huddle, a playlist or a queue.
+        val music = songs
+        songs = music + song("Stories/Quiet Orchard.m4b", durationMs = 300)
+        val player = player()
+        until("the queues and the books read") { player.core.ready.value && books.ready.value }
+        val read = (library.value as LibraryState.Ready).library
+        val book = read.books.single()
+        fun tap(at: Int) {
+            assertTrue(player.core.switchAsBook({ read }, books) { it.play(listOf(songs[at].ref), 0, SongsTabSource, 1) })
+            until("song $at loaded") { player.engine.loaded == player.uids() }
+        }
+
+        tap(music.size)
+        player.setPlayWhenReady(true)
+        until("started") { plays.isNotEmpty() }
+        // Paused with nothing more rendered, so the place is this one and not the end of so short a book.
+        player.seekTo(200)
+        player.setPlayWhenReady(false)
+        assertEquals(BookPlace(0, 200), books.state.value.placeOf(book))
+
+        tap(0)
+        assertEquals(0L, player.engine.positionMs)
+        tap(music.size)
+        assertEquals(bookSource(book), player.core.book.value.current?.source)
+        assertEquals(200L, player.engine.positionMs)
     }
 
     @Test
