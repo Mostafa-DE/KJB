@@ -112,6 +112,9 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
+    /** What Huddle's song files were told of the player's sound. */
+    private val told = mutableListOf<Boolean>()
+
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
 
@@ -183,6 +186,7 @@ class PlayerGraphIosTest {
                 FakePhone()
             },
             front = front,
+            tellPlaying = { told += it },
         ).also { player = it }
     }
 
@@ -245,6 +249,19 @@ class PlayerGraphIosTest {
         player.core.setRepeat(Repeat.OFF)
         until("parked") { !player.engine.playWhenReady }
         assertEquals(0 to 0L, player.engine.index to player.engine.positionMs)
+    }
+
+    @Test
+    fun `Huddle's song files are told each time the sound starts and stops`() {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        player.next()
+        until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
+        player.setPlayWhenReady(false)
+        assertEquals(listOf(false, true, false), told)
     }
 
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }

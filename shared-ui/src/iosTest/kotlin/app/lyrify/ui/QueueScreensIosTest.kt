@@ -25,7 +25,9 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -93,6 +95,12 @@ class QueueScreensIosTest {
         waitUntil(timeoutMillis = 10_000) { words != null }
         assertEquals(queues.size, labels.size)
         assertEquals(labels, words?.names(QueueBook(queues)))
+    }
+
+    @Test
+    fun queuesWhoseWordsCannotBeReadAreListedByTheirSourcesNames() {
+        val words = CompletableDeferred<QueueWords>().apply { completeExceptionally(IllegalStateException("no words")) }
+        assertEquals(mapOf("q1" to "Harbour Glass", "q2" to "Harbour Glass 2", "q3" to "Night Ferry"), runBlocking { runCatching { words.names(book) }.getOrNull() })
     }
 
     @Test

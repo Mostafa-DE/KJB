@@ -70,6 +70,8 @@ class IosPlayerGraph internal constructor(
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
     /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
+    /** Told whether it plays: Huddle's song files go on behind KJB while it does (IosHuddleGraph.playing). */
+    tellPlaying: (Boolean) -> Unit = {},
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CoroutineExceptionHandler { _, e -> log("player work failed: ${e::class.simpleName}") })

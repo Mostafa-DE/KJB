@@ -60,7 +60,7 @@ internal class IosPlayerPort(
     camp = { CampView() },
     liveCamp = player.liveCamp,
     opened = flowOf(emptyMap()),
-    names = { words.await().names(it) },
+    names = words::names,
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {
@@ -93,6 +93,9 @@ internal class IosPlayerPort(
 
     override fun playlists(): PlaylistStore = IosPlaylists.store()
 }
+
+/** The queues of [book] by name once the words are read. */
+internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> = await().names(book)
 
 /**
  * The words of [queueLabels] outside a composition, read ahead: a name is asked for at once on the main thread, where
