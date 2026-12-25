@@ -118,6 +118,10 @@ interface UiGraph {
      */
     suspend fun noticesUndecided(): Boolean
 
+    /** Asks the phone, once called, to let KJB notify ([HuddleHost]'s first friend) when it does not yet; nothing when it does. */
+    @Composable
+    fun rememberNoticeAsk(): () -> Unit
+
     /** The phone's share sheet ([InviteTicketSheet]'s Share link). */
     val shareSheet: ShareSheet
 

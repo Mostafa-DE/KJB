@@ -77,6 +77,9 @@ class AndroidUiGraph(
 
     override suspend fun noticesUndecided(): Boolean = false
 
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = app.lyrify.ui.rememberNoticeAsk()
+
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
