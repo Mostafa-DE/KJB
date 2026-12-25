@@ -44,6 +44,7 @@ import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -209,7 +210,8 @@ class SongSheetsIosTest {
                 assertEquals(listOf("Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Hide"), rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() })
                 onNodeWithText("Share").performClick()
                 waitUntil(timeoutMillis = 10_000) { sent.isNotEmpty() }
-                assertEquals(listOf("Paper Lantern") to null, sent to sheets.open)
+                assertEquals(listOf("Paper Lantern"), sent)
+                assertNull(sheets.open)
 
                 runOnIdle { sheets.show(OpenSheet.Info(lantern.ref)) }
                 waitFor("Format")
