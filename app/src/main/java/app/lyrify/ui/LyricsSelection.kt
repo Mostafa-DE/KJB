@@ -304,6 +304,7 @@ internal fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) {
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = {
             LyrifyButton(
                 stringResource(R.string.insights_share),

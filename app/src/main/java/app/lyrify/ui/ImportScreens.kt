@@ -405,7 +405,7 @@ private fun ImportSheetView(
             listOf(R.string.import_where_samsung, R.string.import_where_poweramp, R.string.import_where_musicolet, R.string.import_where_aimp, R.string.import_where_others)
                 .forEach { Fact(R.drawable.ic_info, stringResource(it)) }
         }
-        ImportSheet.Reading -> LyrifySheet(onDismiss = onClose) {
+        ImportSheet.Reading -> LyrifySheet(onDismiss = onClose, room = false) {
             Text(stringResource(R.string.import_reading), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         }
         is ImportSheet.Preview -> {
@@ -437,6 +437,7 @@ private fun ImportSheetView(
         }
         is ImportSheet.Failed -> LyrifySheet(
             onDismiss = onClose,
+            room = false,
             footer = { LyrifyButton(stringResource(R.string.import_close), onClick = onClose, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         ) {
             val only = sheet.failed.singleOrNull()

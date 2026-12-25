@@ -183,6 +183,7 @@ fun InviteTicketSheet(card: Card?, onDismiss: () -> Unit) {
         onDismiss = onDismiss,
         spacing = 14.dp,
         padding = 16.dp,
+        room = false,
         footer = {
             LyrifyButton(
                 stringResource(Res.string.huddle_share_link),

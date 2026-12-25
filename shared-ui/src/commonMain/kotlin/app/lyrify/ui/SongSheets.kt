@@ -399,6 +399,7 @@ fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: () -
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 0.dp,
+        room = false,
         footer = { LyrifyButton(stringResource(Res.string.lib_edit_tags), onEditTags, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SELL)) },
     ) {
         Text(stringResource(Res.string.lib_song_info), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(bottom = 8.dp).semantics { heading() })

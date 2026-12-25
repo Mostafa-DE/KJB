@@ -693,6 +693,16 @@ enum class ToastFloat { UP, DOWN }
 /** A message's pill: one line, this high (the phone test of 2026-11-11 found the old two-line card too big). */
 val TOAST_HEIGHT = 40.dp
 
+/** How far a sheet's message floats above the sheet's buttons, or its end. */
+internal val SHEET_TOAST_GAP = 8.dp
+
+/** Above and under the words of a message's action. */
+private val TOAST_ACTION_PADDING = 8.dp
+
+/** What a message over a sheet takes of the sheet's end, its gap too: the room a sheet leaves under its last row. */
+@Composable
+internal fun toastRoom(): Dp = with(LocalDensity.current) { maxOf(TOAST_HEIGHT, MaterialTheme.typography.labelLarge.lineHeight.toDp() + TOAST_ACTION_PADDING * 2) } + SHEET_TOAST_GAP
+
 /** How far the shell's message floats above the Now bar, or above the dock when nothing plays: clear of them, close to them. */
 val TOAST_GAP = 10.dp
 
@@ -816,7 +826,7 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
                     style = MaterialTheme.typography.labelLarge,
                     color = chrome.toastAction,
                     maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = TOAST_ACTION_PADDING),
                 )
             }
         }
