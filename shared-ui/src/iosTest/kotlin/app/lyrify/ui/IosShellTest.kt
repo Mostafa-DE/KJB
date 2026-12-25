@@ -1649,7 +1649,7 @@ internal class OfflineGraph(
     private val made = run {
         state?.let { keepHuddle(folder, it) }
         if (locked) allow(0u)
-        IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
+        IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
     override val cardMatcher = cardMatcher ?: made.matcher

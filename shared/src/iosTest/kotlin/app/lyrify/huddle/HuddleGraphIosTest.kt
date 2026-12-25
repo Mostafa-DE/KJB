@@ -9,6 +9,7 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.IosBooks
 import app.lyrify.dupes.ContentKeys
+import app.lyrify.library.AvTagReader
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -18,6 +19,7 @@ import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
 import app.lyrify.player.AvNodeGraph
 import app.lyrify.player.IosPlayerGraph
+import app.lyrify.player.Move
 import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
 import app.lyrify.player.QueueSource
@@ -31,6 +33,7 @@ import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
+import app.lyrify.stats.PlayEvent
 import app.lyrify.tags.PayloadHash
 import io.ktor.http.HttpHeaders
 import io.ktor.server.request.uri
@@ -38,6 +41,10 @@ import io.ktor.server.response.respondText
 import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.useContents
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -45,6 +52,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
@@ -64,12 +73,21 @@ import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
+import platform.CoreGraphics.CGBitmapContextCreate
+import platform.CoreGraphics.CGColorSpaceCreateDeviceRGB
+import platform.CoreGraphics.CGContextDrawImage
+import platform.CoreGraphics.CGContextRelease
+import platform.CoreGraphics.CGImageAlphaInfo
+import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.NSData
 import platform.Foundation.NSDate
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
+import platform.Foundation.create
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
 import platform.Network.nw_interface_type_cellular
@@ -84,6 +102,11 @@ import platform.Network.nw_path_t
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.UIKit.UIColor
+import platform.UIKit.UIGraphicsImageRenderer
+import platform.UIKit.UIGraphicsImageRendererFormat
+import platform.UIKit.UIImage
+import platform.UIKit.UIRectFill
 import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
 import platform.posix.usleep
@@ -99,6 +122,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
@@ -116,6 +140,7 @@ class HuddleGraphIosTest {
     private val asked = mutableListOf<String>()
     private val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
     private var startedAsked = 0
+    private var favourites = emptyList<SongRef>()
 
     /** No network: each request is noted and goes nowhere. */
     private val offline = object : HttpPort {
@@ -203,6 +228,29 @@ class HuddleGraphIosTest {
     private val calls = MutableStateFlow<List<String>>(emptyList())
     private val tasks: List<String> get() = calls.value.filter { it == "asked" || it == "given back" }
 
+    /** The real player over the graph ([playing]), its output, and the main queue's work of a test. */
+    private var player: IosPlayerGraph? = null
+    private var output: OfflineOutput? = null
+    private val scope = CoroutineScope(Dispatchers.Main.immediate)
+
+    /** Dispatchers.IO is held ([holdIo]). */
+    private val held = MutableStateFlow(false)
+
+    /** The player's phone: no other sound, and its own background time given back told in [calls]. */
+    private inner class PlayersPhone : Phone {
+        override val output = OutputKey(OutputKind.WIRED)
+        override val taskLeftMs = 30_000L
+        override val othersSound = false
+
+        override fun activate(): Boolean = true
+
+        override fun deactivate() = Unit
+
+        override fun beginTask() = Unit
+
+        override fun endTask() = calls.update { it + PLAYER_DONE }
+    }
+
     /** iOS ending the time it gave last. */
     private var expire: () -> Unit = {}
 
@@ -218,11 +266,11 @@ class HuddleGraphIosTest {
         library: IosLibraryGraph = library(home),
         sockets: SocketPort? = KtorSockets(),
         unlocked: UnlockedFiles = UnlockedFiles(),
-    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked).also { graphs += it }
+    ) = IosHuddleGraph(home, home / "Documents", library, flowOf(Settings()), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
     private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }) = IosHuddleGraph.graph(
-        { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) },
+        { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
         awake = { expired ->
             calls.update { it + "asked" }
             expire = expired
@@ -331,11 +379,12 @@ class HuddleGraphIosTest {
         private fun answer(status: Int, body: String) = HttpAnswer.Answered(status, emptyMap(), body.encodeToByteArray())
     }
 
-    /** The main queue, where the front rule lives, run until [done]; false when [within] passed first. */
+    /** The main queue, where the front rule lives, run until [done], [output] rendered meanwhile; false when [within] passed first. */
     private fun mainUntil(within: Duration = 10.seconds, done: () -> Boolean): Boolean {
         val end = TimeSource.Monotonic.markNow() + within
         while (!done()) {
             if (end.hasPassedNow()) return false
+            output?.render()
             NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
         }
         return true
@@ -354,6 +403,12 @@ class HuddleGraphIosTest {
 
     @AfterTest
     fun close() {
+        held.value = false
+        val engine = output?.engine
+        output = null
+        player?.close()?.let { work -> assertTrue(mainUntil { work.isCompleted }, "the player is not closed") }
+        engine?.stop()
+        scope.cancel()
         // The main queue runs meanwhile: a part about to begin asks there.
         val closing = CoroutineScope(Dispatchers.Default).launch {
             IosHuddleGraph.made?.close()
@@ -363,6 +418,7 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(20.seconds) { closing.isCompleted })
         IosHuddleGraph.made = null
         IosHuddleGraph.sounding.value = false
+        while (IosHuddleGraph.played.tryReceive().isSuccess) Unit
         FileSystem.SYSTEM.deleteRecursively(folder)
     }
 
@@ -449,7 +505,7 @@ class HuddleGraphIosTest {
         val made = MutableStateFlow(false)
         val work = CoroutineScope(Dispatchers.Default)
         val making = work.launch {
-            IosHuddleGraph.graph({ folder.also { underWay.value = true; runBlocking { made.first { it } } } }, plist::get, { offline }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, paths = { {} }) { false }
+            IosHuddleGraph.graph({ folder.also { underWay.value = true; runBlocking { made.first { it } } } }, plist::get, { offline }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(emptyList()) }, paths = { {} }) { false }
         }
         val told = runCatching {
             assertTrue(mainUntil { underWay.value }, "not being made")
@@ -998,7 +1054,8 @@ class HuddleGraphIosTest {
         assertEquals(emptyList(), tasks)
 
         IosHuddleGraph.sounding.value = false
-        assertTrue(mainUntil { tasks == listOf("asked") }, "$tasks")
+        // Before the next turn of the main queue: the player gives its own time back soon.
+        assertEquals(listOf("asked"), tasks)
         server.let.value = 5
         assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
         waiting(made, before, 1)
@@ -1089,21 +1146,8 @@ class HuddleGraphIosTest {
 
             override suspend fun save(state: BookState) = true
         }
-        val phone = object : Phone {
-            override val output = OutputKey(OutputKind.WIRED)
-            override val taskLeftMs = 30_000L
-            override val othersSound = false
-
-            override fun activate(): Boolean = true
-
-            override fun deactivate() = Unit
-
-            override fun beginTask() = Unit
-
-            override fun endTask() = Unit
-        }
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
-        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
+        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone() }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
@@ -1359,6 +1403,234 @@ class HuddleGraphIosTest {
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
     }
 
+    /** What Kit's KJB got, in order. */
+    private val told = MutableStateFlow<List<Message>>(emptyList())
+    private val nows: List<Message.Now> get() = told.value.filterIsInstance<Message.Now>()
+
+    /** Huddle's server for what Kit is told: each message waits while [answer] is null. */
+    private fun kits(answer: StateFlow<HttpAnswer?> = MutableStateFlow(SENT)) = object : HttpPort {
+        override suspend fun exchange(request: HttpRequest): HttpAnswer {
+            if (!request.url.endsWith("/messages/send")) return HttpAnswer.Unsent
+            val given = answer.filterNotNull().first()
+            if (given == SENT) {
+                val data = Json.parseToJsonElement(checkNotNull(request.body).decodeToString()).jsonObject.getValue("data").jsonPrimitive.content
+                val opened = checkNotNull(HuddleCrypto.open(key, checkNotNull(HuddleCrypto.decode(data)), kit.outBox.encodeToByteArray()))
+                told.update { it + checkNotNull(Messages.decode(opened)) }
+            }
+            return given
+        }
+    }
+
+    /** A library of [file] alone, by default no song's bytes, called [name], and its song. */
+    private suspend fun lantern(file: ByteArray = audio(100), name: String = "Paper Lantern.mp3"): Pair<IosLibraryGraph, SongRef> {
+        befriend()
+        val library = library()
+        FileSystem.SYSTEM.write(folder / "Documents" / name) { write(file) }
+        library.repository.refresh()
+        return library to song(library).ref
+    }
+
+    /** Play [id] of [song], as the player's own tells it: where it is, [heardMs] after it began at [began]. */
+    private fun plays(id: Long, song: SongRef, began: Long, heardMs: Long, playing: Boolean = true) {
+        if (heardMs == 0L) IosHuddleGraph.played.trySend(PlayEvent.Started(id, song, began, 200_000))
+        IosHuddleGraph.played.trySend(PlayEvent.Position(id, song, began + heardMs, heardMs, playing))
+    }
+
+    @Test
+    fun `Kit is told what the player plays also of a Play before the graph is made and nothing once you listen privately or stop sharing`() = runBlocking {
+        val (library, song) = lantern()
+        favourites = listOf(song)
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        assertNull(IosHuddleGraph.made)
+        val made = launch(http = kits(), library = library)
+        assertTrue(mainUntil { nows.isNotEmpty() }, "Kit heard ${told.value}")
+        assertEquals(Triple("Paper Lantern", NowState.PLAYING, true), nows.single().let { Triple(it.song.title, it.state, it.favourite) })
+        plays(1, song, began, SharedPlays.SHARE_AFTER_MS)
+        assertTrue(mainUntil { told.value.any { it is Message.Play } }, "the play is not shared")
+        assertEquals(Triple("Paper Lantern", began, true), told.value.filterIsInstance<Message.Play>().single().let { Triple(it.song.title, it.at, it.favourite) })
+
+        assertTrue(made.huddle.listenPrivately(HuddleState.FOREVER))
+        assertTrue(mainUntil { nows.last().state == NowState.STOPPED }, "Kit still sees it play")
+        val before = told.value
+        plays(2, song, began + 60_000, 0)
+        plays(2, song, began + 60_000, SharedPlays.SHARE_AFTER_MS)
+        assertFalse(mainUntil(2.seconds) { told.value != before }, "told while you listen privately: ${told.value}")
+
+        assertTrue(made.huddle.listenPrivately(null))
+        assertTrue(made.huddle.sharePlays(kit.id, false))
+        plays(3, song, began + 120_000, 0)
+        plays(3, song, began + 120_000, SharedPlays.SHARE_AFTER_MS)
+        assertFalse(mainUntil(2.seconds) { told.value != before }, "told though you stopped sharing: ${told.value}")
+    }
+
+    @Test
+    fun `Kit sees the song's own cover once it kept playing`() = runBlocking {
+        val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
+        val (library, song) = lantern(FileSystem.SYSTEM.read(tagged) { readByteArray() })
+        launch(http = kits(), library = library)
+        val began = Clock.System.now().toEpochMilliseconds()
+        plays(1, song, began, 0)
+        // One read later than COVER_WAIT_MS goes with the song's next now, a minute on.
+        if (!mainUntil(8.seconds) { nows.any { it.cover != null } }) plays(1, song, began, SharedPlays.HEARTBEAT_MS)
+        assertTrue(mainUntil(10.seconds) { nows.any { it.cover != null } }, "no cover: $nows")
+        assertContentEquals(friendsCover(assertNotNull(AvTagReader().artwork(tagged))), nows.firstNotNullOf { it.cover }.jpeg)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a cover goes to friends square from its middle and small and what is no picture does not`() {
+        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
+        // 400 by 200: blue in the middle 200, red beside it.
+        val wide = UIGraphicsImageRenderer(CGSizeMake(400.0, 200.0), format).PNGDataWithActions {
+            UIColor.redColor.setFill()
+            UIRectFill(CGRectMake(0.0, 0.0, 400.0, 200.0))
+            UIColor.blueColor.setFill()
+            UIRectFill(CGRectMake(100.0, 0.0, 200.0, 200.0))
+        }
+        val made = assertNotNull(friendsCover(checkNotNull(wide.bytes).readBytes(wide.length.toInt())), "no cover made")
+        assertTrue(made.size <= Messages.COVER_MAX_BYTES, "${made.size} bytes")
+        val picture = checkNotNull(made.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = made.size.toULong())) })
+        assertEquals(96.0 to 96.0, picture.size.useContents { width to height })
+        val pixels = ByteArray(96 * 96 * 4)
+        pixels.usePinned {
+            val context = CGBitmapContextCreate(it.addressOf(0), 96u, 96u, 8u, 384u, CGColorSpaceCreateDeviceRGB(), CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value)
+            CGContextDrawImage(context, CGRectMake(0.0, 0.0, 96.0, 96.0), picture.CGImage)
+            CGContextRelease(context)
+        }
+        for (x in listOf(2, 48, 93)) {
+            val (red, blue) = ((48 * 96 + x) * 4).let { at -> pixels[at].toUByte().toInt() to pixels[at + 2].toUByte().toInt() }
+            assertTrue(red < 60 && blue > 190, "at $x: red $red, blue $blue")
+        }
+        assertNull(friendsCover(audio(100)))
+    }
+
+    /** KJB in front, the real player telling Huddle as the process's does, and Kit told that it plays; its server's next answers are [answer]'s. */
+    private suspend fun playing(answer: MutableStateFlow<HttpAnswer?>): IosPlayerGraph {
+        val (library, song) = lantern(FileSystem.SYSTEM.read(longSong(folder / "tones", "long-48000-0.wav")) { readByteArray() }, "Paper Lantern.wav")
+        val graph = launch(started = true, http = kits(answer), library = library)
+        val out = OfflineOutput().also { output = it }
+        val made = player(graph, listOf(song(library)), out).also { player = it }
+        made.core.switch(Move.START) { it.play(listOf(song), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        assertTrue(mainUntil { made.engine.loaded.size == 1 }, "the song is not loaded")
+        made.setPlayWhenReady(true)
+        assertTrue(mainUntil(10.seconds) { nows.size == 1 }, "Kit heard ${told.value}")
+        return made
+    }
+
+    /** Every thread of Dispatchers.IO busy till [held] is let go, as on a phone with much to read and write. */
+    @OptIn(ExperimentalForeignApi::class)
+    private fun holdIo() {
+        held.value = true
+        val busy = MutableStateFlow(0)
+        repeat(IO_THREADS) {
+            scope.launch(Dispatchers.IO) {
+                busy.update { it + 1 }
+                while (held.value) usleep(1_000u)
+            }
+        }
+        assertTrue(mainUntil { busy.value == IO_THREADS }, "${busy.value} threads held")
+        val another = scope.launch(Dispatchers.IO) {}
+        assertFalse(mainUntil(200.milliseconds) { another.isCompleted }, "Dispatchers.IO still has a thread")
+    }
+
+    @Test
+    fun `a pause in the background reaches Kit before iOS's time is given back however late the other threads are`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val player = playing(answer)
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertEquals(emptyList(), tasks, "asked for while it plays")
+        answer.value = null
+        holdIo()
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { PLAYER_DONE in calls.value }, "the player keeps its own time")
+        assertEquals(listOf("asked"), tasks, "as the player gave its own time back")
+        held.value = false
+        assertFalse(mainUntil(1.seconds) { tasks.size > 1 }, "given back before Kit was told")
+        answer.value = SENT
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    @Test
+    fun `a pause just before KJB leaves the front has iOS's time once its last sound is out however late the other threads are`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val player = playing(answer)
+        holdIo()
+        player.setPlayWhenReady(false)
+        post(UIApplicationDidEnterBackgroundNotification)
+        // Its last sound keeps KJB running till then.
+        assertTrue(mainUntil { !IosHuddleGraph.sounding.value }, "its last sound is not out")
+        assertEquals(listOf("asked"), tasks)
+        held.value = false
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    /** KJB behind the front, playing as Kit knows, the player's part told by hand: its song and when it began. */
+    private suspend fun playingBehind(answer: MutableStateFlow<HttpAnswer?>): Pair<SongRef, Long> {
+        val (library, song) = lantern()
+        launch(started = true, http = kits(answer), library = library)
+        val began = Clock.System.now().toEpochMilliseconds()
+        IosHuddleGraph.sounding.value = true
+        plays(1, song, began, 0)
+        assertTrue(mainUntil { nows.size == 1 }, "Kit heard ${told.value}")
+        post(UIApplicationDidEnterBackgroundNotification)
+        return song to began
+    }
+
+    @Test
+    fun `a pause told before its last sound is out has iOS's time once it is out`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val (song, began) = playingBehind(answer)
+        answer.value = null
+        holdIo()
+        plays(1, song, began, 4_000, playing = false)
+        assertEquals(emptyList(), tasks, "asked for while it sounds")
+        IosHuddleGraph.sounding.value = false
+        assertEquals(listOf("asked"), tasks)
+        held.value = false
+        answer.value = SENT
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    @Test
+    fun `a pause told once its last sound is out has iOS's time at once`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val (song, began) = playingBehind(answer)
+        answer.value = null
+        holdIo()
+        IosHuddleGraph.sounding.value = false
+        assertEquals(emptyList(), tasks, "asked for with nothing to finish")
+        plays(1, song, began, 4_000, playing = false)
+        assertEquals(listOf("asked"), tasks)
+        held.value = false
+        answer.value = SENT
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    @Test
+    fun `iOS's time is given back once Kit's mailbox refuses a pause in the background and with no network after its limit`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val player = playing(answer)
+        post(UIApplicationDidEnterBackgroundNotification)
+        answer.value = HttpAnswer.Answered(409, emptyMap(), """{"error":"mailbox_full"}""".encodeToByteArray())
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "refused: $tasks")
+
+        answer.value = SENT
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(10.seconds) { nows.size == 2 }, "Kit heard ${told.value}")
+        answer.value = HttpAnswer.Unsent
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { tasks.size == 3 }, "$tasks")
+        // Tried 0.5, 2.5, 7.5 and 22.5 s after the pause.
+        assertFalse(mainUntil(20.seconds) { tasks.size > 3 }, "given up too soon")
+        assertTrue(mainUntil(10.seconds) { tasks.size == 4 }, "kept with no network: $tasks")
+    }
+
     @Test
     fun `the history writes into plays db in Application Support`() = runBlocking {
         assertTrue(IosHuddleGraph.kjbFolder().toString().endsWith("/Library/Application Support/KJB"), IosHuddleGraph.kjbFolder().toString())
@@ -1404,7 +1676,7 @@ class HuddleGraphIosTest {
         assertTrue(before.huddle.setName("Rook"))
         before.close()
         val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
-        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = true) { false }
+        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, { flowOf(emptyList()) }, arguments, debug = true) { false }
         assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
         assertEquals(IosHuddleGraph.launchFolder(arguments(), debug = true), tested.folder, "the settings' folder too")
         assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
@@ -1414,7 +1686,7 @@ class HuddleGraphIosTest {
         IosHuddleGraph.close()
         FileSystem.SYSTEM.deleteRecursively(tested.folder)
 
-        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = false) { false }
+        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, { flowOf(emptyList()) }, arguments, debug = false) { false }
         assertEquals(folder, release.folder)
         assertEquals("Rook", release.huddle.state.first().name)
         assertNotNull(release.socket)
@@ -1499,6 +1771,14 @@ class HuddleGraphIosTest {
     private companion object {
         /** A song file's id, as long as the server's: a card with another is one with no file. */
         const val FILE = "song-file-paperlantern"
+
+        /** The player gave its own background time back. */
+        const val PLAYER_DONE = "the player's given back"
+
+        /** As many as Dispatchers.IO runs at once. */
+        const val IO_THREADS = 64
+
+        val SENT = HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
 
         /** An upload's end in the background, its parts aside. */
         val ENDED = listOf("asked", "files/done", "messages/send", "given back")

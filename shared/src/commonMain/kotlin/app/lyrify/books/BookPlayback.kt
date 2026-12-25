@@ -20,6 +20,9 @@ import app.lyrify.player.Speed
 import app.lyrify.player.Switched
 import app.lyrify.player.skipAmounts
 import app.lyrify.settings.PlaybackSettings
+import app.lyrify.stats.NoPlayEvents
+import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayEvents
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -220,7 +223,26 @@ fun sleepToChapterEnd(chapters: List<Chapter>, positionMs: Long): SleepTimer.ByC
 }
 
 /**
- * Whether a play of the file at [path] is a book's, for the play counter (`BookPlayFilter`): a book's part as the lyrics
+ * The player's plays for the play counter and friends sharing ([next]) without a book part's: a play whose song [isBook]
+ * when it starts is never told with the music, all its events going to the book log ([bookLog]) instead.
+ */
+class BookPlayFilter(private val next: PlayEvents, private val bookLog: PlayEvents = NoPlayEvents, private val isBook: (String) -> Boolean) : PlayEvents {
+    /** The plays of books going on, by play id. */
+    private val books = HashSet<Long>()
+
+    override fun onEvent(event: PlayEvent) {
+        if (event is PlayEvent.Started && isBook(event.song.path)) books += event.playId
+        if (event.playId in books) {
+            if (event is PlayEvent.Ended) books -= event.playId
+            bookLog.onEvent(event)
+            return
+        }
+        next.onEvent(event)
+    }
+}
+
+/**
+ * Whether a play of the file at [path] is a book's, for [BookPlayFilter]: a book's part as the lyrics
  * judge it ([isBookPart]: by [library] once it is read, else by what the path says), or, while the library is read, any
  * song of a book's [queue], as [playsAsBook] decides then: a book resumed in its queue on a cold start is no music play.
  */
