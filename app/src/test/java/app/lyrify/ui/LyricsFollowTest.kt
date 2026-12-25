@@ -557,8 +557,9 @@ class LyricsFollowTest {
     @Test(timeout = TIMEOUT_MS)
     fun whereLyricsAreNotLookedUpThePlayersPanelOffersNoSearchEither() {
         lookup = false
-        loaded.value = lantern()
-        setFull { LyricsPanel(loaded.value!!, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
+        val playing = lantern()
+        loaded.value = playing
+        setFull { LyricsPanel(playing, enabled = true, onFlipBack = {}, onSeek = {}, onPlay = {}, onRoute = {}) }
         compose.onNodeWithText(sharedWords("player_no_lyrics")).assertExists()
         compose.onAllNodesWithText(sharedWords("player_search_lyrics")).assertCountEquals(0)
         lookup = true
