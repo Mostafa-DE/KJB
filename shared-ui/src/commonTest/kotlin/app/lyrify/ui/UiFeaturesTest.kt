@@ -10,9 +10,12 @@ class UiFeaturesTest {
     private val on = UiFeatures(
         ai = true, downloads = true, tones = true, companion = true, startWhenConnected = true, widgets = true,
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
-        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true, lyricsLookup = true, selectLyrics = true,
+        huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, mediaService = true, phoneAccess = true, crashReports = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true,
     )
+
+    private val playerRows = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
 
     @Test
     fun withEveryFeatureOnTheBarOffersEveryTab() {
@@ -40,13 +43,33 @@ class UiFeaturesTest {
     }
 
     @Test
+    fun eachRowOfThePlayersMenuGoesWithItsOwnFeatureAlone() {
+        val rows = mapOf(
+            on.copy(songSheets = false) to listOf(SheetRow.ADD_TO, SheetRow.SONG_INFO),
+            on.copy(sendSongs = false) to listOf(SheetRow.SEND),
+            on.copy(suggestions = false) to listOf(SheetRow.MORE_LIKE, SheetRow.KEEP_MOOD),
+            on.copy(outputPicker = false) to listOf(SheetRow.PLAY_ON),
+            on.copy(equalizer = false) to listOf(SheetRow.EQUALIZER),
+            on.copy(tones = false) to listOf(SheetRow.TONE, SheetRow.CUT),
+            on.copy(trash = false) to listOf(SheetRow.MOVE_TO_TRASH),
+        )
+        for ((features, gone) in rows) assertEquals(gone, playerRows.filterNot(features::offers))
+    }
+
+    @Test
     fun theIphonesDockHasNoDownloadsInsightsOrBooksAndNoOtherFeatureTakesATabOff() {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
+            insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS, DockTab.entries.filter(none::offers))
+        assertEquals(playerRows, playerRows.filter(on::offers))
+        assertEquals(
+            listOf(SheetRow.SHARE, SheetRow.ALBUM, SheetRow.ARTIST, SheetRow.SPEED, SheetRow.SLEEP, SheetRow.REPEAT_PART, SheetRow.BOOKMARK, SheetRow.BOOKMARKS),
+            playerRows.filter(none::offers),
+        )
     }
 }
