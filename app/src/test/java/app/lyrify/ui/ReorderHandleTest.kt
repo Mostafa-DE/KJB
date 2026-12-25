@@ -50,7 +50,9 @@ import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.R
@@ -647,24 +649,36 @@ class ReorderHandleTest {
         assertTrue(lastButtonsClearOfAMessage(count = 2) > TOAST_HEIGHT)
     }
 
-    /**
-     * The host's Camp queue of [count] songs scrolled to its end: every heart and Take out ends above a message, so a tap
-     * meant for the last song's never lands on Undo. Gives the message's height.
-     */
+    /** The host's Camp queue of [count] songs: its last song's heart and Take out under a message. Gives the message's height. */
     private fun lastButtonsClearOfAMessage(count: Int): Dp {
         campQueue(host = true, count = count)
-        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
-        compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        val takeOut = sharedWords("camp_take_out", "Lantern Moss $count")
         // Its title and who controls it, then the songs.
-        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(count + 1)
-        settle()
-        val message = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
-        val out = compose.onNodeWithContentDescription(sharedWords("camp_take_out", "Lantern Moss $count")).getUnclippedBoundsInRoot()
-        assertTrue("Take out to ${out.bottom}, the message from ${message.top}", out.bottom <= message.top)
+        val message = messageOverTheEnd(count + 1, takeOut)
         val hearts = compose.onAllNodesWithContentDescription(sharedWords("player_not_on_phone"))
         val lowest = List(hearts.fetchSemanticsNodes().size) { hearts[it].getUnclippedBoundsInRoot().bottom }.max()
         assertTrue("the last heart to $lowest, the message from ${message.top}", lowest <= message.top)
-        return message.bottom - message.top
+        compose.onNodeWithContentDescription(takeOut).performClick()
+        settle()
+        assertEquals((1L until count).toList(), ids())
+        return message.height
+    }
+
+    /**
+     * The open list scrolled to its [last] row, then a message over it: [button], one of that row's, stays where it was and
+     * ends above the message, so a tap meant for it never lands on Undo. Gives where the message is.
+     */
+    private fun messageOverTheEnd(last: Int, button: String): DpRect {
+        compose.onNode(hasScrollToIndexAction()).performScrollToIndex(last)
+        settle()
+        val before = compose.onNodeWithContentDescription(button).getUnclippedBoundsInRoot()
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        val message = compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
+        assertEquals("the last row as the message comes", before, compose.onNodeWithContentDescription(button).getUnclippedBoundsInRoot())
+        assertTrue("$button to ${before.bottom}, the message from ${message.top}", before.bottom <= message.top)
+        return message
     }
 
     @Test(timeout = TIMEOUT_MS)

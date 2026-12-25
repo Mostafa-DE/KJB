@@ -429,8 +429,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 /**
  * A sheet's scrolling content with its [room] for a message, its toast slot ([toasts]) and its pinned footer. A drag down
  * from anywhere on them closes the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the
- * strip above (phone test 2026-11-11). A sheet with its own [list] has to keep the room itself, as that list's end
- * padding ([toastRoom]): it gets none here.
+ * strip above (phone test 2026-11-11). A sheet with its own [list] ends as one without room, and has to keep the rest of
+ * the room itself, as that list's end padding ([toastRoom] less [SHEET_END]).
  */
 @Composable
 private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, room: Boolean, content: @Composable ColumnScope.() -> Unit) {
@@ -441,7 +441,7 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
             Modifier
                 .weight(1f, fill = false)
                 .then(if (list == null) Modifier.verticalScroll(scroll) else Modifier)
-                .padding(start = padding, end = padding, top = 2.dp, bottom = if (!room) 12.dp else if (list == null) toastRoom() else 0.dp),
+                .padding(start = padding, end = padding, top = 2.dp, bottom = if (room && list == null) toastRoom() else SHEET_END),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
         if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP))
@@ -824,6 +824,9 @@ private val EMPTY_RISE = 8.dp
 
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
+
+/** The space under a sheet's content that keeps no room for a message. */
+internal val SHEET_END = 12.dp
 
 /** A sheet's handle, the sign it can be dragged away. */
 const val SHEET_HANDLE_TAG: String = "sheet handle"

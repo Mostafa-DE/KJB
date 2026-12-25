@@ -481,68 +481,61 @@ class SongMenuSheetTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun aSheetsLastRowStandsClearOfAMessageAlsoInAShortSheet() {
-        lastRowClearOfAMessage()
+    fun aLongSheetsLastRowStandsClearOfAMessage() {
+        lastRowClearOfAMessage(OpenSheet.Menu(bell.ref))
     }
 
     @Test(timeout = TIMEOUT_MS)
     @Config(fontScale = 1.5f)
-    fun aSheetsLastRowStandsClearOfAMessageInLargeWordsAlsoInAShortSheet() {
-        assertTrue(lastRowClearOfAMessage() > TOAST_HEIGHT)
+    fun aLongSheetsLastRowStandsClearOfAMessageInLargeWords() {
+        assertTrue(lastRowClearOfAMessage(OpenSheet.Menu(bell.ref)) > TOAST_HEIGHT)
     }
 
-    /**
-     * The song sheet, longer than the phone, and a selection's More, a short one, each scrolled to its end: Move to trash,
-     * their last row, ends above a message. Gives the message's height.
-     */
-    private fun lastRowClearOfAMessage(): Dp {
-        val sheets = messageOver(OpenSheet.Menu(bell.ref))
-        val (row, message) = atTheEnd("lib_move_to_trash")
-        assertTrue("the song sheet's to ${row.bottom}, the message from ${message.top}", row.bottom <= message.top)
-        compose.runOnIdle { sheets.show(OpenSheet.More(listOf(bell.ref))) }
-        settle()
-        val (short, over) = atTheEnd("lib_move_to_trash")
-        assertTrue("More's to ${short.bottom}, the message from ${over.top}", short.bottom <= over.top)
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortSheetsLastRowStandsClearOfAMessage() {
+        lastRowClearOfAMessage(OpenSheet.More(listOf(bell.ref)))
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(fontScale = 1.5f)
+    fun aShortSheetsLastRowStandsClearOfAMessageInLargeWords() {
+        assertTrue(lastRowClearOfAMessage(OpenSheet.More(listOf(bell.ref))) > TOAST_HEIGHT)
+    }
+
+    /** Move to trash, the last row of [sheet], ends above a message and takes a tap while it is up. Gives the message's height. */
+    private fun lastRowClearOfAMessage(sheet: OpenSheet): Dp {
+        val (sheets, row, message) = messageOver(sheet, "lib_move_to_trash")
+        assertTrue("the last row to ${row.bottom}, the message from ${message.top}", row.bottom <= message.top)
+        compose.onNodeWithText(sharedWords("lib_move_to_trash")).performClick()
+        compose.waitForIdle()
+        assertEquals(OpenSheet.Trash(listOf(bell.ref)), sheets.open)
         return message.height
     }
 
     @Test(timeout = TIMEOUT_MS)
     fun aSheetOfWordsKeepsNoRoomForAMessage() {
         // Song info: nothing under the message to tap, so its last line ends at the sheet's end as ever.
-        messageOver(OpenSheet.Info(bell.ref))
-        val (line, message) = atTheEnd("lib_lyrics")
+        val (_, line, message) = messageOver(OpenSheet.Info(bell.ref), "lib_lyrics")
         assertTrue("the last line to ${line.bottom}, the message from ${message.top}", line.bottom > message.top)
     }
 
-    @Test(timeout = TIMEOUT_MS)
-    fun aSheetsRowsStayWhereTheyAreAsAMessageComes() {
-        // A short sheet stands on its end: room that came with the message would lift its rows under the finger.
-        fun trash() = compose.onNodeWithText(sharedWords("lib_move_to_trash")).getUnclippedBoundsInRoot()
-        lateinit var before: DpRect
-        messageOver(OpenSheet.More(listOf(bell.ref))) {
-            settle()
-            before = trash()
-        }
-        settle()
-        assertEquals(before, trash())
-    }
-
-    /** [sheet] open with a message up, [before] run while there is none yet. */
-    private fun messageOver(sheet: OpenSheet, before: () -> Unit = {}): SongSheets {
+    /**
+     * [sheet] scrolled to its end, then a message over it: [last], its last line, stays where it was, so nothing moves under
+     * a finger. Gives the sheets, and where that line and the message are.
+     */
+    private fun messageOver(sheet: OpenSheet, last: String): Triple<SongSheets, DpRect, DpRect> {
         val toasts = ToastState()
         val sheets = SongSheets(sheet)
         compose.setContent { Shell { CompositionLocalProvider(LocalToasts provides toasts) { SongSheetsHost(sheets, ui) } } }
-        before()
-        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
-        compose.waitUntil { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
-        return sheets
-    }
-
-    /** Where [last], a row of the open sheet, and the message are once the sheet is scrolled to its end. */
-    private fun atTheEnd(last: String): Pair<DpRect, DpRect> {
+        settle()
         compose.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
         settle()
-        return compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot() to compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot()
+        val before = compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot()
+        compose.runOnIdle { compose.activity.lifecycleScope.launch { toasts.show(Toast("Back with Wren", action = "Undo")) } }
+        compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText("Back with Wren").fetchSemanticsNodes().isNotEmpty() }
+        settle()
+        assertEquals("the last line as the message comes", before, compose.onNodeWithText(sharedWords(last)).getUnclippedBoundsInRoot())
+        return Triple(sheets, before, compose.onNodeWithText("Back with Wren").getUnclippedBoundsInRoot())
     }
 
     /** The songs as a list page shows them, with its song sheets. */
