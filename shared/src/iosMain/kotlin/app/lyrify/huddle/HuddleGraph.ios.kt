@@ -142,7 +142,7 @@ class IosHuddleGraph(
     /** Sound keeps KJB running, the player's or a paused Camp's hold, so song files go on behind it (F-22): the process's is [sounding]. */
     internal val playing: StateFlow<Boolean> = MutableStateFlow(false),
     /** The player's plays without a book's, in its order: the process's are [played]. */
-    events: ReceiveChannel<PlayEvent> = Channel(),
+    private val events: ReceiveChannel<PlayEvent> = Channel(),
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -252,25 +252,26 @@ class IosHuddleGraph(
             files.start()
         }
         scope.launch { settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(files::wifiOnlyChanged) }
-        val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
-            // iOS may stop KJB soon after a pause in the background ([finishParts]), before friends are told. Taken in the
-            // step that tells the pause, while KJB still counts as playing.
-            val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
-            val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
-                huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
-            }
-            if (share != null) {
-                scope.launch {
-                    try {
-                        withTimeoutOrNull(TELLING_MS) { telling.join() }
-                    } finally {
-                        share.end()
-                    }
+    }
+
+    /** What friends are told of the plays, on the main thread ([watch]). */
+    private val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
+        // iOS may stop KJB soon after a pause in the background, before friends are told: held, and iOS asked, in the step
+        // that tells the pause, its last sound out ([playing]) or not.
+        val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
+        val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
+            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
+        }
+        if (share != null) {
+            finishParts()
+            scope.launch {
+                try {
+                    withTimeoutOrNull(TELLING_MS) { telling.join() }
+                } finally {
+                    share.end()
                 }
             }
         }
-        // On the main thread, as on Android, so an event is read as the player tells it, however busy the other threads are.
-        dispatch_async(dispatch_get_main_queue()) { scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) } }
     }
 
     /**
@@ -479,8 +480,10 @@ class IosHuddleGraph(
             sync = huddle.syncWhileInFront()
             front.value = true
         }
-        // At once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs).
+        // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
+        // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
+        scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
         scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->

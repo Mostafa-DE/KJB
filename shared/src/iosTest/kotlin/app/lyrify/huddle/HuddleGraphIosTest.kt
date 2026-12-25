@@ -1055,6 +1055,50 @@ class HuddleGraphIosTest {
         assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
     }
 
+    /** KJB behind the front, playing as Kit knows, the player's part told by hand: its song and when it began. */
+    private suspend fun playingBehind(answer: MutableStateFlow<HttpAnswer?>): Pair<SongRef, Long> {
+        val (library, song) = lantern()
+        launch(started = true, http = kits(answer), library = library)
+        val began = Clock.System.now().toEpochMilliseconds()
+        IosHuddleGraph.sounding.value = true
+        plays(1, song, began, 0)
+        assertTrue(mainUntil { nows.size == 1 }, "Kit heard ${told.value}")
+        post(UIApplicationDidEnterBackgroundNotification)
+        return song to began
+    }
+
+    @Test
+    fun `a pause told before its last sound is out has iOS's time once it is out`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val (song, began) = playingBehind(answer)
+        answer.value = null
+        holdIo()
+        plays(1, song, began, 4_000, playing = false)
+        assertEquals(emptyList(), tasks, "asked for while it sounds")
+        IosHuddleGraph.sounding.value = false
+        assertEquals(listOf("asked"), tasks)
+        held.value = false
+        answer.value = SENT
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
+    @Test
+    fun `a pause told once its last sound is out has iOS's time at once`() = runBlocking {
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val (song, began) = playingBehind(answer)
+        answer.value = null
+        holdIo()
+        IosHuddleGraph.sounding.value = false
+        assertEquals(emptyList(), tasks, "asked for with nothing to finish")
+        plays(1, song, began, 4_000, playing = false)
+        assertEquals(listOf("asked"), tasks)
+        held.value = false
+        answer.value = SENT
+        assertTrue(mainUntil { tasks == listOf("asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED), nows.map { it.state })
+    }
+
     @Test
     fun `iOS's time is given back once Kit's mailbox refuses a pause in the background and with no network after its limit`() = runBlocking {
         val answer = MutableStateFlow<HttpAnswer?>(SENT)
