@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import okio.FileSystem
@@ -38,10 +40,13 @@ import platform.AVFAudio.AVAudioSessionInterruptionTypeKey
 import platform.AVFAudio.AVAudioSessionMediaServicesWereResetNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeNotification
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonKey
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOverride
+import platform.AVFAudio.AVAudioSessionRouteChangeReasonUnknown
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
@@ -91,6 +96,18 @@ class PlayerGraphIosTest {
     /** The phone as before its first unlock: no file of the queues, the songs or the books can be read. */
     private var locked = false
 
+    /** The output the session tells. */
+    private var route = OutputKey(OutputKind.WIRED)
+
+    /** Another app's sound, or a call's, plays. */
+    private var others = false
+
+    /** Whether each question for [route] came on the main thread. */
+    private val routeAskedOnMain = mutableListOf<Boolean>()
+
+    /** Whether each task began on the main thread. */
+    private val tasksOnMain = mutableListOf<Boolean>()
+
     /** Whether the graph's dones reach the engine. */
     private var dones = true
     private var player: IosPlayerGraph? = null
@@ -109,9 +126,9 @@ class PlayerGraphIosTest {
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else fixture(it) }
 
     private inner class FakePhone : Phone {
-        override val output = OutputKey(OutputKind.WIRED)
+        override val output: OutputKey get() = route.also { routeAskedOnMain += NSThread.isMainThread }
         override val taskLeftMs = 30_000L
-        override val othersSound = false
+        override val othersSound: Boolean get() = others
 
         override fun activate(): Boolean = true.also { asked += "activate" }
 
@@ -120,6 +137,7 @@ class PlayerGraphIosTest {
         }
 
         override fun beginTask() {
+            tasksOnMain += NSThread.isMainThread
             asked += "task begins"
         }
 
@@ -206,6 +224,8 @@ class PlayerGraphIosTest {
         FileSystem.SYSTEM.deleteRecursively(folder)
 
         following = true
+        // Long enough for a tick to tell it playing: two songs of 0.3 s may both be rendered before one.
+        songs = listOf(songs[0], song("Music/long-44100-1.wav"))
         val member = player()
         member.playAll()
         until("at the last song") { member.engine.index == 1 && member.playing.value }
@@ -771,10 +791,12 @@ class PlayerGraphIosTest {
     @Test
     fun `headphones out told on a thread of iOS's own pauses and so does an interruption that tells it`() {
         val player = playingPast(1_000)
+        routeAskedOnMain.clear()
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
             post(AVAudioSessionRouteChangeNotification, AVAudioSessionRouteChangeReasonKey to AVAudioSessionRouteChangeReasonOldDeviceUnavailable)
         }
         until("paused") { !player.engine.playWhenReady }
+        assertEquals(listOf(true), routeAskedOnMain, "headphones out handled off the main thread")
         assertEquals(PausedBy.USER, player.states.pausedFor)
 
         player.setPlayWhenReady(true)
@@ -835,6 +857,23 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a song that falls back to the speaker for a reason nobody chose pauses and one sent there plays on`() {
+        val player = playingPast(1_000)
+        for ((reason, playsOn) in listOf(AVAudioSessionRouteChangeReasonNoSuitableRouteForCategory to false, AVAudioSessionRouteChangeReasonUnknown to false, null to false, AVAudioSessionRouteChangeReasonOverride to true)) {
+            route = OutputKey(OutputKind.WIRED)
+            player.setPlayWhenReady(true)
+            until("playing") { player.playing.value }
+            route = OutputKey.SPEAKER
+            post(AVAudioSessionRouteChangeNotification, *listOfNotNull(reason?.let { AVAudioSessionRouteChangeReasonKey to it }).toTypedArray())
+            output.engine.stop()
+            post(AVAudioEngineConfigurationChangeNotification)
+            until("settled after reason $reason") { !player.engine.playWhenReady || output.engine.running }
+            assertEquals(playsOn to playsOn, player.engine.playWhenReady to output.engine.running, "reason $reason")
+            if (!playsOn) assertEquals(PausedBy.USER, player.states.pausedFor, "reason $reason")
+        }
+    }
+
+    @Test
     fun `a call holds the player and its end plays on where it may and pauses where not`() {
         val player = playingPast(1_000)
         val began = arrayOf(AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
@@ -851,6 +890,56 @@ class PlayerGraphIosTest {
         post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to 0uL)
         until("paused") { !player.engine.playWhenReady }
         assertEquals(PausedBy.PHONE, player.states.pausedFor)
+    }
+
+    @Test
+    fun `a call's end told just before the front is heard before it`() {
+        val player = playingPast(1_000)
+        for (heard in listOf(true, false)) {
+            post(UIApplicationDidEnterBackgroundNotification)
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+            if (heard) until("held") { player.states.suppressed }
+            post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+            post(UIApplicationWillEnterForegroundNotification)
+            // With nothing run in between: the front alone, or the call's start alone before it, would have paused it.
+            assertEquals(false to true, player.states.suppressed to player.engine.playWhenReady, "the call's start heard before: $heard")
+        }
+    }
+
+    @Test
+    fun `a Camp plays in KJB opened right after a call's end with no leave or a services reset`() {
+        val camp = object : CampHold {
+            override val holds = true
+            override val spareMs = PhoneStates.TASK_SPARE_MS
+
+            override fun front(on: Boolean) = Unit
+
+            override fun start() = true
+
+            override fun stop() = Unit
+
+            override suspend fun callOutlived() = Unit
+        }
+        for (reset in listOf(false, true)) {
+            val scope = MainScope()
+            val states = PhoneStates(SlotEngine(SlotEngineTest.FakeNodeGraph(), object : SlotListener {}), FakePhone(), scope, player = {}, rebuild = {}, refused = {}, nowMs = { 0 }, log = {}, camp = camp)
+            val notices = phoneNotices(states) {}
+            post(UIApplicationDidEnterBackgroundNotification)
+            if (reset) {
+                post(AVAudioSessionMediaServicesWereResetNotification)
+            } else {
+                others = true
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+                pump()
+                post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to 0uL)
+            }
+            post(UIApplicationWillEnterForegroundNotification)
+            pump()
+            others = false
+            assertTrue(states.campPlay(), "services reset: $reset")
+            notices.forEach { NSNotificationCenter.defaultCenter.removeObserver(it) }
+            scope.cancel()
+        }
     }
 
     @Test
@@ -903,6 +992,17 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `the front lost told on another thread reaches the player on the main one`() {
+        val player = playingPast(1_000)
+        player.setPlayWhenReady(false)
+        asked.clear()
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { post(UIApplicationDidEnterBackgroundNotification) }
+        until("given back") { "task ends" in asked }
+        assertEquals(listOf(true), tasksOnMain, "the front handled off the main thread")
+        assertEquals(listOf("task begins", "deactivate, engine running false", "task ends"), asked)
+    }
+
+    @Test
     fun `a queue that ends in the background gives the session back and so does one with no song to read`() {
         front = false
         val player = player()
@@ -932,6 +1032,34 @@ class PlayerGraphIosTest {
         expired()
         assertEquals(PausedBy.PHONE to false, player.states.pausedFor to player.engine.playWhenReady)
         assertEquals("task ends", asked.last())
+    }
+
+    @Test
+    fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile or before`() {
+        // Long enough for a tick to tell it playing, as above.
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val first = player()
+        first.playAll()
+        first.setPlayWhenReady(false)
+        until("the queue stored") { FileSystem.SYSTEM.exists(folder / "queues.json") }
+        closed()
+
+        for ((inFront, waiting) in listOf(true to listOf("task begins", "deactivate, engine running false"), false to listOf("task begins"))) {
+            front = inFront
+            asked.clear()
+            val player = player(read = false)
+            until("the queues read") { player.core.ready.value }
+            player.setPlayWhenReady(true)
+            if (inFront) post(UIApplicationDidEnterBackgroundNotification)
+            pump()
+            assertEquals(waiting, asked)
+            assertEquals(false, player.engine.playWhenReady)
+            library.value = Library.of(songs, Settings())
+            until("playing") { player.playing.value }
+            assertEquals(songs.size, player.engine.loaded.size)
+            assertEquals(waiting + listOf("activate", "task ends"), asked)
+            closed()
+        }
     }
 
     @Test

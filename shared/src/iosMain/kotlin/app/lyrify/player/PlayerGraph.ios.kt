@@ -68,7 +68,7 @@ class IosPlayerGraph internal constructor(
     campSpeed: StateFlow<Speed?> = MutableStateFlow(null),
     /** The phone, told what to call when iOS ends the background task early. */
     newPhone: (() -> Unit) -> Phone = ::IosPhone,
-    /** KJB is in front as the player is made. */
+    /** KJB is in front as the player is made; false also at a launch the person made, if iOS tells the front only after it. */
     front: Boolean = true,
 ) {
     private val log: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }
@@ -111,7 +111,8 @@ class IosPlayerGraph internal constructor(
         scope,
         player = ::drive,
         rebuild = ::rebuild,
-        refused = { log("a Play refused: a call holds the sound") },
+        // IosPhone logs iOS's code just before.
+        refused = { inCall -> log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}") },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
         front = front,
