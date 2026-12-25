@@ -718,6 +718,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
             Res.string.huddle_privacy_address,
             Res.string.huddle_privacy_camp.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_songs.takeIf { features.camp },
             Res.string.huddle_privacy_camp_open.takeIf { features.camp },
             Res.string.huddle_privacy_camp_files.takeIf { features.camp },
             Res.string.huddle_privacy_camp_requests.takeIf { features.camp },

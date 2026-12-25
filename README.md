@@ -145,28 +145,30 @@ gets covers from the Cover Art Archive and archive.org.
   you invite with, if any. Anyone who has the link can read that.
 - When you send one song, its file goes too, unless you turn off Send the song file too. A song file is locked on your
   phone with a key that goes only to the friends you send it to, kept on KJB's storage for 3 days at most, and deleted
-  once they have it. The storage sees its size and the address of your phone and theirs, never the song. Its synced
-  lyrics go with it, locked, marked if your phone knows that KJB's AI made them.
+  once they have it. The storage sees its size, and the address and KJB's version of your phone and theirs, never the
+  song. Its synced lyrics go with it, locked, marked if your phone knows that KJB's AI made them.
 - In a Camp, what you do goes locked to its host, and the host's phone passes most of it on to everyone in it, also to
   people who aren't your friends: your name and random number, whether you are there, away, getting the song or grabbing
-  a drink, the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated
-  with a note, reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join. The
-  host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp
-  needs to keep in step.
+  a drink, whether the host lets you control the music, whether your KJB can take friend requests from people in it, the
+  songs that play and come next, who added each and whether it is one of their favourites, songs dedicated with a note,
+  reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join. The host also gets
+  the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in
+  step.
   While friends can join a Camp or ask to, its host's friends are told that it is on and what is playing. Then the
   friends you share your plays with also see that you are in it.
 - A Camp sends song files by itself. The host's phone sends a song to anyone in the Camp who doesn't have it, unless
-  the host turned off Send songs friends don't have. A song you add goes to the host if they don't have it.
+  the host turned off Send songs friends don't have. A song you add goes to the host if they don't have it. A song's
+  synced lyrics go with it, locked, if the KJB that gets it can read them.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,
   never from whom, or what your friend sent. On Android the wake-up is empty, and KJB then fetches what came from its
   own server, locked. On iPhone Apple's push service delivers it, it always says the same, and KJB fetches what came
   once you open it. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
 - Your friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. The server
-  passes it to Google to wake your phone and never stores it; it keeps only a fingerprint of it in memory for a while,
-  to count wake-ups. To give your phone that address, Google is told which version of KJB you have and, on Android, the
-  phone's brand, model and Android version, what kind of device it is and which app installed KJB; on iPhone, its
-  model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple gives your
-  phone for wake-ups.
+  passes it to Google to wake your phone and never stores it; it keeps only a fingerprint of it in memory until it next
+  restarts, to count wake-ups. To give your phone that address, Google is told which version of KJB you have and, on
+  Android, the phone's brand, model and Android version, what kind of device it is and which app installed KJB; on
+  iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
+  gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
 - When a friend taps Get your copy on a song, KJB asks you first, unless you set Settings > Huddle > Song requests from
   friends to Send automatically. If you don't have the song, your phone tells them so by itself. It also tells a friend
   who sends you a song file whether you already have the song.
