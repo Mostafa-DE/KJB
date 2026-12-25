@@ -40,6 +40,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -768,6 +769,7 @@ class ChromeTest {
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
         override val songTools: SongTools? get() = error("ChromeTest opens no song sheet")
+        override val deleteSongs: (suspend (List<Song>) -> Deleted?)? get() = error("ChromeTest opens no song sheet")
 
         override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = error("ChromeTest shares nothing")
 

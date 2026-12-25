@@ -39,6 +39,7 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -140,6 +141,9 @@ class AndroidUiGraph(
     override val chapterReader: ChapterReader get() = Media3Chapters(context)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output
+
+    /** None: Move to trash ([SongTools.rememberMoveToTrash]). */
+    override val deleteSongs: (suspend (List<Song>) -> Deleted?)? = null
 
     override val songTools: SongTools = object : SongTools {
         @Composable

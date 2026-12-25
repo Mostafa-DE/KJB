@@ -8,7 +8,9 @@ import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
+import app.lyrify.library.originOf
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -486,6 +488,19 @@ class PhoneFilesIosTest {
         phone.lyrics(path, lantern, sent)
         assertEquals(listOf("Wren - Paper Lantern.lrc", "Wren - Paper Lantern.mp3"), names())
         assertEquals(sent, phone.lyricsOf(path, lantern.durationMs))
+    }
+
+    @Test
+    fun `a friend's lyrics go when their song is deleted and the person's own stay`() = runBlocking {
+        write("Tide Bell.mp3", bytes)
+        write("Low Sun.mp3", bytes)
+        write("Low Sun.lrc", "mine".encodeToByteArray())
+        phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED))
+        assertEquals(listOf("Low Sun.lrc", "Low Sun.mp3", "Tide Bell.lrc", "Tide Bell.mp3"), names())
+
+        val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow(), originOf = ::originOf)
+        assertEquals(0, source.delete((source.read() as SongsRead.Songs).songs)?.left)
+        assertEquals(listOf("Low Sun.lrc"), names())
     }
 
     @Test

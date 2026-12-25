@@ -39,6 +39,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -631,6 +632,30 @@ class PlayerShellIosTest {
         onNode(hasContentDescription("AirPlay")).assertExists()
         assertEquals(emptyList(), words().filter { "output picker" in it || it == "Play on" })
         assertEquals(asked, player.asked.toList())
+    }
+
+    @Test
+    fun aSongDeletedFromThePlayersMenuIsTheOneTheMenuWasOpenedOnThoughTheNextPlaysByThen() = runComposeUiTest {
+        val deleted = mutableListOf<Song>()
+        val iphone = graph()
+        show(object : UiGraph by iphone {
+            override val deleteSongs: suspend (List<Song>) -> Deleted? = { songs -> Deleted(songs.map { it.ref }, left = 0).also { deleted += songs } }
+        })
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        tap(hasContentDescription("More options") and inPlayer)
+        waitFor(hasText("Delete from phone"))
+        settle()
+        runOnUiThread { player.play(music.map { it.ref }, 1, SongsTabSource) }
+        waitUntil("Paper Lantern plays", 5_000) { player.ui.value?.song == lantern }
+        settle()
+        onNode(hasText("Delete from phone")).performScrollTo().performClick()
+        waitFor(hasText("Delete “Tide Line”?"))
+        onNode(hasText("Delete from phone") and hasClickAction()).performClick()
+        waitUntil("it is deleted", 5_000) { deleted.isNotEmpty() }
+        assertEquals(listOf(tide), deleted)
     }
 
     @Test

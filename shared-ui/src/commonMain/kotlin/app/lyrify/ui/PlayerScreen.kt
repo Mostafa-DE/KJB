@@ -72,6 +72,7 @@ import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -80,6 +81,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.onLiveCamp
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.book_no_lyrics
@@ -275,7 +277,7 @@ fun PlayerView(settings: Settings) {
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 ) {
-                    if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
+                    if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, settings.library, lyricsShare, onClose = close, onRoute = { row, about, lyrics -> extras.route(row, ui, settings.library, lyrics, about) }, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
                     CampBars()
                     Box(Modifier.weight(1f).onGloballyPositioned { details.value = it }) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
@@ -418,11 +420,11 @@ private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, Sh
 /**
  * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Outside a
  * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows
- * ([PlayerFrame]).
+ * ([PlayerFrame]). The menu stays about the song it was opened on when the next one begins under it ([onRoute]'s `about`).
  */
 @Composable
-private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit, onCamp: (() -> Unit)?) {
-    var menu by remember { mutableStateOf(false) }
+private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: LyricsShare?, onClose: () -> Unit, onRoute: (PlayerRoute, about: PlayerUi, lyrics: LyricsShare?) -> Unit, onCamp: (() -> Unit)?) {
+    var menu by remember { mutableStateOf<PlayerUi?>(null) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -446,9 +448,15 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         onCamp?.let { CampfireButton(it) }
-        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = true })
+        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = ui })
     }
-    if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onDismiss = { menu = false }, onRoute = onRoute)
+    menu?.let { opened ->
+        val about = if (opened.item.uid == ui.item.uid) ui else ui.copy(item = opened.item, song = opened.song, opened = opened.opened)
+        val path = about.item.song.path
+        val book = knownBookPart(path, about.library)
+        val lyrics = if (about === ui) lyricsShare else if (book != false) null else LocalUiGraph.current.rememberLyricsShare(path, LocalLedger.current.value.entries[path])
+        PlayerMenuSheet(ui, shownTitle(about, names), lyrics, makesTone(book), cutsSong(about.song, book), onDismiss = { menu = null }, onRoute = { onRoute(it, about, lyrics) }, song = about.song)
+    }
 }
 
 /**
@@ -456,7 +464,7 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
  * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu; Play on leaves it open where the
  * system's own button is its tile ([UiGraph.outputButton]). "Song info and tags" opens Song info, which has Edit tags at its
  * foot. A file another app opened has no head, as it is not in the library. No row whose feature is off ([UiGraph.offers]),
- * nor Share's Lyrics, a song sheet too.
+ * nor Share's Lyrics, a song sheet too. Its head and the rows that take the song are [song]'s, the rest what plays ([ui]).
  */
 @Composable
 private fun PlayerMenuSheet(
@@ -468,11 +476,11 @@ private fun PlayerMenuSheet(
     onDismiss: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
     camp: Boolean = false,
+    song: Song? = ui.song,
 ) {
     val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
     val connection = remember(graph) { graph.player }
-    val song = ui.song
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
     val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()

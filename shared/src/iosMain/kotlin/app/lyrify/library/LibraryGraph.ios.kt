@@ -10,6 +10,7 @@ import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
+import app.lyrify.player.PlayerCore
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -22,6 +23,7 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
@@ -30,6 +32,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -95,6 +98,7 @@ class IosLibraryGraph internal constructor(
         move = ::moveWithoutReplacing,
         originOf = ::originOf,
         keepOrigin = ::keepOrigin,
+        log = phoneLog,
     )
 
     val repository = LibraryRepository(
@@ -138,6 +142,21 @@ class IosLibraryGraph internal constructor(
 
     init {
         scope.launch { repository.keepLooking(nextLook) }
+    }
+
+    /**
+     * Deletes [songs] for good ([FolderSource.delete]), then as on Android after its trash: they leave [player]'s queues, all
+     * at once, and [playlists] with Favourites. The library is read again. It finishes though the page that asked goes.
+     */
+    suspend fun delete(songs: List<Song>, player: PlayerCore, playlists: PlaylistStore): Deleted? = withContext(NonCancellable) {
+        val deleted = withContext(Dispatchers.IO) { source.delete(songs) }
+        val gone = deleted?.songs.orEmpty().map { it.path }.toSet()
+        if (gone.isNotEmpty()) {
+            withContext(Dispatchers.Main) { player.trashed(gone) }
+            if (!playlists.forget(gone)) phoneLog("delete: the playlists aren't saved")
+        }
+        repository.refresh()
+        deleted
     }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
