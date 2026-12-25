@@ -67,10 +67,19 @@ import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import platform.Network.nw_interface_type_cellular
+import platform.Network.nw_path_get_status
+import platform.Network.nw_path_monitor_cancel
+import platform.Network.nw_path_monitor_create_with_type
+import platform.Network.nw_path_monitor_set_queue
+import platform.Network.nw_path_monitor_set_update_handler
+import platform.Network.nw_path_monitor_start
+import platform.Network.nw_path_status_satisfied
 import platform.Network.nw_path_t
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
+import platform.darwin.dispatch_get_main_queue
 import platform.posix.chmod
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -863,11 +872,11 @@ class HuddleGraphIosTest {
         assertEquals(listOf(ids[7], ids[6]), server.sent.value.takeLast(2), "the song playing, then the one sent before it")
     }
 
-    /** Wren hosting a Camp of Kit and Auk, on a graph with [http] and [sockets]; the music is a [FakePlayer]'s. */
-    private suspend fun camped(http: HttpPort, sockets: SocketPort): IosHuddleGraph {
+    /** Wren hosting a Camp of Kit and Auk, on the [graph]; the music is a [FakePlayer]'s. */
+    private suspend fun camped(graph: () -> IosHuddleGraph): IosHuddleGraph {
         val friends = listOf("kit", "auk").map { kit.copy(id = "f-$it", name = it, outBox = "out-$it", inBox = "in-$it", joinId = "join-$it", self = "s-$it", level = Messages.LEVEL) }
         befriend(friends = friends)
-        val made = graph(http = http, sockets = sockets)
+        val made = graph()
         val boot = { sinceBootNanos() / 1_000_000 }
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), "h-lantern", 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(friends.map { it.id }, CampSettings()))
@@ -1006,7 +1015,7 @@ class HuddleGraphIosTest {
                 }
             }
         }
-        val made = camped(http, KtorSockets())
+        val made = camped { graph(http = http) }
         val now = checkNotNull(made.camp.serverNow())
         assertTrue(now - 1_800_000_000_000 in 0L..60_000L, "the server's time on the clock since boot: $now")
 
@@ -1057,7 +1066,7 @@ class HuddleGraphIosTest {
         val clocked = HttpPort { request ->
             if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else http.exchange(request)
         }
-        val made = camped(clocked, sockets)
+        val made = camped { graph(http = clocked, sockets = sockets) }
         // More than one, should this Mac itself stand still for long enough to be a freeze.
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > dropped.value } }, "the Camp holds the live link")
         val (links, drops) = opened.value to dropped.value
@@ -1073,6 +1082,58 @@ class HuddleGraphIosTest {
             "the one it had is dropped",
         )
         assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > links } }, "a new one opens")
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a live Camp reads the server's clock afresh on a new network and on none lost or unchanged`() = runBlocking {
+        val clocks = MutableStateFlow(0)
+        val http = SongServer(1)
+        val clocked = HttpPort { request ->
+            if (request.url.endsWith("/clock")) {
+                clocks.update { it + 1 }
+                HttpAnswer.Answered(200, emptyMap(), """{"now":${1_800_000_000_000 + sinceBootNanos() / 1_000_000}}""".encodeToByteArray())
+            } else {
+                http.exchange(request)
+            }
+        }
+        var tell: ((nw_path_t) -> Unit)? = null
+        val made = camped {
+            launch(http = clocked, paths = { heard ->
+                tell = heard
+                {}
+            })
+        }
+        // No Mac has a mobile network: that one is a network lost.
+        var here: nw_path_t = null
+        var lost: nw_path_t = null
+        val mobile = nw_path_monitor_create_with_type(nw_interface_type_cellular)
+        nw_path_monitor_set_update_handler(mobile) { lost = it }
+        nw_path_monitor_set_queue(mobile, dispatch_get_main_queue())
+        nw_path_monitor_start(mobile)
+        val end = pathMonitor { here = it }
+        assertTrue(mainUntil { tell != null && here != null && lost != null }, "both networks told")
+        nw_path_monitor_cancel(mobile)
+        end()
+        assertEquals(listOf(true, false), listOf(here, lost).map { nw_path_get_status(it) == nw_path_status_satisfied })
+
+        // The samples so far, once none has come for a second: the later ones of a Camp come every 30 s.
+        suspend fun quiet(): Int {
+            var so = clocks.value
+            while (withTimeoutOrNull(1_000) { clocks.first { it != so } } != null) so = clocks.value
+            return so
+        }
+        val joined = quiet()
+        val network = checkNotNull(tell)
+        network(lost)
+        assertEquals(joined, quiet(), "the network KJB started on")
+        network(here)
+        assertNotNull(withTimeoutOrNull(5_000) { clocks.first { it > joined } }, "a new network")
+        val moved = quiet()
+        network(here)
+        network(lost)
+        assertEquals(moved, quiet(), "the same one again and none")
+        assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
     }
 
     @Test
