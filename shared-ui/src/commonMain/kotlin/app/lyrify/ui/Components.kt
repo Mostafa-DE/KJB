@@ -391,7 +391,7 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
  * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Out of sight and still
  * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering
- * nothing, unless work that began as it slid away is over by then.
+ * nothing, unless work that began as it slid away is over by then. Nothing puts it away before it has been in sight once.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -403,7 +403,9 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val canHide by rememberUpdatedState(dismissible)
     // Material keeps the first one it got for a drag.
     val dismiss by rememberUpdatedState(onDismiss)
-    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
+    // Once in sight, for good: a second tap on the ask before it doesn't answer one nobody saw.
+    var shown by remember { mutableStateOf(false) }
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide && shown || it != SheetValue.Hidden })
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Set by its dismissal, cleared by the watcher below: a second tap meanwhile answers nothing.
@@ -444,7 +446,10 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         SheetWindowExit()
         Column(
             Modifier
-                .onGloballyPositioned { inSight = it.positionInRoot().y < it.findRootCoordinates().size.height }
+                .onGloballyPositioned {
+                    inSight = it.positionInRoot().y < it.findRootCoordinates().size.height
+                    if (inSight) shown = true
+                }
                 .layout { measurable, constraints ->
                     val gap = top + SHEET_GAP.roundToPx()
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
