@@ -8,7 +8,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -84,7 +87,7 @@ class ComponentsIosTest {
                 }
             }
         }
-        // Each move is a frame of 16 ms, in dp. Past 56 dp Material closes at any speed over 0, so only the flick needs the true one.
+        // In dp. Past 56 dp Material closes at any speed over 0; short of them, as the flick is, only at a true one.
         val pulls = listOf(
             Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
             Triple("a quick flick of 66 dp, the sheet short of its 56", List(6) { 11 }, true),
@@ -94,12 +97,7 @@ class ComponentsIosTest {
         val closed = pulls.associate { (pull, moves) ->
             open = true
             waitForIdle()
-            onNodeWithText("Notes").performTouchInput {
-                down(topCenter + Offset(0f, 20.dp.toPx()))
-                moves.forEach { moveBy(Offset(0f, it.dp.toPx())) }
-                up()
-            }
-            waitForIdle()
+            pullBy(onNodeWithText("Notes"), { topCenter + Offset(0f, 20.dp.toPx()) }, moves.map { it * density.density })
             pull to !open
         }
         assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
@@ -119,4 +117,21 @@ class ComponentsIosTest {
         onNodeWithText("From Wren").assertExists()
         onNodeWithText("NEW").assertExists()
     }
+}
+
+/**
+ * A finger down on [node] at [from], moved down by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
+ * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>) {
+    mainClock.autoAdvance = false
+    node.performTouchInput { down(from()) }
+    moves.forEach { move ->
+        node.performTouchInput { moveBy(Offset(0f, move)) }
+        waitForIdle()
+    }
+    node.performTouchInput { up() }
+    mainClock.autoAdvance = true
+    waitForIdle()
 }
