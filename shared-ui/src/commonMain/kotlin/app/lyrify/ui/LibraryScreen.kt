@@ -67,6 +67,7 @@ import app.lyrify.sharedui.lib_queues_count
 import app.lyrify.sharedui.lib_show
 import app.lyrify.sharedui.lib_show_all
 import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.lib_sort
 import app.lyrify.sharedui.lib_sort_filter
 import app.lyrify.sharedui.lib_tab_hold
 import app.lyrify.sharedui.lib_your_playlists
@@ -401,31 +402,34 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         }
     }
     if (sorting) {
+        val filters = graph.features.lyricsLookup
         // Counted off the main thread on each ledger write while the sheet is open, each told apart by which ledger it is.
-        val counts by produceState<Map<LyricsFilter, Int>?>(null, library) {
-            snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
+        val counts by produceState<Map<LyricsFilter, Int>?>(if (filters) null else emptyMap(), library) {
+            if (filters) snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
         }
         // Opened once counted, a few milliseconds: no chip widens as its count comes while the sheet slides in (council
         // round 3).
         val counted = counts ?: return
         SortSheet(
-            title = stringResource(Res.string.lib_sort_filter),
+            title = stringResource(if (filters) Res.string.lib_sort_filter else Res.string.lib_sort),
             options = songSorts().map { it to stringResource(it.words) },
             selected = settings.songSort,
             onSelect = { sort -> change { if (sort == it.library.songSort) it else it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
             SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songSort = it.library.shownWith(graph.features).songSort, songReversed = reversed)) } }
-            SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                LyricsFilter.entries.forEach { filter ->
-                    LyrifyChip(
-                        selected = settings.songFilter == filter,
-                        onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
-                        role = Role.RadioButton,
-                        count = counted[filter],
-                    ) {
-                        Text(stringResource(filter.words), maxLines = 1)
+            if (filters) {
+                SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LyricsFilter.entries.forEach { filter ->
+                        LyrifyChip(
+                            selected = settings.songFilter == filter,
+                            onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
+                            role = Role.RadioButton,
+                            count = counted[filter],
+                        ) {
+                            Text(stringResource(filter.words), maxLines = 1)
+                        }
                     }
                 }
             }
