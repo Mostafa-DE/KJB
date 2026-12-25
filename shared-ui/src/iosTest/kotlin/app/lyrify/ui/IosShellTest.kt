@@ -491,6 +491,7 @@ class IosShellTest {
             graph.unlock()
             // Read again on its backoff, up to 30 s between two tries (ReadAgain).
             waitFor(hasText("Rook invites you to Huddle"), timeout = 40_000)
+            assertEquals("Couldn't read Huddle", toasts.current?.toast?.text, "its own time, whatever the sheet does")
         } finally {
             graph.close()
         }
@@ -715,14 +716,21 @@ class IosShellTest {
             waitFor(hasText("Invite a friend"))
             waitForIdle()
             assertEquals(0, graph.noticeAsks, "with no friend")
-            runBlocking { assertIs<Accepted.Joined>(graph.huddle.accept(checkNotNull(graph.huddle.parse(inviteLink("Wren"))))) }
-            runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.huddleNotificationsAsked == true } }
+            val wren = runBlocking { assertIs<Accepted.Joined>(graph.huddle.accept(checkNotNull(graph.huddle.parse(inviteLink("Wren"))))) }.friend
+            // The mark the ask stores makes KJB look again.
+            runCatching { waitUntil(timeoutMillis = 10_000) { graph.noticeLooks > 0 } }
             waitForIdle()
+            val looks = graph.noticeLooks
+            assertTrue(looks > 0, "looked again for the stored mark")
             assertEquals(1, graph.noticeAsks, "with Wren there")
-            // The mark just stored looks again, and so does the screen with another friend: still once.
+            // So does a friend where there was none.
+            runBlocking { assertTrue(graph.huddle.remove(wren.id)) }
+            waitFor(hasText("Your Huddle has room for friends"))
             runBlocking { assertIs<Accepted.Joined>(graph.huddle.accept(checkNotNull(graph.huddle.parse(inviteLink("Kit"))))) }
-            runCatching { waitUntil(timeoutMillis = 2_500) { graph.noticeAsks > 1 } }
-            assertEquals(1, graph.noticeAsks, "with Kit there too")
+            runCatching { waitUntil(timeoutMillis = 10_000) { graph.noticeLooks > looks } }
+            waitForIdle()
+            assertTrue(graph.noticeLooks > looks, "looked again for Kit")
+            assertEquals(1, graph.noticeAsks, "with Kit there after Wren")
         } finally {
             graph.close()
         }
@@ -816,8 +824,12 @@ internal class OfflineGraph(
     var noticeAsks = 0
         private set
 
+    /** Times KJB asked whether iOS has its answer: each look of the ask to notify once its mark is stored. */
+    var noticeLooks = 0
+        private set
+
     // As iOS answers until its question is.
-    override suspend fun noticesUndecided() = true
+    override suspend fun noticesUndecided() = true.also { noticeLooks++ }
 
     @Composable
     override fun rememberNoticeAsk(): () -> Unit = { noticeAsks++ }
