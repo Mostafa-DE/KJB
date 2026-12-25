@@ -131,6 +131,8 @@ class NavStateTest {
         assertEquals(NavState(DockTab.PLAYLISTS, views = listOf(FullScreen.Player)), under.state)
         under.close(FullScreen.Player)
         assertEquals(NavState.start(DockTab.PLAYLISTS), under.state)
+        // With nothing before it, Library.
+        assertEquals(NavState(DockTab.LIBRARY, views = listOf(FullScreen.Player)), Navigator(NavState(DockTab.TOOLS, views = listOf(FullScreen.Player)), offers = ::noTools).state)
         // With a page of its own it is a place to go back to.
         val left = Navigator(NavState.start(DockTab.LIBRARY), offers = ::noTools)
         left.open(Page.Huddle())

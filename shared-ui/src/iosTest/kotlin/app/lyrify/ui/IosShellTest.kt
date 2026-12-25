@@ -571,7 +571,7 @@ class IosShellTest {
      * Past the library's own looks, each 3 s after a change, which would find the song too. Tags that can't be read, as here,
      * are tried again at the first of them, and that is a change as well.
      */
-    private fun ComposeUiTest.copyIn(name: String) {
+    private fun ComposeUiTest.waitForTheLastLook() {
         val library = IosLibraryGraph.graph().repository.state
         var last = library.value
         var since = TimeSource.Monotonic.markNow()
@@ -582,7 +582,19 @@ class IosShellTest {
             }
             since.elapsedNow() > 5.seconds
         }
+    }
+
+    private fun ComposeUiTest.copyIn(name: String) {
+        waitForTheLastLook()
         FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+    }
+
+    private fun ComposeUiTest.pullDown(from: SemanticsMatcher) {
+        onNode(from).performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
     }
 
     @Test
@@ -620,11 +632,32 @@ class IosShellTest {
         skipSetup()
         waitFor(hasText("No songs yet"))
         copyIn("Tide")
-        onNodeWithText("No songs yet").performTouchInput {
-            down(center)
-            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
-            up()
+        pullDown(hasText("No songs yet"))
+        val tide = hasContentDescription("Tide, No artist", substring = true) and onScreen
+        waitFor(tide)
+        // From a song's row too.
+        copyIn("Glass")
+        pullDown(tide)
+        waitFor(hasContentDescription("Glass, No artist", substring = true))
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun aLibraryThatCouldNotBeReadIsThereOnceItsPageIsPulledDown() = runComposeUiTest {
+        FileSystem.SYSTEM.write(own.songs / "Tide.mp3") { writeUtf8("Tide") }
+        chmod(own.songs.toString(), 0u)
+        own.start()
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
         }
+        skipSetup()
+        waitFor(hasText("Can't read your songs"))
+        waitForTheLastLook()
+        chmod(own.songs.toString(), 0x1C0u) // 0700
+        pullDown(hasText("Can't read your songs"))
         waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
 
