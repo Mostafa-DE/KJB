@@ -389,7 +389,7 @@ data class UiFeatures(
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till its pages come. */
+    /** Books: Library's tab and the bar's, and Mark as book in a folder's menu. */
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,

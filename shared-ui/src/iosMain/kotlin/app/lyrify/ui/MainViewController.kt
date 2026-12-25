@@ -80,7 +80,7 @@ fun MainViewController(): UIViewController {
 /**
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
- * Playlists (U4b), Search (U4d), Huddle (U2h-a) and Queues (U3h) have their screens; any other tab offered shows its
+ * Playlists (U4b), Search (U4d), Huddle (U2h-a), Queues and Books (U3h) have their screens; any other tab offered shows its
  * header until its screens come (u-plan.md U2b), Huddle at its end. Over the bar is the Now bar, which opens the player
  * (U3h). Tools is not offered until its rows come ([UiFeatures.tools]). The
  * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
@@ -157,6 +157,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                         DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.QUEUES -> QueuePage(Page.Queues, root = true)
+                                        DockTab.BOOKS -> BooksPage()
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
                                         else -> MainTopBar(shown.tab, under = false, backdrop = null)
@@ -229,8 +230,14 @@ private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
     }
     is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
     is Page.QueuePages -> { { QueuePage(page) } }
+    Page.Bookmarks -> {
+        {
+            val nav = LocalNavigator.current
+            BookmarksPage { nav.back() }
+        }
+    }
     is Page.ListeningPages, is Page.SuggestionPages,
-    is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
+    is Page.Songs, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
     is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
     is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,
     is Page.BottomBar, is Page.WidgetSettings, Page.Licences, is Page.Licence,

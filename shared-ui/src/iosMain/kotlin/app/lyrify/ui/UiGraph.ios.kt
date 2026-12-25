@@ -114,7 +114,7 @@ internal object IosUiGraph : UiGraph {
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
         insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-        books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+        books = true, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
         lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
     )
 
@@ -182,8 +182,7 @@ internal object IosUiGraph : UiGraph {
 
     override val books: BookStore get() = IosBooks.store()
 
-    /** Never asked: no Books tab on the iPhone yet. */
-    override fun readChapters(book: Book) = Unit
+    override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
     override val output: StateFlow<OutputKey> = MutableStateFlow(OutputKey.SPEAKER)
 
