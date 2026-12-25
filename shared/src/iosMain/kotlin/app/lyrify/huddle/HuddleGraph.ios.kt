@@ -287,21 +287,15 @@ class IosHuddleGraph(
         watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
     }
 
-    /** Null till :shared-ui's launch gives it ([show]). */
-    @Volatile
+    /** Null till :shared-ui's launch gives it, with the job that tells it of knocks ([show]). Main thread only. */
     private var notices: OwnNotices? = null
+    private var knocks: Job? = null
 
     init {
-        // Behind the front with a live Camp KJB holds its link, so the server sends this phone no notification: KJB's own then.
+        // The server sends no notification for what KJB reads over a link it holds. In front as it is read (Android's rule)
+        // or as it would show, it needs none.
         huddle.plug { friend, message ->
-            if (noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) { if (!front.value) notices?.sent() }
-        }
-        scope.launch(Dispatchers.Main) {
-            var asking = emptySet<String>()
-            camp.view.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
-                if (now.isEmpty()) notices?.knockOver() else if (!front.value && !asking.containsAll(now)) notices?.knocked()
-                asking = now
-            }
+            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) { if (!front.value) notices?.sent() }
         }
     }
 
@@ -309,6 +303,15 @@ class IosHuddleGraph(
     fun show(notices: OwnNotices) {
         this.notices = notices
         if (front.value) notices.opened()
+        knocks?.cancel()
+        knocks = scope.launch(Dispatchers.Main) {
+            var asking = emptySet<String>()
+            camp.view.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+                // Told at the start too, when nobody asks: one that a KJB iOS ended left behind goes.
+                if (now.isEmpty()) notices.knockOver() else if (!front.value && !asking.containsAll(now)) notices.knocked()
+                asking = now
+            }
+        }
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */

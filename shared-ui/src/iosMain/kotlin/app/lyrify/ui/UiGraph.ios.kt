@@ -113,6 +113,7 @@ import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationRequest
 import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
@@ -169,7 +170,7 @@ internal object IosUiGraph : UiGraph {
 
     override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
-    /** None till I5's notices: nothing to keep quiet. */
+    /** Nothing to do: KJB's own notifications ask the graph's own front ([IosHuddleGraph.show]). */
     override fun huddleInFront(): Job = Job()
 
     /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
@@ -448,6 +449,9 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
 internal class IosNotices(private val sent: String, private val knock: String) : OwnNotices {
     private val center get() = UNUserNotificationCenter.currentNotificationCenter()
 
+    /** The ids that may show now. Main thread only. */
+    private val wanted = mutableSetOf<String>()
+
     override fun sent() = add(SENT, sent)
 
     override fun knocked() = add(KNOCK, knock)
@@ -457,15 +461,21 @@ internal class IosNotices(private val sent: String, private val knock: String) :
     override fun opened() = remove(SENT, KNOCK)
 
     private fun add(id: String, words: String) {
+        wanted += id
         val content = UNMutableNotificationContent().apply {
             setTitle("KJB")
             setBody(words)
             setSound(UNNotificationSound.defaultSound)
         }
-        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error -> if (error != null) NSLog("KJB: a notification not shown: ${error.code}") }
+        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error ->
+            if (error != null) NSLog("KJB: a notification not shown: ${error.code}")
+            // iOS may have added it only after its remove.
+            dispatch_async(dispatch_get_main_queue()) { if (id !in wanted) remove(id) }
+        }
     }
 
     private fun remove(vararg ids: String) {
+        wanted -= ids.toSet()
         center.removePendingNotificationRequestsWithIdentifiers(ids.toList())
         center.removeDeliveredNotificationsWithIdentifiers(ids.toList())
     }
