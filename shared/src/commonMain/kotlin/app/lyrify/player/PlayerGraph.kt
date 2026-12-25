@@ -233,8 +233,9 @@ class PlayerCore(
             if (_repeat.value == Repeat.OFF) _repeat.value = repeat
             var last = book
             // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
-            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told.
-            while (!written) {
+            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told, and one
+            // changed as it was written is written again first.
+            while (!written || _book.value !== last) {
                 combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
                 last = _book.value
                 said = live.value
