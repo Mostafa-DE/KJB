@@ -966,7 +966,6 @@ class HuddleGraphIosTest {
         val answered = MutableStateFlow(false)
         val ends = MutableStateFlow(false)
         val taken = MutableStateFlow(0)
-        val full = MutableStateFlow(false)
         val free = MutableStateFlow(false)
         val made = sending(server) { request ->
             server.exchange(request).also {
@@ -983,17 +982,14 @@ class HuddleGraphIosTest {
             withTimeout(10.seconds) { made.underWay.first { it == 1 } }
             server.let.value = 3
             withTimeout(10.seconds) { answered.first { it } }
-            // Every other thread of Dispatchers.IO taken, till one more does not start: what watches the front runs only once
-            // the part is over, on its thread, after that one more, which lets it through.
-            while (!full.value) {
-                val before = taken.value
-                assertTrue(before < 1_000, "always one more thread")
+            // More in line than Dispatchers.IO has threads, each keeping its own till the part is over: what watches the front
+            // comes after them all, so it runs only then.
+            repeat(1_000) {
                 launch(Dispatchers.IO) {
-                    if (full.value) return@launch
+                    if (made.underWay.value == 0) return@launch
                     taken.update { it + 1 }
-                    while (!free.value) usleep(1_000u)
+                    while (made.underWay.value > 0 && !free.value) usleep(1_000u)
                 }
-                full.value = withTimeoutOrNull(1.seconds) { taken.first { it > before } } == null
             }
 
             post(UIApplicationDidEnterBackgroundNotification)
@@ -1001,6 +997,7 @@ class HuddleGraphIosTest {
             ends.value = true
             assertTrue(mainUntil(20.seconds) { tasks.size == 2 }, "$tasks")
             assertEquals(listOf("asked", "given back"), tasks)
+            assertTrue(taken.value < 1_000, "a thread for each, so the watch may have run while the part was under way")
         } finally {
             ends.value = true
             free.value = true
