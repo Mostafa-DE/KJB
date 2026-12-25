@@ -336,6 +336,8 @@ internal object IosUiGraph : UiGraph {
     /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
     override fun playOn(): Boolean = false
 
+    override val outputButton: (@Composable () -> Unit)? = null
+
     /** Never asked till U4i: Insights is off on the iPhone. */
     @Composable
     override fun rememberRecapDue(settings: Settings): State<RecapDue?> = error("No recap on the iPhone: ask only while UiFeatures.insights is on.")

@@ -823,6 +823,8 @@ class ChromeTest {
         override fun songOpened(path: String) = error("ChromeTest opens no song")
 
         override fun playOn(): Boolean = error("ChromeTest plays nothing")
+
+        override val outputButton: (@Composable () -> Unit)? get() = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {

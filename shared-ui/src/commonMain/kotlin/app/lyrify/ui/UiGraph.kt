@@ -281,6 +281,12 @@ interface UiGraph {
     /** "Play on": the phone's own output picker (the phone, Bluetooth speakers and headphones); false when none opened. */
     fun playOn(): Boolean
 
+    /**
+     * The system's own button that opens its output picker, at the end of "Play on", on a phone where nothing else opens it
+     * (the iPhone); null where a tap on the row does ([playOn]).
+     */
+    val outputButton: (@Composable () -> Unit)?
+
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)
 

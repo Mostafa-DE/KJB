@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
@@ -50,6 +51,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.test.swipeUp
@@ -836,6 +838,31 @@ class PlayerViewTest {
         } finally {
             runBlocking { huddle.change { HuddleState() } }
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun playOnHoldsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndIsATapElsewhere() {
+        // The iPhone's picker opens from Apple's button alone.
+        val button: @Composable () -> Unit = { BasicText("AirPlay") }
+        var own by mutableStateOf(true)
+        var asked = 0
+        over({ app ->
+            object : UiGraph by app {
+                override val outputButton get() = button.takeIf { own }
+
+                override fun playOn(): Boolean = true.also { asked++ }
+            }
+        }) { PlayerView(Settings()) }
+        compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("AirPlay").assertExists()
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).assertHasNoClickAction()
+        own = false
+        compose.waitForIdle()
+        compose.onNodeWithText("AirPlay").assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("player_menu_play_on")).performScrollTo().performClick()
+        compose.waitForIdle()
+        assertEquals(1, asked)
     }
 
     @Test(timeout = TIMEOUT_MS)

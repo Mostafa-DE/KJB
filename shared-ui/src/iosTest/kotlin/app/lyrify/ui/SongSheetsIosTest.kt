@@ -6,6 +6,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -58,8 +59,8 @@ class SongSheetsIosTest {
         coverPort = IosCovers
     }
 
-    private fun ComposeUiTest.show(content: @Composable () -> Unit) = setContent {
-        CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) { LyrifyTheme(content = content) }
+    private fun ComposeUiTest.show(graph: UiGraph = IosUiGraph, content: @Composable () -> Unit) = setContent {
+        CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme(content = content) }
     }
 
     @Test
@@ -98,6 +99,20 @@ class SongSheetsIosTest {
         }
         onNodeWithText("Mark as book").assertExists()
         onNodeWithText("This looks like a book.").assertDoesNotExist()
+    }
+
+    @Test
+    fun playOnHoldsTheSystemsOwnButtonAndIsNoneItself() = runComposeUiTest {
+        // Compose's tests have no place for a UIView, so words stand for Apple's button in the menu.
+        assertNotNull(IosUiGraph.outputButton)
+        val graph = object : UiGraph by IosUiGraph {
+            override val outputButton: @Composable () -> Unit = { Text("AirPlay") }
+        }
+        show(graph) {
+            SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) {}
+        }
+        onNodeWithText("AirPlay").assertExists()
+        onNodeWithText("Play on").assertHasNoClickAction()
     }
 
     @Test
