@@ -1127,7 +1127,9 @@ class IosShellTest {
             // The wait ends in an assertion.
             runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
             assertEquals("Couldn't reach Huddle. Check your connection and try again.", toasts.current?.toast?.text)
-
+            // No ToastSlot here takes it off, and the button takes no tap while it stands.
+            runOnUiThread { toasts.current?.dismiss() }
+            waitUntil(timeoutMillis = 5_000) { toasts.current == null }
             waitForIdle()
             reached.value = true
             onNodeWithText("Get Wren's copy").performClick()

@@ -422,14 +422,18 @@ class PlayerGraphIosTest {
         player.next()
         player.previous()
         player.seekTo(7_000)
-        assertEquals(emptyList(), heard.filter { it is PlayEvent.Ended || it is PlayEvent.Seeked }, "told though the player stayed")
+        assertEquals(heard.take(1), heard.filter { it !is PlayEvent.Position }, "told though the player stayed")
 
-        // As SlotFollow puts the Camp's next song on, alone and near its end.
-        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[1].ref, 7_000, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null)!!) } }
+        // As SlotFollow puts the Camp's next song on, the last there and near its end.
+        player.engine.setPauseAtEndOfItems(true)
+        player.core.campWrite(Move.PICK) { book -> book.playAlong(songs[1].ref, 7_000, book.current!!.source, 1).let { it.copy(book = it.book.campNext(it.book.currentId!!, null) ?: it.book) } }
         until("the Camp's song ended") { (heard.lastOrNull { it is PlayEvent.Ended } as? PlayEvent.Ended)?.how == PlayEnd.FINISHED }
         assertEquals(listOf(songs[0].ref, songs[1].ref), heard.filterIsInstance<PlayEvent.Started>().map { it.song }, "a play begun by the queue's end")
 
+        // As SlotFollow puts the same one on again: a seek, then a Play.
         player.engine.seek(player.engine.index, 1_000)
+        assertEquals(1_000L, (heard.last() as PlayEvent.Position).positionMs, "told where it goes on, not where it ended")
+        player.engine.setPlayWhenReady(true)
         until("told it plays again") { (heard.last() as? PlayEvent.Position)?.playing == true }
         val started = heard.filterIsInstance<PlayEvent.Started>()
         assertEquals(listOf(songs[0].ref, songs[1].ref, songs[1].ref), started.map { it.song })

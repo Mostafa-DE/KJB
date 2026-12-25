@@ -150,6 +150,21 @@ class SettingsPageTest {
         assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
     }
 
+    @Test
+    fun `Song requests says the Huddle page alone asks on the iPhone`() {
+        show(iphone) { IphonePage(all) }
+        compose.onNodeWithText(sharedWords(SettingItem.HUDDLE_ASK.title)).performClick()
+        compose.onNodeWithText("You choose Send or Not now on the Huddle page").assertExists()
+        compose.onNodeWithText("in a notification", substring = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Song requests says a notification asks too on Android`() {
+        show { AndroidPage(all) }
+        compose.onNodeWithText(sharedWords(SettingItem.HUDDLE_ASK.title)).performClick()
+        compose.onNodeWithText("You choose Send or Not now, in a notification or on the Huddle page").assertExists()
+    }
+
     // Display is the iPhone's third section and Android's fourth: from the top it is off the page, and the ones after it fill the page.
     @Test
     @Config(qualifiers = "w411dp-h400dp")
