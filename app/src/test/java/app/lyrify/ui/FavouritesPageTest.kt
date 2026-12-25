@@ -286,14 +286,12 @@ class FavouritesPageTest {
 
     @Test
     fun `a row is keyed by its key, and one past the keys by a key of its own, never a crash`() {
-        val keys = listOf<Any>("entry 7", "entry 8")
+        val keys = listOf("entry 7", "entry 8")
         assertEquals("entry 8", songRowKey(keys, 1))
         val third = songRowKey(keys, 2)
         assertFalse(third in keys)
         assertEquals(third, songRowKey(keys, 2))
-        // One per row, and a String, which a lazy list can save on both phones.
         assertTrue(third != songRowKey(keys, 3))
-        assertTrue(third is String)
     }
 
     @Test

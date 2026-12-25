@@ -42,6 +42,18 @@ class LrcFormatTest {
     }
 
     @Test
+    fun `a timestamp is read only from digits that make a number, Arabic ones too`() {
+        assertEquals(listOf(LrcLine(65_500, "a")), LrcFormat.parseLrclib("[٠١:٠٥.٥]a"))
+        // A mathematical zero: a digit to a regex, in two characters that make no number.
+        val zero = "\uD835\uDFCE"
+        val longest = "[${zero.repeat(4)}:${zero.repeat(2)}.${zero.repeat(3)}]"
+        assertEquals(
+            listOf(LrcLine(1_000, "a"), LrcLine(2_000, "b"), LrcLine(3_000, "c")),
+            LrcFormat.parseLrclib("[0:$zero]untimed\n[00:01.00][0:$zero]a\n[00:0$zero.5][00:02.00]b\n[00:03.00]${longest}c"),
+        )
+    }
+
+    @Test
     fun `lines are sorted by time, keeping the order of equal times`() {
         val text = "[00:30.00]c\n[00:10.00]a\n[00:20.00]b1\n[00:20.00]b2"
         assertEquals(
@@ -127,6 +139,13 @@ class LrcFormatTest {
     }
 
     @Test
+    fun `what conversion writes reads back as the lines it was made of, whatever invisible characters stood between the times`() {
+        val synced = "[00:01.00]\u200B[00:02.00]a\n\u0085[00:03.00]b\n[00:04.00]\u200B[0:\uD835\uDFCE]c"
+        assertEquals("[00:01.000]a\n[00:02.000]a\n[00:03.000]b\n[00:04.000]c\n", ready(synced))
+        assertEquals(LrcFormat.parseLrclib(synced), LrcFormat.parseLrclib(ready(synced)))
+    }
+
+    @Test
     fun `encoded output is UTF-8 without a byte order mark`() {
         val bytes = LrcFormat.encode(ready("[00:01.00]Größe\n[00:02.00]è\n[00:03.00]c"))
         val expected = "[00:01.000]Größe\n".toByteArray(Charsets.UTF_8)
@@ -148,6 +167,12 @@ class LrcFormatTest {
         val text = "[00:01]no fraction\n[00:02,50]comma\n[ar:Artist]\n [00:03.000]leading space\nuntimed"
         assertEquals(emptyList<LrcLine>(), LrcFormat.parseLikeSamsung(text))
         assertEquals(emptyList<LrcLine>(), LrcFormat.parseLikeSamsung("\uFEFF[00:01.000]bom"))
+    }
+
+    @Test
+    fun `the Samsung model reads a time only from digits that make a number, Arabic ones too`() {
+        assertEquals(listOf(LrcLine(65_005, "b")), LrcFormat.parseLikeSamsung("[00:0\uD835\uDFCE.00]a\n[٠١:٠٥.٠٠٥]b\n"))
+        assertEquals(LrcProblem.TOO_FEW_LINES, LrcFormat.validate("[00:0\uD835\uDFCE.00]a\n", threeMinutes))
     }
 
     @Test

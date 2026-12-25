@@ -427,6 +427,7 @@ private fun DefaultSheetView(sheet: DefaultSheet, tone: SavedTone, onAction: (Sh
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 LyrifyButton(stringResource(copy.dismiss), onClick = onDismiss, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)

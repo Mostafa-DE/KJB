@@ -144,6 +144,14 @@ jobs:
           # The asset catalog's icon, which App Store Connect requires (ITMS-90713 family).
           test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon
           echo "archive Info.plist: pass ($KJB_VERSION, $KJB_BUILD_DAY, AppIcon)"
+          # App Store Connect asks for both texts and for KJB's own privacy manifest (ITMS-90683, ITMS-91053).
+          for text in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+            echo "$text"
+            words=$(plutil -extract "$text" raw "$app/Info.plist")
+            test -n "$words"
+          done
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
+          echo "archive privacy: pass (manifest, camera, microphone)"
       - name: Pack the archive
         id: pack
         run: |
@@ -664,11 +672,15 @@ jobs:
             else
               echo "$name: fail ($?)"
               grep -oE 'ITMS-[0-9]+|errSec[A-Za-z]+|Domain=[A-Za-z.]+ Code=-?[0-9]+|\*\* [A-Z ]+ FAILED \*\*' "$log" | sort -u
+              # Apple's API answers: only an error's code word, whole, in quotes, its first part one of these.
+              codes='ENTITY_ERROR|ENTITY_INVALID|ENTITY_UNPROCESSABLE|STATE_ERROR|PARAMETER_ERROR|PATH_ERROR|FORBIDDEN|FORBIDDEN_ERROR|NOT_AUTHORIZED|NOT_FOUND|METHOD_NOT_ALLOWED|CONFLICT|RATE_LIMIT_EXCEEDED|UNEXPECTED_ERROR|INTERNAL_ERROR'
+              grep -oE "['\"]($codes)(\.[A-Z_]+)*['\"]" "$log" | tr -d "'\"" | sort -u
               exit 1
             fi
           }
           step keychain keychain initialize
-          step signing-files app-store-connect fetch-signing-files app.lyrify.kjb --type IOS_APP_STORE --create
+          # Its calls go to the log too: without them it writes Apple's title for an error and not the code word.
+          step signing-files app-store-connect fetch-signing-files app.lyrify.kjb --type IOS_APP_STORE --create --log-api-calls
           step certificates keychain add-certificates
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           step profile security cms -D -i "$(ls "$profiles"/*.mobileprovision | head -1)" -o "$RUNNER_TEMP/profile.plist"

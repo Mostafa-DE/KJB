@@ -1271,7 +1271,7 @@ class IndexStripLayoutTest {
         }
         assertTrue("${pages.size}", pages.size >= 11)
         pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
-        assertTrue(File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
     }
 
     @Test
@@ -1281,7 +1281,7 @@ class IndexStripLayoutTest {
         // Both of its lists of songs: the one page, and the Songs tab among the others.
         assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
-        val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
+        val folder = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText().substringAfter("\nfun FolderPage(").substringBefore("\n}\n")
         assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
     }
 

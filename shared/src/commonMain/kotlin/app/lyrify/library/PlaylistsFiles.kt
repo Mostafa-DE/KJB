@@ -142,9 +142,9 @@ object PlaylistsJson {
 
 /**
  * [PlaylistStore] and [FavouritesPort] on a DataStore: app-private `datastore/playlists.json`, on Android never backed up by
- * the phone (allowBackup is off; KJB's own backup holds it from 3.0). [PlaylistsState.UNREADABLE] until the file can be
- * read, then what it holds. A failed write is retried a few times, then reported. Built once per process: Android's
- * LibraryGraph, the iPhone's IosPlaylists.
+ * the phone (allowBackup is off; KJB's own backup holds it from 3.0). While the file can't be read a new collector gets
+ * [PlaylistsState.UNREADABLE], then what it holds; one that has it keeps it. A failed write is retried a few times, then
+ * reported. Built once per process: Android's LibraryGraph, the iPhone's IosPlaylists.
  */
 class PlaylistsRepository(
     private val store: DataStore<PlaylistsState>,

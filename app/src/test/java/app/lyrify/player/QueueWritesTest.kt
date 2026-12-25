@@ -14,6 +14,7 @@ import app.lyrify.books.playBook
 import app.lyrify.books.resumeAsBook
 import app.lyrify.books.toBookmark
 import app.lyrify.books.toChapter
+import app.lyrify.books.toPlace
 import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
@@ -304,6 +305,7 @@ class QueueWritesTest {
             "QueueBook.newQueue(String, List, QueueSource, long)" to { allow(hosted) { core.switch { it.newQueue("Car", songs, songsTab, currentTime) } } },
             "BookPlaybackShared.playBook(QueueBook, BookStart, long)" to { allow(hosted) { core.switch { it.playBook(BookStart(book, BookPlace()), currentTime) } } },
             "BookPlaybackShared.toChapter(QueueBook, BookNow, int, Library, long)" to { allow(hosted) { core.switch { it.toChapter(BookNow(book, 0, emptyList(), 0, 0), 0, null, currentTime) } } },
+            "BookPlaybackShared.toPlace(QueueBook, BookStart, Library, long)" to { allow(hosted) { core.switch { it.toPlace(BookStart(book, BookPlace()), shelf, currentTime) } } },
             "BookPlaybackShared.asBook(QueueBook, Switched, Library, BookState, long)" to { allow(hosted) { core.switch { it.asBook(it.play(songs, 0, songsTab, currentTime), null, BookState(), currentTime) } } },
             "BookPlaybackShared.openedAsBook(QueueBook, Library, BookState, Function1, long)" to { stays(hosted) { core.switch { it.openedAsBook(shelf, BookState(), { null }, currentTime) } } },
             "BookPlaybackShared.toBookmark(QueueBook, String, long, Library, long)" to { allow(hosted) { core.switch { it.toBookmark(orchard.path, 30_000, shelf, currentTime) } } },
@@ -347,6 +349,8 @@ class QueueWritesTest {
             "QueueBook.campNext(String, SongRef)" to { follower(hosted) { it.campNext(copy, songs[0])!! } },
             "QueueBook.adopt(QueueSource, long)" to { follower(away) { it.adopt(camp, currentTime)!!.book } },
             "QueueBook.campLeft(List, QueueSource, long)" to { follower(away) { it.campLeft(songs, camp, currentTime) } },
+            // Queues read late (PlayerCore.readLater, its one caller) come in beside what this run made. A kept copy of the Camp queue: QueueStoreTest.
+            "QueueBook.over(QueueBook, long)" to { allow(hosted) { assertTrue(core.change { it.over(QueueBook().play(songs, 0, songsTab, currentTime).book, currentTime) }) } },
             // The player's place in the copy, as it plays: a song's own end, Next and Previous ([at]), a seek ([place]).
             "QueueBook.at(long, long)" to { allow(hosted) { assertTrue(core.change { it.at(next.uid, currentTime) }) } },
             "QueueBook.place(int, long, Long)" to { allow(hosted) { assertTrue(core.change { it.place(1, 30_000) }) } },
@@ -359,7 +363,7 @@ class QueueWritesTest {
             "QueueBook.delete(String)" to { allow(away) { core.change { it.delete(copy) } } },
             "QueueBook.deleted(String)" to { allow(away) { core.edit { b -> b.deleted(copy)?.let { it.book to it } } } },
             // A read for the player's screen and its controller, not a write.
-            "PlayerConnectionKt.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
+            "PlayerConnectionShared.playerUi(QueueBook, Repeat, PlaybackPlace, Transport, Library, long, Map)" to {},
             "QueueBook.deletedAll(Collection)" to { allow(away) { core.edit { b -> b.deletedAll(listOf(copy))?.let { it.book to it } } } },
             // A restore of a backup without this Camp's copy, and an import's queues put in and taken back.
             "RestorePlan.Companion.mergeQueues(QueueBook, QueueBook)" to { allow(hosted) { core.change { RestorePlan.mergeQueues(it, QueueBook().play(songs, 0, songsTab, currentTime).book) } } },

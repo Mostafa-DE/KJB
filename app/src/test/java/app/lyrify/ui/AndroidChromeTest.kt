@@ -200,7 +200,7 @@ class AndroidChromeTest {
         // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
-                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
+                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionPages.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
                 "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
@@ -212,7 +212,7 @@ class AndroidChromeTest {
             "HuddleScreen.kt" to "DockTab.HUDDLE",
         ).forEach { (file, tab) -> assertTrue("$file $tab", "MainTopBar($tab" in ui.getValue(file)) }
         // The inner pages' bars keep their Back.
-        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionScreens.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
+        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionPages.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
         assertTrue("navigation = { ChromeIconButton(R.drawable.ic_arrow_back" in ui.getValue("CoversTagsScreen.kt"))
     }
 
@@ -285,10 +285,11 @@ class AndroidChromeTest {
     @Test
     fun `the iPhone's bar leaves the keyboard to the screen, by the shared bottomSlot as Android's does`() {
         // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
-        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it.
+        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it. A Camp's recap
+        // covers the bar, as every view does (U2h-b slice 2).
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
         assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
-        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0)," in shell)
+        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())," in shell)
         assertFalse(shell, "BottomSlot.BAR_AND_DOCK" in shell)
     }
 
@@ -334,7 +335,7 @@ class AndroidChromeTest {
         assertEquals(2, Regex("fun ChromeIconButton\\(").findAll(chrome).count())
         val story = java.io.File("src/main/java/app/lyrify/ui/ListeningScreen.kt").readText().substringAfter("private fun StoryButton(").substringBefore("\n}\n")
         assertTrue(story, "ChromeIconButton(stringResource(R.string.insights_story_play_yours), onClick) {" in story)
-        val glyph = java.io.File("src/main/res/drawable/ic_huddle.xml").readText()
+        val glyph = java.io.File("../shared-ui/src/androidMain/res/drawable/ic_huddle.xml").readText()
         assertTrue(glyph, """android:viewportWidth="24"""" in glyph && """android:name="friends"""" in glyph && """android:name="note"""" in glyph)
         // The note, the bars and the plus are cut out of the pill's own colour, a chip's at rest.
         assertTrue(button, "val ground = colors.surfaceContainerHigh" in button && "!selected -> colors.surfaceContainerHigh" in chip)
@@ -391,7 +392,7 @@ class AndroidChromeTest {
     @Test
     fun `every device test that draws a bar root's page gives it the navigator its header's Huddle opens with`() {
         // AppShell provides it to every real page; a device test drawing a root without it would crash in its header.
-        val roots = Regex("""\b(LibraryPage|PlaylistsPage|SearchPage|BooksPage|ToolsScreen)\(|\b(QueuePage|CollectionPage|ListeningPage)\([^\n]*root = true|\b(DownloadsPage|HuddlePage)\(onBack = null""")
+        val roots = Regex("""\b(LibraryPage|PlaylistsPage|SearchPage|BooksPage|AndroidToolsScreen)\(|\b(QueuePage|CollectionPage|ListeningPage)\([^\n]*root = true|\b(DownloadsPage|HuddlePage)\(onBack = null""")
         val tests = java.io.File("src/androidTest/java/app/lyrify").walk().filter { it.extension == "kt" }.associate { it.name to it.readText() }.filterValues { roots.containsMatchIn(it) }
         assertTrue(tests.keys.toString(), "ToolsScreenDeviceTest.kt" in tests && "M3uScreensDeviceTest.kt" in tests)
         tests.forEach { (name, text) -> assertTrue(name, "LocalNavigator provides" in text) }

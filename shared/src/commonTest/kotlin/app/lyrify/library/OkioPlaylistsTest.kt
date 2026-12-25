@@ -233,11 +233,35 @@ class OkioPlaylistsTest {
         runCurrent()
         assertEquals(listOf(PlaylistsState.UNREADABLE), opened)
         assertEquals(setOf(kept), shown.toSet())
+        // Each of the two says so once, however often it reads again.
+        fun unreadable() = logged.count { it == "playlists unreadable: IOException" }
+        advanceTimeBy(30_001)
+        assertEquals(2, unreadable())
 
         locked = false
         advanceTimeBy(30_001)
         assertEquals(listOf(PlaylistsState.UNREADABLE, kept), opened)
         assertEquals(setOf(kept), shown.toSet())
+
+        full = false
+        assertTrue(store.rename("p1", "Long drive"))
+        runCurrent()
+        assertEquals(listOf("Long drive", "Long drive"), listOf(opened, shown).map { it.last().playlist("p1")?.name })
+
+        // The next failure is said too, by both, and their waits start over: both have read again within 2 s, not after the
+        // 30 s they had come to.
+        assertEquals(2, unreadable())
+        full = true
+        assertFalse(store.setSongs(listOf(bell), favourite = true))
+        locked = true
+        backgroundScope.launch { store.state.first() }
+        runCurrent()
+        assertEquals(5, unreadable())
+        val before = listOf(opened.size, shown.size)
+        locked = false
+        advanceTimeBy(2_001)
+        assertEquals(before.map { it + 1 }, listOf(opened.size, shown.size))
+        assertEquals(listOf("Long drive", "Long drive"), listOf(opened, shown).map { it.last().playlist("p1")?.name })
     }
 
     @Test

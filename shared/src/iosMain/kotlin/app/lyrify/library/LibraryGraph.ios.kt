@@ -2,6 +2,9 @@
 
 package app.lyrify.library
 
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.phoneLog
 import app.lyrify.settings.IosSettings
@@ -19,7 +22,9 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
 import okio.FileSystem
 import okio.Path
 import okio.Path.Companion.toPath
@@ -53,14 +58,22 @@ import platform.darwin.dispatch_semaphore_wait
 import platform.darwin.dispatch_time
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The iPhone's library, one per process ([graph]): the songs in [folder], read at launch and looked at again each time KJB
- * comes to the front, as the Files app and Finder change them behind it. Public for :shared-ui's Library tab, never in
- * Swift's header.
+ * comes to the front, as the Files app and Finder change them behind it, and [NEXT_LOOK] after each change. Public for
+ * :shared-ui's Library tab, never in Swift's header.
  */
 @HiddenFromObjC
-class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settings: Flow<Settings>) {
+class IosLibraryGraph internal constructor(
+    folder: Path,
+    tags: TagReader,
+    settings: Flow<Settings>,
+    marks: Flow<BookMarks> = flowOf(BookMarks()),
+    nextLook: Duration = NEXT_LOOK,
+) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val source = FolderSource(
@@ -73,18 +86,25 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
         },
     )
 
-    val repository = LibraryRepository(source, settings, scope, log = phoneLog)
+    val repository = LibraryRepository(source, settings, scope, marks = marks, log = phoneLog)
+
+    init {
+        scope.launch { repository.keepLooking(nextLook) }
+    }
 
     /** Its work stopped: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() = scope.coroutineContext.job.cancelAndJoin()
 
     companion object {
+        /** From a change of the library to the graph's own next look. */
+        internal val NEXT_LOOK = 3.seconds
+
         private val lock = SynchronizedObject()
         private var made: IosLibraryGraph? = null
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
-            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings).also { made = it }
+            made ?: IosLibraryGraph(folder(), AvTagReader(), IosSettings.store().settings, IosBooks.store().marks).also { made = it }
         }
 
         /** The graph let go, so the next [graph] makes another: for tests, as the process's lives as long as KJB. */
@@ -92,8 +112,15 @@ class IosLibraryGraph internal constructor(folder: Path, tags: TagReader, settin
             synchronized(lock) { made.also { made = null } }?.close()
         }
 
-        /** KJB's Documents folder, which the Files app and Finder show: songs and their .lrc files only (design 6.4). */
-        fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
+        /**
+         * The songs and their .lrc files of the KJB in [home] (design 6.4): the app's Documents folder, which the Files app and
+         * Finder show, for the phone's own ([IosHuddleGraph.kjbFolder]); for a test's, one inside it, never the phone's.
+         */
+        fun documents(home: Path = IosHuddleGraph.launchFolder()): Path = if (home == IosHuddleGraph.kjbFolder()) {
+            checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
+        } else {
+            (home / "Documents").also { FileSystem.SYSTEM.createDirectories(it) }
+        }
     }
 }
 

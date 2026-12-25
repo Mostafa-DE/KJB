@@ -235,7 +235,7 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         val robbet = phone("Robbet")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertFalse("no friend, no Firebase", wren.tokens.started)
         assertNull(wren.state.now.push)
@@ -283,7 +283,7 @@ class HuddlePushTest {
         friends(wren, juniper)
         wren.tokens.slow = true
         // As a start of KJB with friends and no address (a restored backup): the graph's keeper and HuddleHost's hold at once.
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         wren.push.inFront()
         advanceTimeBy(1_000)
         assertEquals("one address made", 1, wren.tokens.made)
@@ -296,7 +296,7 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         val robbet = phone("Robbet")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         val (juniperOnWren, _) = friends(wren, juniper)
         friends(wren, robbet)
         runCurrent()
@@ -309,7 +309,7 @@ class HuddlePushTest {
         assertTrue(wren.huddle.remove(juniperOnWren.id))
         runCurrent()
         assertNull(wren.state.now.push)
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         assertEquals(address(2), wren.state.now.push)
         robbet.huddle.sync()
         assertEquals(address(2), robbet.state.now.friends.single().push)
@@ -321,7 +321,7 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         val robbet = phone("Robbet")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         val (juniperOnWren, _) = friends(wren, juniper)
         friends(wren, robbet)
         runCurrent()
@@ -345,7 +345,7 @@ class HuddlePushTest {
         // Council r2 (Opus): the wait's key was read after the try, so a change during it was already in the key.
         val wren = phone("Wren")
         val juniper = phone("Juniper")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         val (juniperOnWren, _) = friends(wren, juniper)
         runCurrent()
         assertEquals(address(1), wren.state.now.push)
@@ -353,7 +353,7 @@ class HuddlePushTest {
         server.online = false
         server.sendDelays = mapOf(juniperOnWren.outBox to 10_000L)
         wren.tokens.current = address(7)
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         advanceTimeBy(15_000)
         val asked = wren.tokens.asked
         // setPush writes the address outside Huddle's lock, while the keeper's flush still runs.
@@ -368,13 +368,13 @@ class HuddlePushTest {
         // Council c2 (both reviewers): no address and no network stopped the keeper until the friends or the address changed.
         val wren = phone("Wren")
         val juniper = phone("Juniper")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         wren.tokens.offline = true
         friends(wren, juniper)
         runCurrent()
         assertNull(wren.state.now.push)
         wren.tokens.offline = false
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         assertEquals(address(1), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(1), juniper.state.now.friends.single().push)
@@ -387,11 +387,11 @@ class HuddlePushTest {
         val juniper = phone("Juniper")
         friends(wren, juniper)
         wren.state.writable = false
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertNull(wren.state.now.push)
         wren.state.writable = true
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         assertEquals("a new one, the old one deleted as none was kept", address(2), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(2), juniper.state.now.friends.single().push)
@@ -403,14 +403,14 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         assertEquals(address(7), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(7), juniper.state.now.friends.single().push)
         val service = java.io.File("src/main/java/app/lyrify/huddle/HuddlePush.kt").readText().substringAfter("override fun onNewToken(token: String) {").substringBefore("\n    }\n")
         assertFalse(service, service.contains("runBlocking"))
-        assertTrue(service, service.contains("HuddleGraph.push(applicationContext).newToken(token)"))
+        assertTrue(service, service.contains("HuddleGraph.push(applicationContext).address.newToken(token)"))
     }
 
     @Test
@@ -419,14 +419,14 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         wren.tokens.current = address(7)
         wren.state.writable = false
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         wren.state.writable = true
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         assertEquals(address(7), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(7), juniper.state.now.friends.single().push)
@@ -439,16 +439,16 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertEquals(address(1), wren.state.now.push)
         server.online = false
         wren.tokens.current = address(7)
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         assertEquals(address(7), wren.state.now.push)
         server.online = true
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         juniper.huddle.sync()
         assertEquals(address(7), juniper.state.now.friends.single().push)
         val sends = server.requests.count { it == "send" }
@@ -462,16 +462,16 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertEquals(address(1), wren.state.now.push)
         server.refusing = setOf("send")
         wren.tokens.current = address(7)
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         assertEquals(address(7), wren.state.now.push)
         server.refusing = emptySet()
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         juniper.huddle.sync()
         assertEquals(address(7), juniper.state.now.friends.single().push)
     }
@@ -484,9 +484,9 @@ class HuddlePushTest {
         val juniper = phone("Juniper")
         friends(wren, juniper)
         assertNull(wren.state.now.push)
-        wren.tokens.onNew = { token -> backgroundScope.launch { delay(1_000); wren.push.newToken(token) } }
+        wren.tokens.onNew = { token -> backgroundScope.launch { delay(1_000); wren.push.address.newToken(token) } }
         wren.state.writable = false
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         advanceTimeBy(150_000)
         assertEquals("the keeper's own tries only: at once, then a minute later", 2, wren.tokens.deletes)
         wren.state.writable = true
@@ -504,21 +504,21 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertEquals(address(1), wren.state.now.push)
         val asked = wren.tokens.asked
         wren.state.writable = false
         listOf(address(7), address(8), address(9)).forEach { token ->
             wren.tokens.current = token
-            wren.push.newToken(token)
+            wren.push.address.newToken(token)
         }
         runCurrent()
         assertEquals("none asked again at once", asked, wren.tokens.asked)
-        advanceTimeBy(HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(PushAddress.RETRY_MS + 1)
         assertEquals("one retry for all three", asked + 1, wren.tokens.asked)
         wren.state.writable = true
-        advanceTimeBy(2 * HuddlePush.RETRY_MS + 1)
+        advanceTimeBy(2 * PushAddress.RETRY_MS + 1)
         assertEquals(address(9), wren.state.now.push)
         juniper.huddle.sync()
         assertEquals(address(9), juniper.state.now.friends.single().push)
@@ -532,11 +532,11 @@ class HuddlePushTest {
         val robbet = phone("Robbet")
         val (juniperOnWren, _) = friends(wren, juniper)
         friends(wren, robbet)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         assertEquals(address(1), wren.state.now.push)
         wren.state.writable = false
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         wren.state.writable = true
         assertTrue(wren.huddle.remove(juniperOnWren.id))
@@ -552,11 +552,11 @@ class HuddlePushTest {
         val wren = phone("Wren")
         val juniper = phone("Juniper")
         friends(wren, juniper)
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         runCurrent()
         val newer = checkNotNull(wren.tokens.current)
         assertEquals(newer, wren.state.now.push)
-        wren.push.newToken(address(7))
+        wren.push.address.newToken(address(7))
         runCurrent()
         assertEquals(newer, wren.state.now.push)
         juniper.huddle.sync()
@@ -646,7 +646,7 @@ class HuddlePushTest {
 
         val wren = phone("Wren")
         val juniper = phone("Juniper")
-        backgroundScope.launch { wren.push.keepAddress() }
+        backgroundScope.launch { wren.push.address.keep() }
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
         runCurrent()
         juniper.huddle.sync()

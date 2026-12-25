@@ -114,6 +114,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_not_found
 import app.lyrify.sharedui.huddle_note
 import app.lyrify.sharedui.huddle_note_quoted
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_nothing_yet
 import app.lyrify.sharedui.huddle_paused
 import app.lyrify.sharedui.huddle_play
@@ -203,6 +204,14 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
     val settings = rememberSettings()
     val change = rememberSettingsChange()
     val state = rememberHuddleState() ?: return
+    if (state.standIn) {
+        // huddle.json can't be read: said, and nobody is asked their name again.
+        LaunchedEffect(Unit) {
+            lifecycle.launch { toasts.say(Res.string.huddle_not_read) }
+            onDismiss()
+        }
+        return
+    }
     if (songs.isEmpty()) {
         // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
         LaunchedEffect(Unit) { onDismiss() }
@@ -377,12 +386,13 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
     // One Get it, or No thanks, at a time: a second tap while one goes does nothing (u6).
     var getting by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
-        // Gone meanwhile: Delete history let it go with the rest of theirs.
-        LaunchedEffect(id) { onDismiss() }
+        // Gone meanwhile (Delete history let it go with the rest of theirs), or it waits till its friend can be read.
+        if (kept == null || state.gone(kept.friend)) LaunchedEffect(id) { onDismiss() }
         return
     }
+    // No longer New once it is on screen, not before.
+    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     val card = kept.card
     val from = friend?.shownName ?: past?.name.orEmpty()
     // Who it is from, on its face and as the queue it plays as: the friend, or you.
@@ -410,7 +420,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         onDismiss()
         onSendBack(kept.friend)
     }
-    if (playNow && card.kind == CardKind.SONG) {
+    if (playNow && card.kind == CardKind.SONG && graph.features.player) {
         LaunchedEffect(found) { (found?.singleOrNull() as? Match.Found)?.let { play(listOf(it.song)) } }
     }
     if (card.kind == CardKind.SONG) {
@@ -427,7 +437,9 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
         LyrifySheet(
             onDismiss = onDismiss,
             spacing = 10.dp,
-            footer = {
+            room = false,
+            // No room for buttons where none shows: without the player, only Send back and a song not here have one.
+            footer = if (other == null && !graph.features.player && !(answerable && (offer == PeekOffer.Missing || offer is PeekOffer.Play && graph.features.sendSongs))) null else ({
                 when {
                     // Asked for, it is done even if the sheet closes meanwhile, as Download is.
                     other != null -> {
@@ -460,11 +472,11 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                             kind = ButtonKind.SECONDARY,
                         )
                     }
-                    offer is PeekOffer.Play && graph.features.player -> {
-                        LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
+                    offer is PeekOffer.Play -> {
+                        if (graph.features.player) LyrifyButton(stringResource(Res.string.huddle_play), onClick = { play(listOf(offer.song)) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
                         if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
                     }
-                    offer is PeekOffer.Ask && graph.features.player -> {
+                    offer is PeekOffer.Ask -> {
                         LyrifyButton(
                             stringResource(Res.string.huddle_maybe_yes),
                             onClick = {
@@ -479,9 +491,9 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     // Not here, from a friend still here (fx13): its own file's step, else Get <name>'s copy, as their song's sheet.
                     answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth()) { found -> play(listOf(found)) }
                     // A past friend's card, or one you sent: nothing to play until it is here.
-                    graph.features.player -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
+                    else -> LyrifyButton(stringResource(Res.string.huddle_play), onClick = {}, modifier = Modifier.fillMaxWidth(), enabled = false)
                 }
-            },
+            }),
         ) {
             SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 6.dp)) {
@@ -512,12 +524,12 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             }
             // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
             if (match != null || arriving != null) {
-                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.had == true, file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.hadHere == true, file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })
             }
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
                 other != null && (match is Match.Found || match is Match.Maybe) -> Text(stringResource(Res.string.huddle_file_other_copy), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-                offer is PeekOffer.Ask -> Row(
+                offer is PeekOffer.Ask && graph.features.player -> Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(12.dp),
@@ -537,12 +549,12 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
-        footer = {
+        footer = if (!graph.features.player && !(answerable && graph.features.sendSongs)) null else ({
             if (have.isNotEmpty() && graph.features.player) {
                 LyrifyButton(pluralStringResource(Res.plurals.huddle_play_found, have.size, plainNumber(have.size.toLong())), onClick = { play(have) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL))
             }
             if (answerable && graph.features.sendSongs) LyrifyButton(stringResource(Res.string.huddle_send_back), onClick = sendBack, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = glyph(Glyph.SEND))
-        },
+        }),
     ) {
         SentBy(card.kind, sender, color, kept.at, to = from.takeIf { mine }, id = if (mine) HuddlePhotos.OWN else kept.friend)
         Fact(if (card.kind == CardKind.ALBUM) glyph(Glyph.ALBUM) else glyph(Glyph.QUEUE_MUSIC), cardLine(card))
@@ -744,8 +756,8 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
         HuddleSheet.Ticket, HuddleSheet.Privately, null -> null
     }?.let { id ->
         state.friends.firstOrNull { it.id == id } ?: run {
-            // Gone meanwhile: they removed you, or you removed them.
-            LaunchedEffect(id) { close() }
+            // Gone meanwhile: they removed you, or you removed them, or Huddle started over.
+            if (state.gone(id, past = false)) LaunchedEffect(id) { close() }
             return
         }
     }

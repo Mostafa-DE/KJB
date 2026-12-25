@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
+import android.media.MediaRouter2
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
@@ -33,6 +34,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -48,6 +50,7 @@ import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -55,7 +58,9 @@ import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
@@ -82,6 +87,8 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
@@ -94,6 +101,7 @@ import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
+import java.lang.reflect.Proxy
 import java.security.SecureRandom
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -120,6 +128,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
@@ -230,6 +239,7 @@ class AppShellTest {
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        assertEquals("Settings' rows for song files, and the song files", graph.songFiles !== NoSongFiles, graph.features.songFiles)
         // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
         assertSame(PlayerGraph.connection(compose.activity), graph.player)
         assertSame(LiveEq.of(compose.activity).output, graph.output)
@@ -288,8 +298,7 @@ class AppShellTest {
         val tabs = listOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS)
         var style by mutableStateOf(DockStyle.STANDARD)
         compose.setContent { LyrifyTheme { Dock(tabs, DockTab.SEARCH, style, dot = true, onSelect = {}, capsule = Modifier, itemTarget = { Modifier }) } }
-        val resources = compose.activity.resources
-        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, resources.getString(R.string.nav_attention).takeIf { _ -> it == DockTab.TOOLS }) }
+        val names = tabs.associateBy { dockItemName(runBlocking { getString(it.label) }, sharedWords("nav_attention").takeIf { _ -> it == DockTab.TOOLS }) }
         DockStyle.entries.forEach { shown ->
             compose.runOnUiThread { style = shown }
             compose.waitForIdle()
@@ -572,6 +581,8 @@ class AppShellTest {
                     LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
                 }
             }
+            // The sheet shows once Huddle's state is read, after its first frame.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Copy link")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
             runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
@@ -683,6 +694,29 @@ class AppShellTest {
         assertEquals(PhoneSettings.ACTION_BLUETOOTH_SETTINGS, Shadows.shadowOf(app).nextStartedActivity?.action)
     }
 
+    // Android 15, this class's own, takes 14's branch too: another SDK would keep a sandbox of its own (see below).
+    @Test
+    fun playOnFromAndroid14OpensTheSystemsSwitcherAndThePanelOnlyWhenItSaysNo() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        var opens = true
+        // Robolectric's switcher always says no, so the phone's service behind it is stood in for.
+        val service = Class.forName("android.media.IMediaRouterService")
+        val answers = Proxy.newProxyInstance(service.classLoader, arrayOf(service)) { _, method, _ -> if (method.name == "showMediaOutputSwitcherWithRouter2") opens else null }
+        val router = MediaRouter2.getInstance(app)
+        val before = ReflectionHelpers.getField<Any?>(router, "mMediaRouterService")
+        ReflectionHelpers.setField(router, "mMediaRouterService", answers)
+        try {
+            assertTrue(graph.playOn())
+            assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
+            opens = false
+            assertTrue(graph.playOn())
+            assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
+        } finally {
+            ReflectionHelpers.setField(router, "mMediaRouterService", before)
+        }
+    }
+
     // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
     // another ~100 MB there (UpdatesTest ran out of memory).
     @Test
@@ -731,6 +765,9 @@ class AppShellTest {
         assertEquals(1, tour.targets.of(TourStop.SONG).size)
         // Nothing is loaded, so there is no bar to point at.
         assertEquals(0, tour.targets.of(TourStop.NOW_BAR).size)
+        // What the shell says it has: a song in the library, none in KJB's player.
+        val plan = compose.runOnUiThread { tour.start().let { tour.state?.plan }.also { tour.skip() } }
+        assertEquals(listOf(TourStop.TABS, TourStop.SONG, TourStop.NOW_BAR, TourStop.SEARCH, TourStop.TOOLS), plan)
     }
 
     @Test
@@ -748,6 +785,38 @@ class AppShellTest {
             compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(said).assertExists()
             assertTrue(kept())
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
+    }
+
+    @Test
+    fun aDoubleTapWhilePlaylistsCannotBeReadSavesTheHeartWithNoUndo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.count { it.path == lantern.path }
+        // As PlaylistsRepository answers while it can't read the file; a write reads it again itself, and works.
+        val unread = object : PlaylistStore by playlists {
+            override val state = flowOf(PlaylistsState.UNREADABLE)
+            override suspend fun stored(): PlaylistsState? = null
+        }
+        assertEquals(0, kept())
+        try {
+            showShell(Tour(), track = null, playlistStore = unread)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            val said = hasText("Added to Favourites")
+            val notSaved = hasText("Couldn't save. Try again.")
+            // The second one is on a favourite, whose old heart an Undo would take off.
+            repeat(2) {
+                compose.onNode(row).performTouchInput { doubleClick() }
+                compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(said or notSaved).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(notSaved).assertDoesNotExist()
+                compose.onNode(hasText("Undo")).assertDoesNotExist()
+                assertEquals(1, kept())
+                compose.onNode(said).performSemanticsAction(SemanticsActions.Dismiss)
+                compose.waitUntil("the message goes", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isEmpty() }
+            }
         } finally {
             runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
         }
@@ -781,8 +850,16 @@ class AppShellTest {
         }
     }
 
+    @Test
+    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
+        showShell(Tour(ended = true), track = null)
+        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
+        runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(eyebrow).assertExists()
+    }
+
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -792,6 +869,8 @@ class AppShellTest {
             val graph = remember(app) {
                 object : UiGraph by app {
                     override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                    override val huddle get() = huddle ?: app.huddle
+                    override val playlists = playlistStore ?: app.playlists
                 }
             }
             val scope = rememberCoroutineScope()
@@ -801,7 +880,7 @@ class AppShellTest {
                         AppShell(
                             settings = Settings(nav = NavSettings(setupDone = true)),
                             onSettings = {},
-                            ledger = LedgerState(),
+                            ledger = ledger,
                             counts = emptyMap(),
                             checks = 0,
                             ledgerRead = true,
@@ -872,6 +951,44 @@ class AppShellTest {
         assertEquals(with(compose.density) { 14.dp.roundToPx() }, redColumns())
     }
 
+    /** u-plan.md A17: the row's badge comes from the cards friends sent, not from an empty list. */
+    @Test
+    @Config(qualifiers = "w412dp-h1600dp-mdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun toolsHuddleRowHasItsBadgeWhileACardAFriendSentIsNotOpened() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val wren = Friend("f1", "Wren", "out-f1", "in-f1", "ok", "ik", "join-f1", addedAt = 1)
+        val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit", friends = listOf(wren))), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog().also { log ->
+            runBlocking { assertTrue(log.keep(listOf(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000))))), emptyList(), playsFrom = 0)) }
+        }, photos = tempPhotos(), opens = { true })
+        /** The badge's own colour in Huddle's row. */
+        fun badge() = compose.onNode(hasText("Huddle") and hasText("1 friend")).captureToImage().asAndroidBitmap().let { row ->
+            (0 until row.width).sumOf { x -> (0 until row.height).count { y -> row.getPixel(x, y) == LightBrandColors.highlight.toArgb() } }
+        }
+        try {
+            showShell(Tour(), track = null, huddle)
+            compose.onNodeWithContentDescription("Tools").performClick()
+            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("1 friend")).fetchSemanticsNodes().isNotEmpty() && badge() > 0 } }
+            assertTrue(badge() > 0)
+            runBlocking { assertTrue(huddle.opened("m1")) }
+            runCatching { compose.waitUntil(5_000) { badge() == 0 } }
+            assertEquals(0, badge())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun toolsHasRetryOverItsRowsWhileLookupsFailed() {
+        val failed = LedgerState().put(LedgerEntry(path = "Music/Paper Lantern.mp3", title = "Paper Lantern", durationMs = 200_000, status = LyricsStatus.ERROR, attempts = 1, updatedAt = 1_000))
+        showShell(Tour(), track = null, ledger = failed)
+        compose.onNodeWithContentDescription("Tools").performClick()
+        compose.waitForIdle()
+        val retry = compose.onNodeWithText(compose.activity.resources.getQuantityString(R.plurals.retry_title, 1, 1)).fetchSemanticsNode()
+        val rows = compose.onNodeWithText(sharedWords("check_title")).fetchSemanticsNode()
+        assertTrue(retry.boundsInRoot.bottom <= rows.boundsInRoot.top)
+    }
+
     @Test
     fun anotherAppsNameNeverShowsTheLastAppsIcon() {
         // The Now bar's "in <app>" line (14 dp, through the graph) and Companion Now's chip (its own size): the icon drawn is
@@ -930,8 +1047,7 @@ class AppShellTest {
         assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
         assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))
         assertTrue(shell.substringAfter("private fun backFromPages(").substringBefore("\n}\n").contains("nav.back()"))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
+        assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*\{ nav\.back\(\) }""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()))
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)

@@ -110,6 +110,43 @@
     <string name="suggest_keep_mood">Keep this mood</string>
     <string name="suggest_keep_mood_stop">Stop keeping this mood</string>
     <string name="suggest_mood_lost">Not feeling it?</string>
+    <!-- The queues: the Queue sheet and a queue's own page. -->
+    <string name="queue_name_made">%1$s · %2$s</string>
+    <string name="queue_title">Queue</string>
+    <string name="queue_from">From %1$s · %2$s</string>
+    <string name="queue_others">Other queues</string>
+    <string name="queue_others_hint">Saved queues waiting to play. Tap one to open it.</string>
+    <string name="queue_all">All queues</string>
+    <string name="queue_nothing">Nothing queued</string>
+    <string name="queue_save_playlist">Save as playlist</string>
+    <string name="queue_playlist_field">Playlist name</string>
+    <string name="queue_save">Save</string>
+    <string name="queue_playlist_saved">Saved as %1$s</string>
+    <string name="queues_playing">Playing now</string>
+    <string name="queue_position">%1$s of %2$s</string>
+    <string name="queue_place">Song %1$s of %2$s · %3$s</string>
+    <string name="queue_resume">Resume</string>
+    <string name="queue_from_start">Play from start</string>
+    <string name="queue_more">More for this queue</string>
+    <string name="queue_rename">Rename</string>
+    <string name="queue_rename_title">Rename queue</string>
+    <string name="queue_name_field">Name</string>
+    <string name="queue_renamed">Renamed</string>
+    <string name="queue_delete">Delete</string>
+    <string name="queue_delete_button">Delete queue</string>
+    <string name="queue_delete_title">Delete this queue?</string>
+    <string name="queue_delete_text">Only the queue goes. Your songs stay on your phone.</string>
+    <string name="queue_deleted">Queue deleted</string>
+    <string name="queue_cancel">Cancel</string>
+    <string name="queue_removed">Removed from queue</string>
+    <string name="queue_remove_swipe">Remove</string>
+    <string name="queue_remove">Remove from queue</string>
+    <string name="queue_song_more">More for %1$s</string>
+    <string name="queue_left_at">Left at %1$s</string>
+    <string name="queue_playing_now">%1$s, playing now</string>
+    <string name="queue_your_place">%1$s, your place</string>
+    <string name="queue_add_all">Add all %1$s</string>
+    <string name="queue_gone">Queue deleted</string>
     <!-- The song sheet's rows and parts, the player's too. -->
     <string name="player_menu_add_to">Add to…</string>
     <string name="player_menu_album">Go to album</string>
@@ -134,16 +171,27 @@
     <string name="suggest_more_like">More like this</string>
     <string name="suggest_why">Why this?</string>
     <string name="suggest_why_line">The reasons, and your mix right now</string>
-    <!-- The cover. -->
+    <!-- The player (PlayerScreen.kt). -->
+    <string name="player_from">From %1$s</string>
+    <string name="suggest_from_autoplay">Autoplay · after %1$s</string>
+    <string name="player_recent_hint">Your last queue is in Recent</string>
+    <string name="player_flip_hint">Tap the cover for lyrics</string>
+    <!-- The cover, and an opened file's line under its title. -->
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
+    <string name="player_show_cover">Show the cover of %1$s</string>
     <string name="player_cover">Cover of %1$s. Tap for lyrics, swipe to skip.</string>
     <!-- The player as a pane; its queue's handle at the foot (a swipe up from there, or a tap, opens the queue) and the queue's panel. -->
     <string name="player_pane">Player</string>
     <string name="player_next_open">Open the queue. Next: %1$s. Or swipe up.</string>
     <string name="player_queue_open">Open the queue. Or swipe up.</string>
-    <string name="queue_title">Queue</string>
     <string name="queue_close">Close the queue</string>
+    <!-- The lyrics panel and full lyrics -->
+    <string name="player_finding_lyrics">Finding lyrics</string>
+    <string name="player_no_lyrics">No lyrics yet</string>
+    <string name="player_search_lyrics">Search</string>
+    <string name="player_full_screen">Full screen</string>
+    <string name="player_lyrics_text">Lyrics text: size, weight and alignment</string>
     <!-- Bookmarks: the player's, a song's, a book's and Tools > Bookmarks. -->
     <string name="tools_bookmarks_none">No bookmarks yet</string>
     <string name="bookmark_added">Bookmark added at %1$s</string>
@@ -171,4 +219,8 @@
     <string name="book_chapter">Chapter %1$s</string>
     <string name="sleep_this_book">This book</string>
     <string name="speed_book_sentence">This book plays at its own speed. Your music keeps its usual speed.</string>
+    <!-- A synced line of the lyrics: when it is sung and its words; the hold on it as a screen reader says it ("double-tap and
+         hold to Select words"). -->
+    <string name="player_line_at">%1$s, %2$s</string>
+    <string name="lyrics_select">Select words</string>
 </resources>

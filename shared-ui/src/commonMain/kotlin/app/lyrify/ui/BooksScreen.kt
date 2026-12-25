@@ -90,11 +90,11 @@ import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
 // Audiobook mode on screen (features 2026-11-15, item 13): "Mark as book" and "Not a book" in the song and folder menus,
-// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt and PlayerSheets.kt.
+// and the Books tab with its Continue row and cards. The player's book parts are in PlayerControls.kt, PlayerSheets.kt and PlayerChips.kt.
 
 // The menus
 
-/** A book row of the song or folder menu acted on: [change] to the books in [store], then its toast, whose Undo puts the marks back. */
+/** A book row of the song or folder menu acted on: [change] to the books in [store], then its toast, whose Undo takes back what it changed. */
 @HiddenFromObjC
 suspend fun ToastState.markBooks(store: BookStore, marked: Boolean, change: (BookState) -> BookState) {
     val before = store.state.value.marks
@@ -302,7 +302,7 @@ private fun BookActionsSheet(book: Book, state: BookState, onDismiss: () -> Unit
     val nav = LocalNavigator.current
     val toasts = LocalToasts.current
     // The toast and its Undo outlive the sheet, as BookFolderRow's outlive the menu.
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val scope = LocalLifecycleOwner.current.lifecycleScope
     val store = remember(graph) { graph.books }
     val marks = remember(graph) { graph.extras }.state.collectAsStateWithLifecycle().value.marksOf(book.parts.first().path, book)
     LyrifySheet(onDismiss = onDismiss, spacing = 4.dp, padding = 12.dp) {

@@ -1,12 +1,17 @@
 package app.lyrify.player
 
 import androidx.datastore.core.DataStore
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.SongRef
+import app.lyrify.library.song
 import app.lyrify.settings.RememberPlace
+import app.lyrify.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -34,6 +39,7 @@ class ExtrasDriverTest {
 
     private class MemoryStorage(var stored: SongState = SongState()) : SongStateStorage {
         var saves = 0
+        var reads = true
 
         /** False: every write fails, as on a full disk. */
         var writes = true
@@ -42,7 +48,7 @@ class ExtrasDriverTest {
         /** A write under way waits for it, as one in its retry wait does. */
         var hold: CompletableDeferred<Unit>? = null
 
-        override suspend fun load(): SongState = stored
+        override suspend fun load(): SongState = if (reads) stored else throw IOException("not now")
 
         override suspend fun save(state: SongState): Boolean {
             hold?.await()
@@ -166,14 +172,18 @@ class ExtrasDriverTest {
         assertEquals(listOf(mark), storage.stored.bookmarksOf(short.path))
     }
 
-    /** `song-state.json` whose read fails, as a busy or failing disk does: nothing may be written after such a read. */
-    private class FailingRead : DataStore<SongState> {
+    /** `song-state.json` whose reads fail while [fails], as a busy or failing disk's do: nothing may be written after such a read. */
+    private class FailingRead(var stored: SongState = SongState()) : DataStore<SongState> {
+        var fails = true
         var writes = 0
-        override val data: Flow<SongState> = flow { throw IOException("read failed") }
+        override val data: Flow<SongState> = flow {
+            if (fails) throw IOException("read failed")
+            emit(stored)
+        }
 
         override suspend fun updateData(transform: suspend (t: SongState) -> SongState): SongState {
             writes++
-            return transform(SongState())
+            return transform(stored).also { stored = it }
         }
     }
 
@@ -193,6 +203,463 @@ class ExtrasDriverTest {
         assertEquals(0, disk.writes)
         assertFalse(extras.readable)
         assertEquals(listOf("song state not read: IOException"), logs)
+    }
+
+    @Test
+    fun `song state that can be read only after the start is read by itself then, with what was set meanwhile over it`() = runTest {
+        val mark = Bookmark(1, 61_000, "Bridge", 5)
+        val kept = SongState(
+            usual = Speed(1.25f), speeds = mapOf(short.path to Speed(0.75f), long.path to Speed(1.1f)), places = mapOf(long.path to 60_000L, other.path to 10_000L),
+            bookmarks = mapOf(short.path to listOf(mark)), part = AbPart(long.path, 0, 9_000), nextBookmarkId = 2, ids = mapOf(short.path to 102L),
+        )
+        val disk = FailingRead(kept)
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        runCurrent()
+        extras.change { it.withPlace(other.song, 30_000).copy(speeds = mapOf(long.path to Speed(1.5f))) }
+        extras.edit { it.withBookmark(short.song, 90_000, "Outro", 6) }
+
+        disk.fails = false
+        advanceTimeBy(2_000)
+
+        val state = extras.state.value
+        assertEquals(mapOf(long.path to 60_000L, other.path to 30_000L), state.places)
+        assertEquals(mapOf(short.path to Speed(0.75f), long.path to Speed(1.5f)), state.speeds)
+        assertEquals(listOf(mark, Bookmark(2, 90_000, "Outro", 6)), state.bookmarksOf(short.path))
+        assertEquals(kept.usual to kept.part, state.usual to state.part)
+        assertEquals(103L, state.ids[other.path])
+        assertTrue(extras.readable)
+        assertEquals(state, disk.stored)
+
+        extras.change { it.withPlace(long.song, 90_000) }
+        runCurrent()
+        assertEquals(90_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `song state read only later is back as it was kept when nothing was set meanwhile, and a speed set meanwhile stays`() = runTest {
+        val kept = SongState(usual = Speed(1.25f), places = mapOf(long.path to 60_000L), part = AbPart(long.path, 0, 9_000))
+        listOf<Pair<SongState, (SongState) -> SongState>>(
+            kept to { it },
+            kept.copy(usual = Speed(1.5f), part = AbPart(short.path, 1_000, 5_000)) to { it.copy(usual = Speed(1.5f), part = AbPart(short.path, 1_000, 5_000)) },
+        ).forEach { (expected, change) ->
+            val disk = FailingRead(kept)
+            val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+            advanceTimeBy(100_000)
+            extras.change(change)
+            disk.fails = false
+            advanceTimeBy(31_000)
+            assertEquals(expected, extras.state.value)
+            assertEquals(expected, disk.stored)
+        }
+    }
+
+    @Test
+    fun `a part read only after a song played is let go, so nothing jumps nor loops by itself, and with its own or none loaded it is back`() = runTest {
+        val part = AbPart(long.path, 60_000, 90_000)
+        listOf(long to true, short to true, null to false, long to false, short to false).forEach { (loaded, plays) ->
+            val disk = FailingRead(SongState(places = mapOf(other.path to 10_000L), part = part))
+            val port = FakeExtrasPort()
+            val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+            val run = Run(port, MemoryStorage(), extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+            backgroundScope.launch { run.driver.run() }
+            runCurrent()
+            // As the service tells of a queue it put in paused.
+            loaded?.let { run.start(it, atMs = if (plays) 0 else 70_000) }
+            run.driver.playingChanged(plays)
+            disk.fails = false
+            advanceTimeBy(31_000)
+
+            assertTrue(extras.readable)
+            val back = part.takeIf { !plays && loaded != short }
+            assertEquals("${loaded?.path}, plays: $plays", emptyList<Pair<Int, Long>>(), port.seeks)
+            assertEquals("${loaded?.path}, plays: $plays", back, extras.state.value.part)
+            assertEquals("${loaded?.path}, plays: $plays", back, disk.stored.part)
+        }
+    }
+
+    @Test
+    fun `a place a full disk refused is written once the song is paused there again, read at the start or only later`() = runTest {
+        for (reads in listOf(true, false)) {
+            val storage = MemoryStorage(SongState(places = mapOf(other.path to 10_000L))).apply {
+                this.reads = reads
+                writes = false
+            }
+            val port = FakeExtrasPort()
+            val extras = PlayerExtras(storage, backgroundScope)
+            val run = Run(port, storage, extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+            runCurrent()
+            run.start(long)
+            run.driver.playingChanged(true)
+            port.positionMs = 300_000
+            run.driver.playingChanged(false)
+            storage.reads = true
+            advanceTimeBy(31_000)
+            assertEquals(mapOf(other.path to 10_000L, long.path to 300_000L), extras.state.value.places)
+
+            storage.writes = true
+            advanceTimeBy(3_600_000)
+            assertEquals("tried with nothing said, read at the start: $reads", 0, storage.saves)
+            run.driver.playingChanged(false)
+            runCurrent()
+            assertEquals("read at the start: $reads", extras.state.value, storage.stored)
+            run.driver.playingChanged(false)
+            runCurrent()
+            assertEquals("written again though it is in the file", 1, storage.saves)
+        }
+    }
+
+    @Test
+    fun `a song's own speed set before song state is read only later goes with the song when its file moves`() = runTest {
+        val disk = FailingRead(SongState(places = mapOf(long.path to 60_000L), ids = mapOf(long.path to 101L)))
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        runCurrent()
+        extras.change { it.copy(usual = Speed(1.5f)).thisSongOnly(other.song, on = true, usualBefore = Speed()) }
+        disk.fails = false
+        advanceTimeBy(2_000)
+
+        val moved = other.song.copy(path = "/storage/emulated/0/Music/Harbour Glass/Loose Thread.mp3")
+        extras.change { state -> state.refresh { song -> if (song.mediaStoreId == moved.mediaStoreId) moved else song.takeIf { it.path == long.path } } }
+        runCurrent()
+        assertEquals(mapOf(moved.path to Speed(1.5f)), extras.state.value.speeds)
+        assertEquals(extras.state.value, disk.stored)
+    }
+
+    // Remember my place, read only after the song started
+
+    /** A driver on song state that cannot be read yet, with [stored] in its file. */
+    private fun TestScope.drivingUnread(stored: SongState, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null), songOf: (Long) -> Playing? = songs::get): Pair<Run, FailingRead> {
+        val disk = FailingRead(stored)
+        val port = FakeExtrasPort()
+        val extras = PlayerExtras(SongStateFiles(disk, StandardTestDispatcher(testScheduler)) {}, backgroundScope)
+        val driver = ExtrasDriver(port, extras, songOf, campSpeed = campSpeed) { RememberPlace.ALL_SONGS }
+        val said = mutableListOf<ExtrasSaid>()
+        backgroundScope.launch { driver.run() }
+        backgroundScope.launch { extras.said.collect { said += it } }
+        runCurrent()
+        assertFalse(extras.readable)
+        return Run(port, MemoryStorage(), extras, driver, said) to disk
+    }
+
+    /** The file can be read again, and is. */
+    private fun TestScope.read(run: Run, disk: FailingRead) {
+        disk.fails = false
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertTrue(run.extras.readable)
+    }
+
+    private fun Run.pausedAt(ms: Long) {
+        port.positionMs = ms
+        driver.playingChanged(false)
+    }
+
+    private val halfWay = SongState(places = mapOf(long.path to 1_390_000L))
+
+    @Test
+    fun `a song started before its place could be read goes on from the kept place once it can`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 20_000
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Resumed(long.path, 1_390_000)), run.said)
+        // From there on its place is kept as ever.
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(1_400_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a song whose length is known only after it started goes on from the kept place too, and keeps its place from there`() = runTest {
+        var length = 0L
+        val (run, disk) = drivingUnread(halfWay) { uid -> songs[uid]?.copy(durationMs = length) }
+        run.start(long)
+        length = long.durationMs
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(1_400_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a place read as the player moves on to the next song is not taken there`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        // The player is in the next song, and has not said so yet.
+        run.port.index = 1
+        read(run, disk)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+    }
+
+    @Test
+    fun `a song paused before its place is read waits at the kept place once it is, never written over by the pause`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        run.pausedAt(20_000)
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        assertEquals(1_390_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a song left before its place is read keeps the kept one, and resumes there at its next start`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 20_000
+        advanceTimeBy(1_100)
+        run.start(short)
+        read(run, disk)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+        assertEquals(1_390_000L, disk.stored.places[long.path])
+        run.start(long)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(1_400_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a song started while its place is still being read goes there too, and a pause meanwhile keeps nothing`() = runTest {
+        val storage = object : SongStateStorage {
+            val read = CompletableDeferred<SongState>()
+            var stored: SongState? = null
+
+            override suspend fun load(): SongState = read.await()
+
+            override suspend fun save(state: SongState): Boolean = true.also { stored = state }
+        }
+        val port = FakeExtrasPort()
+        val extras = PlayerExtras(storage, backgroundScope)
+        val run = Run(port, MemoryStorage(), extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+        backgroundScope.launch { run.driver.run() }
+        runCurrent()
+        run.start(long)
+        run.pausedAt(20_000)
+        runCurrent()
+        storage.read.complete(halfWay)
+        runCurrent()
+        assertEquals(listOf(0 to 1_390_000L), port.seeks)
+        assertEquals(halfWay.places, extras.state.value.places)
+        assertEquals(halfWay.places, (storage.stored ?: halfWay).places)
+    }
+
+    @Test
+    fun `a place the person went to before the kept one is read stays - a seek, a bookmark, a part`() = runTest {
+        listOf<Run.() -> Unit>(
+            {
+                start(long)
+                port.positionMs = 300_000
+                driver.seeked(300_000)
+            },
+            {
+                extras.jumpingTo = long.path
+                start(long, atMs = 300_000)
+            },
+            {
+                start(long)
+                port.positionMs = 300_000
+                extras.change { it.copy(part = AbPart(long.path, 295_000, 305_000)) }
+            },
+        ).forEachIndexed { at, goes ->
+            val (run, disk) = drivingUnread(halfWay)
+            run.goes()
+            read(run, disk)
+            assertEquals("$at", emptyList<Pair<Int, Long>>(), run.port.seeks)
+            run.pausedAt(301_000)
+            runCurrent()
+            assertEquals("$at", 301_000L, disk.stored.places[long.path])
+        }
+    }
+
+    @Test
+    fun `a seek kept before the read wins over the kept place, also when the song starts again before it`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long)
+        run.port.positionMs = 300_000
+        run.driver.seeked(300_000)
+        run.pausedAt(301_000)
+        run.start(short)
+        run.start(long)
+        assertEquals(listOf(0 to 301_000L), run.port.seeks)
+        read(run, disk)
+        assertEquals(1, run.port.seeks.size)
+        assertEquals(301_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `the place a song resumed at before the read is no choice of the person's, so the kept one still takes it from there`() = runTest {
+        // Tapped again, and come in there by itself, as Crossfade loads it.
+        for (natural in listOf(false, true)) {
+            val (run, disk) = drivingUnread(halfWay)
+            // The player tells the driver's own seeks as any other.
+            run.port.onSeek = run.driver::seeked
+            run.start(long)
+            run.pausedAt(20_000)
+            run.start(short)
+            run.start(long, atMs = if (natural) 20_000 else 0, natural = natural)
+            read(run, disk)
+            assertEquals("natural $natural", 0 to 1_390_000L, run.port.seeks.lastOrNull())
+        }
+    }
+
+    @Test
+    fun `a song the queue brought back at its own place goes on there, and that place is kept`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(long, atMs = 1_395_000)
+        run.pausedAt(1_500_000)
+        run.start(short)
+        read(run, disk)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+        assertEquals(1_500_000L, disk.stored.places[long.path])
+    }
+
+    @Test
+    fun `a song with no kept place plays on when the places are read, and keeps the one it has since`() = runTest {
+        val (run, disk) = drivingUnread(halfWay)
+        run.start(other)
+        run.pausedAt(20_000)
+        run.pausedAt(40_000)
+        run.driver.playingChanged(true)
+        run.port.positionMs = 60_000
+        read(run, disk)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+        assertEquals(40_000L, disk.stored.places[other.path])
+        run.pausedAt(90_000)
+        runCurrent()
+        assertEquals(mapOf(long.path to 1_390_000L, other.path to 90_000L), disk.stored.places)
+    }
+
+    @Test
+    fun `a lap or a park before the places are read goes to no kept place, and leaves it kept`() = runTest {
+        listOf<Run.() -> Unit>({
+            start(long)
+            start(long, lap = true, natural = true)
+        }, {
+            extras.parked = long.uid
+            start(long)
+        }).forEachIndexed { at, starts ->
+            val (run, disk) = drivingUnread(halfWay)
+            run.starts()
+            run.pausedAt(20_000)
+            read(run, disk)
+            run.pausedAt(30_000)
+            runCurrent()
+            assertEquals("$at", emptyList<Pair<Int, Long>>(), run.port.seeks)
+            assertEquals("$at", 1_390_000L, disk.stored.places[long.path])
+        }
+    }
+
+    @Test
+    fun `a song a Camp took over before its place is read is not moved, and its kept place stays`() = runTest {
+        val camp = MutableStateFlow<Speed?>(null)
+        val (run, disk) = drivingUnread(halfWay, camp)
+        run.start(long)
+        run.pausedAt(20_000)
+        camp.value = Speed(1f)
+        run.port.positionMs = 300_000
+        run.driver.seeked(300_000)
+        read(run, disk)
+        run.pausedAt(310_000)
+        runCurrent()
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+        assertEquals(1_390_000L, disk.stored.places[long.path])
+    }
+
+    /** [long]'s file moved, its place is kept under the old path, and the library finds it before that can be read; the song started as [first]. */
+    private fun TestScope.movedUnread(first: Playing) {
+        val moved = long.copy(song = movedFile.ref)
+        var now = first
+        val (run, disk) = drivingUnread(halfWay.copy(ids = mapOf(long.path to 101L))) { now }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val found = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+        backgroundScope.launch { run.extras.followLibrary(library) }
+        if (first == moved) library.value = found
+        runCurrent()
+        run.start(first)
+        run.pausedAt(20_000)
+        library.value = found
+        now = moved
+        read(run, disk)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        assertEquals(mapOf(moved.path to 1_390_000L), disk.stored.places)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(mapOf(moved.path to 1_400_000L), disk.stored.places)
+    }
+
+    private val movedFile = song("Music/Archive/Night Ferry Talk.mp3", id = 101)
+
+    @Test
+    fun `a moved song started at its new path before its place could be read goes on from the kept place`() = runTest { movedUnread(long.copy(song = movedFile.ref)) }
+
+    @Test
+    fun `a song started at its old path before the library found it moved goes on from the kept place too`() = runTest { movedUnread(long) }
+
+    /**
+     * [kept] under [long]'s old path is read late, the library after it; the service hears of the library first, and its queue
+     * starts the song by the new path at [atMs].
+     */
+    private fun TestScope.startedAsTheLibraryIsRead(kept: SongState, atMs: Long): Pair<Run, FailingRead> {
+        val moved = long.copy(song = movedFile.ref)
+        val (run, disk) = drivingUnread(kept.copy(ids = mapOf(long.path to 101L))) { moved }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { run.extras.followLibrary(library) }
+        read(run, disk)
+        library.value = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+        run.start(moved, atMs)
+        runCurrent()
+        return run to disk
+    }
+
+    @Test
+    fun `a moved song started as the library is read goes on from the place kept under its old path`() = runTest {
+        val (run, disk) = startedAsTheLibraryIsRead(halfWay, atMs = 0)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(mapOf(movedFile.path to 1_400_000L), disk.stored.places)
+    }
+
+    @Test
+    fun `a moved song loaded as the library is read keeps the part kept under its old path`() = runTest {
+        val part = AbPart(long.path, 60_000, 90_000)
+        val (run, disk) = startedAsTheLibraryIsRead(SongState(part = part), atMs = 70_000)
+        assertEquals(part.copy(path = movedFile.path), run.extras.state.value.part)
+        assertEquals(part.copy(path = movedFile.path), disk.stored.part)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+    }
+
+    @Test
+    fun `a song the library lacks keeps its place as others start`() = runTest {
+        val (run, disk) = drivingUnread(SongState())
+        backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
+        read(run, disk)
+        run.start(other)
+        run.pausedAt(40_000)
+        run.start(short)
+        runCurrent()
+        assertEquals(mapOf(other.path to 40_000L), disk.stored.places)
+    }
+
+    @Test
+    fun `a part read late stays with its moved song loaded paused by either path, and is let go beside another song or once it played`() = runTest {
+        val moved = long.copy(song = movedFile.ref)
+        val part = AbPart(long.path, 60_000, 90_000)
+        listOf(moved to false, long to false, short to false, moved to true, long to true).forEach { (loaded, plays) ->
+            val (run, disk) = drivingUnread(SongState(part = part, ids = mapOf(long.path to 101L))) { loaded }
+            backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
+            runCurrent()
+            run.start(loaded, atMs = 70_000)
+            run.driver.playingChanged(plays)
+            read(run, disk)
+            val back = part.copy(path = moved.path).takeIf { loaded != short && !plays }
+            assertEquals("${loaded.path}, plays: $plays", emptyList<Pair<Int, Long>>(), run.port.seeks)
+            assertEquals("${loaded.path}, plays: $plays", back, run.extras.state.value.part)
+            assertEquals("${loaded.path}, plays: $plays", back, disk.stored.part)
+        }
     }
 
     // Books (books/BookPlayback.kt)

@@ -5,52 +5,79 @@ import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
-import app.lyrify.downloads.CardAnswer
 import app.lyrify.downloads.Downloads
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampView
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardAnswer
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FakeServer
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleJson
+import app.lyrify.huddle.HuddleServer
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.Invite
+import app.lyrify.huddle.Invites
+import app.lyrify.huddle.JdbcHuddleLog
+import app.lyrify.huddle.JoinAnswer
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowState
+import app.lyrify.huddle.PastFriend
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.SendAnswer
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.huddle.huddleStore
+import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FolderSource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -64,19 +91,30 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
+import java.io.File
+import java.security.SecureRandom
 import java.util.Calendar
 import java.util.Date
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.Path.Companion.toPath
+import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
@@ -96,6 +134,15 @@ import org.robolectric.annotation.GraphicsMode
 class PeekSheetTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val file by lazy { File(folder.root, "huddle.json") }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+
+    @After
+    fun close() = scope.cancel()
 
     private val tide = song("Music/Made up/Made-up Tide.mp3", title = "Made-up Tide", artist = "Made-up Band", album = "Made-up Album", durationMs = 300_000)
     private val tideCard = CardSong("Made-up Tide", "Made-up Band", "Made-up Album", 300_000)
@@ -369,6 +416,396 @@ class PeekSheetTest {
         compose.runOnIdle { round += 1 }
         compose.onNodeWithText("No").performClick()
         compose.runOnIdle { assertEquals(listOf(Triple(tideCard, other.path, true), Triple(tideCard, other.path, false)), answers) }
+    }
+
+    /** huddle.json ([at]) holding [text], read on the thread that asks: no test waits for it. */
+    private fun huddleFiles(text: String, at: File = file): HuddleFiles {
+        at.writeText(text)
+        return HuddleFiles(huddleStore(at, folder.root, scope, { 1L }) {}) {}
+    }
+
+    /** It can be read when KJB comes to the front again, with Wren in it. */
+    private fun readAgain(at: File = file) {
+        at.writeText(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+    }
+
+    @Composable
+    private fun OnHuddle(files: HuddleFiles, log: JdbcHuddleLog = JdbcHuddleLog(), toasts: ToastState = remember { ToastState() }, server: HuddleServer = remember { FakeServer() }, content: @Composable () -> Unit) {
+        val kept = remember {
+            Huddle(files, server, "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, log, photos = tempPhotos(), opens = { true })
+        }
+        Shell(graph = { app -> object : UiGraph by app { override val huddle: Huddle get() = kept } }, toasts = toasts) {
+            CompositionLocalProvider(LocalLedger provides remember { mutableStateOf(LedgerState()) }, content = content)
+        }
+    }
+
+    /** The page with [sheet] asked for over it, Huddle on [files]. */
+    @Composable
+    private fun SheetOver(files: HuddleFiles, sheet: HuddleSheet?, onTap: () -> Unit = {}, onBack: () -> Unit = {}, onSheet: (HuddleSheet?) -> Unit) {
+        OnHuddle(files) {
+            BackHandler(onBack = onBack)
+            LyrifyButton("The page", onClick = onTap)
+            HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}, onSheet = onSheet)
+        }
+    }
+
+    /** [HuddleState.self] alone would pass this too: [aFriendsSheetClosesWhenHuddleStartedOver] is the one that needs [HuddleState.standIn]. */
+    @Test
+    fun aFriendsSheetWaitsUnseenWhileTheHuddleCannotBeReadAndClosesOnceTheyAreGone() {
+        // A newer KJB's: it can't be read, and is left as it is.
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        var taps = 0
+        var backs = 0
+        compose.setContent { SheetOver(files, sheet, onTap = { taps++ }, onBack = { backs++ }) { sheet = it } }
+        // No window over the page, whose taps and Back are its own.
+        compose.waitForIdle()
+        assertEquals(1, compose.onAllNodes(isRoot()).fetchSemanticsNodes().size)
+        compose.onNodeWithText("The page").performClick()
+        compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.runOnIdle { assertEquals(HuddleSheet.Menu(wren.id), sheet) }
+        assertEquals(1 to 1, taps to backs)
+        // Read, the sheet is there.
+        readAgain()
+        compose.waitForIdle()
+        assertEquals(1, count("Rename"))
+        // Wren, the only friend, really gone: a past friend, whose sheet closes all the same.
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList(), past = listOf(PastFriend(wren.id, "Wren", leftAt = 1))) }) }
+        compose.runOnIdle { assertNull(sheet) }
+    }
+
+    @Test
+    fun aFriendsSheetClosesWhenHuddleStartedOver() {
+        // Copied aside and started over: read, empty, and not yet anybody (no [HuddleState.self]).
+        val files = huddleFiles("{ not a huddle")
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        compose.setContent { SheetOver(files, sheet) { sheet = it } }
+        runCatching { compose.waitUntil(5_000) { sheet == null } }
+        compose.runOnIdle { assertNull(sheet) }
+        assertTrue(files.readable)
+    }
+
+    @Test
+    fun aCardOpenFromAFriendWaitsUnseenWhileTheHuddleCannotBeReadAndClosesOnceTheyAreGone() {
+        // Its page restored with it open, while a newer KJB's huddle.json can't be read.
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val log = JdbcHuddleLog()
+        runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
+        fun seen() = (runBlocking { log.card("c-tide") } as Received).opened
+        var closed = 0
+        compose.setContent { OnHuddle(files, log) { ReceivedHost("c-tide", onPlayer = {}, onSendBack = {}) { closed++ } } }
+        // Not on screen, it is still New.
+        runCatching { compose.waitUntil(5_000) { seen() } }
+        assertFalse("opened before it is on screen", seen())
+        assertEquals("closed", 0, closed)
+        assertEquals(1, compose.onAllNodes(isRoot()).fetchSemanticsNodes().size)
+        readAgain()
+        runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
+        assertTrue("shown", count("Made-up Tide") > 0)
+        runCatching { compose.waitUntil(5_000) { seen() } }
+        assertTrue("opened", seen())
+        assertEquals("closed", 0, closed)
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
+        runCatching { compose.waitUntil(5_000) { closed > 0 } }
+        compose.runOnIdle { assertEquals("closed", 1, closed) }
+    }
+
+    @Test
+    fun aCardOpenFromAFriendClosesWhenHuddleStartedOver() {
+        // Read, empty, and not yet anybody, as in [aFriendsSheetClosesWhenHuddleStartedOver].
+        val files = huddleFiles("{ not a huddle")
+        val log = JdbcHuddleLog()
+        runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
+        var closed = 0
+        compose.setContent { OnHuddle(files, log) { ReceivedHost("c-tide", onPlayer = {}, onSendBack = {}) { closed++ } } }
+        runCatching { compose.waitUntil(5_000) { closed > 0 } }
+        compose.runOnIdle { assertEquals("closed", 1, closed) }
+        assertTrue(files.readable)
+    }
+
+    @Test
+    fun aFriendsPagesSayTheyAreGoneOnlyOnceTheHuddleIsRead() {
+        // A notification opens the one, a restored screen either, while a newer KJB's huddle.json can't be read. Both stay
+        // open through it all, so the page that waited is the one that shows them.
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent {
+            OnHuddle(files) {
+                Column { listOf(Page.HuddleThread(wren.id), Page.HuddlePlays(wren.id)).forEach { page -> Box(Modifier.weight(1f)) { HuddleHistoryPage(page) } } }
+            }
+        }
+        // Their titles, how many say it, and how many draw a list (whose words would name nobody).
+        fun shown(): Triple<List<String>, Int, Int> = Triple(
+            listOf("You and Wren", "Wren's recent plays").filter { count(it) > 0 },
+            count("No longer friends"),
+            compose.onAllNodes(hasScrollAction()).fetchSemanticsNodes().size,
+        )
+        fun shows(told: Triple<List<String>, Int, Int>) {
+            runCatching { compose.waitUntil(5_000) { shown() == told } }
+            assertEquals(told, shown())
+        }
+        compose.waitForIdle()
+        shows(Triple(emptyList(), 0, 0))
+        readAgain()
+        shows(Triple(listOf("You and Wren", "Wren's recent plays"), 0, 2))
+        runBlocking { assertTrue(files.change { it.copy(friends = emptyList()) }) }
+        shows(Triple(emptyList(), 2, 0))
+        // Huddle started over: read, empty, and not yet anybody (no [HuddleState.self]).
+        runBlocking { assertTrue(files.change { HuddleState() }) }
+        compose.waitForIdle()
+        shows(Triple(emptyList(), 2, 0))
+    }
+
+    @Test
+    fun pastFriendsSayThereAreNoneOnlyOnceTheHuddleIsRead() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent { OnHuddle(files) { HuddleHistoryPage(Page.HuddlePast) } }
+        compose.waitForIdle()
+        assertEquals(0, count("No past friends"))
+        readAgain()
+        runCatching { compose.waitUntil(5_000) { count("No past friends") > 0 } }
+        assertEquals(1, count("No past friends"))
+        runBlocking { assertTrue(files.change { it.copy(past = listOf(PastFriend("f-auk", "Auk", leftAt = 1))) }) }
+        // A row says its words as one (NavRow), not as text.
+        fun auks() = compose.onAllNodes(hasContentDescription("Auk", substring = true)).fetchSemanticsNodes().size
+        runCatching { compose.waitUntil(5_000) { auks() > 0 } }
+        assertEquals("Auk", 1, auks())
+        assertEquals(0, count("No past friends"))
+    }
+
+    @Test
+    fun theSenderPickedInSentToYouIsKeptWhileTheHuddleCannotBeRead() {
+        val log = JdbcHuddleLog()
+        runBlocking { assertTrue(log.keep(listOf(Received("c-tide", wren.id, 1, Card(CardKind.SONG, listOf(tideCard)))), playsFrom = 0)) }
+        var files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        val restored = StateRestorationTester(compose)
+        var unread = false
+        restored.setContent {
+            OnHuddle(files, log) {
+                val state = rememberHuddleState()
+                SideEffect { unread = state?.standIn == true }
+                HuddleHistoryPage(Page.HuddleCards)
+            }
+        }
+        fun from(name: String) = compose.onAllNodes(hasContentDescription(sharedWords("huddle_cards_from", name)))
+        fun waits(done: () -> Boolean) = runCatching { compose.waitUntil(5_000, done) }
+        waits { from("Everyone").fetchSemanticsNodes().isNotEmpty() }
+        from("Everyone")[0].performSemanticsAction(SemanticsActions.OnClick)
+        val wrens = hasText("Wren") and hasClickAction() and isSelectable()
+        waits { compose.onAllNodes(wrens).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(wrens).performSemanticsAction(SemanticsActions.OnClick)
+        waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("picked", from("Wren").fetchSemanticsNodes().isNotEmpty())
+        fun counts(words: String) = compose.onAllNodes(hasText(words, substring = true) or hasContentDescription(words, substring = true)).fetchSemanticsNodes().size
+        assertTrue("one card", counts("1 card") > 0)
+        // KJB opens again on the page, its huddle.json a newer KJB's by now.
+        val newer = File(folder.root, "newer.json")
+        files = huddleFiles("""{"schemaVersion":99}""", newer)
+        restored.emulateSavedInstanceStateRestore()
+        waits { unread }
+        compose.runOnIdle { assertTrue("drawn while it can't be read", unread) }
+        assertEquals("cards counted while it can't be read", 0 to 0, counts("0 cards") to counts("1 card"))
+        readAgain(newer)
+        waits { from("Wren").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("kept", from("Wren").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    /** [content] asks nobody's name while huddle.json can't be read, shows [read] and still asks none once it is, and asks a new person's. */
+    private fun onlyANewPersonIsAskedForAName(read: SemanticsMatcher, content: @Composable () -> Unit) {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent { OnHuddle(files, content = content) }
+        fun asked() = compose.onAllNodes(hasText(sharedWords("huddle_name_title")), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+        fun shown() = compose.onAllNodes(read).fetchSemanticsNodes().isNotEmpty()
+        compose.waitForIdle()
+        assertFalse("asked while it can't be read", asked())
+        readAgain()
+        runCatching { compose.waitUntil(5_000) { shown() } }
+        assertTrue("read", shown())
+        assertFalse("asked again", asked())
+        // The name kept is still there, and no friend was told another.
+        runBlocking { files.state.first() }.let { assertEquals("Me" to 0, it.name to it.outbox.size) }
+        runBlocking { assertTrue(files.change { HuddleState() }) }
+        runCatching { compose.waitUntil(5_000) { asked() } }
+        assertTrue("a new person is asked", asked())
+    }
+
+    @Test
+    fun theHuddlePageAsksNoNameWhileTheHuddleCannotBeRead() = onlyANewPersonIsAskedForAName(hasText("Me")) { HuddlePage(onBack = {}) }
+
+    @Test
+    fun sendToAFriendAsksNoNameWhileTheHuddleCannotBeRead() =
+        onlyANewPersonIsAskedForAName(hasContentDescription(sharedWords("huddle_send_to", "Wren"))) { SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = {}) }
+
+    private fun inviteLink(from: String) = SecureRandom().let { random ->
+        Invites.link("kjb-huddle.up.railway.app", Invite(HuddleCrypto.keyPair(random).public, ByteArray(Invites.TOKEN_BYTES) { it.toByte() }, from, null), random)
+    }
+
+    @Test
+    fun anInviteAsksNoNameWhileTheHuddleCannotBeRead() {
+        val link = inviteLink("Kit")
+        onlyANewPersonIsAskedForAName(hasText(sharedWords("huddle_accept_title", "Kit"))) { AcceptInviteSheet(link, onDismiss = {}, onPlay = {}) }
+    }
+
+    /** Waits up to 5 s for [words], or for none of them ([there] false); then an assertion. */
+    private fun waits(words: String, there: Boolean = true) {
+        runCatching { compose.waitUntil(5_000) { (count(words) > 0) == there } }
+        assertEquals(words, there, count(words) > 0)
+    }
+
+    /** An invite link KJB was opened with, as MainActivity hands it to HuddleHost and lets it go. */
+    private var opened by mutableStateOf<String?>(null)
+
+    @Composable
+    private fun Host() = HuddleHost(opened, onInviteTaken = { opened = null }, onPlayer = {}, ledger = LedgerState())
+
+    @Test
+    fun anInviteThatOpenedKjbWaitsWhileTheHuddleCannotBeReadAndShowsOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        // Its 3 s could end before the huddle is read again: on a phone set to keep messages, it is there to be seen.
+        val toasts = ToastState(object : AccessibilityManager {
+            override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 3_600_000L
+        })
+        opened = inviteLink("Kit")
+        compose.setContent {
+            OnHuddle(files, toasts = toasts) {
+                // The shell's, under the sheet.
+                ToastSlot()
+                Host()
+            }
+        }
+        runCatching { compose.waitUntil(5_000) { opened == null } }
+        assertNull("taken", opened)
+        runCatching { compose.waitUntil(10_000) { count("Couldn't read Huddle") > 0 } }
+        assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
+        assertEquals("shown by the shell", 1, count("Couldn't read Huddle"))
+        assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
+        readAgain()
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        fun inTheSheet() = compose.onAllNodes(hasText("Couldn't read Huddle") and hasAnyAncestor(hasAnyDescendant(hasText(sharedWords("huddle_accept_title", "Kit"))))).fetchSemanticsNodes().size
+        runCatching { compose.waitUntil(5_000) { inTheSheet() > 0 } }
+        assertEquals("still said as the sheet comes, now by the sheet's own slot", 1, inTheSheet())
+    }
+
+    @Test
+    fun theSameInviteOpenedAgainIsOneSheetAndShowsAgainAfterNotNow() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        val link = inviteLink("Kit")
+        val title = sharedWords("huddle_accept_title", "Kit")
+        opened = link
+        compose.setContent { OnHuddle(files) { Host() } }
+        waits(title)
+        compose.runOnIdle { opened = link }
+        compose.waitForIdle()
+        assertEquals(null to 1, opened to count(title))
+        compose.onNodeWithText(sharedWords("huddle_not_now")).performClick()
+        waits(title, there = false)
+        compose.runOnIdle { opened = link }
+        waits(title)
+    }
+
+    @Test
+    fun anInviteOpenedOverAnotherOnesAnswerShowsNothingOfIt() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        opened = inviteLink("Kit")
+        compose.setContent { OnHuddle(files) { Host() } }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        // Huddle's server has no such invite any more.
+        compose.onNodeWithText(sharedWords("huddle_join")).performClick()
+        waits(sharedWords("huddle_accept_expired", "Kit"))
+        compose.runOnIdle { opened = inviteLink("Rook") }
+        waits(sharedWords("huddle_accept_title", "Rook"))
+        assertEquals("Kit's answer under Rook's name", 0, count(sharedWords("huddle_accept_expired", "Rook")))
+        assertEquals("Join", 1, count(sharedWords("huddle_join")))
+    }
+
+    @Test
+    fun aJoinThatEndsAfterAnotherInviteOpenedLeavesThatOneOpen() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me")))
+        val first = inviteLink("Kit")
+        val kits = FakeServer()
+        runBlocking { checkNotNull(Invites.parse(first, listOf("kjb-huddle.up.railway.app"))).let { assertTrue(kits.createInvite(Invites.joinId(it.token, it.publicKey), "o-kit")) } }
+        val answer = CompletableDeferred<Unit>()
+        val server = object : HuddleServer by kits {
+            override suspend fun acceptInvite(invite: String, data: String): JoinAnswer = answer.await().let { kits.acceptInvite(invite, data) }
+        }
+        opened = first
+        compose.setContent { OnHuddle(files, server = server) { Host() } }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        compose.onNodeWithText(sharedWords("huddle_join")).performClick()
+        compose.runOnIdle { opened = inviteLink("Rook") }
+        waits(sharedWords("huddle_accept_title", "Rook"))
+        answer.complete(Unit)
+        runCatching { compose.waitUntil(5_000) { runBlocking { files.state.first() }.friends.isNotEmpty() } }
+        assertEquals(listOf("Kit"), runBlocking { files.state.first() }.friends.map { it.name })
+        compose.waitForIdle()
+        assertEquals("Rook's invite", 1, count(sharedWords("huddle_accept_title", "Rook")))
+    }
+
+    @Test
+    fun anInviteShowsOverAFriendsMenuWhichStaysOnceItIsPutAway() {
+        val files = huddleFiles(HuddleJson.encode(HuddleState(name = "Me", self = "s-me", friends = listOf(wren))))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.Menu(wren.id))
+        compose.setContent {
+            OnHuddle(files) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(LedgerState()) }, onPlayer = {}, onPage = {}) { sheet = it }
+                Host()
+            }
+        }
+        val menu = sharedWords("huddle_remove")
+        waits(menu)
+        compose.runOnIdle { opened = inviteLink("Kit") }
+        waits(sharedWords("huddle_accept_title", "Kit"))
+        compose.onNodeWithText(sharedWords("huddle_not_now")).performClick()
+        waits(sharedWords("huddle_accept_title", "Kit"), there = false)
+        assertEquals(1, count(menu))
+    }
+
+    @Test
+    fun sendToAFriendSaysSoAndClosesWhileTheHuddleCannotBeRead() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val toasts = ToastState()
+        var sending by mutableStateOf(true)
+        compose.setContent { OnHuddle(files, toasts = toasts) { if (sending) SendToFriendSheet(listOf(tide), CardKind.SONG, null, onDismiss = { sending = false }) } }
+        runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+        assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
+        compose.runOnIdle { assertFalse("closed", sending) }
+    }
+
+    @Test
+    fun theHuddlePageSaysSoWhileTheHuddleCannotBeReadAndShowsItOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        compose.setContent { OnHuddle(files) { HuddlePage(onBack = {}) } }
+        waits("Couldn't read Huddle")
+        readAgain()
+        waits("Me")
+        assertEquals(0, count("Couldn't read Huddle"))
+    }
+
+    @Test
+    fun theHistoryPagesSaySoWhileTheHuddleCannotBeReadAndShowTheirsOnceItIs() {
+        val files = huddleFiles("""{"schemaVersion":99}""")
+        val pages = listOf(Page.HuddleThread(wren.id) to "You and Wren", Page.HuddlePlays(wren.id) to "Wren's recent plays", Page.HuddleCards to sharedWords("huddle_cards_empty"), Page.HuddlePast to "No past friends")
+        var page by mutableStateOf<Page.HuddlePages>(Page.HuddlePast)
+        compose.setContent { OnHuddle(files) { key(page) { HuddleHistoryPage(page) } } }
+        // Whether each says it, and shows its own.
+        fun says(told: Pair<Boolean, Boolean>) = pages.forEach { (to, own) ->
+            compose.runOnIdle { page = to }
+            fun shown() = (count("Couldn't read Huddle") > 0) to (count(own) > 0)
+            runCatching { compose.waitUntil(5_000) { shown() == told } }
+            assertEquals("$to", told, shown())
+        }
+        says(true to false)
+        readAgain()
+        says(false to true)
+    }
+
+    @Test
+    fun aNameIsNotWrittenOverAHuddleThatCannotBeRead() {
+        val newer = """{"schemaVersion":99,"name":"Me"}"""
+        val files = huddleFiles(newer)
+        assertFalse(runBlocking { files.change { it.copy(name = "Kit") } })
+        assertEquals(newer, file.readText())
     }
 
     @Test

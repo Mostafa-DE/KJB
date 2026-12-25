@@ -1,17 +1,29 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookStore
+import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
@@ -28,12 +40,18 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.search.IosSearch
+import app.lyrify.library.search.LyricsSearch
+import app.lyrify.library.search.NoLyricsSearch
+import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.CampPicked
 import app.lyrify.player.NoPlayback
 import app.lyrify.player.PlaybackCommands
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
@@ -46,6 +64,8 @@ import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.SuggestionSettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.lib_unreadable_title
+import app.lyrify.stats.InteractionsPort
+import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -62,6 +82,7 @@ import kotlinx.datetime.YearMonth
 import okio.Path
 import org.jetbrains.compose.resources.stringResource
 import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
@@ -69,20 +90,25 @@ import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
 import platform.UIKit.popoverPresentationController
+import platform.UserNotifications.UNAuthorizationOptionAlert
+import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U2h-b, U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, otherPlayers = false, songSheets = false, suggestions = false,
-        books = false, newPlaylists = false, backupFiles = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+        books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
     )
 
     override val settings: SettingsStore
@@ -97,6 +123,14 @@ internal object IosUiGraph : UiGraph {
 
     override val playsWritten: StateFlow<Int> = MutableStateFlow(0)
 
+    override val recentSearches: RecentSearches get() = IosSearch.recent()
+
+    override val lyricsSearch: LyricsSearch = NoLyricsSearch
+
+    override fun refreshLyrics() = Unit
+
+    override val interactions: InteractionsPort = NoInteractions
+
     override val favourites: FavouritesPort get() = playlists
 
     override val huddle: Huddle get() = IosHuddleGraph.graph().huddle
@@ -109,7 +143,7 @@ internal object IosUiGraph : UiGraph {
 
     override val songFiles: SongFilesPort = NoSongFiles
 
-    override val unmetered: StateFlow<Boolean> = MutableStateFlow(false)
+    override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
     /** None till I5's notices: nothing to keep quiet. */
     override fun huddleInFront(): Job = Job()
@@ -119,6 +153,12 @@ internal object IosUiGraph : UiGraph {
         UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
             done.resume(undecided(settings?.authorizationStatus))
         }
+    }
+
+    /** iOS asks only once of itself; later calls answer without a prompt. */
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = {
+        UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
     }
 
     /** Nothing plays until U3h brings I3's engine: no song, no queue, and nothing a Camp waits on. */
@@ -217,13 +257,9 @@ internal object IosUiGraph : UiGraph {
         override fun show(songs: List<SongRef>) = Unit
     }
 
-    /** None till U4c. */
+    /** None till U4c's c-3. */
     @Composable
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
-
-    /** None till U4c. */
-    @Composable
-    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) = Unit
 
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
@@ -233,6 +269,13 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Unit
 
+    /** Never asked: Edit tags is not on the iPhone. */
+    @Composable
+    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("No Edit tags on the iPhone: ask only while UiFeatures.tagEditing is on.")
+
+    /** Never asked: Covers & tags is not on the iPhone. */
+    override fun openAlbumCoversTags(song: Song, nav: Navigator) = Unit
+
     /** Never asked: another app's song shows only in Android's Companion mode. */
     @Composable
     override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = null
@@ -241,13 +284,67 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
+    /** Plain lyrics as still words, none to select: no line is held while UiFeatures.selectLyrics is off (U3f's f-4). */
+    @Composable
+    override fun SelectableLyrics(
+        lines: List<String>,
+        style: TextStyle,
+        align: TextAlign,
+        gap: Dp,
+        padding: PaddingValues,
+        ui: PlayerUi,
+        entry: LedgerEntry?,
+        quote: MutableState<Quote?>,
+        enabled: Boolean,
+        fade: Boolean,
+        held: HeldLine?,
+        onDone: (() -> Unit)?,
+    ) {
+        check(held == null) { "No words to select on the iPhone: hold a line only while UiFeatures.selectLyrics is on." }
+        // Another song's lyrics start at their top.
+        key(lines) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(gap), userScrollEnabled = enabled) {
+                items(lines) { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+            }
+        }
+    }
+
+    @Composable
+    override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
+        error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
+
+    /** None yet: the iPhone's Share is the song's file alone. */
+    @Composable
+    override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = null
+
+    /** Never asked: the iPhone looks no lyrics up (UiFeatures.lyricsLookup off). */
+    @Composable
+    override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("No Search myself on the iPhone: ask only while UiFeatures.lyricsLookup is on.")
+
+    /** None till U3f's f-4 lets the lyrics' words be selected: nothing is quoted before. */
+    @Composable
+    override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = Unit
+
+    /** Never asked, as [rememberWhyThis]. */
+    @Composable
+    override fun rememberReason(song: Song, after: Song?): String? = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun SmartShuffleCard() = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayCard(queue: Queue) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
+    @Composable
+    override fun AutoplayMessage(ui: PlayerUi?) = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
+
     /** Never asked: the iPhone has no suggestions, so its Shuffle has no Smart shuffle ([PlayerUiPort.cycleShuffle]). */
     override suspend fun smartShuffleOneIn(): Int = error("No Smart shuffle on the iPhone: its player goes from Shuffle to Off.")
 
     /** Not kept: Insights and suggestions, which read it, are off on the iPhone. */
     override fun songOpened(path: String) = Unit
 
-    /** None till U4c brings AVRoutePickerView over the song sheet's Play on tile: the player says it could not open. */
+    /** None till AVRoutePickerView lies over the song sheet's Play on tile: the player says it could not open. */
     override fun playOn(): Boolean = false
 
     /** Never asked till U4i: Insights is off on the iPhone. */
@@ -277,20 +374,9 @@ internal object IosUiGraph : UiGraph {
         }
     }
 
-    /** None till U2h-b: no card matcher on the iPhone, so no download is asked about; U2h-b keeps the answer. */
-    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = Unit
+    override fun answerDownload(song: CardSong, path: String, yes: Boolean) = IosHuddleGraph.graph().answer(song, path, yes)
 
-    /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
-    override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), listOf(text))
-
-        /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
-        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
-            shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(keyRoot(), it) }
-
-        private fun keyRoot(): UIViewController? =
-            UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
-    }
+    override val shareSheet: ShareSheet = IosShareSheet { keyRoot() }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
     override fun copyText(label: String, text: String): Boolean {
@@ -301,6 +387,15 @@ internal object IosUiGraph : UiGraph {
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
+
+/** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
+internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {
+    override fun shareText(text: String): Boolean = shareFrom(root, listOf(text))
+
+    /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
+    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
+        shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(root, it) }
+}
 
 /**
  * [open]s the share sheet with [songs]' files, each found again now ([fileOf]): as on Android, one gone meanwhile stops
@@ -315,27 +410,41 @@ internal suspend fun shareSongFiles(songs: List<Song>, fileOf: (SongRef) -> Path
 
 /**
  * iOS's share sheet for [items] (a text, or files' URLs) over the top controller from [root]; false where iOS would show
- * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up.
+ * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up. [root] is asked and
+ * the sheet shown on the main queue, whoever calls.
  */
-internal fun shareFrom(root: UIViewController?, items: List<Any>): Boolean {
-    var top = root ?: return false
-    while (true) top = top.presentedViewController ?: break
-    if (top.viewIfLoaded?.window == null || top.beingPresented || top.beingDismissed || top is UIActivityViewController) return false
-    top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
+internal fun shareFrom(root: () -> UIViewController?, items: List<Any>): Boolean {
+    if (!NSThread.isMainThread) {
+        var shown = false
+        dispatch_sync(dispatch_get_main_queue()) { shown = shareFrom(root, items) }
+        return shown
+    }
+    val top = topController(root())?.takeIf { it !is UIActivityViewController } ?: return false
+    top.presentViewController(shareSheetOn(top, UIActivityViewController(items, null)), animated = true, completion = null)
     return true
 }
 
 /**
- * The share sheet for [items], to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
+ * [sheet], ready to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
  * [top]'s screen: iOS stops an app that names no place for one.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal fun shareSheetOn(top: UIViewController, items: List<Any>): UIActivityViewController = UIActivityViewController(items, null).also { sheet ->
-    sheet.popoverPresentationController?.let { popover ->
+internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIViewController = sheet.also {
+    it.popoverPresentationController?.let { popover ->
         popover.sourceView = top.view
         popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
         popover.permittedArrowDirections = 0u
     }
+}
+
+/** The key window's root controller; null without a window. */
+internal fun keyRoot(): UIViewController? = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
+
+/** The controller shown on top from [root], to present over; null where iOS would show nothing: no window, a controller out of one, one on its way in or out. */
+internal fun topController(root: UIViewController?): UIViewController? {
+    var top = root ?: return null
+    while (true) top = top.presentedViewController ?: break
+    return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
@@ -347,4 +456,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun backdropReady(art: SongArt): Boolean = false
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
 }

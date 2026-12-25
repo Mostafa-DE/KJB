@@ -243,6 +243,7 @@ class PlayerExtrasUi internal constructor(
     }
 
     fun sleepOff() {
+        extras.sleep.value = null
         open = null
         say(Res.string.sleep_turned_off, glyph(Glyph.TIMER_OFF))
     }
@@ -468,6 +469,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
     val state = store.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val usualAtOpen = remember { store.state.value.usual }
+    val readAtOpen = remember { store.readable }
     // A book plays at its own speed, kept with the book (PlayerChips.kt).
     val book = rememberBookSpeed(ui)
     val speed = book?.speed ?: state.speedOf(path)
@@ -545,6 +547,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
             return@LyrifySheet
         }
         SheetSwitch(glyph(Glyph.MUSIC_NOTE), stringResource(Res.string.speed_this_song), stringResource(if (own) Res.string.speed_this_song_on else Res.string.speed_this_song_off), own) { on ->
+            // Opened before the usual speed was read, and none set by then: back to the one kept.
             store.change { it.thisSongOnly(ui.ref(), on, usualAtOpen) }
         }
         Text(stringResource(if (own) Res.string.speed_own_sentence else Res.string.speed_usual_sentence), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -580,6 +583,7 @@ fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (index == now.chapter) LocalBrandColors.current.highlightContainer else MaterialTheme.colorScheme.surface.copy(alpha = 0f))
                     .combinedClickable(role = Role.Button) {
+                        goToChapter(connection, now, index)
                         onDismiss()
                     }
                     .semantics(mergeDescendants = true) { if (index == now.chapter) selected = true }

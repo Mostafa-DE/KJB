@@ -97,6 +97,9 @@ class PlayerCoverIosTest {
 
             @Composable
             override fun backdropReady(art: SongArt) = false
+
+            @Composable
+            override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
         }
         try {
             showTitle()

@@ -235,6 +235,28 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SPEAKER -> R.drawable.ic_speaker
     Glyph.REMOVE -> R.drawable.ic_remove
     Glyph.RESUME -> R.drawable.ic_resume
+    Glyph.AUTO_AWESOME -> R.drawable.ic_auto_awesome
+    Glyph.BACKUP -> R.drawable.ic_backup
+    Glyph.BATTERY_FULL -> R.drawable.ic_battery_full
+    Glyph.CONTRAST -> R.drawable.ic_contrast
+    Glyph.DARK_MODE -> R.drawable.ic_dark_mode
+    Glyph.MOVIE -> R.drawable.ic_movie
+    Glyph.NOTIFICATIONS -> R.drawable.ic_notifications
+    Glyph.REFRESH -> R.drawable.ic_refresh
+    Glyph.SETTINGS_BACKUP_RESTORE -> R.drawable.ic_settings_backup_restore
+    Glyph.SYSTEM_UPDATE -> R.drawable.ic_system_update
+    Glyph.TAB -> R.drawable.ic_tab
+    Glyph.TRAVEL_EXPLORE -> R.drawable.ic_travel_explore
+    Glyph.VOLUME_UP -> R.drawable.ic_volume_up
+    Glyph.WIDGETS -> R.drawable.ic_widgets
+    Glyph.WIFI -> R.drawable.ic_wifi
+    Glyph.ARROW_DOWNWARD -> R.drawable.ic_arrow_downward
+    Glyph.ARROW_UPWARD -> R.drawable.ic_arrow_upward
+    Glyph.EMOJI_EVENTS -> R.drawable.ic_emoji_events
+    Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
+    Glyph.TOUCH_APP -> R.drawable.ic_touch_app
+    Glyph.EDIT_NOTE -> R.drawable.ic_edit_note
+    Glyph.OPEN_IN_FULL -> R.drawable.ic_open_in_full
 }
 
 @Composable
@@ -273,8 +295,9 @@ actual fun clipText(): String? {
     return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
 }
 
+/** Android's [UiGraph.rememberNoticeAsk]. */
 @Composable
-actual fun rememberNoticeAsk(): () -> Unit {
+fun rememberNoticeAsk(): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
@@ -285,7 +308,7 @@ fun notificationsAllowed(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
