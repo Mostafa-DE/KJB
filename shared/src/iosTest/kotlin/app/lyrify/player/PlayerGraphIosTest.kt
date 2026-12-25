@@ -324,8 +324,9 @@ class PlayerGraphIosTest {
     fun `friends sharing hears a Next where the song was left and the next song at once as playing and then the pause`() {
         val player = twoSecondsIn()
         player.next()
-        val (first, second) = heard.filterIsInstance<PlayEvent.Started>()
-        assertEquals(songs.map { it.ref to it.durationMs }, listOf(first, second).map { it.song to it.durationMs })
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(songs.map { it.ref to it.durationMs }, started.map { it.song to it.durationMs })
+        val (first, second) = started
         val left = heard.filterIsInstance<PlayEvent.Ended>().single()
         assertTrue(left.playId == first.playId && left.positionMs >= 2_000 && left.how != PlayEnd.FINISHED, "$left")
         until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
@@ -339,7 +340,7 @@ class PlayerGraphIosTest {
     fun `friends sharing hears a seek and where the song was as another queue is played`() {
         val player = twoSecondsIn()
         player.seekTo(5_000)
-        assertEquals(5_000, (heard.last() as PlayEvent.Seeked).toMs)
+        assertEquals(5_000, (heard.lastOrNull() as? PlayEvent.Seeked)?.toMs, "the last heard is ${heard.lastOrNull()}")
         until("6 s in") { player.engine.positionMs >= 6_000 }
         player.core.switch(Move.START) { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
         until("the other queue") { player.engine.loaded.size == 1 }
@@ -366,11 +367,12 @@ class PlayerGraphIosTest {
         player.playAll()
         until("told it plays") { player.playing.value }
         until("parked") { !player.engine.playWhenReady && !player.playing.value }
-        assertEquals(PlayEnd.FINISHED, heard.filterIsInstance<PlayEvent.Ended>().single().how)
+        assertEquals(listOf(PlayEnd.FINISHED), heard.filterIsInstance<PlayEvent.Ended>().map { it.how })
         player.setPlayWhenReady(true)
         until("told it plays again") { player.playing.value }
-        val (first, again) = heard.filterIsInstance<PlayEvent.Started>()
-        assertTrue(again.playId != first.playId)
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(2, started.map { it.playId }.distinct().size, "$started")
+        val again = started.last()
         assertEquals(again.playId to true, (heard.last() as PlayEvent.Position).let { it.playId to it.playing })
     }
 

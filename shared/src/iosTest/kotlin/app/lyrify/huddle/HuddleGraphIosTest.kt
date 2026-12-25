@@ -905,7 +905,7 @@ class HuddleGraphIosTest {
             UIColor.blueColor.setFill()
             UIRectFill(CGRectMake(100.0, 0.0, 200.0, 200.0))
         }
-        val made = checkNotNull(friendsCover(checkNotNull(wide.bytes).readBytes(wide.length.toInt())))
+        val made = assertNotNull(friendsCover(checkNotNull(wide.bytes).readBytes(wide.length.toInt())), "no cover made")
         assertTrue(made.size <= Messages.COVER_MAX_BYTES, "${made.size} bytes")
         val picture = checkNotNull(made.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = made.size.toULong())) })
         assertEquals(96.0 to 96.0, picture.size.useContents { width to height })
