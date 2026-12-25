@@ -84,10 +84,10 @@ class ComponentsIosTest {
                 }
             }
         }
-        // Each move is a frame of 16 ms, in dp.
+        // Each move is a frame of 16 ms, in dp. Past 56 dp Material closes at any speed over 0, so only the flick needs the true one.
         val pulls = listOf(
             Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
-            Triple("a quick flick of 80 dp", List(4) { 20 }, true),
+            Triple("a quick flick of 66 dp, the sheet short of its 56", List(6) { 11 }, true),
             Triple("a slow pull of 50 dp", List(50) { 1 }, false),
             Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
         )
