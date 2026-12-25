@@ -590,6 +590,42 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Camp's song sent again to a member who left and joined comes to them, every other member done with it meanwhile`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        try {
+            withTimeout(60_000) {
+                val camp = "c".repeat(22)
+                val server = FakeFiles { 1_000L }
+                val sender = Side("sender", server, listOf(wren, juniper))
+                val song = sender.song(Random(130).nextBytes(200_000))
+                sender.phone.library += song
+                val host = sender.files(scope)
+                for (member in listOf(wren, juniper)) assertTrue(host.send(song.ref, listOf(member.id), camp))
+                val fileId = server.files.keys.single()
+                assertEquals(FileStep.DONE, host.upload(fileId))
+                val card = { friend: Friend -> sender.friends.cards.last { it.first == friend.id }.second.file!! }
+                val first = card(wren)
+                val files = Side("receiver", server, listOf(juniper)).files(scope)
+                files.fetch(first, CampFetch.TEMPORARY)
+                files.incoming.first { it[fileId]?.stage == FileStage.SAVED }
+                files.ended()
+                files.incoming.first { fileId !in it }
+                assertEquals(listOf(first.token), server.ackTokens)
+
+                assertTrue(host.send(song.ref, listOf(wren.id), camp))
+                assertTrue(server.ackFile(fileId, card(juniper).token!!))
+                files.fetch(card(wren), CampFetch.TEMPORARY)
+                val stage = files.incoming.first { it[fileId]?.stage in setOf(FileStage.SAVED, FileStage.EXPIRED, FileStage.FAILED) }.getValue(fileId).stage
+                assertEquals(FileStage.SAVED, stage)
+                assertEquals("granted, not uploaded again", 1, server.calls.count { it == "create" })
+                assertTrue("over on the server once each token is given back", server.files.isEmpty())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun `a second Camp member granted the file while it still uploads gets its card at once, as the first did (council)`() = runTest {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
