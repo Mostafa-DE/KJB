@@ -3977,6 +3977,48 @@ class CampTest {
     }
 
     @Test
+    fun `a song comes again after leaving and joining a Camp also when the host never heard of the leave`() = runTest {
+        for (heard in listOf(true, false)) {
+            val net = camped(members = listOf("kit", "auk"))
+            val kit = net["kit"]
+            val sent = { net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() } }
+            assertEquals(listOf("f-kit", "f-auk"), sent())
+            kit.files.here["h-lantern"] = SongRef("$SONG_FILE_SCHEME://file-lantern")
+
+            kit.link.online = heard
+            assertTrue(kit.camp.leave())
+            // The Camp's copies go with it.
+            kit.files.here.clear()
+            wait(1_000)
+            kit.link.online = true
+            assertEquals(heard, "kit" !in net["wren"].view.state!!.members.map { it.name })
+            assertTrue(kit.camp.join(camp(net)))
+            wait(2_000)
+            assertEquals(CampPhase.LISTENING, kit.view.phase)
+            assertEquals(2, net.signals(CampSignalType.NEED, to = "wren").count { it.from == "kit" }, "asked anew")
+            assertEquals(listOf("f-kit", "f-auk", "f-kit"), sent(), "the leave heard: $heard")
+            net["wren"].camp.end()
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `a member back from a pause or a while with no network is sent no song twice`() = runTest {
+        val net = camped(members = listOf("kit", "auk"))
+        val kit = net["kit"]
+        kit.camp.paused()
+        wait(2_000)
+        kit.camp.played()
+        wait(2_000)
+        kit.link.online = false
+        wait(30_000)
+        kit.link.online = true
+        wait(20_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase)
+        assertEquals(1, net["wren"].files.sent.count { it.first == lanternCopy && it.second == listOf("f-kit") })
+    }
+
+    @Test
     fun `a song file that comes after this phone left the Camp or after it ended is not fetched`() = runTest {
         // Grok review of fx14: the Camp's id stays after Leave and End, so a late card downloaded a whole song nothing deletes.
         val net = camped(members = listOf("kit", "auk"))
