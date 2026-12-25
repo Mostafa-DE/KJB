@@ -27,6 +27,8 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
+import app.lyrify.books.IosBooks
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -38,8 +40,11 @@ import app.lyrify.settings.Settings
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
 
 /** Books on the iPhone (U3d-3b): the Books tab's cards, a book's sheet and a folder menu's book row. */
 @OptIn(ExperimentalTestApi::class)
@@ -129,6 +134,40 @@ class BooksIosTest {
         onNodeWithText("Mark finished").assertDoesNotExist()
         onNodeWithText("Start over").performClick()
         cards("Chapter 1 of 3", 2)
+    }
+
+    private fun closeBooks() {
+        val work = IosBooks.close() ?: return
+        assertTrue(mainUntil { work.isCompleted }, "books not closed")
+    }
+
+    @Test
+    fun theIphonesGraphReadsABooksChaptersFromTheFileItsStoredPathNamesAndKeepsThem() {
+        val own = OwnSettings()
+        val songs = own.folder / "Documents"
+        own.start()
+        runBlocking { IosLibraryGraph.close() }
+        closeBooks()
+        try {
+            IosBooks.store { own.folder }
+            IosLibraryGraph.graph { songs }
+            FileSystem.SYSTEM.createDirectories(songs / "Audiobooks")
+            // An ID3v2.3 tag of 28 bytes, which any file may start with: one CHAP frame, "c" from 0 to 4 s, with no byte offsets.
+            FileSystem.SYSTEM.write(songs / part.path) {
+                writeUtf8("ID3").writeByte(3).writeShort(0).writeInt(28)
+                writeUtf8("CHAP").writeInt(18).writeShort(0).writeUtf8("c").writeByte(0).writeInt(0).writeInt(4_000).writeInt(-1).writeInt(-1)
+            }
+            val kept = Library.of(listOf(part.copy(ref = SongRef("kjb-docs:/${part.path}"))), Settings()).books.single()
+            IosUiGraph.readChapters(kept)
+            fun chapters() = IosBooks.store().state.value.entryOf(kept)?.chapters
+            assertTrue(mainUntil { chapters() != null }, "no chapters read")
+            assertEquals(listOf(Chapter(0, 4_000, null)), chapters())
+            assertEquals(IosBooks.store(), IosUiGraph.books)
+        } finally {
+            runBlocking { IosLibraryGraph.close() }
+            closeBooks()
+            own.close()
+        }
     }
 
     @Test

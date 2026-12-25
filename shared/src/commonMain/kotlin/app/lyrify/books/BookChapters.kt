@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okio.IOException
+import okio.Path
 import okio.Path.Companion.toPath
 import okio.use
 
@@ -421,9 +422,10 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * [ChapterReader] for the iPhone, whose AVFoundation gives no chapters, on its own thread: an MP4's QuickTime chapter track
  * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else the chapters of the ID3 tag any file may start with, else
  * a FLAC's comments. The chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play, and those
- * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone.
+ * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone. [fileOf]
+ * is the file a song's stored path names now, null when there is none.
  */
-class FileChapters(private val log: (String) -> Unit = {}) : ChapterReader {
+class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(path.toPath()).use { file ->
