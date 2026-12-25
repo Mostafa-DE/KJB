@@ -395,7 +395,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
-    /** Whether the last write failed. */
+    /** The last write failed and was not tried again since. */
     private var unwritten = false
 
     init {
