@@ -115,8 +115,8 @@ class SlotCamp(
     override var following = false
         get() = field && camp.view.value.phase in Camp.LIVE
         private set(on) {
-            // Emptied here while it followed: a call's end would play the next queue put on.
-            if (field && !on && engine.loaded.isEmpty()) phone().emptied()
+            // Empty here as it followed: a call's end, or a held start let go on no song, would play the next songs put on.
+            if (field && !on && engine.loaded.isEmpty()) if (engine.playWhenReady) phone().pause() else phone().emptied()
             field = on
         }
 

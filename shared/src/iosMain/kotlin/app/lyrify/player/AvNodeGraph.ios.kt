@@ -113,7 +113,7 @@ internal class AvNodeGraph(
     /** The clocks as the engine started or the nodes were connected: they tell the time before it, or none, till each one changed. */
     private var stale: List<Long?>? = null
 
-    /** The song [open] read last, for the [schedule] after it: a file gone in between still plays. */
+    /** The song [open] read last, for the [schedule] after it or an [open] of it again: a file gone in between still plays. */
     private var opened: Source? = null
 
     init {

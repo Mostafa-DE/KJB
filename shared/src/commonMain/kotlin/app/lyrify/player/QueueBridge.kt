@@ -278,12 +278,13 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
 
 /**
  * Applies the queue model to the player ([sync] on every change of the book or the library): another queue is loaded at
- * its place; a change to the queue playing reaches the player as a few edits ([plan]), however large, so the song
- * playing never stops; a song whose file moved is replaced with its new path ([Edit.Replace]), and one whose tags (an
- * edit's new title) or cover ([coverVersion]: its version in this process, by path) changed is handed again in place
- * ([refreshes]); a jump in the book ([QueueBook.jumps]) moves the player to the current song at its position, and one an
- * edit made ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back
- * through [QueueBook.at], which leaves the player as it is.
+ * its place, and so is the one playing when the player is empty and its songs are found only now; a change to the queue
+ * playing reaches the player as a few edits ([plan]), however large, so the song playing never stops; a song whose file
+ * moved is replaced with its new path ([Edit.Replace]), and one whose tags (an edit's new title) or cover
+ * ([coverVersion]: its version in this process, by path) changed is handed again in place ([refreshes]); a jump in the
+ * book ([QueueBook.jumps]) moves the player to the current song at its position, and one an edit made
+ * ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back through
+ * [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
@@ -331,7 +332,7 @@ class QueueBridge(
             jumps = book.jumps
         }
         // An empty player has no place to keep: songs found only now are loaded at the queue's.
-        if (queue.id != loadedId || port.loaded.isEmpty() && projected.isNotEmpty()) {
+        if (queue.id != loadedId || (port.loaded.isEmpty() && projected.isNotEmpty())) {
             port.load(projected, start, position)
             loadedId = queue.id
             jumps = book.jumps
