@@ -100,6 +100,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -5089,6 +5090,36 @@ class CampPlayerLayoutTest {
                 },
             )
             assertEquals(rows.mapValues { eachInTurn }, rows)
+        }
+    }
+
+    @Test
+    fun aSecondTapAsAnAskIsPutAwayDoesNotAnswerTheNextOneNobodySaw() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val first = sharedWords("camp_asks_join", "Auk")
+        val next = sharedWords("camp_asks_join", "Kit")
+        inTheAppsCamp(listOf(friend, kit)) {
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-auk", "Auk"), CampKnock("f-kit", "Kit"))))
+            compose.waitUntil(10_000) { compose.sheetShows(first) }
+            compose.mainClock.autoAdvance = false
+            compose.dismissSheet("scrim", first)
+            compose.waitUntil(10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodesWithText(next).fetchSemanticsNodes().isNotEmpty()
+            }
+            // Tapped at every frame until the next card's top edge, 9 dp over its handle, is on the screen.
+            var taps = 0
+            while (taps < 60 && compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).getUnclippedBoundsInRoot().top - 9.dp >= compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom) {
+                compose.dismissSheet("scrim", next)
+                compose.mainClock.advanceTimeByFrame()
+                taps++
+            }
+            assertTrue("tapped before it was seen, $taps times", taps in 1..59)
+            compose.mainClock.advanceTimeBy(700)
+            assertEquals("asks still, and came up at once", listOf("Kit") to true, HuddleGraph.camp(compose.activity).view.value.knocks.map { it.name } to compose.sheetShows(next))
+            compose.mainClock.autoAdvance = true
         }
     }
 

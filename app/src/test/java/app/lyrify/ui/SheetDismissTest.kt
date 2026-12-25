@@ -80,7 +80,7 @@ internal fun ComposeTestRule.putSheetAway(way: String, text: String) {
     settle()
 }
 
-private fun ComposeTestRule.dismissSheet(way: String, text: String) {
+internal fun ComposeTestRule.dismissSheet(way: String, text: String) {
     fun SemanticsNodeInteraction.dragAway() = performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
     val handle = onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true)
     val scrim = onNode(hasContentDescription("Close sheet"))
@@ -346,7 +346,8 @@ class SheetDismissTest {
         }
 
         assertEquals("up two seconds later", rises.associateWith { true }, up)
-        // A frame apart, so between these two one of them stopped the show unseen.
+        // Without one of these, nothing here needs the sheet asked up again.
+        assertTrue("a lift stopped the show unseen: $lifts", false to false in lifts)
         assertEquals("the first lift, too early to stop it: in sight then, and soon after", false to true, lifts.first())
         assertTrue("the last lift: it was in sight", lifts.last().first)
     }

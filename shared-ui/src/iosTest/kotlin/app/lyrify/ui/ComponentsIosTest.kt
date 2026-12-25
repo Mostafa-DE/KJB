@@ -33,6 +33,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
@@ -120,6 +121,7 @@ class ComponentsIosTest {
                 LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
             }
         }
+        fun top() = onNodeWithText("Notes").getUnclippedBoundsInRoot().top
         fun work(on: Boolean) {
             busy = on
             // While nothing moves, the clock alone doesn't tell the sheet.
@@ -140,14 +142,19 @@ class ComponentsIosTest {
 
         work(true)
         onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
-        mainClock.advanceTimeBy(2_000)
+        // Short of the second after which one that left would be back.
+        mainClock.advanceTimeBy(750)
         onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(1, away)
 
         // Work that begins as it slides away.
         work(false)
+        val rest = top()
         onNodeWithContentDescription("Close sheet").performClick()
         mainClock.advanceTimeBy(50)
+        // Still moving, so its next frame tells the sheet.
+        assertTrue(top() > rest)
+        onNodeWithText("Notes").assertIsDisplayed()
         busy = true
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
@@ -160,6 +167,29 @@ class ComponentsIosTest {
         onNodeWithText("Notes").assertIsNotDisplayed()
         assertEquals(2, away)
         mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `a tap before a sheet has been in sight answers nothing and it still comes up`() = runComposeUiTest {
+        var away = 0
+        mainClock.autoAdvance = false
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
+            }
+        }
+        val scrim = onNodeWithContentDescription("Close sheet")
+        // Its card's top edge is 9 dp over its handle.
+        var taps = 0
+        while (taps < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= scrim.getUnclippedBoundsInRoot().bottom) {
+            scrim.performClick()
+            mainClock.advanceTimeByFrame()
+            taps++
+        }
+        assertTrue(taps in 1..59, "tapped before it was seen, $taps times")
+        mainClock.advanceTimeBy(700)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(0, away)
     }
 
     @Test
@@ -247,15 +277,15 @@ internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), held: () -> Unit = {}) {
     mainClock.autoAdvance = false
+    node.performTouchInput { down(from()) }
     try {
-        node.performTouchInput { down(from()) }
         moves.forEach { move ->
             node.performTouchInput { moveBy(way * move) }
             waitForIdle()
         }
         held()
-        node.performTouchInput { up() }
     } finally {
+        node.performTouchInput { up() }
         mainClock.autoAdvance = true
     }
     waitForIdle()
