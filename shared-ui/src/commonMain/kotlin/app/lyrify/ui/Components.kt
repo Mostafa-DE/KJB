@@ -587,6 +587,7 @@ fun ConfirmDialog(
     onDismissButton: () -> Unit = onDismiss,
     destructive: Boolean = true,
     confirmEnabled: Boolean = true,
+    titleLines: Int = Int.MAX_VALUE,
     body: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
     val chrome = LocalChromeColors.current
@@ -640,7 +641,7 @@ fun ConfirmDialog(
                         Icon(painterOf(icon), contentDescription = null, tint = if (destructive) colors.onErrorContainer else colors.onSurfaceVariant, modifier = Modifier.size(28.dp))
                     }
                     // The card's own ink: the dialog is often opened beside a page, where no Surface hands one down.
-                    Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center, modifier = Modifier.padding(top = 4.dp).semantics { heading() })
+                    Text(title, style = MaterialTheme.typography.titleLarge, color = colors.onSurface, textAlign = TextAlign.Center, maxLines = titleLines, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).semantics { heading() })
                     if (text != null) Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, textAlign = TextAlign.Center)
                     body?.let { CompositionLocalProvider(LocalContentColor provides colors.onSurface) { it(this) } }
                     val button: @Composable (DialogButton, Modifier) -> Unit = { which, at ->

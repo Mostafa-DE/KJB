@@ -111,6 +111,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -359,6 +360,18 @@ class SongMenuSheetTest {
             }
         }
         CompositionLocalProvider(LocalUiGraph provides graph) { Shell { SongSheetsHost(sheets, listed()) } }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(qualifiers = "w375dp-h667dp-xhdpi", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aSongOfALongNameIsAskedAboutWithBothButtonsWhole() {
+        val long = LibraryUi(LibraryState.Ready(Library.of(listOf(bell.copy(title = "Tide Bell ".repeat(40))), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        deleting(SongSheets(OpenSheet.Trash(listOf(bell.ref))), { long }) { error("nothing is confirmed") }
+        compose.waitForIdle()
+        val (cancel, delete) = listOf("remove_cancel", "lib_song_delete").map { compose.onNodeWithText(sharedWords(it)).getUnclippedBoundsInRoot() }
+        // Pushed out by the name, both lie on one spot below the card.
+        assertTrue("$cancel and $delete", cancel.bottom <= delete.top && delete.bottom <= 667.dp - 48.dp)
     }
 
     @Test(timeout = TIMEOUT_MS)

@@ -509,7 +509,7 @@ class PhoneFilesIosTest {
         write("Tide Bell.mp3", bytes)
         val mine = write("Tide Bell.lrc", "mine".encodeToByteArray())
         write("Low Sun.mp3", bytes)
-        val sent = CardLyrics("[00:10.00]Tide bell", LyricsStatus.SYNCED)
+        val sent = assertNotNull(Messages.lyrics("[00:10.00]Tide bell\n[00:14.50]Over the harbour\n[00:19.00]Low tide", lantern.durationMs, status = null))
         phone().lyrics("kjb-docs:/Tide Bell.mp3", lantern, sent)
         assertContentEquals("mine".encodeToByteArray(), read(mine))
         write("Quiet Pier.mp3", bytes)

@@ -1440,7 +1440,7 @@ fun CampAnswerSheets(view: CampView) {
     val scope = rememberCoroutineScope()
     val connection = remember(graph) { graph.player }
     val pick by connection.campPick.collectAsStateWithLifecycle()
-    // Delete mine's song, settled once Move to trash goes ahead; Decide later's (and a trash put away), asked again once
+    // Delete mine's song, settled once it goes to the trash or is deleted; Decide later's (and a question put away), asked again once
     // this phone is out of the Camp (spec 2.6).
     var trashing by remember { mutableStateOf<String?>(null) }
     var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
