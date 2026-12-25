@@ -10,16 +10,10 @@ import io.ktor.server.routing.route
 import io.ktor.server.routing.routing
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.runCurrent
-import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.Path
@@ -35,6 +29,7 @@ import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.posix.chmod
+import kotlin.concurrent.Volatile
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -53,10 +48,9 @@ import kotlin.time.TimeSource
 
 /**
  * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
- * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks, and
- * an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
+ * the app's state as seams), where its files go, the wake-up address over a stand-in for Swift's Firebase, the front rule,
+ * the host it asks, and an unreadable plays.db at launch (I2c-a's rule, end to end). On CI only, on the simulator.
  */
-@OptIn(ExperimentalCoroutinesApi::class)
 class HuddleGraphIosTest {
     private val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-graph-${Random.nextLong().toULong()}"
     private val graphs = mutableListOf<IosHuddleGraph>()
@@ -69,7 +63,71 @@ class HuddleGraphIosTest {
         override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Unsent.also { asked += request.url }
     }
 
-    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline, retryMs: Long = 60_000) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http, retryMs = retryMs).also { graphs += it }
+    /** A server that takes all it is given. */
+    private val online = object : HttpPort {
+        override suspend fun exchange(request: HttpRequest): HttpAnswer = HttpAnswer.Answered(if (request.url.endsWith("messages/send")) 201 else 200, emptyMap(), "{}".encodeToByteArray())
+    }
+
+    /**
+     * Swift's Firebase as 13.2.0 is by its source: it tells its address by itself as it starts and once one is made, makes
+     * none without Apple's token, and has none to delete (6) before the first. It answers at once.
+     */
+    private class StandInFirebase : SwiftFirebase {
+        /** Every step asked, in order; a new list each time, as Kotlin asks on threads of its own. */
+        @Volatile
+        var steps = emptyList<String>()
+            private set
+        val deletes: Int get() = steps.count { it == "delete" }
+        @Volatile
+        var address: String? = null
+        var config = true
+
+        /** Each delete's error; null once they succeed. */
+        @Volatile
+        var fails: Int? = null
+
+        /** False: an address made is told by itself alone. */
+        @Volatile
+        var answers = true
+        private var made = 0
+        private var registered = false
+        private var started = false
+
+        override fun start(answer: (Boolean) -> Unit) {
+            steps += "start"
+            if (config && !started) {
+                started = true
+                address?.let(::pushToken)
+            }
+            answer(config)
+        }
+
+        override fun register(answer: (Boolean) -> Unit) {
+            steps += "register"
+            registered = true
+            answer(true)
+        }
+
+        override fun token(answer: (String?) -> Unit) {
+            steps += "token"
+            if (address == null && registered) address = "wren-${++made}".also(::pushToken)
+            if (answers) answer(address)
+        }
+
+        override fun deleteToken(answer: (Int?) -> Unit) {
+            steps += "delete"
+            val error = fails ?: if (address == null) 6 else null
+            if (fails == null) {
+                address = null
+                pushToken(null)
+            }
+            answer(error)
+        }
+    }
+
+    private val firebase = StandInFirebase()
+
+    private fun graph(host: String = "kjb-huddle.test", http: HttpPort = offline) = IosHuddleGraph(folder, host, "kjb.test", "4.6.0", http).also { graphs += it }
 
     /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
     private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline) = IosHuddleGraph.graph({ folder }, info::get, { http }) {
@@ -186,120 +244,117 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil { !made.socket.wanted }, "in the background")
     }
 
-    @Test
-    fun `a push token is kept and a null token clears it`() = runBlocking<Unit> {
-        val made = launch()
+    /** The state huddle.json holds from a run before. */
+    private fun stored(push: String?, vararg friends: String) {
+        FileSystem.SYSTEM.createDirectories(folder / "huddle")
+        val key = HuddleCrypto.encode(ByteArray(32))
+        FileSystem.SYSTEM.write(folder / "huddle" / "huddle.json") {
+            writeUtf8(HuddleJson.encode(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL, friends = friends.map { Friend("f-$it", it, "out-$it", "in-$it", key, key, "join-$it", addedAt = 1) }, push = push)))
+        }
+    }
 
-        pushToken("token-wren")
-        assertEquals("token-wren", withTimeoutOrNull(5_000) { made.huddle.state.first { it.push != null } }?.push)
+    /** huddle.json's address once it is [push]. */
+    private suspend fun IosHuddleGraph.addressed(push: String) {
+        assertNotNull(withTimeoutOrNull(5_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
+    }
+
+    @Test
+    fun `KJB with no friend asks Firebase and Apple for nothing at its start nor back in front`() = runBlocking {
+        val made = launch(started = true, http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { made.socket.wanted }, "KJB started")
+        post(UIApplicationDidEnterBackgroundNotification)
+        post(UIApplicationWillEnterForegroundNotification)
+        assertFalse(mainUntil(1.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
+    }
+
+    @Test
+    fun `the first friend starts Firebase and the last one gone has the address deleted and none made till the next`() = runBlocking {
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(made.huddle.setName("Wren"))
+        val rook = (made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) as Accepted.Joined).friend
+        made.addressed("wren-1")
+        assertEquals(listOf("start", "delete", "start", "register", "token"), firebase.steps.take(5))
+        assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.outbox.isEmpty() } }, "not told")
+
+        assertTrue(made.huddle.remove(rook.id))
+        assertTrue(mainUntil { firebase.deletes == 2 }, "not deleted: ${firebase.steps}")
+        assertNull(firebase.address)
+        val asked = firebase.steps.count { it == "token" }
+        assertFalse(mainUntil(1.seconds) { firebase.steps.count { it == "token" } > asked }, "asked for one with no friend")
+        assertNull(made.huddle.state.first().push)
+
+        assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
+        made.addressed("wren-2")
+    }
+
+    @Test
+    fun `a new phone whose delete fails at first tells its first friend an address once KJB is opened again`() = runBlocking {
+        val made = launch(http = online)
+        firebase.fails = 4
+        startHuddle(firebase)
+        assertTrue(made.huddle.setName("Wren"))
+        assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
+        assertTrue(mainUntil { firebase.deletes == 1 })
+        assertFalse(mainUntil(500.milliseconds) { "token" in firebase.steps }, "asked before the delete was done")
+        firebase.fails = null
+        // The answer to the asking gets lost: Firebase's own telling of the address made brings it.
+        firebase.answers = false
+        post(UIApplicationWillEnterForegroundNotification)
+        made.addressed("wren-1")
+        assertEquals(2, firebase.deletes)
+    }
+
+    @Test
+    fun `KJB with friends starts Firebase as it is launched and tells them an address Firebase changed meanwhile`() = runBlocking {
+        stored("wren-old", "Kit")
+        firebase.address = "wren-new"
+        launch(http = online).also { startHuddle(firebase) }.addressed("wren-new")
+        assertEquals(0, firebase.deletes)
+        assertTrue("register" in firebase.steps)
+    }
+
+    @Test
+    fun `the old address Firebase tells as it starts is not told to friends again while its delete is owed`() = runBlocking {
+        // A friend went, the delete failed and KJB ended.
+        stored(null, "Kit")
+        firebase.address = "wren-old"
+        firebase.fails = 4
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { firebase.deletes == 1 })
+        assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push != null } }, "the old address is kept again")
+        firebase.fails = null
+        post(UIApplicationWillEnterForegroundNotification)
+        made.addressed("wren-1")
+        assertEquals(2, firebase.deletes)
+    }
+
+    @Test
+    fun `an address Firebase changes by itself is told and none told changes nothing`() = runBlocking {
+        stored("wren-old", "Kit")
+        firebase.address = "wren-old"
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { "token" in firebase.steps }, "not started: ${firebase.steps}")
+        firebase.address = "wren-new"
+        pushToken("wren-new")
+        made.addressed("wren-new")
         pushToken(null)
-        assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == null } }, "cleared")
+        assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push == null } }, "cleared")
+        assertEquals(0, firebase.deletes)
     }
 
     @Test
-    fun `a launch writes no push token so the one kept from the last run stays until Firebase gives one`() = runBlocking {
-        val before = graph()
-        assertTrue(before.huddle.setPush("token-old"))
-        before.close()
-        val made = launch()
-
-        delay(1_000)
-        assertEquals("token-old", made.huddle.state.first().push)
-    }
-
-    @Test
-    fun `a null token as Firebase's first clears the one kept from the last run`() = runBlocking<Unit> {
-        val before = graph()
-        assertTrue(before.huddle.setPush("token-old"))
-        before.close()
-        val made = launch()
-
-        pushToken(null)
-        assertNotNull(withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == null } }, "cleared")
-    }
-
-    @Test
-    fun `a newer token that comes as a failed write's wait ends is the one written`() = runTest {
-        val tokens = Channel<String?>(Channel.CONFLATED)
-        val writes = mutableListOf<String?>()
-        // Its wait is set before the writer's, so at 100 ms the newer token comes first and the wait's end right after.
-        launch {
-            delay(100)
-            tokens.trySend("token-c")
-        }
-        backgroundScope.launch {
-            IosHuddleGraph.writeTokens(tokens, 100, {}) { token ->
-                writes += token
-                writes.size > 1
-            }
-        }
-        tokens.trySend("token-a")
-        advanceTimeBy(101)
-        runCurrent()
-
-        assertEquals<List<String?>>(listOf("token-a", "token-c"), writes)
-    }
-
-    @Test
-    fun `a token whose write throws is logged and the writer takes the next`() = runTest {
-        val tokens = Channel<String?>(Channel.CONFLATED)
-        val writes = mutableListOf<String?>()
-        val lines = mutableListOf<String>()
-        backgroundScope.launch {
-            // The writer ending is what the test is for, so its throw is kept out of the test's own failure.
-            runCatching {
-                IosHuddleGraph.writeTokens(tokens, 100, lines::add) { token ->
-                    writes += token
-                    check(token != "token-a") { "not a file error" }
-                    true
-                }
-            }
-        }
-        tokens.trySend("token-a")
-        runCurrent()
-        tokens.trySend("token-c")
-        runCurrent()
-
-        assertEquals<List<String?>>(listOf("token-a", "token-c"), writes)
-        assertEquals(listOf("huddle push: wake-up address not written (IllegalStateException)"), lines)
-    }
-
-    @Test
-    fun `a push token huddle json could not keep is written again later`() = runBlocking {
-        val made = graph(retryMs = 200)
-        val keys = (folder / "huddle").toString()
-        // Read and list only, so huddle.json cannot be written.
-        chmod(keys, 320u)
-        try {
-            made.tokens.trySend("token-kit")
-            // Past huddle.json's own three tries, 100, 200 and 400 ms apart.
-            delay(3_000)
-            assertNull(made.huddle.state.first().push)
-        } finally {
-            chmod(keys, 493u)
-        }
-
-        assertEquals("token-kit", withTimeoutOrNull(10_000) { made.huddle.state.first { it.push != null } }?.push)
-    }
-
-    @Test
-    fun `a newer token that comes while a failed one waits is the one kept`() = runBlocking {
-        val made = graph(retryMs = 200)
-        val keys = (folder / "huddle").toString()
-        chmod(keys, 320u)
-        try {
-            made.tokens.trySend("token-a")
-            // Three failed writes of token-a: it waits 800 ms for its fourth.
-            delay(3_000)
-        } finally {
-            chmod(keys, 493u)
-        }
-        made.tokens.trySend("token-c")
-
-        assertEquals("token-c", withTimeoutOrNull(5_000) { made.huddle.state.first { it.push == "token-c" } }?.push)
-        // Past that wait, so a write of token-a still waiting would have come.
-        delay(2_000)
-        assertEquals("token-c", made.huddle.state.first().push)
+    fun `a build without Firebase's config keeps what it has and asks for nothing else`() = runBlocking {
+        stored("wren-old", "Kit")
+        firebase.config = false
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { firebase.steps.isNotEmpty() }, "not asked to start")
+        assertFalse(mainUntil(500.milliseconds) { firebase.steps.any { it != "start" } }, "asked ${firebase.steps}")
+        assertEquals("wren-old", made.huddle.state.first().push)
     }
 
     @Test

@@ -40,6 +40,8 @@ targets:
         # Huddle's server and the domain of its invite links, Android's two (app/build.gradle.kts), read by IosHuddleGraph.
         KJBHuddleHost: kjb-huddle.up.railway.app
         KJBHuddleDomain: huddle.kjb.mostafade.com
+        # No wake-up address made by itself: KJB asks for one with a friend, as on Android (AndroidManifest.xml).
+        FirebaseMessagingAutoInitEnabled: false
         UILaunchScreen: {}
         # Music plays on with KJB in the background or the phone locked.
         UIBackgroundModes: [audio]
