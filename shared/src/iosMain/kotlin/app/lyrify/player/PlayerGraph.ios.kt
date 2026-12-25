@@ -90,12 +90,10 @@ class IosPlayerGraph internal constructor(
 
     internal val engine = SlotEngine(newNodes(), Follower(), log, following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) { putOn ->
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }) {
         // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
-        if (!putOn || !following()) {
-            states.pause()
-            parts.queueStopped()
-        }
+        if (!following()) states.pause()
+        parts.queueStopped()
     }
 
     private val settings = settings.stateIn(scope, SharingStarted.Eagerly, Settings())
@@ -140,7 +138,7 @@ class IosPlayerGraph internal constructor(
                     if (songs != null) bridge.sync(book, songs.resolver::find)
                     say()
                     // The states are told, or a call's end would play on and the next queue start by itself.
-                    if (engine.loaded.isEmpty() && asked && !following()) states.pause()
+                    if (engine.loaded.isEmpty() && engine.playWhenReady && !following()) states.pause()
                 }
         }
         scope.launch {
@@ -166,16 +164,16 @@ class IosPlayerGraph internal constructor(
 
     /** The person's Next. */
     fun next() {
-        personMove(CampAction.NEXT, null, core, engine, campTap)
+        personMove(CampAction.NEXT, null, core, engine, { _, _ -> false })
     }
 
     /** The person's Previous. */
     fun previous() {
-        personMove(CampAction.PREVIOUS, null, core, engine, campTap)
+        personMove(CampAction.PREVIOUS, null, core, engine, { _, _ -> false })
     }
 
     fun seekTo(positionMs: Long) {
-        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, campTap)) savePlace()
+        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, { _, _ -> false })) savePlace()
     }
 
     private fun say() {
@@ -262,7 +260,6 @@ class IosPlayerGraph internal constructor(
                 // The pause stored the end, and a queue of one song starts no other.
                 savePlace()
             } else if (!following()) {
-                states.emptied()
             }
             parts.ended()
         }

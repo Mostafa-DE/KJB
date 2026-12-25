@@ -207,7 +207,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun start(): Boolean = rendering()
+    override fun start(): Boolean = true
 
     override fun rest() = engine.pause()
 

@@ -116,7 +116,7 @@ internal class IosPhone(
     }
 
     /** iOS tells no end to it till KJB is in the background, so never more than one task's time; none with no task given. */
-    override val taskLeftMs: Long get() = if (task == UIBackgroundTaskInvalid) 0 else minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
+    override val taskLeftMs: Long get() = minOf((tasks.leftSeconds * 1000).toLong(), begunMs + TASK_MS - nowMs())
 
     private fun done(what: String, call: (CPointer<ObjCObjectVar<NSError?>>) -> Boolean): Boolean = memScoped {
         val error = alloc<ObjCObjectVar<NSError?>>()
