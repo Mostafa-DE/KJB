@@ -596,6 +596,8 @@ class SlotCampTest {
     fun `a host's Next from the lock screen is heard after a call that ended with no leave to resume`() = runTest {
         for (immediate in listOf(false, true)) {
             val kit = hostRanOut(immediate)
+            // A call that ends well within them.
+            kit.taskMs = 30_000
             goesOnWithout(kit, kit.camp) {
                 kit.states.inFront(false)
                 kit.called()
