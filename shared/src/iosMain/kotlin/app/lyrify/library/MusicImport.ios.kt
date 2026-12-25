@@ -322,16 +322,12 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             val own by lazy { tags(asset, to, title, artist, reader) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped just as the first way failed: no tags to wait for.
-                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
                     if (preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
                 val session = session() ?: continue
-                // Stopped while the tags were read: nobody would end this one.
-                currentCoroutineContext().ensureActive()
                 error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
                 if (cut(error)) {
@@ -363,7 +359,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 item(identifier, data(ByteArray(size).also { it[2] = (number shr 8).toByte(); it[3] = number.toByte() }), kCMMetadataBaseDataType_RawData)
             }
             // Opened once more: the reader cancels an asset whose tags hang, and [asset] is still to be exported.
-            val opened = AVURLAsset(uRL = asset.URL, options = null)
+            val opened = asset
             val reader = open(opened)
             // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
             val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
@@ -374,8 +370,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             val cover = read?.let { reader.artwork(to) }?.let { bytes ->
                 when {
                     bytes.size > 1 && bytes[0] == 0x89.toByte() -> kCMMetadataBaseDataType_PNG
-                    bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> kCMMetadataBaseDataType_JPEG
-                    else -> null
+                    else -> kCMMetadataBaseDataType_JPEG
                 }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
             }
             return listOfNotNull(
