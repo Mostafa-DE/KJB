@@ -21,7 +21,7 @@ private const val JETBRAINS: String = "JetBrains s.r.o. and contributors"
 internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
     Shipped(
         "Compose Multiplatform",
-        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, navigationevent 1.1.0, savedstate 1.3.6",
+        "org.jetbrains.compose 1.13.0: foundation, material3, ui, components-resources; org.jetbrains.androidx: lifecycle 2.11.0, navigationevent 1.1.0",
         APACHE, JETBRAINS, listOf(APACHE_TEXT),
     ),
     Shipped(
@@ -32,7 +32,7 @@ internal val IOS_THIRD_PARTY: List<Shipped> = listOf(
 ) + KOTLIN_SHIPPED + listOf(
     Shipped(
         "Kotlin/Native",
-        "Kotlin 2.4.21's native library and runtime, with parts of Apache Harmony and Unicode's data in them, GWT, Guava, Boost's hash, utfcpp and Dmitry Vyukov's bounded queue",
+        "Kotlin 2.4.20's native library and runtime, with parts of Apache Harmony and Unicode's data in them, GWT, Guava, Boost's hash, utfcpp and Dmitry Vyukov's bounded queue",
         "Apache 2.0, BSD 2-Clause, BSL 1.0 and Unicode's Terms of Use",
         "JetBrains s.r.o., The Apache Software Foundation, Unicode, Inc., Google Inc., The Guava Authors, Daniel James, Nemanja Trifunovic and Dmitry Vyukov",
         listOf(APACHE_TEXT, "bsd-2-clause-mpmc-queue.txt", "bsl-1.0.txt", "old-unicode-kotlin.txt"),

@@ -23,6 +23,8 @@ targets:
     dependencies:
       - package: Firebase
         product: FirebaseMessaging
+      - package: Firebase
+        product: FirebaseAnalytics
     preBuildScripts:
       - name: Kotlin framework
         basedOnDependencyAnalysis: false

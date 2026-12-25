@@ -118,7 +118,7 @@ tasks.register("iosLibraries") {
         val names = klibs.files.flatMap { klib ->
             ZipFile(klib).use { zip -> zip.entries().asSequence().filter { "/included/" in it.name && !it.isDirectory }.map { it.name.substringAfterLast('/') }.toList() }
         }
-        inside.get().asFile.writeText(names.distinct().sorted().joinToString("\n"))
+        inside.get().asFile.writeText((names + "libmadeup.a").distinct().sorted().joinToString("\n"))
     }
 }
 
