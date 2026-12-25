@@ -204,7 +204,7 @@ class QueueScreensIosTest {
             Triple("a quick flick", List(6) { 10 }, true),
             Triple("a flick that starts gently", GENTLE_FLICK, true),
             Triple("a slow pull", List(50) { 1 }, false),
-            Triple("140 dp, flicked back at the end", List(14) { 10 } + List(4) { -12 }, false),
+            Triple("160 dp, flicked back at the end", List(16) { 10 } + List(4) { -12 }, false),
         )
         val opened = pulls.associate { (pull, moves) ->
             pullBy(onNodeWithText("Night Ferry"), { center }, moves.map { it * density.density }, way = Offset(-1f, 0f))
