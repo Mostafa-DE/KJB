@@ -387,7 +387,8 @@ private val LocalSheetFlow = staticCompositionLocalOf { false }
 /**
  * A sheet's window and card: the scrim, the card floating 8 dp from the edges with its handle, short of the status bar.
  * Not [dismissible]: no handle, a drag lets it go back up, and back and the scrim do nothing. Out of sight and still
- * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering nothing.
+ * asked for, it comes back ([SHEET_BACK_MS]); for that second its unseen window swallows every tap and Back, answering
+ * nothing, unless work that began as it slid away is over by then.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -402,7 +403,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true, confirmValueChange = { canHide || it != SheetValue.Hidden })
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    // Set by its dismissal, cleared by the watcher below: a second tap as it slides away answers nothing.
+    // Set by its dismissal, cleared by the watcher below: a second tap meanwhile answers nothing.
     var away by remember { mutableStateOf(false) }
     // By its place: Material counts one it wouldn't let go as shown, wherever that one slid.
     var inSight by remember { mutableStateOf(false) }
@@ -435,7 +436,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         scrimColor = chrome.scrim,
         dragHandle = null,
         contentWindowInsets = { WindowInsets(0) },
-        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible && inSight, shouldDismissOnClickOutside = dismissible && inSight),
+        properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
         Column(

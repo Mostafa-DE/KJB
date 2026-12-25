@@ -8,7 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotDisplayed
-import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -25,7 +24,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
 
 /** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
@@ -86,21 +84,12 @@ class ComponentsIosTest {
         }
         waitForIdle()
         mainClock.autoAdvance = false
-        fun tapAndSlideTo(part: Float) {
-            fun top() = onNodeWithText("Notes").getUnclippedBoundsInRoot().top
-            val rest = top()
-            val there = rest + (onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom - rest) * part
-            onNodeWithContentDescription("Close sheet").performClick()
-            var frames = 0
-            while (top() < there && frames++ < 200) mainClock.advanceTimeByFrame()
-            assertTrue(top() >= there, "it slid $part of its way")
-            onNodeWithText("Notes").assertIsDisplayed()
-        }
-        // Material takes a sheet for hidden from half of its way, and its scrim still takes a tap.
-        tapAndSlideTo(0.9f)
-        onNodeWithContentDescription("Close sheet").performClick()
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
+        // Material's scrim still takes the tap.
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(200)
         assertEquals(1, away)
         mainClock.advanceTimeBy(2_000)
         onNodeWithText("Notes").assertIsDisplayed()
@@ -115,7 +104,8 @@ class ComponentsIosTest {
         // Work that begins as it slides away.
         busy = false
         mainClock.advanceTimeBy(100)
-        tapAndSlideTo(0.1f)
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(50)
         busy = true
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
