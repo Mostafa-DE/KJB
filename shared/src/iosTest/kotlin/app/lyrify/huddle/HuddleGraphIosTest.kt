@@ -1338,8 +1338,10 @@ class HuddleGraphIosTest {
 
         // Nothing is rendered from here on: the player stays just past its place, however long the start takes.
         val before = sinceBootNanos() / 1_000_000
-        val started = CoroutineScope(Dispatchers.Default).launch { assertTrue(made.camp.start(listOf(kit.id), CampSettings())) }
-        assertTrue(mainUntil(20.seconds) { started.isCompleted && made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
+        val started = CoroutineScope(Dispatchers.Default).async { made.camp.start(listOf(kit.id), CampSettings()) }
+        assertTrue(mainUntil(20.seconds) { started.isCompleted }, "the Camp's start never ends")
+        assertTrue(started.await(), "no Camp starts from the song playing")
+        assertTrue(mainUntil { made.camp.view.value.state != null && made.camp.serverNow() != null }, "${made.camp.view.value}")
         val state = checkNotNull(made.camp.view.value.state)
         val beganMs = state.serverMs - state.positionMs - (checkNotNull(made.camp.serverNow()) - (sinceBootNanos() / 1_000_000 - before))
         assertTrue(beganMs > -LATE / 2, "the song began $beganMs ms after the start was asked for")
