@@ -301,7 +301,7 @@ class IosHuddleGraph(
         val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
         val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
             // A Camp or a friend brought it, and the library has not read it.
-            huddle.sharedSong(path, library.repository.state, favourites, arriving = { received(path) }, inCamp = { camp.playingSong(path) })
+            huddle.sharedSong(path, library.repository.state, favourites, inCamp = { camp.playingSong(path) })
         }
         if (share != null) {
             finishParts()

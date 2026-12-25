@@ -380,7 +380,7 @@ class IosPlayerGraph(
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
             // The same song put on again after its end, by a live Camp's follower or as the queue parks, is not told as a song started.
-            if (tracker.idle) engine.loaded.getOrNull(engine.index)?.let { track(it, PlayEnd.UNKNOWN) } else tracker.seeked(fromMs, toMs)
+            tracker.seeked(fromMs, toMs)
             parts.seeked(toMs)
             sayAhead()
         }
