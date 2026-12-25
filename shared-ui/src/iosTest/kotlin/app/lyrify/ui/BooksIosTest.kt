@@ -41,8 +41,11 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 
@@ -136,9 +139,12 @@ class BooksIosTest {
         cards("Chapter 1 of 3", 2)
     }
 
-    private fun closeBooks() {
-        val work = IosBooks.close() ?: return
-        assertTrue(mainUntil { work.isCompleted }, "books not closed")
+    /** The process's books let go; false when they were not in time. DataStore frees books.json as the job ends, in a handler set before this one. */
+    private fun booksClosed(): Boolean {
+        val work = IosBooks.close() ?: return true
+        val freed = Job()
+        work.invokeOnCompletion { freed.complete() }
+        return mainUntil { freed.isCompleted }
     }
 
     /** [part]'s book with its file at [path] in KJB's own songs, as the iPhone's library stores it. */
@@ -148,10 +154,10 @@ class BooksIosTest {
     private fun withBookFile(test: (OwnSettings) -> Unit) {
         val own = OwnSettings()
         val songs = own.folder / "Documents"
-        own.start()
-        runBlocking { IosLibraryGraph.close() }
-        closeBooks()
         try {
+            own.start()
+            assertTrue(booksClosed(), "the books before not closed")
+            runBlocking { IosLibraryGraph.close() }
             IosBooks.store { own.folder }
             IosLibraryGraph.graph { songs }
             FileSystem.SYSTEM.createDirectories(songs / "Audiobooks")
@@ -161,15 +167,17 @@ class BooksIosTest {
                 writeUtf8("CHAP").writeInt(18).writeShort(0).writeUtf8("c").writeByte(0).writeInt(0).writeInt(4_000).writeInt(-1).writeInt(-1)
             }
             test(own)
+            assertTrue(booksClosed(), "books not closed")
         } finally {
+            // The books first: a read still under way would make the library again.
+            booksClosed()
             runBlocking { IosLibraryGraph.close() }
-            closeBooks()
             own.close()
         }
     }
 
     @Test
-    fun theIphonesGraphReadsABooksChaptersFromTheFileItsStoredPathNamesAndKeepsThem() = withBookFile {
+    fun theIphonesGraphReadsABooksChaptersFromTheFileItsStoredPathNames() = withBookFile {
         val kept = stored(part.path)
         IosUiGraph.readChapters(kept)
         fun chapters() = IosBooks.store().state.value.entryOf(kept)?.chapters
@@ -184,7 +192,10 @@ class BooksIosTest {
         IosUiGraph.readChapters(stored("Audiobooks/Gone.m4b"))
         IosUiGraph.readChapters(kept)
         assertTrue(mainUntil { FileSystem.SYSTEM.exists(own.folder / "datastore" / "books.json") }, "books.json not written")
-        closeBooks()
+        // Half a second more for the gone book's read, which nothing says the end of.
+        val late = TimeSource.Monotonic.markNow() + 500.milliseconds
+        mainUntil { late.hasPassedNow() }
+        assertTrue(booksClosed(), "books not closed")
         val again = IosBooks.store { own.folder }
         assertTrue(mainUntil { again.ready.value }, "books.json not read")
         assertEquals(mapOf(kept.id to listOf(Chapter(0, 4_000, null))), again.state.value.books.mapValues { it.value.chapters }, "books.json read again")
