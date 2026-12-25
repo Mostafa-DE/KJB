@@ -364,7 +364,7 @@ class SlotPartsTest {
         rig.engine.setPlayWhenReady(true)
         rig.rendered(70_000)
         rig.engine.setPlayWhenReady(false)
-        assertEquals(listOf("Stories/Quiet Orchard.m4b"), rig.chaptersOf)
+        assertEquals(listOf(song("Stories/Quiet Orchard.m4b").path), rig.chaptersOf)
     }
 
     @Test
