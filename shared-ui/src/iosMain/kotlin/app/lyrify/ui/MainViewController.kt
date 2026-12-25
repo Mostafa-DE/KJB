@@ -165,7 +165,9 @@ private fun IosShell(settings: Settings) {
     val own = rememberOwnNow()
     val bar = nowBarShows(own.now, other = null, otherPlaying = false)
     val ime = WindowInsets.ime.getBottom(density) > 0
-    val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime, fullScreen = nav.state.views.isNotEmpty())
+    // Tools' pages are full screens, as on Android, but Huddle and its pages: a friend's song plays there, and needs the Now bar.
+    val page = nav.state.pages.lastOrNull()
+    val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || page is Page.Huddle || page is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())
     val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
     val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
     val huddleLive = rememberHuddleLive()

@@ -301,12 +301,16 @@ class IosShellTest {
         onNode(row("Huddle")).performClick()
         waitFor(hasText("Pick your name") and onScreen)
         waitForIdle()
+        // A friend's song plays on Huddle's pages, so they keep the bar; Settings and its pages are full screens, as on Android.
+        val bar = hasTestTag("bar TOOLS")
+        onNode(bar).assertExists()
         onNode(back).performClick()
         waitFor(row("Settings"))
         waitForIdle()
         onNode(row("Settings")).performClick()
         for (name in listOf("Library tabs", "Folders to skip", "Split artists", "Bottom bar", "Licences")) {
             waitFor(hasText("Settings") and !hasClickAction() and onScreen) { "Settings, before $name" }
+            waitUntil("no bar on Settings, before $name", 10_000) { onAllNodes(bar).fetchSemanticsNodes().isEmpty() }
             waitForIdle()
             onNode(hasScrollToNodeAction() and onScreen).performScrollToNode(hasText(name) and hasClickAction())
             onNode(row(name)).performClick()
@@ -318,6 +322,7 @@ class IosShellTest {
         onNode(back).performClick()
         waitForIdle()
         assertEquals(root, nav.state)
+        waitFor(bar)
     }
 
     @Test
