@@ -43,6 +43,7 @@ import app.lyrify.SecureRandom
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.books.IosBooks
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Accepted
 import app.lyrify.huddle.CampJoin
@@ -186,8 +187,8 @@ class IosShellTest {
         // design.md section 7: AI 35, Downloads 45, Tones 41, Companion 36, Start when connected 19, Widgets 20, Lock screen
         // lyrics 17, Crossfade 14, Edit tags 39, Covers and tags 38, Updates 47, the trash 40; u-plan.md 8.1: Insights.
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
-        // (U2h-c): its photos are on. Changed on purpose (U3h): its player is on.
-        assertEquals(listOf("huddle", "photos", "player"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on.
+        assertEquals(listOf("huddle", "photos", "player", "books"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -496,6 +497,29 @@ class IosShellTest {
             waitFor(hasText("Add music"))
             onNodeWithText("Add music").performClick()
             waitFor(hasText("From Files"))
+        }
+    }
+
+    @Test
+    fun aBookInKjbsFolderHasItsChaptersReadAsLibrarysBooksShowsIt() {
+        FileSystem.SYSTEM.write(own.songs / "Quiet Orchard.m4b") { writeUtf8("no audio") }
+        own.start()
+        runComposeUiTest {
+            coverPort = IosCovers
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                    IosApp(DisplaySettings.DEFAULT_DOCK)
+                }
+            }
+            skipSetup()
+            val tab = hasText("Books") and isSelectable()
+            waitFor(tab)
+            onNode(tab).performScrollTo().performClick()
+            waitFor(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
+            // None in it, which is kept as read, so it is not read again.
+            fun read() = IosBooks.store().state.value.books.values.singleOrNull { it.title == "Quiet Orchard" }
+            waitUntil(timeoutMillis = 10_000) { read()?.chaptersStamp != null }
+            assertEquals(emptyList(), read()?.chapters)
         }
     }
 
