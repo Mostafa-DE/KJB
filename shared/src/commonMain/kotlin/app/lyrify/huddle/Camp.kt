@@ -1615,7 +1615,7 @@ class Camp(
 
     // Under lock: the Camp under way.
 
-    /** The live link held, and the clock and timers' job, while live. */
+    /** The live link held, let go once no longer live ([rest] waits for that), and the clock and timers' job, while live. */
     private var hold: Job? = null
     private var live: Job? = null
 
@@ -2424,10 +2424,13 @@ class Camp(
             return _view.value.phase != CampPhase.HOSTING
         }
         // Its exit may have started first (the target's LEAVE): then no HAND_OVER after its ended state.
-        if (lock.withLock { handing !== h || h.ending }) return true
-        log("camp: handing over")
-        postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        if (lock.withLock { handing === h && !h.ending }) {
+            log("camp: handing over")
+            postOrGone(h.to) { id, at -> Message.CampSignal(id, at, h.campId, CampSignalType.HAND_OVER) }
+        }
         h.done.await()
+        // Told first thing in [stop], maybe on another thread: the Camp is over once the lock is free.
+        lock.withLock { }
         return true
     }
 
@@ -3295,7 +3298,8 @@ class Camp(
 
     /**
      * KJB goes to sleep in a live Camp (state table F-10): the live link is let go though the Camp goes on, so the server
-     * wakes this phone meanwhile. Only [resumed] holds it again: a push that wakes KJB leaves it let go.
+     * wakes this phone meanwhile. Only [resumed] holds it again: a push that wakes KJB leaves it let go. Back once the link
+     * is let go, that of a Camp just over too.
      */
     suspend fun rest() {
         lock.withLock { hold.also { hold = null } }?.cancelAndJoin()
@@ -5272,7 +5276,6 @@ class Camp(
         resampling = null
         _view.update { it.copy(filling = false, hostAway = false, brings = emptyList()) }
         hold?.cancel()
-        hold = null
         pending?.cancel()
         pending = null
         again = false

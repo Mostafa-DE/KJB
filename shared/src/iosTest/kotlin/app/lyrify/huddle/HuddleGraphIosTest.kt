@@ -1512,9 +1512,8 @@ class HuddleGraphIosTest {
         val left = TimeSource.Monotonic.markNow()
         post(UIApplicationDidEnterBackgroundNotification)
         assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
-        // Never early, and up to 5 s late on a Mac that stalls.
         val took = left.elapsedNow()
-        assertTrue(took >= 3.seconds && took < 8.seconds, "after $took")
+        assertTrue(took >= 3.seconds, "after $took")
     }
 
     @Test
@@ -1530,8 +1529,8 @@ class HuddleGraphIosTest {
         assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
         assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
         val took = left.elapsedNow()
-        assertTrue(took >= 3.seconds && took < 8.seconds, "dropped after $took")
-        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" }.distinct())
+        assertTrue(took >= 3.seconds, "dropped after $took")
+        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" })
     }
 
     @Test

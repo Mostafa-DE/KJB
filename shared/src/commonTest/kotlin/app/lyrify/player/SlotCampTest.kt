@@ -1003,8 +1003,9 @@ class SlotCampTest {
             "headphones out" to { it.states.outputChanged(lost = true) },
             "KJB opened" to { it.states.inFront(true) },
         )
-        for ((what, does) in meanwhile) {
-            val kit = hosting()
+        for (immediate in listOf(false, true)) for ((case, does) in meanwhile) {
+            val what = "$case, immediate $immediate"
+            val kit = hosting(immediate)
             calledInBackground(kit)
             kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS + 1
             wait(2_000)
@@ -1039,8 +1040,9 @@ class SlotCampTest {
                 it.called()
             },
         )
-        for ((way, leaves) in ways) {
-            val kit = hosting()
+        for (immediate in listOf(false, true)) for ((case, leaves) in ways) {
+            val way = "$case, immediate $immediate"
+            val kit = hosting(immediate)
             leaves(kit)
             wait(10_000)
             assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase, "$way: opened now it would still host")
@@ -1053,6 +1055,23 @@ class SlotCampTest {
             assertFalse(kit.camp.view.value.phase in Camp.LIVE, way)
             assertFalse(kit.tasked, way)
             assertFalse(kit.link.holds.any { it.isActive }, way)
+        }
+    }
+
+    @Test
+    fun `a host's Camp handed over in a call keeps iOS's time till its live link is let go`() = runTest {
+        for (immediate in listOf(false, true)) {
+            val kit = hosting(immediate)
+            val lettingGo = Job()
+            kit.link.lettingGo = lettingGo
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+            wait(5_000)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE)
+            assertTrue(kit.tasked, "immediate $immediate: its close has yet to ask for time of its own")
+            lettingGo.complete()
+            wait(1_000)
+            assertFalse(kit.tasked)
         }
     }
 
