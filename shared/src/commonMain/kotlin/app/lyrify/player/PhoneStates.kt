@@ -158,8 +158,8 @@ class PhoneStates(
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
-     * app's sound the person did not ask KJB for ([yields]), and [stops] stays, also through a new output while the Camp
-     * holds in front, till the person opens KJB: or an engine iOS keeps stopping would go on for ever. The log then tells
+     * app's sound the person did not ask KJB for ([yields]). And [stops] stays till the person opens KJB, also through a new
+     * output while the Camp holds in front: an engine iOS keeps stopping would go on for ever otherwise. The log then tells
      * those stops also of an engine that never ran. An engine that starts in none of its tries ends paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
