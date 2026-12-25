@@ -52,7 +52,7 @@ kotlin {
             implementation(libs.jetbrains.compose.ui)
             implementation(libs.jetbrains.compose.material3)
             api(libs.jetbrains.compose.components.resources)
-            // Also lifecycleScope (HuddleInvite.kt), from its api edge to lifecycle-runtime.
+            // Also lifecycleScope (HuddleInvite.kt), Lifecycle and repeatOnLifecycle (PlayerControls.kt), from its api edge to lifecycle-runtime.
             implementation(libs.jetbrains.lifecycle.runtime.compose)
         }
         iosMain.dependencies {
@@ -90,8 +90,8 @@ composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
-// What a failed iPhone test prints and says reaches CI's log only so: the streams as :shared's, and the whole failure
-// (its message too), which :shared doesn't ask for.
+// What a failed iPhone test prints and says reaches CI's log only so: the streams and the whole failure
+// (its message too), as :shared's.
 tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
     testLogging.showStandardStreams = true
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL

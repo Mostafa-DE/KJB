@@ -463,5 +463,8 @@ class EmbeddedLyricsTest {
         assertContentEquals(front, read("i.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4), picture(front, type = "IMAGE/PNG"), picture(byteArrayOf(5)))))
         assertContentEquals(back, read("j.flac", flac(*unusable.toTypedArray(), picture(back, kind = 4, type = ""), picture(byteArrayOf(6), kind = 6))))
         assertNull(read("k.flac", flac(*unusable.toTypedArray())))
+        val cut = flac(picture(back, kind = 4), picture(front))
+        assertContentEquals(back, read("l.flac", cut.copyOf(cut.size - 5)), "a front cover cut off after it")
+        assertContentEquals(front, read("m.flac", cut.copyOf(cut.size - 4)), "a front cover that ends with the file")
     }
 }

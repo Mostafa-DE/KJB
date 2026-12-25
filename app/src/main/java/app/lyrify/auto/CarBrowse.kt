@@ -79,11 +79,11 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.datetime.TimeZone
 import java.io.ByteArrayOutputStream
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.security.MessageDigest
-import java.time.ZoneId
 import kotlin.math.roundToInt
 
 /**
@@ -263,9 +263,9 @@ class CarBrowse(
             withContext(Dispatchers.IO) {
                 Lyrify.plays(context).let {
                     Triple(
-                        mostPlayed(it, library, sinceOf(settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())),
-                        recentlyPlayed(it, library, sinceOf(settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())),
-                        notPlayed(it, library, sinceOf(settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), ZoneId.systemDefault())).map { (song, _) -> song },
+                        mostPlayed(it, library, sinceOf(settings.library.periodOf(SongList.MOST_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())),
+                        recentlyPlayed(it, library, sinceOf(settings.library.periodOf(SongList.RECENTLY_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())),
+                        notPlayed(it, library, sinceOf(settings.library.periodOf(SongList.NOT_PLAYED), System.currentTimeMillis(), TimeZone.currentSystemDefault())).map { (song, _) -> song },
                     )
                 }
             }

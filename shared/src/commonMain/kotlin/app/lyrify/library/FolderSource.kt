@@ -2,6 +2,8 @@ package app.lyrify.library
 
 import app.lyrify.NormalForm
 import app.lyrify.books.inAudiobooksFolder
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.readSidecar
 import app.lyrify.normalize
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
@@ -122,6 +124,17 @@ class FolderSource(
         } catch (e: IOException) {
             null
         }
+    }
+
+    /**
+     * The `.lrc` beside [ref]'s song, read as UTF-8 as on Android; null without one KJB reads ([fileOf], [readSidecar]), and
+     * while it cannot be read (the phone is locked), so never keep a null as "no lyrics". Blocking.
+     */
+    fun readLrc(ref: SongRef): String? = try {
+        LrcFormat.sidecarPath(ref.path)?.takeIf { fileOf(SongRef(it)) != null }
+            ?.let { readSidecar(files, root / it.removePrefix(DOCUMENTS)) }?.decodeToString()
+    } catch (_: IOException) {
+        null
     }
 
     /** Every song file and not-playable file under [root] with its metadata, by path. Throws when a folder it enters can't be listed. */

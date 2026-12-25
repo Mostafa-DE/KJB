@@ -132,8 +132,9 @@ object Retry {
 
 /**
  * Runs [write] until it works, at most [Retry.LEDGER_RETRIES] more times after an
- * IOException, waiting a little longer each time. False when every try failed; [onFailure]
- * hears each failure.
+ * IOException, okio's or DataStore's ([asIOException]), waiting a little longer each time.
+ * False when every try failed; [onFailure] hears each failure. Anything else, a cancellation
+ * too, is thrown on at once.
  */
 suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend () -> Unit): Boolean {
     var retry = 0
@@ -141,8 +142,8 @@ suspend fun writeWithRetries(onFailure: (IOException) -> Unit, write: suspend ()
         try {
             write()
             return true
-        } catch (e: IOException) {
-            onFailure(e)
+        } catch (e: Exception) {
+            onFailure(e.asIOException() ?: throw e)
             if (retry == Retry.LEDGER_RETRIES) return false
             delay(Retry.LEDGER_FIRST_DELAY_MS shl retry)
             retry++
@@ -357,8 +358,26 @@ internal fun keepAside(fileSystem: FileSystem, backupDir: Path, store: String, b
     val copies = fileSystem.listOrNull(backupDir).orEmpty().filter { it.name.startsWith("$store-corrupt-") && it.name.endsWith(".json") }
     copies.firstOrNull { fileSystem.metadataOrNull(it)?.size == bytes.size.toLong() && fileSystem.read(it) { readByteArray() }.contentEquals(bytes) }?.let { return it.name }
     val copy = backupDir / "$store-corrupt-${clock()}.json"
+    // Asked just before the write: a folder that cannot be listed may hold one of this name. No answer: as if it does.
+    val before = try {
+        fileSystem.exists(copy)
+    } catch (_: IOException) {
+        true
+    }
     // On storage before the store starts over.
-    writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    try {
+        writeSynced(fileSystem, copy, bytes, mustCreate = true)
+    } catch (e: IOException) {
+        // The part a full disk took would stay, and another with each try. Never one that was there before.
+        if (!before) {
+            try {
+                fileSystem.delete(copy, mustExist = false)
+            } catch (left: IOException) {
+                e.addSuppressed(left)
+            }
+        }
+        throw e
+    }
     log("$store unreadable: kept as ${copy.name} (${bytes.size} bytes), starting over")
     copies.forEach { old ->
         try {

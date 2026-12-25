@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.State
@@ -25,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
@@ -49,6 +52,7 @@ import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerState
+import app.lyrify.huddle.Huddle
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.QueueBook
@@ -57,13 +61,18 @@ import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import coil3.annotation.ExperimentalCoilApi
+import coil3.asImage
 import coil3.compose.AsyncImagePainter
 import coil3.compose.AsyncImagePreviewHandler
 import coil3.compose.LocalAsyncImagePreviewHandler
+import coil3.imageLoader
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
 import java.time.Duration
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -72,6 +81,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -80,6 +91,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
@@ -139,7 +151,7 @@ class PlayerViewTest {
         val writer = thread { runBlocking { store.update { holding.countDown(); held.await(); it } } }
         assertTrue(holding.await(10, TimeUnit.SECONDS))
         try {
-            compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_cover, TITLE)).performClick()
+            compose.onNodeWithContentDescription(sharedWords("player_cover", TITLE)).performClick()
             compose.mainClock.advanceTimeBy(FLIP_SETTLED_MS)
             compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_show_cover, TITLE)).assertExists()
         } finally {
@@ -164,7 +176,7 @@ class PlayerViewTest {
         val firstHeld = CountDownLatch(1)
         val writer = thread { runBlocking { store.update { first.countDown(); firstHeld.await(); it } } }
         assertTrue(first.await(10, TimeUnit.SECONDS))
-        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val cover = sharedWords("player_cover", TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
         // Another writer between the two turns' writes: the settings rest on the first turn's side until it lets go.
         val second = CountDownLatch(1)
@@ -197,6 +209,86 @@ class PlayerViewTest {
     }
 
     @Test
+    fun forTalkBackThePlayerIsAPaneNamedPlayer() {
+        load()
+        compose.setContent { Shell { PlayerView(Settings()) } }
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Player")).assertExists()
+        compose.onNodeWithText(TITLE).assertExists()
+        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_play)).assertExists()
+    }
+
+    @Test
+    fun aSongWhoseSmallCoverIsInMemoryTakesTheGlowOverAtOnceAndAnotherFadesIn() {
+        // The council on U3c: the snap was read in the source only. The covers are this test's own, one colour each.
+        val (amber, birch, cedar) = listOf("Amber", "Birch", "Cedar").map { "/storage/emulated/0/Music/Glow/$it.mp3" }
+        val covers = compose.activity.imageLoader.memoryCache!!
+        for ((path, colour) in listOf(amber to Color.Red, birch to Color.Blue)) {
+            covers[backdropCoverKey(SongArt(path))] = MemoryCache.Value(Bitmap.createBitmap(BACKDROP_PX, BACKDROP_PX, Bitmap.Config.ARGB_8888).apply { eraseColor(colour.toArgb()) }.asImage())
+        }
+        var path by mutableStateOf(amber)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { Shell { Box(Modifier.size(320.dp).testTag(BAR)) { Backdrop(path, null) } } }
+        fun glow(ms: Long): Color {
+            Snapshot.sendApplyNotifications()
+            compose.mainClock.advanceTimeBy(ms)
+            return compose.onNodeWithTag(BAR).captureToImage().asAndroidBitmap().let { Color(it.getPixel(it.width / 2, it.height / 4)) }
+        }
+        val first = glow(1_000)
+        assertTrue("$first", first.red > first.blue + 0.2f)
+        path = birch
+        val snapped = glow(THREE_FRAMES_MS)
+        val settled = glow(1_000)
+        assertTrue("$settled", settled.blue > settled.red + 0.2f)
+        assertEquals(settled, snapped)
+        path = cedar
+        assertNotEquals(glow(THREE_FRAMES_MS), glow(1_000))
+    }
+
+    @Test
+    fun aSwipeToTheSongBeforeBringsItsCoverInForTheFirst3SecondsOfAPlayingSongAndNeverAfter() {
+        // The council on U3c: both places CoverFace works out where the song is now, as the drag starts and as it ends.
+        load()
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(1))
+        val first = PlayerGraph.connection(compose.activity).ui.value!!
+        fun playedFor(ms: Long) = first.copy(queue = first.queue.copy(index = 1), item = first.queue.items[1], playing = true, positionMs = 0, at = SystemClock.elapsedRealtime() - ms, durationMs = 200_000)
+        var ui by mutableStateOf(playedFor(2_000))
+        var previouses = 0
+        val drawn = mutableListOf<Any>()
+        compose.setContent {
+            Shell {
+                CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> drawn += request.data; AsyncImagePainter.State.Empty }) {
+                    Box(Modifier.size(200.dp)) { CoverFace(ui, side = 200.dp, area = 312.dp, enabled = true, onFlip = {}, onNext = {}, onPrevious = { previouses++ }) }
+                }
+            }
+        }
+        val cover = compose.onNodeWithContentDescription(sharedWords("player_cover", NEXT))
+        // Drags the cover to the right: whether the song before showed beside it, and how far aside the cover rests once let go.
+        fun swipe(): Pair<Boolean, Float> {
+            compose.waitForIdle()
+            drawn.clear()
+            cover.performTouchInput {
+                down(Offset(width * 0.1f, centerY))
+                repeat(10) { moveBy(Offset(width * 0.08f, 0f)) }
+            }
+            compose.waitForIdle()
+            val beside = SongArt(songs[0].path) in drawn
+            cover.performTouchInput { up() }
+            compose.waitForIdle()
+            return beside to cover.fetchSemanticsNode().positionInRoot.x
+        }
+        val (beside, aside) = swipe()
+        assertTrue("2 s in, the song before is not beside it", beside)
+        assertTrue("2 s in, the cover rests at $aside", aside > 200 * compose.density.density)
+        // The player keeps its song here, so the cover comes back, and the same swipe comes later in the song.
+        compose.mainClock.advanceTimeBy(3_000)
+        ui = playedFor(4_000)
+        val (besideLater, asideLater) = swipe()
+        assertFalse("4 s in, the song before is beside it", besideLater)
+        assertEquals("4 s in", 0f, asideLater, 1f)
+        assertEquals(2, previouses)
+    }
+
+    @Test
     fun theQueuesFirstFrameMovesItsPanelAloneAndItsSongsComeInTheFrameAfter() {
         // The council (u2, P3-5): the frame the queue started to rise in also built its whole sheet (its list, its rows),
         // so the panel's first move came late.
@@ -206,7 +298,7 @@ class PlayerViewTest {
         compose.mainClock.autoAdvance = false
         val title = compose.activity.getString(R.string.queue_title)
         val panel = compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, title))
-        compose.onNodeWithContentDescription(compose.activity.getString(R.string.player_queue)).performClick()
+        compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
         var frames = 0
         while (panel.isNotDisplayedYet() && frames++ < 10) compose.mainClock.advanceTimeByFrame()
         panel.assertExists()
@@ -222,11 +314,11 @@ class PlayerViewTest {
         compose.setContent {
             Shell {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened++ }, onPlayPause = null, tour = Modifier)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         fun swipe(dp: Int, ms: Long) {
             bar.performTouchInput { swipeUp(centerY, centerY - dp.dp.toPx(), durationMillis = ms) }
             compose.waitForIdle()
@@ -451,6 +543,146 @@ class PlayerViewTest {
         assertTrue("${clock!!.value - resumed} ms on", clock!!.value > resumed)
     }
 
+    /** The bar of another app's song, [track], as its session says ([other]); gives how much of its ring is drawn. */
+    private fun ringOf(track: () -> OtherNow, other: () -> OtherPlayback?): () -> Float {
+        var highlight = Color.Unspecified
+        compose.setContent {
+            Shell {
+                highlight = LocalBrandColors.current.highlight
+                NowBar(NowBarShows.Companion(track(), playing = other()?.playing ?: true), LedgerState(), other(), onOpen = {}, onPlayPause = null, tour = Modifier)
+            }
+        }
+        return {
+            // Asserted first: for a bar it does not find, captureToImage says only IllegalArgumentException.
+            val shot = compose.onNodeWithContentDescription(track().title, substring = true).assertExists().captureToImage().asAndroidBitmap()
+            // The middle of the ring's 2.5 dp stroke, clockwise from the top: 48 dp wide, 8 dp in.
+            (0 until 100).count { n ->
+                val angle = 2 * PI * (n + 0.5) / 100
+                val x = (32 + 22.75 * sin(angle)) * compose.density.density
+                val y = shot.height / 2 - 22.75 * cos(angle) * compose.density.density
+                Color(shot.getPixel(x.toInt(), y.toInt())).let { abs(it.red - highlight.red) + abs(it.green - highlight.green) + abs(it.blue - highlight.blue) < 0.05f }
+            } / 100f
+        }
+    }
+
+    @Test
+    fun theRingOfAnotherAppsSongStopsWakingTheAppOnceItIsStoppedAndGoesOnWhenItComesBack() {
+        // U3b-4: its clock was a plain `delay`, which went on twice a second in the background.
+        val ticks = CopyOnWriteArrayList<State<*>>()
+        val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && it.value is Long) ticks += it }
+        fun later(ms: Long) {
+            // Now, not by Compose's own message on the main thread, which can come after these frames.
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            val start = SystemClock.elapsedRealtime()
+            var other by mutableStateOf<OtherPlayback?>(OtherPlayback(playing = true, positionMs = 0, reportedAt = start, speed = 1f, durationMs = 20_000))
+            val share = ringOf({ OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null) }) { other }
+            later(600)
+            ticks.clear()
+            later(1_200)
+            assertEquals("the clocks that tick while the app is started: the ring's alone", 1, ticks.distinct().size)
+            val ring = ticks.first()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(600)
+            ticks.clear()
+            later(8_000)
+            assertFalse("the ring's clock ticks while the app is stopped", ring in ticks)
+            val back = SystemClock.elapsedRealtime()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            later(600)
+            assertTrue("the ring is at the time KJB came back", ring.value as Long >= back)
+            assertEquals((SystemClock.elapsedRealtime() - start) / 20_000f, share(), RING_OFF)
+            ticks.clear()
+            later(1_200)
+            assertTrue("and goes on", ring in ticks)
+            // The session said nothing yet: no ring to draw, so nothing to wake for.
+            other = null
+            later(600)
+            ticks.clear()
+            later(1_200)
+            assertFalse("the ring's clock ticks with no ring", ring in ticks)
+            assertEquals(0f, share(), 0f)
+        } finally {
+            writes.dispose()
+        }
+    }
+
+    @Test
+    fun theRingOfAnotherAppsSongGoesAtItsSpeedStandsStillAsItPausesAndStartsOverWithTheNextSong() {
+        fun later(ms: Long) {
+            // Now, not by Compose's own message on the main thread, which can come after these frames.
+            Snapshot.sendApplyNotifications()
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        compose.mainClock.autoAdvance = false
+        val start = SystemClock.elapsedRealtime()
+        var track by mutableStateOf(OtherNow("Harbour Glass", cover = null, paths = emptyList(), app = "Example Player", packageName = null))
+        var other by mutableStateOf(OtherPlayback(playing = true, positionMs = 4_000, reportedAt = start, speed = 1.5f, durationMs = 40_000))
+        val share = ringOf({ track }) { other }
+        later(100)
+        assertEquals(0.1f, share(), RING_OFF)
+        later(12_000)
+        val gone = SystemClock.elapsedRealtime() - start
+        assertEquals("at speed 1.5", (4_000 + gone * 1.5f) / 40_000, share(), RING_OFF)
+        other = other.copy(playing = false, positionMs = 20_000, reportedAt = SystemClock.elapsedRealtime())
+        later(600)
+        assertEquals("paused half way", 0.5f, share(), RING_OFF)
+        later(8_000)
+        assertEquals("still there", 0.5f, share(), RING_OFF)
+        val next = SystemClock.elapsedRealtime()
+        track = track.copy(title = "Paper Lantern")
+        other = OtherPlayback(playing = true, positionMs = 0, reportedAt = next, speed = 1f, durationMs = 20_000)
+        later(100)
+        assertEquals("the next song from its start", 0f, share(), RING_OFF)
+        later(5_000)
+        assertEquals((SystemClock.elapsedRealtime() - next) / 20_000f, share(), RING_OFF)
+    }
+
+    @Test
+    fun theWallClockAboveTheNowBarStopsWakingTheAppOnceItIsStoppedAndIsRightAsItComesBack() {
+        // U3b-5: a plain `delay` too, every 30 s in the background with no Camp at all (council on U3b-4).
+        val ticks = CopyOnWriteArrayList<State<*>>()
+        val writes = Snapshot.registerGlobalWriteObserver { if (it is State<*> && (it.value as? Long ?: 0) > WALL_CLOCK_MS) ticks += it }
+        fun later(ms: Long) {
+            // The wall clock is the computer's own: without a real moment a tick would write the same time, which is no write.
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+            compose.mainClock.advanceTimeBy(ms)
+            compose.mainClock.advanceTimeByFrame()
+        }
+        try {
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell { CampBars() } }
+            later(100)
+            ticks.clear()
+            repeat(2) { later(Huddle.FAST_MS) }
+            val clocks = ticks.distinct()
+            assertTrue("it ticks while the app is started", clocks.isNotEmpty())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            later(100)
+            ticks.clear()
+            repeat(3) { later(Huddle.FAST_MS) }
+            assertEquals("ticks while the app is stopped", 0, ticks.size)
+            val back = System.currentTimeMillis()
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            // In its first frame, the screen's dispatcher having its turn: no "5 minutes ago" from before it stopped.
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue("it is read again as KJB comes back", clocks.all { it.value as Long >= back })
+            ticks.clear()
+            repeat(2) { later(Huddle.FAST_MS) }
+            assertTrue("and goes on", ticks.isNotEmpty())
+        } finally {
+            writes.dispose()
+        }
+    }
+
     @Test
     fun aSwipeOnTheNowBarStillOpensThePlayerWhenTheShellRecomposesUnderTheFinger() {
         // Council u2, round 2 (Grok): each recomposition of the shell hands the bar a new onOpen, which restarted the
@@ -461,11 +693,11 @@ class PlayerViewTest {
             Shell {
                 val generation = shell
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null)
+                    NowBar(NowBarShows.Own(OwnNow("Paper Lantern", "Kit Calloway", null, playing = true)), LedgerState(), other = null, onOpen = { opened = generation }, onPlayPause = null, tour = Modifier)
                 }
             }
         }
-        val bar = compose.onNodeWithContentDescription(compose.activity.getString(R.string.nowbar_open_player, "Paper Lantern"), substring = true)
+        val bar = compose.onNodeWithContentDescription(sharedWords("nowbar_open_player", "Paper Lantern"), substring = true)
         bar.performTouchInput {
             down(center)
             moveBy(Offset(0f, -20.dp.toPx()))
@@ -487,7 +719,7 @@ class PlayerViewTest {
         load()
         val store = Lyrify.settings(compose.activity)
         compose.setContent { Shell { PlayerView(Settings()) } }
-        val cover = compose.activity.getString(R.string.player_cover, TITLE)
+        val cover = sharedWords("player_cover", TITLE)
         val lyrics = compose.activity.getString(R.string.player_show_cover, TITLE)
         val holding = CountDownLatch(1)
         val held = CountDownLatch(1)
@@ -590,7 +822,12 @@ class PlayerViewTest {
         const val NEXT = "Birch Harbour.mp3"
         const val FIELD = "field"
         const val BAR = "bar"
+        const val THREE_FRAMES_MS = 48L
         // The turn ([Motion.FLIP_MS]) and a frame or two after it.
         const val FLIP_SETTLED_MS = 1_000L
+        // Past any clock that counts from the phone's start: a time above it is the wall clock's.
+        const val WALL_CLOCK_MS = 1_000_000_000_000L
+        // A ring's share as drawn: its rounded ends, and up to half a second behind.
+        const val RING_OFF = 0.045f
     }
 }

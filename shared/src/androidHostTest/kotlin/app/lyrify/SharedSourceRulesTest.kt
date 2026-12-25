@@ -18,9 +18,10 @@ import java.io.File
  * left out, as ProfileKeysTest reads the profile journeys. And no public name in their main sets that the iPhone's
  * Objective-C header would export as a Darwin or POSIX macro, which clang expands there (`Invites.NAME_MAX` broke the A10
  * header, ios/spike CI cb3a1095). :shared-ui's sources keep the same rules, but they may use Compose, which :shared's
- * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite) and navigationevent (the
- * iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own
- * data stays out of it. The sets are listed from the folders on disk, so a new one is read too.
+ * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
+ * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. Only the
+ * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The sets are listed from the
+ * folders on disk, so a new one is read too.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -137,11 +138,15 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
-        // Of lifecycle-runtime, lifecycleScope alone.
+        // Of the rest of lifecycle, lifecycleScope, Lifecycle and repeatOnLifecycle alone.
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.LifecycleOwner", UI_IMPORTS))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.Lifecycle", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.repeatOnLifecycle", UI_IMPORTS))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.Lifecycle"))
+        assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.repeatOnLifecycle"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.navigationevent.NavigationEventHandler", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.navigationevent.NavigationEventHandler"))
@@ -160,6 +165,36 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `a pattern that names a kind of character or a word's edge is asked through regexText in the file that writes it`() {
+        val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> askedAsItIs(source.readText()).map { "${source.name}: $it" } } - OWN_WORDS
+        assertEquals("ask these through regexText or String.cutMatches (Platform.kt)", emptyList<String>(), found)
+    }
+
+    @Test
+    fun `the pattern scan finds each use of the text as it is`() {
+        val probe = """
+            |private const val LETTERS: String = "\\p{L}\\p{N}"
+            |private const val GAP: String = "[\\s\\p{Z}]"
+            |private val WORD = Regex("[^${'$'}LETTERS]+")
+            |private val LIVE = Regex(
+            |    "\\blive (now)?" +
+            |        "\\b",
+            |    RegexOption.IGNORE_CASE,
+            |)
+            |private val YEAR: Regex = Regex("\\p{Nd}{4}")
+            |private val GAPS = Regex("${'$'}GAP+|\\p{Cc}|\\d") // \\p{L}
+            |private val rule: Regex? = made(rules)
+            |fun a(text: String) = LIVE.containsMatchIn(regexText(text)) && !LIVE.containsMatchIn(text)
+            |fun b(text: String) = text.cutMatches(WORD).replace(WORD, "")
+            |fun c(text: String) = text.replace(GAPS, " ").cut(YEAR)
+            |fun d(text: String) = if (rule == null) null else rule?.find(regexText(text)) ?: rule.find(text)
+            |fun e(text: String) = Regex("\\w").find(text)
+            |fun f(text: String) = "WORD".let(WORD::find)
+        """.trimMargin()
+        assertEquals(listOf("Regex(\"\\\\w\")", "WORD, \"\")", "WORD::find)", "LIVE.containsMatchIn(text)", "YEAR)", "rule.find(text)"), askedAsItIs(probe))
+    }
+
+    @Test
     fun `every source set the iPhone compiles is read, Android's are not`() {
         listOf("commonMain", "commonTest", "appleMain", "iosArm64Main", "iosTest", "androidMain", "androidHostTest").forEach { folder.newFolder(it).resolve("$it.kt").createNewFile() }
         assertEquals(listOf("appleMain.kt", "commonMain.kt", "commonTest.kt", "iosArm64Main.kt", "iosTest.kt"), iosSources(folder.root).map { it.name })
@@ -172,6 +207,40 @@ class SharedSourceRulesTest {
         val sets = src.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith("android") && it.name.endsWith(kind) }.sorted()
         assertTrue("run from the shared module: no source set in ${src.absolutePath}", sets.isNotEmpty())
         return sets.flatMap { set -> set.walkTopDown().filter { it.isFile && it.extension == "kt" } }
+    }
+
+    /**
+     * Where [text] asks a pattern that names a kind of character ([KIND]) anything but a regexText, or cutMatches, which
+     * asks one: the iPhone's Regex takes an emoji for a letter, and half a rare kanji for none (Platform.kt). A val that is a
+     * Regex by its type alone may name one. Not seen: a use in another file than the pattern's, a pattern handed on as a
+     * parameter, and a val of neither `Regex(` nor a written type (`= made(rules)`, `= "...".toRegex()`).
+     */
+    private fun askedAsItIs(text: String): List<String> {
+        val code = codeOf(text)
+        val walk = code.replace(LITERAL) { " ".repeat(it.value.length) }
+        val parts = PART.findAll(code).fold(emptyList<String>()) { known, part -> if (namesKind(part.groupValues[2], known)) known + part.groupValues[1] else known }
+        val made = MADE.findAll(walk).filter { namesKind(code.substring(it.range.first, closing(walk, it.range.last)), parts) }
+            .map { it.range.first to NAMED.find(walk.substring(0, it.range.first))?.groupValues?.get(1) }.toList()
+        val unnamed = made.filter { it.second == null }.map { it.first }
+        val typed = TYPED.findAll(walk).map { it.groupValues[1] }.toSet()
+        val uses = (made.mapNotNull { it.second } + typed).distinct().flatMap { name ->
+            Regex("""(?<!\bval )\b$name\b""").findAll(walk).map { it.range }.filter { use ->
+                val after = walk.substring(use.last + 1)
+                !walk.substring(0, use.first).endsWith(".cutMatches(") && !ASKED.containsMatchIn(after) && (name !in typed || HANDED.containsMatchIn(after))
+            }.map { it.first }
+        }
+        return (unnamed + uses).map { code.substring(it).substringBefore('\n').let { line -> line.take(line.indexOf(')') + 1).ifEmpty { line } } }
+    }
+
+    private fun namesKind(pattern: String, parts: List<String>): Boolean = KIND.containsMatchIn(pattern) || parts.any { Regex("""\$\{?$it\b""").containsMatchIn(pattern) }
+
+    /** Where the parenthesis at [open] in [walk] closes. */
+    private fun closing(walk: String, open: Int): Int {
+        var depth = 0
+        return (open until walk.length).firstOrNull { at ->
+            if (walk[at] == '(') depth++ else if (walk[at] == ')') depth--
+            depth == 0
+        } ?: walk.length
     }
 
     /** The patterns [text] breaks; a bare `@Volatile` is the JVM's unless the file imports Kotlin's common one. */
@@ -228,12 +297,25 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.lifecycleScope\b|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")
         val DOCUMENTS = Regex("""NSDocumentDirectory|\.documentDirectory\b|\bdocumentsDirectory\b|"[^"\n]*\bDocuments\b""")
         val COMMON_VOLATILE = Regex("""(?m)^\s*import\s+kotlin\.concurrent\.Volatile\b""")
+
+        /** What the iPhone's Regex reads wrong above U+FFFF; not `\p{Cc}`, `\p{Z}`, `\s` and `\d`, which half a character never is. */
+        val KIND = Regex("""\\(?:[bBwW]|[pP]\{(?!Cc}|Z}))""")
+        val LITERAL = Regex("""["]{3}[\s\S]*?["]{3,}|["](?:\\.|[^"\\\n])*["]|'(?:\\.|[^'\\\n])'""")
+        val PART = Regex("""\bconst val (\w+)(?:: String)? = (.+)""")
+        val MADE = Regex("""\bRegex\(""")
+        val NAMED = Regex("""\bval (\w+)(?:: Regex)? = $""")
+        val TYPED = Regex("""\bval (\w+): Regex\b(?! = Regex\()""")
+        val ASKED = Regex("""^\??\.\w+\(regexText\(""")
+        val HANDED = Regex("""^(?:(?:\?|!!)?\.\w+\(|::|[,)])""")
+
+        /** Asked of KJB's own SQL alone. */
+        val OWN_WORDS = setOf("PlayLog.kt: ADD_COLUMN.matchEntire(sql)")
 
         /** A declaration with the annotations and modifiers before it, and its name. */
         val DECLARATION = Regex(

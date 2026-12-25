@@ -32,7 +32,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +86,7 @@ import app.lyrify.stats.phoneCalendar
 import app.lyrify.stats.whenPlayed
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.datetime.TimeZone
 import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Date
@@ -605,10 +605,6 @@ private fun lineOf(name: String?, time: String): String = name?.trim()?.takeIf(S
 
 // What the library's screens show of plays (L1 places these)
 
-/** Song info's plays lines: [plays] "Played 23 times" or "Not played yet", [lastPlayed] as [lastPlayedText] says it. */
-@Immutable
-data class PlaysInfo(val plays: String, val lastPlayed: String)
-
 /** [song]'s plays as Song info shows them, again whenever a play is written; null while they load. */
 @Composable
 fun songPlaysInfo(song: SongRef): PlaysInfo? {
@@ -631,7 +627,7 @@ fun playsNote(count: Int): String = pluralStringResource(R.plurals.stats_plays, 
 
 /** When a song was last played: "Today 14:05", "Yesterday", "3 days ago", its date, or "Never" (Song info, Recently played). */
 @Composable
-fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System.currentTimeMillis(), ZoneId.systemDefault())) {
+fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, System.currentTimeMillis(), TimeZone.currentSystemDefault())) {
     WhenPlayed.Never -> stringResource(R.string.stats_never)
     is WhenPlayed.Today -> stringResource(R.string.stats_today, DateFormat.getTimeFormat(LocalContext.current).format(Date(played.at)))
     WhenPlayed.Yesterday -> stringResource(R.string.stats_yesterday)

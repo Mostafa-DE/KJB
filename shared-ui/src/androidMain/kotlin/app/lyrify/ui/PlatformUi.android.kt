@@ -91,6 +91,8 @@ internal actual fun glassBlur(): Boolean {
     return phoneSetting { glassOn(context) }
 }
 
+internal actual val blurs: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
 /** Blur needs Android 12; it is off in Battery Saver and when the user raised contrast (Android 14 and later). */
 fun glassBlurs(sdk: Int, powerSave: Boolean, contrast: Float): Boolean = sdk >= Build.VERSION_CODES.S && !powerSave && contrast <= 0f
 
@@ -191,7 +193,40 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.HISTORY -> R.drawable.ic_history
     Glyph.SWAP_HORIZ -> R.drawable.ic_swap_horiz
     Glyph.VISIBILITY_OFF -> R.drawable.ic_visibility_off
+    Glyph.FOLDER_OFF -> R.drawable.ic_folder_off
     Glyph.CHECKLIST -> R.drawable.ic_checklist
+    Glyph.CHAPTER_NEXT -> R.drawable.ic_chapter_next
+    Glyph.CHAPTER_PREVIOUS -> R.drawable.ic_chapter_previous
+    Glyph.EXPLORE -> R.drawable.ic_explore
+    Glyph.FORMAT_LIST_NUMBERED -> R.drawable.ic_format_list_numbered
+    Glyph.FORWARD_5 -> R.drawable.ic_forward_5
+    Glyph.FORWARD_10 -> R.drawable.ic_forward_10
+    Glyph.FORWARD_15 -> R.drawable.ic_forward_15
+    Glyph.FORWARD_30 -> R.drawable.ic_forward_30
+    Glyph.REPEAT -> R.drawable.ic_repeat
+    Glyph.REPEAT_ONE -> R.drawable.ic_repeat_one
+    Glyph.REPLAY_5 -> R.drawable.ic_replay_5
+    Glyph.REPLAY_10 -> R.drawable.ic_replay_10
+    Glyph.REPLAY_15 -> R.drawable.ic_replay_15
+    Glyph.REPLAY_30 -> R.drawable.ic_replay_30
+    Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
+    Glyph.MERGE -> R.drawable.ic_merge
+    Glyph.PLAYLIST_REMOVE -> R.drawable.ic_playlist_remove
+    Glyph.QUEUE_PLAY_NEXT -> R.drawable.ic_queue_play_next
+    Glyph.DESCRIPTION -> R.drawable.ic_description
+    Glyph.GRAPHIC_EQ -> R.drawable.ic_graphic_eq
+    Glyph.SNOOZE -> R.drawable.ic_snooze
+    Glyph.SPEED -> R.drawable.ic_speed
+    Glyph.BLOCK -> R.drawable.ic_block
+    Glyph.BOOKMARK -> R.drawable.ic_bookmark
+    Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
+    Glyph.CATEGORY -> R.drawable.ic_category
+    Glyph.CONTENT_CUT -> R.drawable.ic_content_cut
+    Glyph.EQUALIZER -> R.drawable.ic_equalizer
+    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
+    Glyph.SCHEDULE -> R.drawable.ic_schedule
+    Glyph.SELL -> R.drawable.ic_sell
+    Glyph.SPEAKER -> R.drawable.ic_speaker
 }
 
 @Composable

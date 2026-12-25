@@ -1,5 +1,7 @@
 package app.lyrify.lyrics
 
+import app.lyrify.cutMatches
+
 /** One timed lyrics line. [text] may be empty: an instrumental break. */
 data class LrcLine(val timeMs: Long, val text: String)
 
@@ -92,7 +94,7 @@ object LrcFormat {
             times += stamp.minutes() * MS_PER_MINUTE + stamp.seconds() * MS_PER_SECOND + fractionMs(stamp.groupValues[3])
             at = from + stamp.range.last + 1
         }
-        val text = line.substring(at).replace(UNPRINTABLE, "").trim()
+        val text = line.substring(at).cutMatches(UNPRINTABLE).trim()
         return times.map { LrcLine(it, text) }
     }
 

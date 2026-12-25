@@ -1077,6 +1077,8 @@ class IndexStripLayoutTest {
 
     /** [cards] and [plays] in Huddle's history, with you as Made-up Wren and the two friends. */
     private fun history(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList()) = runBlocking {
+        // The history is one per process: a card another class left would take a place in the pages read here.
+        assertEquals("cards another test left", emptyList<String>(), (huddleField("history") as HuddleLog).cards(0, 10)?.map { it.id })
         val storage = huddleField("storage") as HuddleStorage
         before = storage.state.first()
         assertTrue(storage.change { it.copy(name = "Made-up Wren", friends = listOf(juniper, rook)) })
