@@ -1979,6 +1979,23 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a Play tapped in KJB that the player gives up on is said once and one from the lock screen never`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        val said = mutableListOf<ExtrasSaid>()
+        scope.launch(Dispatchers.Unconfined) { player.extras.said.collect { said += it } }
+        starts = false
+        press(buttons.playCommand)
+        until("given up") { !player.engine.playWhenReady }
+        pump()
+        assertEquals(emptyList(), said)
+        player.setPlayWhenReady(true, tapped = true)
+        until("given up again") { !player.engine.playWhenReady }
+        pump()
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
+    }
+
+    @Test
     fun `a Play while a live Camp waits at a song's end is no failed one but where iOS gives no sound`() {
         songs = listOf(song("Music/first-48-mono.wav"))
         // Else the player parks at its first song.
