@@ -996,11 +996,14 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         fun stored() = (folder / "queues.json").takeIf(FileSystem.SYSTEM::exists)?.let { QueuesJson.decode(FileSystem.SYSTEM.read(it) { readUtf8() })?.current?.index }
         player.core.switch(Move.START) { it.play(songs.map { song -> song.ref }, 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
+        fun writtenAt() = checkNotNull(FileSystem.SYSTEM.metadata(folder / "queues.json").lastModifiedAtMillis)
         until("the queue stored") { stored() == 0 }
+        val before = writtenAt()
         player.core.change { it.at(it.current!!.items[1].uid, player.core.now()) }
         post(UIApplicationDidEnterBackgroundNotification)
-        // By itself 10 s after the write before.
-        assertTrue(mainUntil(5.seconds, turns = 0) { stored() == 1 }, "not stored")
+        assertTrue(mainUntil(20.seconds, turns = 0) { stored() == 1 }, "not stored, the file is on song ${stored()}")
+        // By itself 10 s after the write before, which these 20 s on a slow Mac would take for KJB's leaving.
+        assertTrue(writtenAt() - before < 9_000, "written by itself, ${writtenAt() - before} ms after the write before")
     }
 
     @Test

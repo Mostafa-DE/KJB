@@ -327,7 +327,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
-        // Written before the process may go; a queue change still waiting is written too, off the main thread.
+        // Written before the process may go; what is not in the queues' file yet, also what a full disk refused, is written too, off the main thread.
         engine.loaded.getOrNull(engine.index)?.let { uid -> core.savePlaceNow(uid, engine.positionMs) }
         core.flush()
         core.follow(null)

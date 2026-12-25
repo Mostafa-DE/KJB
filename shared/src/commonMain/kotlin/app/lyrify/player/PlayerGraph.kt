@@ -190,8 +190,8 @@ class PlayerCore(
     private val _stored = MutableStateFlow(true)
 
     /**
-     * False while the queues could not be read ([readLater]), or were and are not in the file yet with what this run made:
-     * nothing is written over them, no place is told, and nothing they name is let go.
+     * False while the queues could not be read, so nothing is written over them, or were read late ([readLater]) and are not
+     * in the file yet with what this run made ([keep] writes them): no place is told, and nothing they name is let go.
      */
     val stored: Boolean get() = _stored.value
 

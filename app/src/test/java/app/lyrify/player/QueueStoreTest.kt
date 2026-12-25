@@ -178,7 +178,7 @@ class QueueStoreTest {
         files.reads = true
         for (tenth in 1..600) if (files.refused == 0) advanceTimeBy(100)
         assertEquals("tries of the songs just played in a minute, late $late", 1, files.refused)
-        assertEquals("$late", !late, core.stored)
+        assertEquals("said to be in the file, late $late", !late, core.stored)
         return core
     }
 
@@ -726,6 +726,7 @@ class QueueStoreTest {
         advanceTimeBy(31_000)
         val kept = withPlace(book(), PlaybackPlace(book().currentId, book().current!!.items[2].uid, 90_000, at = 60))
         assertEquals(kept, core.book.value)
+        assertTrue("never said to be stored", swept.isCompleted)
         assertEquals("said to be stored with the book of before", kept, swept.await())
         assertEquals(Repeat.ALL, core.repeat.value)
 
