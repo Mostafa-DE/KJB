@@ -203,8 +203,8 @@ class HuddleSocket(
     private var socket: SocketLink? = null
 
     /**
-     * The socket let go (KJB left a minute ago, or the network changed) until its own close or failure: a play the server
-     * pushed into it before it heard is let go there, so its `msgs` are still read (D12).
+     * The socket let go (KJB left a minute ago, or the network changed) until its own close or failure: the server may have
+     * pushed a play into it before it heard, so its `msgs` are still read (D12).
      */
     private var leaving: SocketLink? = null
 

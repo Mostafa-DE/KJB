@@ -98,10 +98,10 @@ export async function sendMessage(mailbox: string, kind: MessageKind, data: stri
 
 /**
  * Live messages of each asked mailbox after its cursor, oldest first, within the per-mailbox and per-answer limits.
- * A play stays until a read's `after` or an ack covers it ([deleteReadPlays], [ackMessages]) or it expires, so one handed
- * to a socket or a call that never reached the phone comes again; cards, profiles and signals wait for an ack; a now or
- * a Camp state goes to every read until a newer one replaces it or it expires, so a read without a cursor finds what
- * each friend does now.
+ * A play stays until an ack covers it ([ackMessages]) or it expires, so one handed to a socket or a call that never
+ * reached the phone comes again; a phone that acks no plays lets it go by its `after` too ([deleteReadPlays]). Cards,
+ * profiles and signals wait for an ack; a now or a Camp state goes to every read until a newer one replaces it or it
+ * expires, so a read without a cursor finds what each friend does now.
  */
 export async function readInbox(asked: Array<{ mailbox: string; after?: string }>, now: Date) {
   let budget = LIMITS.inboxBytes
@@ -147,8 +147,9 @@ export async function readInbox(asked: Array<{ mailbox: string; after?: string }
 }
 
 /**
- * Deletes, per mailbox, the plays up to and including the `after` a phone read from: it has them. Only a phone's own
- * cursor, never the one a socket keeps of what it pushed, which may not have reached the phone.
+ * Deletes, per mailbox, the plays up to and including the `after` a phone that acks no plays read from: it has them. Never
+ * for one that acks them, whose `after` is what came in, not what it kept. Only a phone's own cursor, never the one a
+ * socket keeps of what it pushed, which may not have reached the phone.
  */
 export async function deleteReadPlays(read: Array<{ mailbox: string; after?: string }>) {
   const covered = read.filter((entry) => entry.after !== undefined)

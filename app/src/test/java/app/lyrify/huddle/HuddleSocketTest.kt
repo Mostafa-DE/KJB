@@ -5,6 +5,7 @@ import app.lyrify.backup.JsonFields.jsonObject
 import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.ui.picture
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -656,7 +657,7 @@ class HuddleSocketTest {
         name: String,
         socket: HuddleSocket?,
         storage: MemoryHuddle = MemoryHuddle(HuddleState(name = name)),
-        history: JdbcHuddleLog = JdbcHuddleLog().also(histories::add),
+        history: HuddleLog = JdbcHuddleLog().also(histories::add),
     ): Pair<Huddle, MemoryHuddle> {
         val host = "kjb-huddle.up.railway.app"
         return Huddle(storage, http, host, listOf(host), System::currentTimeMillis, SecureRandom(), scope, history, socket = socket, photos = tempPhotos(), opens = { it.picture != null }) to storage
@@ -713,7 +714,7 @@ class HuddleSocketTest {
     }
 
     @Test
-    fun `a play the socket took after KJB left is kept at the next sync, though the server let it go as it pushed it`() = runBlocking {
+    fun `a play the socket took after KJB left is kept at the next sync, though that read does not bring it`() = runBlocking {
         // Council c2 (Grok): KJB gone, the socket stays a minute and takes friends' news, and a sync then read by HTTP only.
         val http = FakeServer()
         val peer = peer()
@@ -869,7 +870,7 @@ class HuddleSocketTest {
 
     @Test(timeout = 60_000)
     fun `a play the server pushed as the lingering socket closed is kept, though the phone had let the socket go`() = runBlocking {
-        // D12: the server let it go as it pushed it, and no later read brings it.
+        // D12: a server before it let the play go as it pushed it; now it stays until the ack. No later read brings it here.
         val http = FakeServer()
         val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
         val history = histories.last()
@@ -892,7 +893,7 @@ class HuddleSocketTest {
 
     @Test(timeout = 60_000)
     fun `a play the server hands again after a restart is kept once, though a clock ahead dates it anew`() = runBlocking {
-        // D12: the server keeps a play until a read's cursor or an ack covers it, and a restart reads from the oldest.
+        // D12: the server keeps a play until its ack, and a restart reads from the oldest.
         val http = FakeServer()
         val peer = peer()
         val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
@@ -927,7 +928,7 @@ class HuddleSocketTest {
 
     @Test(timeout = 60_000)
     fun `a play read through the socket is acknowledged, so the server lets it go`() = runBlocking {
-        // D12: a server that keeps plays until they are covered; one that let it go at the push answers all the same.
+        // D12: the server keeps a play until this ack; one before D12, which let it go at the push, answers all the same.
         val http = FakeServer()
         val peer = peer()
         val (wren, wrenState) = huddle(http, "Wren", socket(clock = System::currentTimeMillis))
@@ -949,12 +950,23 @@ class HuddleSocketTest {
 
     @Test
     fun `a play the socket handed that the history could not keep is handed again, never lost`() = runBlocking {
-        // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which let it go.
+        // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which then let a play go at the push.
         val http = FakeServer()
         val peer = peer()
         val socket = socket(clock = System::currentTimeMillis)
-        val (wren, wrenState) = huddle(http, "Wren", socket)
-        val history = histories.last()
+        val history = JdbcHuddleLog().also(histories::add)
+        val writing = CompletableDeferred<Unit>()
+        val write = CompletableDeferred<Unit>()
+        val held = object : HuddleLog by history {
+            override suspend fun keep(cards: List<KeptCard>, plays: List<FriendPlay>, playsFrom: Long): Boolean {
+                if (plays.isNotEmpty() && !history.failing) {
+                    writing.complete(Unit)
+                    write.await()
+                }
+                return history.keep(cards, plays, playsFrom)
+            }
+        }
+        val (wren, wrenState) = huddle(http, "Wren", socket, history = held)
         val (juniper, _) = huddle(http, "Juniper", null)
         val joined = juniper.accept(checkNotNull(juniper.parse((wren.invite(null) as Invited.Link).text))) as Accepted.Joined
         assertTrue(wren.sync())
@@ -968,20 +980,29 @@ class HuddleSocketTest {
         val play = sealed(juniperOnWren.inBox, 7, joined.friend, Message.Play("p1", System.currentTimeMillis(), lantern))
         peer.say(play)
         taken(play)
-        // The server answers each acknowledgement, a box of plays now asking one (D12).
+        // The server answers each acknowledgement, a box of plays now asking one (D12), and its clock.
         val acks = CopyOnWriteArrayList<JsonObject>()
         scope.launch {
             while (true) {
-                peer.frames.poll()?.takeIf { it.text("t") == "ack" }?.let { acks += it; peer.say("""{"t":"acked","r":${it.long("r")},"deleted":1}""") }
+                val frame = peer.frames.poll()
+                if (frame?.text("t") == "ack") {
+                    acks += frame
+                    peer.say("""{"t":"acked","r":${frame.long("r")},"deleted":1}""")
+                }
+                if (frame?.text("t") == "clock") peer.say("""{"t":"clock","r":${frame.long("r")},"now":$now}""")
                 delay(20)
             }
         }
         history.failing = true
         assertFalse(wren.sync())
-        delay(100)
-        assertTrue("a play not kept is not acknowledged, so the server keeps it (D12)", acks.isEmpty())
         history.failing = false
-        assertTrue(wren.sync())
+        val sync = scope.async { wren.sync() }
+        withTimeout(5_000) { writing.await() }
+        // Frames keep their order: an acknowledgement that went before this answer is in [acks].
+        assertNotNull("the server's clock answered", socket.serverClock())
+        assertTrue("a play not kept is not acknowledged, so the server keeps it (D12)", acks.isEmpty())
+        write.complete(Unit)
+        assertTrue(sync.await())
         assertEquals(listOf(lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
         assertEquals("acknowledged once kept", 1, acks.size)
     }

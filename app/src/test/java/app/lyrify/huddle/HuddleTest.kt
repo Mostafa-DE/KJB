@@ -390,7 +390,7 @@ class HuddleTest {
         assertEquals(Kind.PLAY, server.kinds.values.last())
         wren.sync()
         assertEquals(listOf(FriendPlay(juniperOnWren.id, now - 1, bell, favourite = true)), wrenState.now.plays)
-        assertTrue("a play is gone from the server once read", server.waiting(wrenOnJuniper.outBox).isEmpty())
+        assertTrue("a play is gone from the server once acknowledged", server.waiting(wrenOnJuniper.outBox).isEmpty())
 
         assertTrue(juniper.sharePlays(wrenOnJuniper.id, false))
         juniper.played(lantern, now)
@@ -2696,7 +2696,7 @@ class HuddleTest {
         rook.accept(rook.parse(link(wren))!!)
         assertTrue(wren.sync())
         val count = { wrenState.now.friends.single { it.id == juniperOnWren.id }.notOpenedReads }
-        // One that does not open, then gone from the server unacknowledged (a play goes once read, a card after 30 days).
+        // One that does not open, then gone from the server unacknowledged (a play goes after 24 hours, a card after 30 days).
         server.replay(juniperOnWren.inBox, HuddleCrypto.encode(ByteArray(120) { 7 }))
         assertTrue(wren.sync())
         assertEquals(1, count())

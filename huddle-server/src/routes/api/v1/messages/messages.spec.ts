@@ -506,7 +506,7 @@ describe("POST /api/v1/messages/inbox", () => {
     expect(answer.mailboxes[0].messages.map((message) => message.id)).toEqual([second.id, third.id])
   })
 
-  it("keeps a play until a later read's after or an ack covers it, and a card until ack", async () => {
+  it("keeps a play until an ack or, for a phone that acks no plays, a later read's after covers it, and a card until ack", async () => {
     const mailbox = randomId()
     const play = await send(mailbox, "play")
     const card = await send(mailbox, "card")

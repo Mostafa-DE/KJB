@@ -22,7 +22,7 @@ internal suspend fun SongFiles.receive(fileId: String, progress: suspend (got: I
 
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
- * deleted by the owner; mailboxes of numbered messages, plays gone once read, cards until acknowledged, a new now in
+ * deleted by the owner; mailboxes of numbered messages, cards and plays there until acknowledged, a new now in
  * place of the one waiting and read by every read until then (an acknowledgement leaves it); mailboxes deleted on
  * request. A read asks each box after a seq; one with a wait is held until a message after it waits in one of its
  * boxes, or the wait is up. Each message is dated by [clock], the server's, as a phone with that clock reads it.

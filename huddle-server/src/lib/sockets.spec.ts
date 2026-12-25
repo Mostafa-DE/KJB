@@ -296,6 +296,15 @@ describe("hello", () => {
 })
 
 describe("news on a socket", () => {
+  // No ping comes soon after a push, so no pong lets a play go during a test: only what the test does.
+  const afterPush = LIMITS.socketPushPingMs
+  beforeEach(() => {
+    LIMITS.socketPushPingMs = 60_000
+  })
+  afterEach(() => {
+    LIMITS.socketPushPingMs = afterPush
+  })
+
   it("pushes a message the moment it lands, and then only newer ones", async () => {
     const mailbox = randomId()
     const to = phone()
@@ -314,7 +323,7 @@ describe("news on a socket", () => {
     expect(next.messages?.map((message) => message.id)).toEqual([newer.id])
   })
 
-  it("hands a play to every reader of its mailbox until the phone's cursor covers it: both of its sockets and an inbox read", async () => {
+  it("hands a play to every reader of its mailbox while the server keeps it: both of its sockets and an inbox read", async () => {
     const mailbox = randomId()
     const one = phone()
     const two = phone()
@@ -322,9 +331,9 @@ describe("news on a socket", () => {
     await hello(two, [mailbox])
 
     const play = await send(mailbox, "play")
-    await sleep(500)
+    const pushed = [await one.next(), await two.next()]
     const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
-    const handed = [...one.frames, ...two.frames].flatMap((frame) => frame.messages ?? []).map((message) => message.id)
+    const handed = [...pushed, ...one.frames, ...two.frames].flatMap((frame) => frame.messages ?? []).map((message) => message.id)
     one.socket.close()
     two.socket.close()
 
@@ -469,6 +478,14 @@ describe("plays a phone has", () => {
     return (await call(handleInbox, { mailboxes: [{ mailbox }] })).body.mailboxes[0].messages.map((message: Message) => message.id)
   }
 
+  /** [kept] once it is empty, or as it is after 3 s: the server answers nothing when a pong's delete is done. */
+  async function keptAfterPong(mailbox: string) {
+    for (const until = Date.now() + 3_000; ; await sleep(10)) {
+      const left = await kept(mailbox)
+      if (left.length === 0 || Date.now() > until) return left
+    }
+  }
+
   it("takes a hello with acks as today's server did, so a phone that sends it works with either", async () => {
     const to = phone()
     const { ready } = await hello(to, [randomId()], ["plays"])
@@ -483,8 +500,7 @@ describe("plays a phone has", () => {
     await hello(to, [mailbox])
     await send(mailbox, "play")
     await to.next()
-    await sleep(500)
-    const left = await kept(mailbox)
+    const left = await keptAfterPong(mailbox)
     to.socket.close()
 
     expect(left).toEqual([])
@@ -538,11 +554,12 @@ describe("plays a phone has", () => {
     await to.next()
     const silentBox = randomId()
     const silent = phone({ autoPong: false })
+    const pinged = once(silent.socket, "ping")
     await hello(silent, [silentBox])
     const unanswered = await send(silentBox, "play")
     await silent.next()
-    await sleep(400)
-    const left = { answering: await kept(answering), silent: await kept(silentBox) }
+    await pinged
+    const left = { answering: await keptAfterPong(answering), silent: await kept(silentBox) }
     to.socket.close()
     silent.socket.terminate()
 
@@ -565,8 +582,7 @@ describe("plays a phone has", () => {
     const inFlight = await kept(mailbox)
     while (pings.length < 2) await sleep(10)
     to.socket.pong()
-    await sleep(150)
-    const after = await kept(mailbox)
+    const after = await keptAfterPong(mailbox)
     to.socket.terminate()
 
     expect(inFlight).toEqual([play.id])
@@ -581,8 +597,7 @@ describe("plays a phone has", () => {
       await hello(to, [mailbox], acks)
       await send(mailbox, "play")
       await to.next()
-      await sleep(500)
-      seen.push({ acks, left: await kept(mailbox), open: to.socket.readyState })
+      seen.push({ acks, left: await keptAfterPong(mailbox), open: to.socket.readyState })
       to.socket.close()
     }
 
