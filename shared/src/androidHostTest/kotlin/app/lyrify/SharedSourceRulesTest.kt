@@ -179,6 +179,16 @@ class SharedSourceRulesTest {
     }
 
     @Test
+    fun `Apple's token come before Firebase is started is kept in Swift and handed over as it starts`() {
+        // Asked for before its start, Firebase Messaging ends the app.
+        val firebase = codeOf(File("../iosApp/Sources/KJBApp.swift").readText()).substringAfter("class HuddleFirebase")
+        val come = firebase.substringAfter("func registered(").substringBefore("\n    }\n").replace(Regex("\\s+"), " ")
+        assertTrue(come, "if started { Messaging.messaging().apnsToken = token } else { early = token }" in come)
+        val start = firebase.substringAfter("func start(").substringBefore("\n    }\n").substringAfter("FirebaseApp.configure")
+        assertTrue(start, "if let early = self.early { Messaging.messaging().apnsToken = early }" in start)
+    }
+
+    @Test
     fun `a pattern that names a kind of character or a word's edge is asked through regexText in the file that writes it`() {
         val found = (iosSources(File("src"), "Main") + iosSources(File("../shared-ui/src"), "Main")).flatMap { source -> askedAsItIs(source.readText()).map { "${source.name}: $it" } } - OWN_WORDS
         assertEquals("ask these through regexText or String.cutMatches (Platform.kt)", emptyList<String>(), found)
