@@ -55,6 +55,7 @@ import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
+import platform.darwin.dispatch_get_main_queue
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -115,14 +116,14 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
-    /** What Huddle's song files were told of the player's sound, on a thread of its own. */
+    /** What Huddle's song files were told of the player's sound. */
     private val told = MutableStateFlow(emptyList<Boolean>())
 
-    /** They were told on the main thread. */
-    private val toldOnMain = MutableStateFlow(false)
+    /** They were told off the main thread. */
+    private val toldElsewhere = MutableStateFlow(false)
 
-    /** Huddle's graph is still being made: a telling waits for it. */
-    private val making = MutableStateFlow(false)
+    /** Another thread is slow: a telling there waits. */
+    private val held = MutableStateFlow(false)
 
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -202,8 +203,10 @@ class PlayerGraphIosTest {
             },
             front = front,
             tellPlaying = { plays ->
-                // Never held on the main thread: the test would hang, not fail.
-                if (NSThread.isMainThread) toldOnMain.value = true else runBlocking { making.first { !it } }
+                if (!NSThread.isMainThread) {
+                    toldElsewhere.value = true
+                    runBlocking { held.first { !it } }
+                }
                 told.update { it + plays }
             },
         ).also { player = it }
@@ -230,7 +233,7 @@ class PlayerGraphIosTest {
 
     @AfterTest
     fun close() {
-        making.value = false
+        held.value = false
         closed()
         scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
@@ -286,21 +289,19 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a Play never waits for Huddle's graph which is told off the main thread and only the last once it is made`() {
-        making.value = true
-        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+    fun `a stop is told to Huddle's song files before the main queue's next turn`() {
+        // There Huddle looks whether KJB may still be stopped (finishParts, Share.begin).
+        songs = listOf(song("Music/long-48000-0.wav"))
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
-        until("playing") { player.playing.value }
-        assertEquals(false to emptyList<Boolean>(), toldOnMain.value to told.value, "told on the main thread, told")
-        player.setPlayWhenReady(false)
-        until("paused") { !player.playing.value }
-        player.setPlayWhenReady(true)
-        until("playing again") { player.playing.value }
-        making.value = false
         until("told it plays") { told.value.lastOrNull() == true }
-        assertEquals(false to listOf(false, true), toldOnMain.value to told.value, "told on the main thread, told")
+        held.value = true
+        var next: Boolean? = null
+        player.setPlayWhenReady(false)
+        dispatch_async(dispatch_get_main_queue()) { next = told.value.last() }
+        until("the next turn") { next != null }
+        assertEquals(false to false, toldElsewhere.value to next, "told off the main thread, playing at the next turn")
     }
 
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
