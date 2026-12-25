@@ -49,6 +49,7 @@ import platform.AVFAudio.setActive
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
+import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidEnterBackgroundNotification
 import platform.UIKit.UIApplicationWillEnterForegroundNotification
@@ -145,8 +146,8 @@ internal fun phoneNotices(states: PhoneStates, log: (String) -> Unit): List<NSOb
         dispatch_async(dispatch_get_main_queue()) { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } }
     }
 
-    // At once: KJB may be suspended when this returns, its task not begun.
-    fun front(name: String?, front: Boolean) = center.addObserverForName(name, null, null) { _ -> states.inFront(front) }
+    // Posted on the main thread, as UIKit does, it is told before the post returns: KJB may be suspended after it, its task not begun.
+    fun front(name: String?, front: Boolean) = center.addObserverForName(name, null, NSOperationQueue.mainQueue) { _ -> states.inFront(front) }
 
     return listOf(
         sound(AVAudioSessionInterruptionNotification) { told ->
