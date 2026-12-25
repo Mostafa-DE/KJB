@@ -363,7 +363,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     var readable: Boolean = false
         private set
 
-    /** The usual speed as `song-state.json` had it: what a Speed sheet opened before the read did not know. */
+    /** The usual speed as `song-state.json` had it, when it could be read only later: a Speed sheet opened before did not know it. */
     var usualKept: Speed? = null
         private set
 
@@ -398,10 +398,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 refused = e.asIOException() != null
                 null
             }
-            read?.let {
-                usualKept = it.usual
-                _state.value = it
-            }
+            read?.let { _state.value = it }
             readable = read != null
             // Listening before the changes that waited for the read come in.
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
