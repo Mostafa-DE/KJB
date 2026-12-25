@@ -2,19 +2,17 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -91,7 +89,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false, lyricsLookup = false, selectLyrics = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
     )
 
@@ -256,7 +254,7 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
-    /** Still words till U3f's f-4 lets them be selected: a line held goes straight back to the lines that follow the song. */
+    /** Plain lyrics as still words, none to select: no line is held while UiFeatures.selectLyrics is off (U3f's f-4). */
     @Composable
     override fun SelectableLyrics(
         lines: List<String>,
@@ -272,9 +270,11 @@ internal object IosUiGraph : UiGraph {
         held: HeldLine?,
         onDone: (() -> Unit)?,
     ) {
-        LaunchedEffect(held) { if (held != null) onDone?.invoke() }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding), verticalArrangement = Arrangement.spacedBy(gap)) {
-            lines.forEach { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+        // Another song's lyrics start at their top.
+        key(lines) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(gap), userScrollEnabled = enabled) {
+                items(lines) { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+            }
         }
     }
 
