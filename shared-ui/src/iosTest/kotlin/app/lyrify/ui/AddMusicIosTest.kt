@@ -195,6 +195,25 @@ class AddMusicIosTest {
     }
 
     @Test
+    fun `an end read in the sheet and swiped away is let go and not told again`() = runComposeUiTest {
+        show()
+        await("From Files")
+        adding = Adding.Running(39, 40)
+        await("39 of 40")
+        adding = Adding.Ended(nothing.copy(failed = listOf("Tide Bell.mp3")), stopped = false)
+        await("No new songs")
+        mainClock.advanceTimeBy(1_000)
+        waitForIdle()
+
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        waitForIdle()
+
+        onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+        assertEquals(listOf("seen"), told)
+        onNodeWithText("No new songs, 1 left out").assertDoesNotExist()
+    }
+
+    @Test
     fun `lyrics that came without a song are told of`() = runComposeUiTest {
         open = false
         show()
