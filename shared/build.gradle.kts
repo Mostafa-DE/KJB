@@ -85,7 +85,7 @@ tasks.withType<Test>().configureEach {
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
     // LyricsIndexStatementsTest reads the app's lyrics index statements.
     inputs.file("../app/src/main/java/app/lyrify/library/search/LyricsIndex.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("lyricsIndex")
-    // QuickTimeChaptersTest reads the device tests' books.
+    // The chapter tests read the device tests' books.
     inputs.dir("../app/src/androidTest/assets/books").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
 }
 
