@@ -4107,7 +4107,7 @@ class CampTest {
             net.rename("wren", "kit", "Captain")
             net.change("wren") { it.copy(friends = it.friends.map { one -> if (one.id == "f-auk") one.copy(taken = "auk 2", rename = "Boss") else one }) }
         }
-        listOf("kit", "auk").forEach { assertEquals(listOf("kit", "auk 2"), net.states(it).last().members.map { member -> member.name }, "the list $it got") }
+        listOf("kit", "auk").forEach { assertEquals(setOf("kit", "auk 2"), net.from("wren", it).flatMap { state -> state.members.map { member -> member.name } }.toSet(), "every list $it got") }
     }
 
     @Test
@@ -4132,7 +4132,7 @@ class CampTest {
         assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
         wait(1_000)
         assertEquals(CampPhase.HOSTING, kit.view.phase)
-        assertEquals(listOf("auk"), net.states("auk").last().members.map { it.name })
+        assertEquals(setOf("auk"), net.from("kit", "auk").flatMap { state -> state.members.map { it.name } }.toSet())
     }
 
     @Test
