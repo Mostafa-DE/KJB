@@ -129,7 +129,7 @@ class IosHuddleGraph(
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
-    private val keys = (folder / "huddle").also { dir ->
+    private val keys = keysIn(folder).also { dir ->
         FileSystem.SYSTEM.createDirectories(dir)
         if (!NSURL.fileURLWithPath(dir.toString()).setResourceValue(true, NSURLIsExcludedFromBackupKey, null)) log("huddle: keys folder not left out of backups")
     }
@@ -568,6 +568,9 @@ class IosHuddleGraph(
         private val unnamed by lazy { Random.nextLong().toULong().toString() }
 
         private val FOLDER_NAME = Regex("[A-Za-z0-9-]{1,64}")
+
+        /** Huddle's own folder in KJB's [folder]: huddle.json, its copies and its started-over note. */
+        internal fun keysIn(folder: Path): Path = folder / "huddle"
 
         /** Application Support's KJB folder, where the iPhone keeps what Android keeps in its app files (I2c-D3). */
         fun kjbFolder(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSApplicationSupportDirectory, NSUserDomainMask, null, true, null)?.path).toPath() / "KJB"

@@ -15,26 +15,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import app.lyrify.data.StartedOver
-import app.lyrify.huddle.IosHuddleGraph
-import app.lyrify.library.search.RecentSearchesFile
+import app.lyrify.data.IosStartedOver
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.backup_lost_title
 import app.lyrify.sharedui.backup_start_fresh
 import app.lyrify.sharedui.started_over_line
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okio.FileSystem
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSBundle
 
 /**
- * [SettingsScreen] on the iPhone, with no section of its own. First it says that a file could not be read, while a store's
- * [StartedOver] note is in KJB's folder, until Start fresh. What's new is not in release 1 (u-plan.md A19).
+ * [SettingsScreen] on the iPhone, with no section of its own. First it says that a file could not be read, while a store has
+ * its note of one ([IosStartedOver]), until Start fresh. What's new is not in release 1 (u-plan.md A19).
  */
 @Composable
 internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
@@ -42,10 +36,7 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
     val tour = LocalTour.current
     val scope = rememberCoroutineScope()
     var lost by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) {
-        // Recent searches keep no copy, so nothing is said of them.
-        lost = withContext(Dispatchers.IO) { StartedOver.all(FileSystem.SYSTEM, IosHuddleGraph.launchFolder()).any { it.store != RecentSearchesFile.NOTE } }
-    }
+    LaunchedEffect(Unit) { lost = IosStartedOver.told() }
     SettingsScreen(
         settings = settings,
         onChange = rememberSettingsChange(),
@@ -67,9 +58,7 @@ internal fun IosSettingsScreen(settings: Settings, section: SettingsSection?) {
                                 Text(stringResource(Res.string.started_over_line))
                                 LyrifyButton(
                                     stringResource(Res.string.backup_start_fresh),
-                                    onClick = {
-                                        scope.launch { lost = withContext(Dispatchers.IO) { StartedOver.startFresh(FileSystem.SYSTEM, IosHuddleGraph.launchFolder()) { true }.isNotEmpty() } }
-                                    },
+                                    onClick = { scope.launch { lost = IosStartedOver.startFresh() } },
                                     modifier = Modifier.align(Alignment.End),
                                     kind = ButtonKind.GHOST,
                                     compact = true,

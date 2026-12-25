@@ -344,7 +344,7 @@ interface LedgerStore {
 }
 
 /** [StartedOver]'s suffix: the note of the store `<store>` is `<store>-started-over`. */
-internal const val STARTED_OVER_SUFFIX: String = "-started-over"
+private const val STARTED_OVER_SUFFIX: String = "-started-over"
 
 /**
  * The note a store leaves in [dir] ([mark]) when a file that is not that store at all makes it start over empty: a
