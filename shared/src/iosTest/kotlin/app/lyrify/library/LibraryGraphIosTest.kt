@@ -25,6 +25,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.Buffer
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
 import platform.AVFoundation.AVAssetResourceLoader
@@ -322,6 +323,19 @@ class LibraryGraphIosTest {
         assertContentEquals(kelp.copyOfRange(at, at + art.size), art)
         assertNull(AvTagReader().artwork(fixture("first-44-mono.mp3")))
         assertNull(AvTagReader().artwork(folder / "missing.mp3"))
+    }
+
+    @Test
+    fun `a cover in an ID3 tag of the oldest kind is read from an MP3 and a WAV and an AIFF`() {
+        val audio = bytes(fixture("first-44-mono.mp3")).let { it.copyOfRange(20, it.size) }
+        val images = mapOf("JPG" to assertNotNull(AvTagReader().artwork(tagged / "paper-comet-v23.mp3")), "PNG" to TagFixtures.PNG).mapValues { it.value.toByteString() }
+        val songs = images.keys.flatMap { type ->
+            val tag = TagFixtures.id3v2(LyricsTagFixtures.pic22(type, images.getValue(type).toByteArray()), version = 2)
+            val sound = Random(1).nextBytes(88_200)
+            listOf(type to write("$type.mp3", tag + audio), type to write("$type.wav", TagFixtures.wav(audio = sound, id3 = tag)), type to write("$type.aiff", TagFixtures.aiff(audio = sound, id3 = tag)))
+        }
+
+        assertEquals(songs.map { (type, song) -> song.name to images[type] }, songs.map { (_, song) -> song.name to AvTagReader().artwork(song)?.toByteString() })
     }
 
     /** Asked for a file's bytes, it never gives them. */

@@ -36,6 +36,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.IOException
 import okio.Path
@@ -371,6 +372,24 @@ class MusicImportIosTest {
     private fun tagsOf(path: Path): Song =
         (AvTagReader().read(path, Song(SongRef("kjb-docs:/${path.name}"), path.name, artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null), 10_000) as TagsRead.Read).song
 
+    @Test
+    fun `a cover in an ID3 tag of the oldest kind comes with an MP3 and a WAV and an AIFF`() = runBlocking<Unit> {
+        val image = assertNotNull(AvTagReader().artwork(tagged / "paper-comet-v23.mp3"))
+        val frame = LyricsTagFixtures.pic22("JPG", image)
+        val tag = TagFixtures.id3v2(frame, version = 2)
+        cometWith("old.mp3", frame, version = 2)
+        FileSystem.SYSTEM.write(temporary / "old.wav") { write(TagFixtures.wav(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+        FileSystem.SYSTEM.write(temporary / "old.aiff") { write(TagFixtures.aiff(audio = Random(1).nextBytes(88_200), id3 = tag)) }
+
+        val made = listOf("old.mp3", "old.wav", "old.aiff").associateWith { name ->
+            val to = temporary / "$name.m4a"
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), to, "Tide Bell", "Wren")
+            AvTagReader().artwork(to)?.toByteString()
+        }
+
+        assertEquals(made.mapValues { image.toByteString() }, made)
+    }
+
     /** The format of the file at [path] and its samples to the end, one of each channel by turns, opened as the player opens it. */
     private fun heard(path: Path): Pair<UInt?, FloatArray> {
         val file = AVAudioFile(forReading = NSURL.fileURLWithPath(path.toString()), error = null)
@@ -509,9 +528,8 @@ class MusicImportIosTest {
 
     @Test
     fun `an encoded song keeps a PNG cover and is exported without one an M4A has no type for`() = runBlocking<Unit> {
-        val png = Base64.decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")
         val gif = Base64.decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
-        for ((kind, picture) in mapOf("png" to png, "gif" to gif)) {
+        for ((kind, picture) in mapOf("png" to TagFixtures.PNG, "gif" to gif)) {
             val from = cometWith("$kind.mp3", LyricsTagFixtures.frame("APIC", byteArrayOf(0) + "image/$kind".encodeToByteArray() + byteArrayOf(0, 3, 0) + picture, version = 3))
             assertContentEquals(picture, AvTagReader().artwork(from), kind)
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "$kind.m4a", "Tide Bell", "Wren")
