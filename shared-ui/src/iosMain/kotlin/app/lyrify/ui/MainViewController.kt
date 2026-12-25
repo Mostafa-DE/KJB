@@ -29,9 +29,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ComposeUIViewController
+import androidx.compose.ui.zIndex
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
@@ -40,6 +42,7 @@ import app.lyrify.settings.IosSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import platform.Foundation.NSLog
 import platform.UIKit.UIViewController
 
 /**
@@ -67,15 +70,17 @@ fun openLink(link: String) {
 fun MainViewController(): UIViewController {
     coverPort = IosCovers
     uiGraph = IosUiGraph
+    // The songs are read while onboarding shows, and KJB's folder is in the Files app from the first launch.
+    IosLibraryGraph.graph()
     return kjbViewController { IosApp(DisplaySettings.DEFAULT_DOCK) }
 }
 
 /**
  * Onboarding, once (setupDone, kept in the settings as Android's shell keeps it), then the shell: the bottom bar holding
  * the tabs [dock] switches on that the graph's features offer, over their pages as Android's shell draws them. Library and
- * Playlists (U4b) and Huddle (U2h-a) have their screens; every other tab shows its header until its screens come
- * (u-plan.md U2b), Huddle at its end. The Camp's bars, messages, sheets and recap are in it too (U2h-b); without
- * [UiFeatures.camp] none of them shows.
+ * Playlists (U4b), Search (U4d) and Huddle (U2h-a) have their screens; any other tab offered shows its header until its
+ * screens come (u-plan.md U2b), Huddle at its end. Tools is not offered until its rows come ([UiFeatures.tools]). The
+ * Camp's bars, messages, sheets and recap are in it too (U2h-b); without [UiFeatures.camp] none of them shows.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -103,7 +108,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                 onFinish = { finished = true },
             )
         } else {
-            val nav = rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) }
+            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen) { NavState.start(DockTab.LIBRARY) }
             val features = LocalUiGraph.current.features
             val items = remember(dock, features) { dockItems(dock, features::offers) }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
@@ -116,6 +121,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val barTop = remember { Kept(Float.NaN) }
             val ledger = remember { mutableStateOf(LedgerState()) }
             val doubleTaps = rememberDoubleTaps()
+            var addMusic by rememberSaveable { mutableStateOf(false) }
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
             PagesBack(nav, pages, swipe, reduced)
             CompositionLocalProvider(
@@ -130,17 +136,17 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                         CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
-                                    when (val page = shown.stack.lastOrNull()) {
-                                        null -> when (shown.tab) {
-                                            DockTab.LIBRARY -> LibraryPage()
-                                            DockTab.PLAYLISTS -> PlaylistsPage()
-                                            DockTab.HUDDLE -> HuddlePage(onBack = null)
-                                            else -> MainTopBar(shown.tab, under = false, backdrop = null)
-                                        }
-                                        is Page.Huddle -> HuddlePage { nav.back() }
-                                        is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // Empty until U4c and U3e bring the pages Library's and Playlists' rows open; Back leaves them.
-                                        else -> Unit
+                                    // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
+                                    // so each page looks each time it comes to the front, not once.
+                                    val shows = LocalLayerHeaded.current
+                                    LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                    val page = shown.stack.lastOrNull()
+                                    if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
+                                        DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                        DockTab.PLAYLISTS -> PlaylistsPage()
+                                        DockTab.SEARCH -> SearchPage()
+                                        DockTab.HUDDLE -> HuddlePage(onBack = null)
+                                        else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                     }
                                 }
                             }
@@ -166,8 +172,9 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                             else -> Unit
                         }
                     }
-                    HeartPops(doubleTaps)
+                    HeartPops(doubleTaps, Modifier.zIndex(HEARTS_Z))
                 }
+                AddMusic(addMusic) { addMusic = false }
                 // No player on the iPhone until U3h, and no card it could play: nothing here shows one.
                 HuddleHost(openedInvite.collectAsState().value, onInviteTaken = { openedInvite.value = null }, onPlayer = {}, ledger = ledger.value)
                 CampHost()
@@ -180,4 +187,30 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             }
         }
     }
+}
+
+/** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
+private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
+    is Page.CollectionPages -> { { CollectionPage(page) } }
+    is Page.SearchAll -> { { SearchAllPage(page) } }
+    is Page.Huddle -> {
+        {
+            val nav = LocalNavigator.current
+            HuddlePage { nav.back() }
+        }
+    }
+    is Page.HuddlePages -> { { HuddleHistoryPage(page) } }
+    is Page.QueuePages, is Page.ListeningPages, is Page.SuggestionPages,
+    is Page.Songs, Page.Bookmarks, Page.Tones, Page.Downloads, Page.Trash, Page.Duplicates,
+    is Page.Check, Page.Ai, Page.CoversTags, Page.TagHistory,
+    is Page.Settings, Page.LibraryTabs, Page.FoldersToSkip, Page.HiddenSongs, Page.SplitArtists, Page.NeverSuggest, Page.SuggestionsHealth,
+    is Page.BottomBar, is Page.WidgetSettings, Page.Licences, is Page.Licence,
+    -> null
+}
+
+/** Whether [page] can be opened. No row the iPhone shows leads to one without a screen (IosShellTest), so the log says so; only the kind, no names. */
+private fun hasScreen(page: Page): Boolean {
+    if (screenOf(page) != null) return true
+    NSLog("KJB: no screen for ${page::class.simpleName} on the iPhone yet, not opened")
+    return false
 }

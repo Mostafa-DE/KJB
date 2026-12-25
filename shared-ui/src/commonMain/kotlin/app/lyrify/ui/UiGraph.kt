@@ -25,6 +25,7 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -263,6 +264,10 @@ interface UiGraph {
     @Composable
     fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
 
+    /** Export, a row of a playlist's "⋯", closing the menu: placed and asked as [rememberPlaylistFileRows], a slot till U4k. */
+    @Composable
+    fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit
+
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
     fun LibraryUnavailable(state: LibraryState, modifier: Modifier)
@@ -404,12 +409,15 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */
     val outputPicker: Boolean,
+    /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    val tools: Boolean,
 ) {
-    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights and Books only where their features are. */
+    /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */
     fun offers(tab: DockTab): Boolean = when (tab) {
         DockTab.DOWNLOADS -> downloads
         DockTab.INSIGHTS -> insights
         DockTab.BOOKS -> books
+        DockTab.TOOLS -> tools
         else -> true
     }
 

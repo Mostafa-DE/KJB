@@ -1276,8 +1276,8 @@ class IndexStripLayoutTest {
 
     @Test
     fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = collections.substring(collections.indexOf("\nfun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
         // Both of its lists of songs: the one page, and the Songs tab among the others.
         assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))

@@ -65,6 +65,31 @@ class NavStateTest {
         assertEquals(DockTab.entries.size + 1, keys.size)
     }
 
+    @Test
+    fun aPageTheShellLacksLeavesThePersonWhereTheyWere() {
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS)) { it !is Page.Settings }
+        nav.open(album)
+        nav.show(FullScreen.Player)
+        val (state, opened) = nav.state to nav.opened
+        // Settings lives on another tab, and a page asked for closes the player.
+        nav.open(Page.Settings())
+        assertEquals(state, nav.state)
+        assertEquals(opened, nav.opened)
+        nav.open(artist)
+        assertEquals(state.open(artist), nav.state)
+    }
+
+    @Test
+    fun aPageTheShellLacksIsLeftOutOfARestoredState() {
+        fun restored(state: NavState, has: (Page) -> Boolean = { it !is Page.Settings }) = checkNotNull(NavState.saver(DockTab.LIBRARY, has).restore(state.encode())).state
+        val here = NavState.start(DockTab.LIBRARY).open(album).select(DockTab.PLAYLISTS)
+        val settings = here.open(Page.Settings())
+        assertEquals(here, restored(settings), "shown: back to the tab before it, not to Tools' root")
+        assertEquals(here.open(Page.Huddle()), restored(settings.open(Page.Huddle())), "under a page the shell has")
+        assertEquals(here.select(DockTab.SEARCH), restored(settings.select(DockTab.SEARCH)), "on a tab behind: Back does not come to it")
+        assertEquals(settings, restored(settings) { true }, "a shell with every page keeps them all")
+    }
+
     /** A value that is not KJB's saved text, as 2.x stored its tab. */
     private enum class Tab2x { NOW }
 }

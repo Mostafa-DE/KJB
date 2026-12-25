@@ -617,6 +617,18 @@ data class NavState(
         return if (tab in reachable) kept else kept.copy(tab = DockTab.LIBRARY, history = kept.history - DockTab.LIBRARY, reopen = null)
     }
 
+    /**
+     * The state with only the pages the shell [has] a screen for. A tab left with none of its pages leaves the history, and
+     * shown, the tab before it takes its place: Tools' root is no place to land on a phone that has only pages there.
+     */
+    fun having(has: (Page) -> Boolean): NavState {
+        val kept = stacks.mapValues { (_, stack) -> stack.filter { has(it.page) } }.filterValues { it.isNotEmpty() }
+        if (kept == stacks) return this
+        val gone = stacks.keys - kept.keys
+        val before = history.filterNot { it in gone }
+        return if (tab in gone && before.isNotEmpty()) copy(tab = before.last(), stacks = kept, history = before.dropLast(1)) else copy(stacks = kept, history = before)
+    }
+
     /** The state as text, for the saved instance state: tabs and pages by name, each page (with its origin) and view on its own. */
     fun encode(): String = JSON.encodeToString(
         JsonObject.serializer(),
@@ -669,8 +681,8 @@ data class NavState(
             )
         }
 
-        /** Keeps a [Navigator] across a turn of the phone and process death; anything else saved there (2.x's tab) starts over. */
-        fun saver(lastTab: DockTab): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab)) })
+        /** Keeps a [Navigator] across a turn of the phone and process death, with the pages the shell [has]; anything else saved there (2.x's tab) starts over. */
+        fun saver(lastTab: DockTab, has: (Page) -> Boolean): Saver<Navigator, Any> = Saver(save = { it.state.encode() }, restore = { Navigator(restoreNav(it, lastTab).having(has), has) })
 
         private fun dockTab(name: String): DockTab? = DockTab.entries.firstOrNull { it.name == name }
 
@@ -808,9 +820,12 @@ private val JSON = Json { ignoreUnknownKeys = true }
 @Immutable
 data class PageOpened(val page: Page?, val count: Int)
 
-/** The shell's [NavState], one per activity; pages move around through it ([LocalNavigator]). Main thread only. */
+/**
+ * The shell's [NavState], one per activity; pages move around through it ([LocalNavigator]). Main thread only. [has]:
+ * whether the shell has a page's screen; asked for one it lacks, everything stays as it is, and none is restored.
+ */
 @Stable
-class Navigator(initial: NavState) {
+class Navigator(initial: NavState, private val has: (Page) -> Boolean = { true }) {
     var state: NavState by mutableStateOf(initial)
         private set
 
@@ -841,6 +856,7 @@ class Navigator(initial: NavState) {
         private set
 
     fun open(page: Page, sheet: SheetReturn? = null, keepOrigin: Boolean = false, parksEditor: Boolean = false) {
+        if (!has(page)) return
         state = state.open(page, sheet, docked, keepOrigin, parksEditor)
         opened = PageOpened(page, opened.count + 1)
     }
@@ -885,8 +901,8 @@ val LocalNavigator = staticCompositionLocalOf<Navigator> { error("No Navigator: 
 
 /** The shell's [Navigator] from [start], kept across a turn of the phone; the newest activity's is [newestNavigator]. */
 @Composable
-fun rememberNavigator(lastTab: DockTab, start: () -> NavState): Navigator {
-    val nav = rememberSaveable(saver = NavState.saver(lastTab)) { Navigator(start()) }
+fun rememberNavigator(lastTab: DockTab, has: (Page) -> Boolean = { true }, start: () -> NavState): Navigator {
+    val nav = rememberSaveable(saver = NavState.saver(lastTab, has)) { Navigator(start(), has) }
     DisposableEffect(nav) {
         newestNavigator = nav
         onDispose { if (newestNavigator === nav) newestNavigator = null }

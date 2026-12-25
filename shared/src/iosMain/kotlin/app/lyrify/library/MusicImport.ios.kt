@@ -1,0 +1,293 @@
+@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class, ExperimentalObjCRefinement::class)
+
+package app.lyrify.library
+
+import kotlinx.atomicfu.atomic
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okio.FileSystem
+import okio.IOException
+import okio.Path
+import platform.AVFoundation.AVAssetExportPresetAppleM4A
+import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVAssetExportSession
+import platform.AVFoundation.AVAssetExportSessionStatusCompleted
+import platform.AVFoundation.AVErrorDiskFull
+import platform.AVFoundation.AVErrorOperationInterrupted
+import platform.AVFoundation.AVErrorUnknown
+import platform.AVFoundation.AVFileTypeAppleM4A
+import platform.AVFoundation.AVFoundationErrorDomain
+import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.metadata
+import platform.AVFoundation.supportedFileTypes
+import platform.Foundation.NSCocoaErrorDomain
+import platform.Foundation.NSDate
+import platform.Foundation.NSError
+import platform.Foundation.NSFileAccessIntent
+import platform.Foundation.NSFileCoordinator
+import platform.Foundation.NSFileCoordinatorReadingWithoutChanges
+import platform.Foundation.NSFileCreationDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileType
+import platform.Foundation.NSFileTypeDirectory
+import platform.Foundation.NSFileTypeRegular
+import platform.Foundation.NSFileWriteOutOfSpaceError
+import platform.Foundation.NSNumber
+import platform.Foundation.NSOperationQueue
+import platform.Foundation.NSPOSIXErrorDomain
+import platform.Foundation.NSURL
+import platform.Foundation.NSURLIsDirectoryKey
+import platform.Foundation.NSUnderlyingErrorKey
+import platform.Foundation.URLByResolvingSymlinksInPath
+import platform.Foundation.lastPathComponent
+import platform.MediaPlayer.MPMediaItem
+import platform.MediaPlayer.MPMediaLibrary
+import platform.MediaPlayer.MPMediaLibraryAuthorizationStatusAuthorized
+import platform.MediaPlayer.MPMediaQuery
+import platform.UIKit.UIApplication
+import platform.UIKit.UIBackgroundTaskInvalid
+import platform.UniformTypeIdentifiers.UTType
+import platform.UniformTypeIdentifiers.UTTypeImage
+import platform.UniformTypeIdentifiers.UTTypeSourceCode
+import platform.UniformTypeIdentifiers.UTTypeText
+import platform.UniformTypeIdentifiers.conformsToType
+import platform.posix.ENOSPC
+import kotlin.coroutines.resume
+import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.native.HiddenFromObjC
+
+/** A song of the Music app. Its [audio] is null for a protected song or one not on this iPhone, which can't be added (S-6). */
+@HiddenFromObjC
+class MusicAppSong(val id: ULong, val title: String?, val artist: String?, val audio: NSURL?)
+
+/** Music being added, or how that ended until the person has seen it ([MusicImport.seen]). */
+@HiddenFromObjC
+sealed interface Adding {
+    /** [done] songs [of] all; [of] is 0 while iOS brings their files here. */
+    data class Running(val done: Int, val of: Int) : Adding
+
+    data class Ended(val imported: Imported, val stopped: Boolean) : Adding
+}
+
+/**
+ * Copies music from the Files app and the Music app into [library]'s folder (design 6.4), one import at a time and in the
+ * library's own scope, so it goes on whatever screen is open. Nothing outside the folder is changed. With KJB left it goes
+ * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] has
+ * iOS bring a file here when it's in iCloud only.
+ */
+@HiddenFromObjC
+class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
+    private val manager = NSFileManager.defaultManager
+    private val state = MutableStateFlow<Adding?>(null)
+    private var job: Job? = null
+
+    val adding: StateFlow<Adding?> = state.asStateFlow()
+
+    /** Adds the files and folders a document picker gave. */
+    fun addFiles(urls: List<NSURL>) = start { files(urls, it) }
+
+    /** Adds [songs] of the Music app. */
+    fun addSongs(songs: List<MusicAppSong>) = start { songs(songs, it) }
+
+    /** Ends the import; the songs already in stay. */
+    fun stop() {
+        job?.cancel()
+    }
+
+    /** The person has seen how the last import ended. */
+    fun seen() {
+        state.value.let { if (it is Adding.Ended) state.compareAndSet(it, null) }
+    }
+
+    internal fun start(import: suspend (onSong: (Int, Int, Imported) -> Unit) -> Imported) {
+        if (state.value is Adding.Running) return
+        state.value = Adding.Running(0, 0)
+        var soFar = Imported(emptyList(), emptyList(), emptyList(), emptyList())
+        var endTime = moreTime()
+        job = library.scope.launch {
+            soFar = import { done, of, added ->
+                soFar = added
+                state.value = Adding.Running(done, of)
+                val last = endTime
+                endTime = moreTime()
+                last()
+            }
+        }.also { running ->
+            running.invokeOnCompletion { cause ->
+                endTime()
+                state.value = Adding.Ended(soFar, stopped = cause != null)
+            }
+        }
+    }
+
+    /** What is already in KJB's folder stays as it is. */
+    internal suspend fun files(urls: List<NSURL>, onSong: (Int, Int, Imported) -> Unit = { _, _, _ -> }): Imported {
+        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
+        try {
+            val unread = mutableListOf<String>()
+            var full = 0
+            val picked = withContext(Dispatchers.IO) {
+                urls.flatMap { url ->
+                    try {
+                        fetch(url)
+                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
+                    } catch (_: NoRoomException) {
+                        full++
+                        emptyList()
+                    } catch (e: IOException) {
+                        unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
+                        emptyList()
+                    }
+                }
+            }
+            fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
+            return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
+        } finally {
+            opened.forEach { it.stopAccessingSecurityScopedResource() }
+        }
+    }
+
+    /** The Music app's songs by name, after asking for permission the first time; null without it. */
+    suspend fun musicApp(): List<MusicAppSong>? {
+        val allowed = suspendCancellableCoroutine { done -> MPMediaLibrary.requestAuthorization { done.resume(it == MPMediaLibraryAuthorizationStatusAuthorized) } }
+        if (!allowed) return null
+        return withContext(Dispatchers.IO) { MPMediaQuery.songsQuery().items.orEmpty().filterIsInstance<MPMediaItem>()
+            .map { item -> MusicAppSong(item.persistentID, item.title, item.artist, item.assetURL.takeUnless { item.isCloudItem() || item.hasProtectedAsset() }) } }
+    }
+
+    /** Named "Artist - Title" as received songs are. */
+    private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
+        Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a") { path ->
+            export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path)
+        }
+    }, onSong)
+
+    private suspend fun add(picked: List<Picked>, onSong: (Int, Int, Imported) -> Unit): Imported = try {
+        library.source.importFiles(picked, onSong)
+    } finally {
+        library.repository.refresh()
+    }
+
+    /**
+     * The file at [path], or every file in the folder there, to be kept in [folders]. Hidden ones and links are left out, and
+     * the name of what can't be read goes to [unread].
+     */
+    private suspend fun list(path: String, folders: List<String>, unread: MutableList<String>): List<Picked> {
+        currentCoroutineContext().ensureActive()
+        val own = checkNotNull(NSURL.fileURLWithPath(library.folder.toString()).URLByResolvingSymlinksInPath?.path)
+        if ("$path/".startsWith("$own/")) return emptyList()
+        val name = path.substringAfterLast('/')
+        return when (manager.attributesOfItemAtPath(path, null)?.get(NSFileType)) {
+            NSFileTypeRegular -> listOf(file(path.substringBeforeLast('/'), name, folders))
+            NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
+                when {
+                    // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
+                    child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
+                        // The songs of a folder can't be seen from here. Where iOS doesn't say, what isn't plainly a picture or a text may be one: R.E.M has source code's type.
+                        val folder = (NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue
+                            ?: (file.type !in FolderSource.READ && UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) } != true)
+                        if (folder) emptyList<Picked>().also { unread += file.name } else listOf(file)
+                    }
+                    child.startsWith('.') -> emptyList()
+                    else -> list("$path/$child", folders + name, unread)
+                }
+            } ?: emptyList<Picked>().also { unread += name }
+            null -> emptyList<Picked>().also { unread += name }
+            else -> emptyList()
+        }
+    }
+
+    /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
+    private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
+        fetch(NSURL.fileURLWithPath("$parent/$name"))
+        copy("$parent/$name", to)
+    }
+
+    private fun copy(from: String, to: Path) {
+        if (manager.attributesOfItemAtPath(from, null)?.get(NSFileType) != NSFileTypeRegular) throw IOException("no file") // a folder from iCloud named as a song is
+        memScoped {
+            val error = alloc<ObjCObjectVar<NSError?>>()
+            if (!manager.copyItemAtPath(from, to.toString(), error.ptr)) throw failure("not copied", error.value)
+        }
+        // A copy keeps the file's own date; the library's "added" is today.
+        manager.setAttributes(mapOf<Any?, Any?>(NSFileCreationDate to NSDate()), to.toString(), null)
+    }
+
+    internal companion object {
+        private suspend fun download(url: NSURL) {
+            val error = suspendCancellableCoroutine { done ->
+                val coordinator = NSFileCoordinator()
+                done.invokeOnCancellation { coordinator.cancel() }
+                coordinator.coordinateAccessWithIntents(listOf(NSFileAccessIntent.readingIntentWithURL(url, NSFileCoordinatorReadingWithoutChanges)), NSOperationQueue()) { done.resume(it) }
+            }
+            if (error != null) throw failure("not brought here", error)
+        }
+
+        /**
+         * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again.
+         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more.
+         */
+        suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
+            fun session(): AVAssetExportSession = listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)
+                .firstNotNullOfOrNull { preset -> AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } }
+                ?.apply {
+                    outputURL = NSURL.fileURLWithPath(to.toString())
+                    outputFileType = AVFileTypeAppleM4A
+                    metadata = asset.metadata
+                } ?: throw IOException("no export to M4A")
+            var error = run(session())
+            if (error != null && error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted) {
+                FileSystem.SYSTEM.delete(to)
+                error = run(session())
+            }
+            if (error != null) throw failure("export", error)
+        }
+
+        private suspend fun exported(session: AVAssetExportSession): NSError? {
+            suspendCancellableCoroutine { done ->
+                done.invokeOnCancellation { session.cancelExport() }
+                session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
+            }
+            return if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+        }
+
+        private fun failure(what: String, error: NSError?): IOException = if (error?.noRoom() == true) NoRoomException() else IOException("$what: ${error?.localizedDescription}")
+    }
+}
+
+/** Whether the phone is full, as this error or one under it says. */
+internal fun NSError.noRoom(): Boolean = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }.any {
+    when (it.domain) {
+        NSCocoaErrorDomain -> it.code == NSFileWriteOutOfSpaceError
+        AVFoundationErrorDomain -> it.code == AVErrorDiskFull
+        NSPOSIXErrorDomain -> it.code == ENOSPC.toLong()
+        else -> false
+    }
+}
+
+/** Asks iOS to let KJB run on for a while once it is left; what comes back ends that. */
+private fun backgroundTime(): () -> Unit {
+    val task = atomic(UIBackgroundTaskInvalid)
+    fun end() {
+        val open = task.getAndSet(UIBackgroundTaskInvalid)
+        if (open != UIBackgroundTaskInvalid) UIApplication.sharedApplication.endBackgroundTask(open)
+    }
+    task.value = UIApplication.sharedApplication.beginBackgroundTaskWithName("add music", ::end)
+    return ::end
+}
