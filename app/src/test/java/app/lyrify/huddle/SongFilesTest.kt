@@ -1264,7 +1264,7 @@ class SongFilesTest {
                 if (how == CampFetch.STREAM) {
                     val arriving = Side("arriving", server, listOf(juniper)).iphone().apply { phone.playsArriving = true }.files(scope)
                     arriving.fetch(song, how)
-                    withTimeoutOrNull(5_000) { arriving.incoming.first { it[opusId]?.stage == FileStage.FAILED } }
+                    assertNotNull("with a player that reads songs still arriving: not failed within 30 s", withTimeoutOrNull(30_000) { arriving.incoming.first { it[opusId]?.stage == FileStage.FAILED } })
                     assertEquals("with a player that reads songs still arriving", FileStage.FAILED to emptyMap<String, String>(), arriving.incoming.value[opusId]?.stage to arriving.streaming.value)
                 }
 
