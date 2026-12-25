@@ -71,7 +71,7 @@ internal class IosPlayerPort(
 
     override fun detach() = Unit
 
-    override fun play() = player.setPlayWhenReady(true)
+    override fun play() = player.setPlayWhenReady(true, tapped = true)
 
     override fun pause() = player.setPlayWhenReady(false)
 

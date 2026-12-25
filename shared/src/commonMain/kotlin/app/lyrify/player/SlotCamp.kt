@@ -316,9 +316,9 @@ class SlotCamp(
         return CampSong(Messages.song(found), hashOf(found) ?: return null, favourite = favourites.first().any { it.path == found.path })
     }
 
-    /** A Camp started while paused plays. */
+    /** A Camp started while paused plays: the person's own Start, which hears of a refusal as a tapped Play does. */
     override fun control(action: CampAction, positionMs: Long?) {
-        if (action == CampAction.PLAY) scope.launch { phone().play() }
+        if (action == CampAction.PLAY) scope.launch { phone().play(tapped = true) }
     }
 
     override fun endWith(songs: List<SongRef>) {

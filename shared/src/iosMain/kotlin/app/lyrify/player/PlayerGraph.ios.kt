@@ -182,6 +182,7 @@ class IosPlayerGraph(
         refused = { inCall ->
             log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}")
             nowPlaying.refused()
+            if (states.tappedInFront) extras.say(ExtrasSaid.Refused)
         },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
@@ -266,13 +267,13 @@ class IosPlayerGraph(
     /** The song [ref] names: the library's, one received, or the one playing whose file and tags the Camp's end took back. */
     private fun find(songs: Library, ref: SongRef): Song? = songs.resolver.find(ref) ?: huddle.value?.received(ref.path) ?: received.value?.takeIf { it.path == ref.path }
 
-    /** The person's Play or Pause. */
-    fun setPlayWhenReady(play: Boolean) {
+    /** The person's Play or Pause, [tapped] in KJB or pressed on the lock screen or headphones. */
+    fun setPlayWhenReady(play: Boolean, tapped: Boolean = false) {
         if (play) {
             // A queue just chosen is loaded before the sound starts, so none of the one before is heard.
             val songs = (library.value as? LibraryState.Ready)?.library
             if (songs != null) sync(core.book.value, songs)
-            states.play()
+            states.play(tapped)
         } else {
             states.pause()
         }

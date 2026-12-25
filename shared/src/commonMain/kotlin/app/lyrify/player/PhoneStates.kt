@@ -80,9 +80,9 @@ interface CampHold {
 
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
- * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
- * a Play got no sound (S-12): a call holds it, or, inCall false, iOS gave none, perhaps for a call that began while KJB was
- * paused. Every call on the main thread.
+ * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph. [refused] is called for each of
+ * the person's Plays that iOS gave no sound (S-12), inCall where it had told of what holds the sound, and for a tapped one
+ * whose engine never started; [tappedInFront] says whether the person hears of it. Every call on the main thread.
  */
 @HiddenFromObjC
 class PhoneStates(
@@ -125,6 +125,12 @@ class PhoneStates(
 
     /** Held by the phone (a call), still asked to play. */
     val suppressed: Boolean get() = held && engine.playWhenReady
+
+    /** The last Play was tapped in KJB. */
+    private var tapped = false
+
+    /** The last Play was tapped in KJB, which is in front still: the person hears that it was refused. */
+    val tappedInFront: Boolean get() = tapped && front
 
     /** The output KJB last played on, or the person last chose. */
     private var output = phone.output
@@ -172,11 +178,13 @@ class PhoneStates(
         if (!front) camp.front(false)
     }
 
-    fun play() {
+    /** The person's Play, [tapped] in KJB or pressed on the lock screen or headphones. */
+    fun play(tapped: Boolean = false) {
+        this.tapped = tapped
         if (engine.loaded.isEmpty()) return playOnceLoaded()
         if (!phone.activate()) return refused(held)
         stops = 0
-        start()
+        start(tapped = tapped)
     }
 
     /**
@@ -192,7 +200,7 @@ class PhoneStates(
             while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
             loading = null
             // KJB may have been suspended in the wait.
-            if (nowMs() < until) play() else log("a Play found no song to play")
+            if (nowMs() < until) play(tapped) else log("a Play found no song to play")
             if (!engine.playWhenReady) waited()
         }
     }
@@ -354,18 +362,18 @@ class PhoneStates(
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
-    /** The wait, then a start with [tries] left. */
-    private fun settle(tries: Int) {
+    /** The wait, then a start with [tries] left; [tapped] as in [start]. */
+    private fun settle(tries: Int, tapped: Boolean = false) {
         if (!front) beginTask()
         // A guard only: the glue tells a notice posted inside a start once that start is over.
         settling?.cancel()
         settling = scope.launch {
             delay(SETTLE_MS)
-            settled(tries)
+            settled(tries, tapped)
         }
     }
 
-    private fun settled(tries: Int) {
+    private fun settled(tries: Int, tapped: Boolean) {
         // The player paused itself, its last sound perhaps still going out.
         if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
         // A seek or another song started it, or the Camp's hold in front will.
@@ -375,9 +383,10 @@ class PhoneStates(
         // It waits for the Camp's next song.
         if (!holds && !engine.stalled && !engine.campHolding) return if (front) Unit else leave()
         if (holds) return if (tries > 0) hold() else leave()
-        if (tries > 0 && phone.activate()) return start(tries - 1)
+        if (tries > 0 && phone.activate()) return start(tries - 1, tapped)
         log(if (stops > MAX_RETRIES) "iOS stopped the player $stops times in a row, paused at its place" else "the player did not start, paused at its place")
         pause(PausedBy.PHONE)
+        if (tapped) refused(false)
     }
 
     fun servicesReset() {
@@ -423,9 +432,9 @@ class PhoneStates(
 
     /**
      * Playing on from its place, the session KJB's; [release] lets a held start go. An engine that doesn't run is tried again
-     * [tries] times.
+     * [tries] times; for a Play [tapped] in KJB the person hears that none of them started it.
      */
-    private fun start(tries: Int = MAX_RETRIES, release: () -> Unit = {}) {
+    private fun start(tries: Int = MAX_RETRIES, tapped: Boolean = false, release: () -> Unit = {}) {
         stopWaiting()
         held = false
         resumes = false
@@ -437,7 +446,7 @@ class PhoneStates(
         release()
         player(true)
         // iOS may have stopped the engine for a new output just then: tried again.
-        if (engine.stalled) return settle(tries)
+        if (engine.stalled) return settle(tries, tapped)
         // The Camp's next song is not here yet, or its held start waits for the let-go: a graph still running for the last
         // sound is not kept going for that.
         if (!front && engine.playWhenReady && !engine.sounds) return silent()

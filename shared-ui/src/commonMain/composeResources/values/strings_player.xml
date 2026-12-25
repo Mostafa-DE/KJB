@@ -102,6 +102,8 @@
     <string name="place_resumed">Resumed at %1$s</string>
     <string name="place_start_over">Start over</string>
     <string name="play_on_none">Your phone could not open its output picker.</string>
+    <!-- A Play the phone gave no sound to: a call is only the likeliest reason -->
+    <string name="play_refused">Can't play now. Are you on a call?</string>
     <!-- A suggestion's pill and Keep this mood's chip. -->
     <string name="suggest_pill">%1$s · Why this?</string>
     <string name="suggest_by_autoplay">Suggested by Autoplay</string>
