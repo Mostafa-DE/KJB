@@ -669,6 +669,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     /**
      * Whether [slot] shows the message: the newest in a window does, else the newest on top. The newest of all may be under
      * them: the player's slot comes once its queues are read, and a Scaffold's (Settings') as it is laid out.
+     * The shell's own ([BottomChrome]) is always on top, so a message under a player with no slot yet still ends.
      */
     internal fun showsIn(slot: State<LayerPlace>): Boolean =
         (slots.lastOrNull { it.value == LayerPlace.WINDOW } ?: slots.lastOrNull { it.value == LayerPlace.TOP }) === slot
