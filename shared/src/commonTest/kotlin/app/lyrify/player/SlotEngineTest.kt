@@ -67,7 +67,8 @@ class SlotEngineTest {
         private var rate = 1f
         private val on = mutableSetOf<Int>()
 
-        /** Per slot, the frames of its last segment, and when that was scheduled. */
+        /** Per slot, where its last segment starts in its file, its frames, and when it was scheduled. */
+        private val froms = mutableMapOf<Int, Long>()
         private val lengths = mutableMapOf<Int, Long>()
         private val scheduledNs = mutableMapOf<Int, Long>()
 
@@ -82,6 +83,7 @@ class SlotEngineTest {
             val call = "schedule $slot ${name(path)} from $fromFrame"
             calls += call
             held += Triple(slot, call, done)
+            froms[slot] = fromFrame
             lengths[slot] = (formats[path]?.frames ?: 0) - fromFrame
             scheduledNs[slot] = nowNs
         }
@@ -158,6 +160,9 @@ class SlotEngineTest {
             assertTrue(at >= 0, "nothing scheduled on slot $slot")
             posted += held.removeAt(at).third
         }
+
+        /** Where the song playing is at the speaker now by the node's own clock, whatever its renders are stamped with; null for none. */
+        fun earMs(): Long? = on.firstOrNull { nodeNow >= starts.getValue(it) }?.let { ((froms.getValue(it) + nodeNow - starts.getValue(it)) / 48.0 + (unrenderedMs - pathDelayUs / 1_000.0) * rate).toLong() }
 
         /** Of the time [advance] went on, what no render took yet: less than [ioBufferUs]. */
         var unrenderedMs = 0L
@@ -1253,34 +1258,81 @@ class SlotEngineTest {
     }
 
     @Test
-    fun `a phone whose stamps change from when a buffer is out to when it ran is read right from the first clear one and back again`() {
+    fun `a phone whose stamps change from when a buffer is out to when it ran is read right from the third such render and back again from the first`() {
         locked()
         assertEquals(20, goneOnMs(0, aheadMs = 93, sinceMs = 20))
-        assertEquals(60, goneOnMs(1, aheadMs = 0, sinceMs = 60))
-        assertEquals(10, goneOnMs(2, aheadMs = 0, sinceMs = 10))
-        assertEquals(20, goneOnMs(3, aheadMs = 93, sinceMs = 20))
-        assertEquals(80, goneOnMs(4, aheadMs = 93, sinceMs = 80))
+        // Still read as ahead, so a buffer on at most.
+        assertEquals(93, goneOnMs(1, aheadMs = 0, sinceMs = 60))
+        // One that tells nothing leaves the count, and a render read again is no second one.
+        assertEquals(93, goneOnMs(2, aheadMs = 0, sinceMs = 10))
+        assertEquals(listOf(93L, 93L, 93L), listOf(60L, 70L, 80L).map { goneOnMs(3, aheadMs = 0, sinceMs = it) })
+        assertEquals(60, goneOnMs(4, aheadMs = 0, sinceMs = 60))
+        assertEquals(10, goneOnMs(5, aheadMs = 0, sinceMs = 10))
+        assertEquals(20, goneOnMs(6, aheadMs = 93, sinceMs = 20))
+        assertEquals(80, goneOnMs(7, aheadMs = 93, sinceMs = 80))
+    }
+
+    @Test
+    fun `renders read late in a stall never add up to another way of stamping while others between them are read ahead`() {
+        locked()
+        for (n in 0L..5L) {
+            assertEquals(20, goneOnMs(2 * n, aheadMs = 93, sinceMs = 20))
+            assertEquals(93, goneOnMs(2 * n + 1, aheadMs = 93, sinceMs = 160), "stall $n")
+        }
+    }
+
+    @Test
+    fun `a stall read once moves no place at the engine's own looks each 250 ms`() {
+        // Of 160 ms and of 1.8 buffers, as the looks creep through the buffer.
+        for (stallMs in listOf(160L, 167L)) for (from in 0L..92L) {
+            val new = FakeNodeGraph().apply { formats += graph.formats }
+            engine.replace(new)
+            locked(new)
+            // The tenth render comes late, and all after it by as much.
+            val ranAt = (0L..40L).map { 1_000 + it * 93 + if (it < 10) 0L else stallMs - 93 }
+            for (at in 1_000 + from..ranAt.last() step 250L) {
+                val n = ranAt.indexOfLast { it <= at }
+                new.render(0, frames(10) + n * 93 * 48, atNs = (ranAt[n] + 93) * 1_000_000)
+                new.nowNs = at * 1_000_000
+                // Till a look sees a stamp more than half a buffer ahead, one tells nothing.
+                if (at < 1_600 && at - ranAt[n] >= 46) continue
+                assertEquals(10_000 - 293 + n * 93L + minOf(at - ranAt[n], 93), engine.positionMs, "stall of $stallMs ms, first look at $from, look at $at")
+            }
+        }
+    }
+
+    @Test
+    fun `a song begins to be heard between two renders`() {
+        locked()
+        graph.render(0, 250 * 48, atNs = 1_000_000_000)
+        assertFalse(engine.isHeard, "43 ms still on their way")
+        graph.nowNs += 40_000_000
+        assertFalse(engine.isHeard)
+        graph.nowNs += 10_000_000
+        assertTrue(engine.isHeard)
     }
 
     @Test
     fun `a render stamped further ahead than its buffer is placed as at the render and never past what is heard`() {
         locked()
         for (n in 0L..1L) for (sinceMs in listOf(0L, 50L, 92L)) assertEquals(0, goneOnMs(n, aheadMs = 293, sinceMs))
-        assertEquals(60, goneOnMs(2, aheadMs = 0, sinceMs = 60))
-        assertEquals(10, goneOnMs(3, aheadMs = 0, sinceMs = 10))
+        // Three that say when they ran are believed.
+        for (n in 2L..3L) goneOnMs(n, aheadMs = 0, sinceMs = 60)
+        assertEquals(60, goneOnMs(4, aheadMs = 0, sinceMs = 60))
+        assertEquals(10, goneOnMs(5, aheadMs = 0, sinceMs = 10))
     }
 
     @Test
     fun `a stall and a graph at rest say nothing of how iOS stamps`() {
         locked()
         assertEquals(20, goneOnMs(0, aheadMs = 93, sinceMs = 20))
-        // Out 200 ms ago and none since: no more than the buffer.
-        assertEquals(93, goneOnMs(1, aheadMs = 93, sinceMs = 293))
-        assertEquals(80, goneOnMs(2, aheadMs = 93, sinceMs = 80))
-        graph.running = false
-        goneOnMs(3, aheadMs = 93, sinceMs = 153)
-        graph.running = true
+        // Each out 200 ms ago and none since: no more than the buffer.
+        for (n in 1L..3L) assertEquals(93, goneOnMs(n, aheadMs = 93, sinceMs = 293))
         assertEquals(80, goneOnMs(4, aheadMs = 93, sinceMs = 80))
+        graph.running = false
+        for (n in 5L..7L) goneOnMs(n, aheadMs = 93, sinceMs = 153)
+        graph.running = true
+        assertEquals(80, goneOnMs(8, aheadMs = 93, sinceMs = 80))
     }
 
     @Test

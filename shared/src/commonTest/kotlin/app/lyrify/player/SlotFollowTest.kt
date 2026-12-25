@@ -53,9 +53,10 @@ import kotlin.test.assertTrue
 class SlotFollowTest {
     /**
      * What Kit's speaker gives at [atMs]: song [path] at [positionMs], as loud as [gain], [aheadMs] of the Camp's place in it,
-     * at [speed]; [rendered] in the 10 ms before, so its place is the ear's whatever the engine adds between two renders.
+     * at [speed]. All by the engine's own place but [earAheadMs], which is by the graph's clock: the engine's reading a
+     * steady bit wrong is followed till it reads 0, and only that one tells.
      */
-    private data class Heard(val atMs: Long, val path: String, val positionMs: Long, val gain: Float, val aheadMs: Long?, val speed: Float, val rendered: Boolean)
+    private data class Heard(val atMs: Long, val path: String, val positionMs: Long, val gain: Float, val aheadMs: Long?, val speed: Float, val earAheadMs: Long?)
 
     /**
      * An iPhone's way to the speaker: it renders [ioMs] at a time and starts a song two of these after its Play
@@ -174,7 +175,7 @@ class SlotFollowTest {
                     delay(10)
                     graph.advance(10)
                     if (engine.playWhenReady && ++ticked % 25 == 0) engine.tick()
-                    if (engine.isHeard) heard += Heard(scope.testScheduler.currentTime, playing.orEmpty(), engine.positionMs, engine.campGain, aheadMs, engine.speed, graph.unrenderedMs < 10)
+                    if (engine.isHeard) heard += Heard(scope.testScheduler.currentTime, playing.orEmpty(), engine.positionMs, engine.campGain, aheadMs, engine.speed, aheadMs?.let { ahead -> graph.earMs()?.let { ahead - engine.positionMs + it } })
                 }
             }
             scope.runCurrent()
@@ -698,9 +699,12 @@ class SlotFollowTest {
      */
     private val outputs = listOf(Output(23, 0), Output(93, 0), Output(23, 160), Output(93, 160), Output(93, 260))
 
+    /** [outputs] with each render stamped with when it ran, and with when its buffer is out. */
+    private val stamped = outputs.flatMap { listOf(it, it.copy(stampAheadMs = it.ioMs)) }
+
     @Test
     fun `a member's iPhone is in step within 20 s of its join and stays so in front and locked at its speaker and over Bluetooth`() = runTest {
-        for (output in outputs) {
+        for (output in stamped) {
             val kit = IPhone(this, camped(own = setOf("kit")), output = output)
             val loop = kit.follows()
             wait(80_000)
@@ -729,14 +733,14 @@ class SlotFollowTest {
 
     @Test
     fun `a locked iPhone sounds the Camp's place to 20 ms over every output however iOS stamps a render`() = runTest {
-        val offMs = outputs.filter { it.ioMs == 93L }.flatMap { listOf(it, it.copy(stampAheadMs = 93)) }.associateWith { output ->
+        val offMs = stamped.filter { it.ioMs == 93L }.associateWith { output ->
             val kit = IPhone(this, camped(own = setOf("kit")), output = output)
             val loop = kit.follows()
             wait(40_000)
             loop.cancel()
-            kit.heard.filter { it.rendered && it.atMs > testScheduler.currentTime - 20_000 }.map { it.aheadMs ?: Long.MAX_VALUE }.let { it.min()..it.max() }
+            kit.heard.filter { it.atMs > testScheduler.currentTime - 20_000 }.map { it.earAheadMs ?: Long.MAX_VALUE }.let { it.min()..it.max() }
         }
-        assertTrue(offMs.values.all { it.first > -20 && it.last < 20 }, "$offMs")
+        assertEquals(emptyMap(), offMs.filterValues { it.first <= -20 || it.last >= 20 })
     }
 
     @Test
