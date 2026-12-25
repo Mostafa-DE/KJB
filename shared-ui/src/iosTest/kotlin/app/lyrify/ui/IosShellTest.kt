@@ -246,13 +246,17 @@ class IosShellTest {
         onNode(hasText("Songs") and isSelectable() and onScreen).performClick()
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         openEach("Favourites", "Recently added", "Night drive")
-        onNode(hasContentDescription("Search") and isSelectable()).performClick()
-        waitFor(hasSetTextAction() and onScreen)
+        // The bar's Search before each: a playlist opens on Playlists, where Back leaves the person, as on Android (NavTest).
+        fun search(words: String) {
+            onNode(hasContentDescription("Search") and isSelectable()).performClick()
+            waitFor(hasSetTextAction() and onScreen)
+            onNode(hasSetTextAction() and onScreen).performTextReplacement(words)
+        }
         for (name in listOf("Harbour Glass", "Wren Vale", "Rips", "Night drive", "Recently added")) {
-            onNode(hasSetTextAction() and onScreen).performTextReplacement(name)
+            search(name)
             openEach(name)
         }
-        onNode(hasSetTextAction() and onScreen).performTextReplacement("Made-up")
+        search("Made-up")
         waitFor(hasText("View all") and onScreen)
         onNode(hasText("View all") and onScreen).performClick()
         waitFor(hasText("Songs · Made-up") and onScreen)
