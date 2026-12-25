@@ -8,9 +8,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -18,11 +21,13 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampFiles
+import app.lyrify.huddle.CampKnock
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CampVisit
+import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.campLink
 import app.lyrify.library.SongRef
@@ -41,7 +46,8 @@ import kotlin.test.assertTrue
 /**
  * The Camp on the iPhone (U2f): its reactions' Noto art, each on its first frame, as Skia decodes a WebP or a PNG, and a
  * Camp's recap drawing its loudest cheers with that art. Then the Camp's parts that read the graph (U2h-b): its header
- * and a friend's reaction, its sheet about your other version of a song, and its card once it ended.
+ * and a friend's reaction, a host's friends asking to join, its sheet about your other version of a song, and its card
+ * once it ended.
  */
 @OptIn(ExperimentalTestApi::class)
 class CampIosTest {
@@ -123,6 +129,36 @@ class CampIosTest {
     }
 
     @Test
+    fun aSecondFriendAskingToJoinIsSeenAndAnsweredOnceTheFirstIsPutAwayByTheScrim() = runComposeUiTest {
+        val wren = IosShellTest.wren
+        val kit = wren.copy(id = "f2", name = "Kit", outBox = "out-f2", inBox = "in-f2", joinId = "join-f2", self = "s-kit")
+        val graph = OfflineGraph(state = HuddleState(name = "Auk", friends = listOf(wren, kit), self = "s-auk"))
+        fun asking() = graph.camp.view.value.knocks.map { it.name }
+        try {
+            graph.camp.putView(CampView(CampPhase.HOSTING, campId = IosShellTest.CAMP, knocks = listOf(CampKnock(wren.id, "Wren"), CampKnock(kit.id, "Kit"))))
+            setContent {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+                    LyrifyTheme { CampHost() }
+                }
+            }
+            waitFor(hasText("Wren asks to join"))
+            waitForIdle()
+            onNodeWithText("Wren asks to join").assertIsDisplayed()
+            onNodeWithContentDescription("Close sheet").performClick()
+            waitUntil(timeoutMillis = 5_000) { asking() == listOf("Kit") }
+            waitForIdle()
+            onNodeWithText("Wren asks to join").assertDoesNotExist()
+            onNodeWithText("Kit asks to join").assertIsDisplayed()
+            onNodeWithText("Not now").performClick()
+            waitUntil(timeoutMillis = 5_000) { asking().isEmpty() }
+            waitForIdle()
+            onNodeWithText("Kit asks to join").assertDoesNotExist()
+        } finally {
+            graph.close()
+        }
+    }
+
+    @Test
     fun yourOtherVersionOfACampsSongIsAskedAboutWithNoDeleteAndKeepBothSettlesIt() = runComposeUiTest {
         val scope = MainScope()
         // The host's copy saved, as I2d's song files will have it.
@@ -131,7 +167,6 @@ class CampIosTest {
         }
         val made = Camp(campLink(offline.huddle), files, scope, ticks = { 0 }, bootMs = { 0 })
         val graph = object : UiGraph by offline {
-            override val features = offline.features.copy(camp = true)
             override val camp = made
         }
         try {
@@ -156,14 +191,11 @@ class CampIosTest {
 
     @Test
     fun anEndedCampsCardShowsItsRecapAndNoInsights() = runComposeUiTest {
-        // With the Camp on, as U3h will have it; the iPhone has no Insights yet.
-        val graph = object : UiGraph by offline {
-            override val features = offline.features.copy(camp = true)
-        }
+        // The iPhone has no Insights yet.
         assertTrue(runBlocking { offline.campLog.keepCamp(CampVisit("c-1", 1_000, hosted = false, endedAt = 601_000, lastSeen = 601_000)) })
         offline.camp.putView(CampView(CampPhase.ENDED, campId = "c-1", hostId = "f-wren", hostName = "Wren"))
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
                 LyrifyTheme { CampCardHost(Modifier, start = true) }
             }
         }
