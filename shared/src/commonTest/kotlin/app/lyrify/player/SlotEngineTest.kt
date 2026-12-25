@@ -420,6 +420,8 @@ class SlotEngineTest {
         engine.setSpeed(1.25f, 1f, keepPitch = true)
         playing()
         graph.render(0, frames(10), atNs = 1_000)
+        assertEquals(40L, engine.pathDelayMs)
+        assertEquals(1.25f, engine.speed)
         // 40 ms of the speaker's path are 50 ms of the song at 1.25.
         assertEquals(9_950L, engine.positionMs)
         engine.seek(0, 60_000)

@@ -34,8 +34,11 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -52,7 +55,7 @@ class SlotFollowTest {
     private data class Heard(val atMs: Long, val path: String, val positionMs: Long, val gain: Float, val aheadMs: Long?)
 
     /** Kit's iPhone, wired as IosPlayerGraph wires one; its files are [shorterMs] shorter than the Camp's songs. */
-    private inner class IPhone(private val scope: TestScope, val sim: CampSim, shorterMs: Long = 0) {
+    private inner class IPhone(private val scope: TestScope, val sim: CampSim, shorterMs: Long = 0, bridged: CoroutineContext = EmptyCoroutineContext) {
         private val songs: List<Song> = refs.zip(listOf(lantern.durationMs, bell.durationMs, 180_000L, 180_000L)) { ref, ms -> song("Music/Harbour Glass/${ref.path.substringAfterLast('/')}", durationMs = ms).copy(ref = ref) }
         val camp: Camp = sim["kit"].camp
         val graph = SlotEngineTest.FakeNodeGraph().apply {
@@ -146,7 +149,7 @@ class SlotFollowTest {
         val heard = mutableListOf<Heard>()
 
         init {
-            scope.backgroundScope.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            scope.backgroundScope.launch(bridged) { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             scope.backgroundScope.launch {
                 var ticked = 0
                 while (true) {
@@ -200,6 +203,12 @@ class SlotFollowTest {
     }
 
     private val source = QueueSource(SourceKind.CAMP, "c1", "Wren")
+
+    /** A Camp on a song of ten minutes that Kit's iPhone has not. */
+    private fun notHere(): CampNow {
+        val ferry = CardSong("Copper Ferry", "Rook Ellery", null, 600_000)
+        return CampNow(ferry, "h-ferry", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(ferry to SongRef("/Music/Copper Ferry.mp3"), bell to refs[1]))
+    }
 
     @Test
     fun `a member's iPhone plays the Camp's song in step in the Camp's own queue with the next one after it`() = runTest {
@@ -268,12 +277,12 @@ class SlotFollowTest {
 
     @Test
     fun `a Camp song this iPhone has not is filled with one of its own after another from a silent player`() = runTest {
-        val ferry = CardSong("Copper Ferry", "Rook Ellery", null, 600_000)
-        val now = CampNow(ferry, "h-ferry", 60_000, true, listOf(CampSong(bell, "h-bell")), queue = listOf(ferry to SongRef("/Music/Copper Ferry.mp3"), bell to refs[1]))
-        val kit = IPhone(this, camped(own = setOf("kit"), now = now))
-        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except } }
+        val kit = IPhone(this, camped(own = setOf("kit"), now = notHere()))
+        var asked = 0
+        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except }.also { asked++ } }
         wait(5_000)
         assertTrue(kit.engine.isHeard)
+        assertEquals(1, asked, "the first one put on is heard")
         assertTrue(kit.filled.last())
         wait(100_000)
         assertEquals(listOf(refs[2].path), kit.heard.map { it.path }.distinct(), "the same one all the while")
@@ -295,7 +304,24 @@ class SlotFollowTest {
         assertTrue(puts(CampStep(play = refs[0], next = refs[1])).buffering, "the Camp's song")
         kit.free = false
         assertFalse(puts(CampStep(next = refs[1])).buffering, "one the phone refused to play")
+        puts(CampStep(play = refs[3], filling = true))
+        assertTrue(puts(CampStep(filling = true)).buffering, "a filler the phone refused to play")
         assertFalse(puts(CampStep(play = refs[1], playing = false)).buffering, "one put on in a paused Camp")
+    }
+
+    @Test
+    fun `a filler the listener paused is loaded and their Rejoin goes on with another one as on Android`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit"), now = notHere()))
+        kit.follows { except -> listOf(refs[2], refs[3]).first { it.path != except } }
+        wait(5_000)
+        assertEquals(refs[2].path, kit.playing)
+        kit.states.pause()
+        wait(2_000)
+        assertFalse(kit.follow.now().buffering)
+        kit.camp.rejoin()
+        wait(5_000)
+        assertTrue(kit.engine.isPlaying)
+        assertEquals(refs[3].path, kit.playing)
     }
 
     @Test
@@ -419,6 +445,18 @@ class SlotFollowTest {
         assertFalse(now.buffering)
         assertFalse(now.playing)
         assertFalse(now.ended)
+    }
+
+    @Test
+    fun `a Camp song this iPhone cannot read is not skipped for the next one as a member's own music gives way to it`() = runTest {
+        // The queue's change reaches the player inside the turn, as on the main thread.
+        val kit = IPhone(this, camped(own = setOf("kit")), bridged = UnconfinedTestDispatcher(testScheduler))
+        kit.playsOwn(at = 2)
+        kit.graph.formats.remove(refs[0].path)
+        kit.follows()
+        wait(1_000)
+        assertEquals(refs[0].path, kit.playing)
+        assertFalse(refs[1].path in kit.heard.map { it.path })
     }
 
     @Test

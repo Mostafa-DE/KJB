@@ -900,6 +900,8 @@ class CampPartTest {
         loop.follow(view, 5_000)
         assertTrue(loop.engine.isPlaying)
         assertEquals(listOf(2), loop.heard.map { it.second }.distinct())
+        loop.engine.setPlayWhenReady(false)
+        assertEquals("paused, it stays loaded", Player.STATE_READY, loop.engine.playbackState)
     }
 
     @Test
