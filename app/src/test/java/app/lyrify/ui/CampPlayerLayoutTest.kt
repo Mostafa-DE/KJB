@@ -5223,10 +5223,11 @@ class CampPlayerLayoutTest {
     /** The player's button named [label]. */
     private fun button(label: String) = compose.onNode(hasContentDescription(label) and inPlayer)
 
+    /** The player, opened or open, closes itself: drawn between the looks, as one never drawn has nothing to close it. */
     private fun closes(nav: Navigator, why: String) {
         runCatching {
             compose.waitUntil(why, 10_000) {
-                shadowOf(Looper.getMainLooper()).idle()
+                compose.waitForIdle()
                 nav.state.views.isEmpty()
             }
         }
