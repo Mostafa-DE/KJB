@@ -45,6 +45,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okio.Path.Companion.toOkioPath
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.security.SecureRandom
@@ -194,7 +195,7 @@ object HuddleGraph {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }
             val app = context.applicationContext
-            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received"), File(app.filesDir, "huddle-files.json"), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
+            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
             filesStart = scope.launch { songs.start() }
@@ -246,7 +247,7 @@ object HuddleGraph {
         return camp!!
     }
 
-    /** Sending and receiving song files (huddle/SongFiles.kt), plugged into Huddle as it is made. */
+    /** Sending and receiving song files (huddle/SongFilesCore.kt), plugged into Huddle as it is made. */
     @Synchronized
     fun files(context: Context): SongFiles {
         huddle(context)

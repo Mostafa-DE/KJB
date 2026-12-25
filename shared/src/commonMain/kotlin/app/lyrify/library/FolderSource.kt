@@ -41,11 +41,11 @@ fun interface TagReader {
  * relative to [root], because iOS moves the app's container on reinstall and on updates, with its names in NFC, as a copy or
  * a restore may write them in another form; [fileOf] finds the file again, as an iPhone's files answer to every form.
  * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
- * Support folder at the top; the walk never enters them. A song's tags are read once, and again when its path, size or date
- * changes (the date to the millisecond, as Okio gives it). Tags that can't be read are tried [TRIES] times while KJB runs,
- * the second at the next look, and [stamp] is null until then. A song has
- * [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't hold the library back
- * for minutes; one that only had the short time isn't given up, as it may be slow and no more.
+ * Support folder at the top; the walk never enters them. A file with nothing in it is no song: it may still be on its way
+ * here. A song's tags are read once, and again when its path, size or date changes (the date to the millisecond, as Okio
+ * gives it). Tags that can't be read are tried [TRIES] times while KJB runs, the second at the next look, and [stamp] is null
+ * until then. A song has [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't
+ * hold the library back for minutes; one that only had the short time isn't given up, as it may be slow and no more.
  */
 class FolderSource(
     private val files: FileSystem,
@@ -146,7 +146,7 @@ class FolderSource(
                 when {
                     file == null -> emptyList()
                     file.isDirectory -> walk(path)
-                    file.isRegularFile && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
+                    file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
                     else -> emptyList()
                 }
             }

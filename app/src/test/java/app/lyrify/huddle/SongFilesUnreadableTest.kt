@@ -14,6 +14,11 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileHandle
+import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.Path
+import okio.Path.Companion.toOkioPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -117,9 +122,9 @@ class SongFilesUnreadableTest {
         wren.queued.clear()
         var reads = 0
         val files = SongFiles(
-            wren, server, server, wren, File(wren.root, "received"), File(wren.root, SongFilesGoldenPhone.BOOK), GoldenServer.HOST, listOf(GoldenServer.HOST),
+            wren, server, server, wren, File(wren.root, "received").toOkioPath(), wren.book().toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST),
             { GoldenServer.END + 1 }, SecureRandom(), backgroundScope, retryMs = listOf(1),
-            readBook = { book -> if (reads++ == 0) throw IOException("out of reach") else book.readBytes() },
+            readBook = { book -> if (reads++ == 0) throw IOException("out of reach") else book.toFile().readBytes() },
         )
         files.start()
         assertTrue("its part stays", part.isFile)
@@ -252,9 +257,9 @@ class SongFilesUnreadableTest {
     }
 
     /** [wren]'s KJB, its book read by [readBook] and again after a second; its work in [scope]. */
-    private fun started(wren: SongFilesGoldenPhone, scope: CoroutineScope, phone: FilePhone = wren, readBook: (File) -> ByteArray?) = SongFiles(
-        wren, server, server, phone, File(wren.root, "received"), wren.book(), GoldenServer.HOST, listOf(GoldenServer.HOST),
-        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = readBook,
+    private fun started(wren: SongFilesGoldenPhone, scope: CoroutineScope, phone: FilePhone = wren, fileSystem: FileSystem = FileSystem.SYSTEM, readBook: (File) -> ByteArray?) = SongFiles(
+        wren, server, server, phone, File(wren.root, "received").toOkioPath(), wren.book().toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST),
+        { SongFilesGoldenPhone.NOW }, SecureRandom(), scope, retryMs = listOf(1_000), readBook = { readBook(it.toFile()) }, fileSystem = fileSystem,
     )
 
     private fun ask(number: Int) = Message.CampSignal(
@@ -335,6 +340,36 @@ class SongFilesUnreadableTest {
     }
 
     @Test
+    fun `a book that is none and cannot be kept aside leaves no cut copy at each try`() = runTest {
+        val wren = phone("wren", "Kit")
+        wren.book().writeText("no book")
+        fun copies() = wren.root.listFiles().orEmpty().filter { "corrupt" in it.name }
+        val full = AtomicBoolean(true)
+        val left = CopyOnWriteArrayList<Int>()
+        // A full disk: the file is made, and its bytes don't fit.
+        val disk = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+                val handle = super.openReadWrite(file, mustCreate, mustExist)
+                if ("corrupt" !in file.name || !full.get()) return handle
+                handle.close()
+                throw IOException("full")
+            }
+        }
+        val files = started(wren, backgroundScope, fileSystem = disk) { book ->
+            left += copies().size
+            book.readBytes()
+        }
+        files.start()
+        assertTrue("tried again", soon { left.size >= 3 })
+        assertEquals("no book", wren.book().readText())
+        assertEquals(setOf(0), left.toSet())
+
+        full.set(false)
+        assertTrue("started over", soon { wren.book().readText() != "no book" })
+        assertEquals("no book", copies().single().readText())
+    }
+
+    @Test
     fun `a friend's cards with no file take no place among the messages waiting`() = runTest {
         val wren = phone("wren", "Kit")
         val kit = wren.friends().single()
@@ -367,15 +402,15 @@ class SongFilesUnreadableTest {
         val files = started(wren, backgroundScope, asTaken(wren) { taking.complete(Unit); go.await() }) { book -> if (away.get()) throw IOException("out of reach") else book.readBytes() }
         files.received(kit, card)
         files.received(kit, ask(0).copy(fileId = "older"))
+        files.received(kit, ask(1))
         away.set(false)
         taking.await()
         // The newer ask for a song stands for the older one.
         files.received(kit, ask(0).copy(id = "a1", fileId = "newer"))
         go.complete(Unit)
-        assertTrue("the last one stands", soon { files.asks.value.any { it.fileId == "newer" } })
-        assertEquals(listOf("newer"), files.asks.value.map { it.fileId })
+        assertTrue("the last one stands, behind those that waited", soon { files.asks.value.map { it.fileId } == listOf("file-1", "newer") })
         files.received(kit, ask(2))
-        assertEquals("with none waiting, taken at once", listOf("newer", "file-2"), files.asks.value.map { it.fileId })
+        assertEquals("with none waiting, taken at once", listOf("file-1", "newer", "file-2"), files.asks.value.map { it.fileId })
     }
 
     @Test
