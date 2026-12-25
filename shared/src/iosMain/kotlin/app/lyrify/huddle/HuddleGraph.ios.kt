@@ -256,7 +256,7 @@ internal class IosHuddleGraph(
 
         /** Taken once KJB is in front or [playing], both read where [finishParts] reads them: nothing begins after it has looked. */
         suspend fun begin() {
-            while (!withContext(Dispatchers.Main) { (front.value || playing.value).also { if (it) take() } }) {
+            while (!withContext(Dispatchers.Main) { true.also { take() } }) {
                 combine(front, playing) { front, playing -> front || playing }.first { it }
             }
         }
@@ -323,6 +323,8 @@ internal class IosHuddleGraph(
                         run.own.end()
                         between()
                         run.own.begin()
+                    } else {
+                        run.own.end()
                     }
                 }
             }
@@ -337,9 +339,11 @@ internal class IosHuddleGraph(
      * it. One it refused (the friend's mailbox is full) stays in the outbox for KJB's next sync, as on Android.
      */
     private suspend fun posted(id: String) {
+        var tries = 0
         while (true) {
             combine(huddle.state, front, playing) { state, front, playing -> !(front || playing) || state.outbox.none { it.id == id } }.first { it }
-            if (huddle.sendNow(id)) return
+            val answered = huddle.sendNow(id)
+            if (if (answered) huddle.state.first().outbox.none { it.id == id } else ++tries == 2) return
             delay(CARD_AGAIN_MS)
         }
     }
