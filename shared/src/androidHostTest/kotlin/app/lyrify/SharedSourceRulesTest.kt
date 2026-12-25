@@ -23,8 +23,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's invite), Lifecycle and
  * repeatOnLifecycle (the player's clock) and navigationevent (the iPhone's back swipe), multiplatform too. Only the
  * library graph names Documents, which the Files app shows: KJB's own data stays out of it. The sets are listed from the
- * folders on disk, so a new one is read too. And what the iPhone app tells Apple of itself, its privacy manifest and two
- * purpose strings, is exactly what is written down here.
+ * folders on disk, so a new one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names
+ * exactly the uses written down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
