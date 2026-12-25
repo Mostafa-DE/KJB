@@ -1335,10 +1335,11 @@ class AppShellTest {
         val scope = MainScope()
         scope.launch { toasts.show("Kit ended the Camp") }
         compose.runOnUiThread { checkNotNull(newestNavigator).show(views.last()) }
-        // Read, the recap has no words of its own yet: what lies under it says nothing.
-        compose.waitUntil("the recap opens over the bar and the player", 10_000) { !said(tab) && !said(player) }
+        // While it is read the recap draws no words but the message.
         compose.waitUntil("a message up as the recap is read shows", 10_000) { drawn(hasText("Kit ended the Camp")) > 0 }
         compose.waitForIdle()
+        assertFalse("the bar under the recap", said(tab))
+        assertFalse("the player under the recap", said(player))
         assertTrue("a message up as the recap is read is said", said(hasText("Kit ended the Camp")))
         read.complete(recap)
         compose.waitUntil("the recap shows", 10_000) { said(save) }
@@ -1355,6 +1356,7 @@ class AppShellTest {
         compose.onNode(save).performScrollTo().performClick()
         val saved = hasText("Saved as a playlist", substring = true)
         compose.waitUntil("the message shows", 10_000) { drawn(saved) > 0 }
+        compose.waitForIdle()
         assertTrue("the message is said", said(saved))
         compose.runOnUiThread { checkNotNull(newestNavigator).close(views.last()) }
         compose.waitUntil("the recap has left", 10_000) { drawn(save) == 0 }
@@ -1406,6 +1408,7 @@ class AppShellTest {
         compose.onNodeWithText(compose.activity.getString(R.string.insights_share)).performClick()
         val told = hasText("Couldn't make the picture")
         compose.waitUntil("the message shows", 10_000) { drawn(told) > 0 }
+        compose.waitForIdle()
         assertTrue("the message is said", said(told))
         assertTrue("the player is still drawn under the story", drawn(hasText("The player")) > 0)
         assertFalse("the player under the story", said(hasText("The player")))

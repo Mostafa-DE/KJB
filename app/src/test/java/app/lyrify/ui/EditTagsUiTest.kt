@@ -549,7 +549,7 @@ class EditTagsUiTest {
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
 
-    /** Round 6 harness probe: a back swipe sent through the activity's dispatcher reaches the shell's own Back. */
+    /** A back swipe through the activity's dispatcher, as the phone sends it, reaches the shell's own Back. */
     @Test(timeout = TIMEOUT_MS)
     fun `a back swipe from History draws the editor under it while the finger is down, and letting go shows it`() {
         val key = albumKey(lantern)!!
