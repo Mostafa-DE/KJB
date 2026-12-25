@@ -134,7 +134,7 @@ fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Mov
         queues.asBook(made, known, books.state.value, now()).also { started ->
             val part = playingBook(started.book.current, known)?.takeIf { made.book !== queues } ?: return@also
             // The book's own queue plays the part from its start, the kept one too; any other goes by [bookStart].
-            if (started === made) books.chose(part.book) else books.tapped(part)
+            if (started === made) books.chose(part.book) else books.tapped(part, moved = started.book !== queues)
         }
     }
 
@@ -225,7 +225,17 @@ suspend fun PlayerCore.resumeIntoBook(queueId: String, library: Library?, books:
     val item = book.value.queue(queueId)?.takeIf { it.source.kind == SourceKind.OPENED }?.current?.song
     val copy = if (library != null && item != null) copyOf(item.path) else null
     if (book.value.currentId != was) return false
-    switch(Move.START) { it.resumeAsBook(queueId, library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()) }
+    switch(Move.START) { queues ->
+        queues.resumeAsBook(queueId, library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now()).also { started ->
+            val part = playingBook(started.book.current, library)?.takeIf { started.book !== queues } ?: return@also
+            if (item != null) {
+                books.opened(part.book, queues.queue(queueId)!!.updatedAt)
+            } else if (started.book.currentId != queueId) {
+                // A queue of songs, its book playing instead: as a tap on the part it is left on.
+                books.tapped(part, moved = true)
+            }
+        }
+    }
     if (item != null) books.change { it.keptFor(book.value, library, now()) }
     return true
 }

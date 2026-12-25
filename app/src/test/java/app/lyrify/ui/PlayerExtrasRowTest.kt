@@ -735,6 +735,8 @@ class PlayerExtrasRowTest {
             choose(book, books)
             readNow { books.readable }
             assertEquals(chosen, books.state.value.placeOf(book))
+            // The player too, where a queue plays.
+            PlayerGraph.core(compose.activity).book.value.current?.let { assertEquals(chosen, BookPlace(it.index, it.positionMs)) }
         }
     }
 

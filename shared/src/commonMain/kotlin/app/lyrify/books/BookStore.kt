@@ -2,6 +2,7 @@ package app.lyrify.books
 
 import app.lyrify.data.ReadAgain
 import app.lyrify.library.Song
+import app.lyrify.player.FROM_THE_START_MS
 import app.lyrify.player.Speed
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -222,8 +223,8 @@ interface BookStorage {
 }
 
 /**
- * The books of the whole app, one per process (`BooksGraph.store`): the [state] kept in `books.json`, read once
- * ([ready]), or later by itself when it cannot be read yet; every change is stored. The screens and the player's service
+ * The books of the whole app, one per process (`BooksGraph.store`): the [state] kept in `books.json`, read at the start
+ * ([ready]), and again by itself till it can be ([readable]); every change is stored. The screens and the player's service
  * change it. Main thread.
  */
 class BookStore(private val storage: BookStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
@@ -246,11 +247,11 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
-    /** The books the person went to a place in ([chose]), by id. */
-    private val chosen = HashSet<String>()
+    /** The books that stay where they are, whatever place is read later ([chose], [heard]), by id, with what was [kept] here then. */
+    private val chosen = HashMap<String, Pair<BookPlace, Long?>>()
 
-    /** The part tapped last in each book while the places could not be read ([tapped]), by the book's id. */
-    private val taps = HashMap<String, PlayingBook>()
+    /** By the kept places, once read: whether a book tapped or opened before that stays where it is ([tapped], [opened]), by id. */
+    private val stays = HashMap<String, (BookState) -> Boolean>()
 
     /** The books heard before their places could be read ([heard]), by id. */
     private val unplaced = HashMap<String, Book>()
@@ -267,10 +268,10 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             } catch (e: Exception) {
                 return@launch notRead(e)
             }
-            chosen += taps.values.filter { it.partIndex != kept.placeOf(it.book).partIndex }.map { it.book.id }
+            val staying = chosen.keys + stays.filterValues { it(kept) }.keys
             val before = _state.value
-            val now = before.over(kept, chosen)
-            unplaced.values.removeAll { it.id in chosen || now.placeOf(it) == before.placeOf(it) }
+            val now = before.over(kept, staying)
+            unplaced.values.removeAll { it.id in staying || now.placeOf(it) == before.placeOf(it) }
             readable = true
             _state.value = now
             // Listening before the changes that waited for the read come in.
@@ -279,9 +280,13 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         }
     }
 
-    /** [book] plays: while `books.json` could not be read, maybe from its start for want of its place. */
-    fun heard(book: Book) {
-        if (_ready.value && !readable && book.id !in chosen) unplaced[book.id] = book
+    /**
+     * [book] plays, [from] where it started: while `books.json` could not be read, its start may be for want of its place.
+     * Anywhere else is the queue's own place, as a restart brings it, newer than the kept one: it stays, as a song's does.
+     */
+    fun heard(book: Book, from: BookPlace) {
+        if (!_ready.value || readable || book.id in chosen || book.id in unplaced) return
+        if (book.id in stays || from.partIndex == 0 && from.positionMs < FROM_THE_START_MS) unplaced[book.id] = book else chose(book)
     }
 
     /**
@@ -289,17 +294,35 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
      * the book's own queue): the kept place does not take it from there.
      */
     fun chose(book: Book) {
-        chosen += book.id
+        if (book.id !in chosen) chosen[book.id] = kept(book)
         unplaced -= book.id
     }
 
     /**
-     * The person tapped a [part] in a list, or the player came to it as the one before left the queue: it plays from its
-     * start, or, the kept place in it, from there ([bookStart]), also when that place is read only later.
+     * The person tapped a [part] in a list: it plays from its start, or, the kept place in it, from there ([bookStart]),
+     * also when that place is read only later. Not [moved]: that part plays on, a place it stays at already stays.
      */
-    fun tapped(part: PlayingBook) {
-        if (readable) chose(part.book) else taps[part.book.id] = part
+    fun tapped(part: PlayingBook, moved: Boolean) {
+        if (moved || part.book.id !in chosen) startedAnew(part.book) { it.placeOf(part.book).partIndex != part.partIndex }
     }
+
+    /**
+     * An "Opened file" queue, last played at [playedAt], goes on as [book]: where it was heard last ([openedAsBook]), also
+     * when the kept place is read only later.
+     */
+    fun opened(book: Book, playedAt: Long) {
+        val newer = { state: BookState -> (state.entryOf(book)?.lastPlayedAt ?: Long.MIN_VALUE) < playedAt }
+        if (newer(_state.value)) startedAnew(book, newer)
+    }
+
+    private fun startedAnew(book: Book, stays: (BookState) -> Boolean) {
+        if (readable) return chose(book)
+        // The last start counts, but once a chosen place was kept, that is the book's: the start went by it.
+        if (chosen[book.id] == kept(book)) chosen -= book.id
+        this.stays[book.id] = stays
+    }
+
+    private fun kept(book: Book): Pair<BookPlace, Long?> = _state.value.placeOf(book) to _state.value.entryOf(book)?.lastPlayedAt
 
     /**
      * Whether [book] was started before its place could be read, and is to go on from the kept one now: till the player
