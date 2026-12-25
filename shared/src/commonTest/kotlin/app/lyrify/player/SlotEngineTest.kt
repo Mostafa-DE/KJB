@@ -183,9 +183,9 @@ class SlotEngineTest {
     private val logged = mutableListOf<String>()
     private var following = false
 
-    /** The owner at the queue's end ([SlotListener.onEnded]): it parks at the first song, paused, as Android's parkAtEnd. */
+    /** The owner at the queue's end ([SlotListener.onEnded]): it parks at the first song, paused, as Android's parkAtEnd; none with no song left. */
     private var atEnd: () -> Unit = {
-        if (!following) {
+        if (!following && engine.loaded.isNotEmpty()) {
             engine.setPlayWhenReady(false)
             engine.seek(0, 0)
         }
