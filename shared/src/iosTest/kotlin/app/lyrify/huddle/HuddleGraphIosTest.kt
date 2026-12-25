@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.books.IosBooks
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -819,6 +820,8 @@ class HuddleGraphIosTest {
     fun `a launch over a folder of its own has its songs in there and one without KJB's Info plist opens none`() = runBlocking {
         IosSettings.close()
         IosSettings.store { folder / "KJB" }
+        IosBooks.close()
+        IosBooks.store { folder / "KJB" }
         try {
             assertFailsWith<IllegalStateException> { IosHuddleGraph.graph({ folder }, { null }, { offline }) { false } }
             assertFalse(FileSystem.SYSTEM.exists(folder / "Documents"))
@@ -827,9 +830,14 @@ class HuddleGraphIosTest {
             FileSystem.SYSTEM.write(folder / "Documents" / "Tide Bell.mp3") { write(audio(20_000)) }
             IosHuddleGraph.graph({ folder }, plist::get, { offline }) { false }
             // The process's library, made by then: the folder given here is not read.
-            assertEquals("Tide Bell", song(IosLibraryGraph.graph { folder / "another" }).title)
+            val library = IosLibraryGraph.graph { folder / "another" }
+            // Its books are read on the main queue, so it runs meanwhile.
+            assertTrue(mainUntil(10.seconds) { library.repository.state.value is LibraryState.Ready }, "not read")
+            assertEquals("Tide Bell", song(library).title)
         } finally {
             IosLibraryGraph.close()
+            val books = checkNotNull(IosBooks.close())
+            assertTrue(mainUntil { books.isCompleted }, "books not closed")
             IosSettings.close()
         }
     }

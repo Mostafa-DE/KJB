@@ -1,8 +1,12 @@
 package app.lyrify.player
 
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -244,6 +248,28 @@ class QueuePlaceTest {
     }
 
     @Test
+    fun eachLibraryReadGivesMovedSongsTheirNewPathAndTakesSongsGoneOutOfTheSavedQueues() = runTest {
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { core.followLibrary(read) }
+        runCurrent()
+        val kept = (1L..3L).map { song("Music/Night Ferry/Low Water $it.mp3", id = it) }
+        core.edit { book -> book.newQueue("Car", kept.map { it.ref }, picked, currentTime)!!.book to Unit }
+        val moved = song("Music/Archive/Low Water 1.mp3", id = 1)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, kept[2]), Settings()))
+        core.book.first { it.queues.single().items.first().song.path == moved.path }
+        assertEquals(listOf(moved.path, kept[2].path), core.book.value.queues.single().items.map { it.song.path })
+        // A library that could not be read takes nothing away.
+        read.value = LibraryState.Unreadable
+        runCurrent()
+        // Read again: were the unreadable one taken as empty, no song would be left to move.
+        val again = song("Music/Archive/Low Water 3.mp3", id = 3)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, again), Settings()))
+        core.book.first { book -> book.queues.single().items.let { it.size < 2 || it.last().song.path == again.path } }
+        assertEquals(listOf(moved.path, again.path), core.book.value.queues.single().items.map { it.song.path })
+    }
+
+    @Test
     fun `the move is noted before the queue changes so a player that starts the song at once still finds it`() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         runCurrent()
@@ -258,6 +284,27 @@ class QueuePlaceTest {
         core.switch(Move.START) { it.shuffle(songs, songsTab, Random(7), currentTime) }
 
         assertEquals(listOf<Move?>(Move.PICK, Move.START), taken)
+    }
+
+    @Test
+    fun `a queue started before the queues are read is stored as it lands`() = runTest {
+        val files = Files()
+        val read = CompletableDeferred<Unit>()
+        val slow = object : QueueStorage by files {
+            override suspend fun load(): Pair<QueueBook, Repeat> {
+                read.await()
+                return files.load()
+            }
+        }
+        val core = PlayerCore(slow, backgroundScope, wall = { currentTime })
+        core.switch { it.play(songs, 3, album, currentTime) }
+        runCurrent()
+        assertFalse(core.ready.value)
+        assertEquals(QueueBook(), core.book.value)
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(songs[3], core.book.value.current?.current?.song)
+        assertEquals(core.book.value, files.book, "not stored")
     }
 
     @Test

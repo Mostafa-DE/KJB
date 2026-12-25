@@ -3,10 +3,13 @@
 package app.lyrify.library
 
 import app.lyrify.NormalForm
+import app.lyrify.books.BookMarks
+import app.lyrify.books.IosBooks
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
 import app.lyrify.player.fixture
+import app.lyrify.player.mainUntil
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.tags.TagFixtures
@@ -75,7 +78,7 @@ class LibraryGraphIosTest {
         IosLibraryGraph(folder, { path, song, _ ->
             asRead(song)
             TagsRead.Read(song).also { synchronized(lock) { read += path.name } }
-        }, flowOf(Settings()), nextLook)
+        }, flowOf(Settings()), nextLook = nextLook)
     }
     private val graph by lazyGraph
     private val tagged = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags"
@@ -163,6 +166,11 @@ class LibraryGraphIosTest {
         assertEquals(folder / "Documents", IosLibraryGraph.documents(folder), "a test's own")
     }
 
+    private fun closeBooks() {
+        val work = IosBooks.close() ?: return
+        assertTrue(mainUntil { work.isCompleted }, "books not closed")
+    }
+
     @Test
     fun `an empty folder gets one file that says what it is for and which is no song`() = runBlocking {
         fun names() = FileSystem.SYSTEM.list(folder).map { it.name }
@@ -191,12 +199,20 @@ class LibraryGraphIosTest {
     fun `KJB has one library over the folder it was first given until it is let go`() = runBlocking {
         IosSettings.close()
         IosSettings.store { folder / "KJB" }
+        closeBooks()
+        val books = IosBooks.store { folder / "KJB" }
         try {
             write("Tide Bell.mp3")
             val made = IosLibraryGraph.graph { folder }
             assertSame(made, IosLibraryGraph.graph { folder / "another" })
-            val state = withTimeout(10.seconds) { made.repository.state.first { it is LibraryState.Ready } } as LibraryState.Ready
-            assertEquals(listOf("Tide Bell"), state.library.all.map(Song::title))
+            // The books are read on the main queue, so it runs meanwhile.
+            fun library() = (made.repository.state.value as? LibraryState.Ready)?.library
+            assertTrue(mainUntil { library() != null }, "not read")
+            val song = library()!!.all.single()
+            assertEquals("Tide Bell", song.title)
+            assertNull(library()!!.bookOf(song.path))
+            books.change { it.copy(marks = BookMarks(songs = setOf(song.path))) }
+            assertTrue(mainUntil { library()?.bookOf(song.path) != null }, "marked a book, still a song")
             IosLibraryGraph.close()
             assertNotSame(made, IosLibraryGraph.graph { folder })
             IosLibraryGraph.close()
@@ -207,6 +223,7 @@ class LibraryGraphIosTest {
             withTimeout(10.seconds) { while (!FileSystem.SYSTEM.exists(folder / "Put your songs here.txt")) delay(20) }
         } finally {
             IosLibraryGraph.close()
+            closeBooks()
             IosSettings.close()
         }
     }

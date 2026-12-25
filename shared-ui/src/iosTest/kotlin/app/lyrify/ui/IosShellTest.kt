@@ -70,6 +70,7 @@ import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.TagsRead
 import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockTab
@@ -134,13 +135,14 @@ class IosShellTest {
 
     private fun kept() = if (FileSystem.SYSTEM.exists(own.file)) SettingsJson.decode(FileSystem.SYSTEM.read(own.file) { readUtf8() }) else null
 
-    /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour. */
+    /** Onboarding's Welcome, once the settings are read, then Get started and Skip tour, till the shell's first page is there. */
     private fun ComposeUiTest.skipSetup() {
         waitFor(hasText("Get started"))
         onNodeWithText("Get started").performClick()
         waitForIdle()
         onNodeWithText("Skip tour").performClick()
-        waitForIdle()
+        // Library draws nothing, its header neither, until the settings are read, off the main thread.
+        waitFor(hasContentDescription("Huddle", substring = true) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
     }
 
     @Test
@@ -735,7 +737,7 @@ class IosShellTest {
         val file = music / "Music" / "Harbour Glass" / "01 Tide Line.mp3"
         FileSystem.SYSTEM.createDirectories(checkNotNull(file.parent))
         FileSystem.SYSTEM.write(file) { writeUtf8("mp3") }
-        val source = FolderSource(FileSystem.SYSTEM, music, { _, song -> song.copy(title = tide.title, artist = tide.artist, album = tide.album, durationMs = tide.durationMs) }, emptyFlow())
+        val source = FolderSource(FileSystem.SYSTEM, music, { _, song, _ -> TagsRead.Read(song.copy(title = tide.title, artist = tide.artist, album = tide.album, durationMs = tide.durationMs)) }, emptyFlow())
         val here = assertIs<SongsRead.Songs>(source.read()).songs
         // Longer than the copy here, so KJB asks.
         val played = tide.copy(durationMs = tide.durationMs + 14_000)

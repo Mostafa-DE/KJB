@@ -184,7 +184,7 @@ class OkioStoresTest {
         write(file, "not huddle")
         var full = true
         val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
-        assertEquals(HuddleState(), store.state.first())
+        assertEquals(HuddleState(standIn = true), store.state.first())
         assertFalse(store.readable)
         assertEquals("not huddle", files.read(file) { readUtf8() })
 
