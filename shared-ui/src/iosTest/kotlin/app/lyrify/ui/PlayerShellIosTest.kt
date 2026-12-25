@@ -358,11 +358,14 @@ class PlayerShellIosTest {
         tap(hasContentDescription("Tide Line, Kit Calloway", substring = true) and onScreen)
         val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
         waitFor(bar)
-        for ((page, says) in listOf(Page.Huddle() to hasContentDescription("Wren, played", substring = true), Page.HuddleThread(wren.id) to hasText("You and Wren"))) {
+        // Library's Huddle row, which only Library has.
+        val face = hasContentDescription("Wren, played", substring = true) and onScreen
+        waitFor(face)
+        for ((page, says) in listOf(Page.Huddle() to "Listening now", Page.HuddleThread(wren.id) to "You and Wren")) {
             runOnUiThread { nav().open(page) }
-            waitFor(says and onScreen) { "on $page" }
+            waitFor(hasText(says) and onScreen) { "on $page" }
             settle()
-            assertEquals(1, onAllNodes(bar).fetchSemanticsNodes().size, "the Now bar on $page")
+            assertEquals(0 to 1, onAllNodes(face).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "Library's row and the Now bar on $page")
         }
     }
 
