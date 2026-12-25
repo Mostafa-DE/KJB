@@ -2,12 +2,14 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
@@ -17,6 +19,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.IosBooks
 import app.lyrify.huddle.CampJoin
@@ -128,7 +132,7 @@ class PlayerPortIosTest {
         override val taskLeftMs = 30_000L
     }
 
-    private val refusal = "Can't play right now. If you're on a call, try again after it."
+    private val refusal = "Can't play now. Are you on a call?"
     private val picked = QueueSource(SourceKind.PICKED, "picked", "")
 
     /** A phone that gives no sound once [refuses]. */
@@ -187,7 +191,10 @@ class PlayerPortIosTest {
             scope.launch(Dispatchers.Unconfined) { made.extras.said.collect { said += it } }
             runComposeUiTest {
                 setContent {
-                    CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { IosApp() }
+                    CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
+                        // The narrowest iPhone.
+                        Box(Modifier.widthIn(max = 375.dp)) { IosApp() }
+                    }
                 }
                 val row = hasContentDescription("Tide Line, Kit Calloway", substring = true) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
                 waitFor(row)
@@ -208,7 +215,10 @@ class PlayerPortIosTest {
     }
 
     @Test
-    fun aPlayTappedInKjbThatIosRefusesSaysSoOnce() = refusedTap { said ->
+    fun aPlayTappedInKjbThatIosRefusesSaysSoOnceAndOnOneLineOfTheNarrowestIphone() = refusedTap { said ->
+        val laid = mutableListOf<TextLayoutResult>()
+        onNode(hasText(refusal), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(laid)
+        assertFalse(laid.single().run { size.width < multiParagraph.maxIntrinsicWidth }, "cut")
         assertFalse(comes("Your last queue is in Recent", within = 1.seconds))
         assertEquals(listOf<ExtrasSaid>(ExtrasSaid.Refused), said)
     }

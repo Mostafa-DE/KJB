@@ -147,7 +147,7 @@ class SaidTest {
             Thread.sleep(20)
             compose.waitForIdle()
         }
-        val refusal = "Can't play right now. If you're on a call, try again after it."
+        val refusal = "Can't play now. Are you on a call?"
         compose.waitForIdle()
         told.say(ExtrasSaid.Resumed("Music/Tide Bell.mp3", 62_000))
         told.say(ExtrasSaid.Refused)
