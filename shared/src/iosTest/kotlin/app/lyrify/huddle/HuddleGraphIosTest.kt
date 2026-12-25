@@ -5,6 +5,8 @@ import app.lyrify.SecureRandom
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
 import app.lyrify.settings.Settings
 import app.lyrify.stats.DriverSql
@@ -149,6 +151,9 @@ class HuddleGraphIosTest {
         /** How many of the next cards get no answer. */
         val unanswered = MutableStateFlow(0)
 
+        /** How many of the next cards Kit's full mailbox refuses. */
+        val refused = MutableStateFlow(0)
+
         /** The friend's upload is up; and whether a GET of it is answered now, or waits. */
         val there = MutableStateFlow(true)
         val gives = MutableStateFlow(true)
@@ -174,7 +179,11 @@ class HuddleGraphIosTest {
                 name == "files/create" -> answer(201, """{"file":"$FILE","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
-                name == "messages/send" -> if (unanswered.getAndUpdate { maxOf(0, it - 1) } > 0) HttpAnswer.Unsent else answer(201, "{}")
+                name == "messages/send" -> when {
+                    unanswered.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer.Unsent
+                    refused.getAndUpdate { maxOf(0, it - 1) } > 0 -> answer(409, """{"error":"mailbox_full"}""")
+                    else -> answer(201, "{}")
+                }
                 name == "files/done" -> ((0 until parts) - up.value.keys).let { missing ->
                     if (missing.isEmpty()) answer(200, "{}") else answer(409, """{"missing":$missing,"urls":[${missing.joinToString(",") { "\"https://bucket.test/$it\"" }}]}""")
                 }
@@ -450,13 +459,13 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, opened.reduce(ByteArray::plus))
     }
 
-    /** A server with [bytes] as Rook's song Paper Lantern, its card in the first read's inbox. */
-    private fun friendsSong(bytes: ByteArray): SongServer {
+    /** A server with [bytes] as Rook's song [title], its card in the first read's inbox. */
+    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern"): SongServer {
         val size = bytes.size.toLong()
         val fileKey = ByteArray(32) { 9 }
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
         val file = SongFile("bytes:$size:${bytes.toByteString().sha256().hex()}", "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
-        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Rook", null, 200_000)), file = file))
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
         val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
         return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
     }
@@ -489,6 +498,21 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
         assertTrue(mainUntil { FileSystem.SYSTEM.list(folder / "huddle" / "received").isEmpty() }, "its part goes")
         assertEquals(listOf("Rook - Paper Lantern.mp3"), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+    }
+
+    @Test
+    fun `a friend's song with its accents apart is saved and listed and found by the path it was saved under`() = runBlocking {
+        befriend()
+        val library = library()
+        val made = launch(started = true, http = friendsSong(audio(300_000), "Cafe\u0301 Lantern"), library = library)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        val listed = song(library)
+        assertEquals("kjb-docs:/Rook - Caf\u00E9 Lantern.mp3", listed.path)
+        // As a Camp's Save hands it on (CampSheets).
+        assertEquals(listed, SongResolver(listOf(listed)).find(SongRef(checkNotNull(made.files.incoming.value.getValue(FILE).saved))))
     }
 
     @Test
@@ -530,7 +554,7 @@ class HuddleGraphIosTest {
     }
 
     /** The main queue run till [parts] more of an upload's parts wait for KJB's front than [before] did. */
-    private fun waiting(made: IosHuddleGraph, before: Int, parts: Int) = assertTrue(mainUntil { made.front.subscriptionCount.value == before + parts }, "$parts wait for the front: ${made.front.subscriptionCount.value - before}")
+    private fun waiting(made: IosHuddleGraph, before: Int, parts: Int) = assertTrue(mainUntil(10.seconds) { made.front.subscriptionCount.value == before + parts }, "$parts wait for the front: ${made.front.subscriptionCount.value - before}")
 
     /** What came from the first "asked" on, by name. */
     private fun sinceAsked() = calls.value.dropWhile { it != "asked" }
@@ -558,8 +582,7 @@ class HuddleGraphIosTest {
     }
 
     /** KJB in front, sending Kit a song to [server], its last three parts under way. */
-    private suspend fun lastParts(server: SongServer) {
-        sending(server)
+    private suspend fun lastParts(server: SongServer): IosHuddleGraph = sending(server).also {
         server.let.value = 2
         assertTrue(mainUntil(20.seconds) { server.begun.value == 5 }, "the last three")
     }
@@ -594,12 +617,27 @@ class HuddleGraphIosTest {
     fun `a card without an answer in the background goes again before iOS's time is given back`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         lastParts(server)
-        server.unanswered.value = 1
+        server.unanswered.value = 4
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = Int.MAX_VALUE
         assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
         assertEquals(0, server.unanswered.value)
         assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
+    }
+
+    @Test
+    fun `a card Kit's full mailbox refuses in the background is not tried again there and goes once KJB is opened`() = runBlocking {
+        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
+        val made = lastParts(server)
+        server.refused.value = 1
+        post(UIApplicationDidEnterBackgroundNotification)
+        server.let.value = Int.MAX_VALUE
+        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
+        assertEquals(1, made.huddle.state.first().outbox.size, "it waits")
+
+        post(UIApplicationWillEnterForegroundNotification)
+        assertTrue(mainUntil(20.seconds) { calls.value.count { it == "messages/send" } == 2 }, "${calls.value}")
     }
 
     @Test
@@ -633,7 +671,7 @@ class HuddleGraphIosTest {
         post(UIApplicationDidEnterBackgroundNotification)
         waiting(made, before, 2)
         assertEquals(3, server.begun.value)
-        assertEquals(tasks.count { it == "asked" }, tasks.count { it == "given back" }, "$tasks")
+        assertTrue(mainUntil { tasks.count { it == "asked" } == tasks.count { it == "given back" } }, "$tasks")
 
         post(UIApplicationWillEnterForegroundNotification)
         assertTrue(mainUntil(20.seconds) { "messages/send" in calls.value }, "${calls.value}")

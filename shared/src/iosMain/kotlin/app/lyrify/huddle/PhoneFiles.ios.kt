@@ -68,8 +68,8 @@ internal class IosPhoneFiles(
     override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) { fileAt(path)?.let { full(it, size) } }
 
     override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
-        // As the library names it ([FolderSource]).
-        val name = normalize(safeName("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", ext), NormalForm.NFC)
+        // As the library names it ([FolderSource]); before it is cut, as NFC can make it longer.
+        val name = safeName(normalize("${listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { noName }}.$ext", NormalForm.NFC), ext)
         val hidden = documents / ".$name.part"
         val target = try {
             files.copy(part, hidden)

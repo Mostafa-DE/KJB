@@ -163,6 +163,14 @@ class PhoneFilesIosTest {
     }
 
     @Test
+    fun `a title that grows as it is put in one form is cut to size after it`() = runBlocking {
+        val made = mutableListOf<String>()
+        // U+09DF has 3 bytes, and 6 in NFC, which writes it as two characters.
+        assertEquals("kjb-docs:/${"\u09AF\u09BC".repeat(33)}.mp3", phone(disk = UnlockedFiles { made += it.name }).save(part, lantern.copy(title = "\u09DF".repeat(66), artist = null), "mp3"))
+        assertTrue(made.single().encodeToByteArray().size <= 255, "the hidden copy's name fits the disk: $made")
+    }
+
+    @Test
     fun `a save cut short takes the name it wrote down again while no file has it`() = runBlocking {
         val at = "kjb-docs:/Wren - Paper Lantern.mp3"
         assertEquals(at, phone().save(part, lantern, "mp3", at = at))
