@@ -107,7 +107,9 @@ data class Friend(
      */
     val lastPlayed: Long? = null,
 ) {
-    val shownName: String get() = rename ?: taken ?: name
+    /** Their name as this phone tells it to others (a Camp's list): the one they gave, or its stand-in, never your [rename]. */
+    val toldName: String get() = taken ?: name
+    val shownName: String get() = rename ?: toldName
 }
 
 /**

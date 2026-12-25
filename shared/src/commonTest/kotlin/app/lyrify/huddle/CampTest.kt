@@ -4351,6 +4351,74 @@ class CampTest {
         assertEquals("f-kit", host.view.invites.single().hostId)
     }
 
+    /** [name]'s own name for [friend], as Huddle.rename keeps it. */
+    private fun Net.rename(name: String, friend: String, to: String) =
+        change(name) { it.copy(friends = it.friends.map { one -> if (one.id == "f-$friend") one.copy(rename = to) else one }) }
+
+    @Test
+    fun `a Camp's list names people as they named themselves or by the stand-in the host keeps for them`() = runTest {
+        val net = camped { net ->
+            net.rename("wren", "kit", "Captain")
+            net.change("wren") { it.copy(friends = it.friends.map { one -> if (one.id == "f-auk") one.copy(taken = "auk 2", rename = "Boss") else one }) }
+        }
+        listOf("kit", "auk").forEach { assertEquals(setOf("kit", "auk 2"), net.from("wren", it).flatMap { state -> state.members.map { member -> member.name } }.toSet(), "every list $it got") }
+    }
+
+    @Test
+    fun `a member's new name while in a Camp reaches its list`() = runTest {
+        val net = camped()
+        net.rename("wren", "kit", "Captain")
+        net.change("wren") { it.copy(friends = it.friends.map { one -> if (one.id == "f-kit") one.copy(name = "Kestrel") else one }) }
+        wait(2_000)
+        assertEquals(listOf("Kestrel", "auk"), net.states("auk").last().members.map { it.name })
+    }
+
+    @Test
+    fun `a member that takes a Camp over lists the others as they named themselves whatever the old host's list called them`() = runTest {
+        val net = camped()
+        val kit = net["kit"]
+        net.rename("kit", "auk", "Boss")
+        val last = net.states("kit").last()
+        val older = last.copy(id = "m-older", seq = last.seq + 1, members = last.members.map { if (it.self == "s-auk") it.copy(name = "Mate") else it })
+        kit.camp.received(net.friend("kit", "wren"), older)
+        runCurrent()
+        assertEquals(listOf("kit", "Mate"), kit.view.state!!.members.map { it.name })
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(1_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        assertEquals(setOf("auk"), net.from("kit", "auk").flatMap { state -> state.members.map { it.name } }.toSet())
+    }
+
+    @Test
+    fun `the host's own words call its members what the host does and nothing it sends does`() = runTest {
+        val net = camped { net ->
+            net.rename("wren", "kit", "Captain")
+            net.rename("wren", "rook", "Cook")
+        }
+        val (wren, kit) = listOf(net["wren"], net["kit"])
+        kit.player.songs = mapOf(tinRoof.path to CampSong(ferry, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+        wren.player.mine = wren.player.mine + mapOf("h-tin" to SongRef("/storage/emulated/0/Music/Mine/Tin Roof.mp3"), "h-copper" to SongRef("/storage/emulated/0/Music/Mine/Copper Moon.mp3"))
+        assertTrue(kit.camp.askSkip())
+        runCurrent()
+        assertEquals("Captain", wren.view.asking?.name)
+        assertTrue(CampSaid.AsksToSkip("Captain") in wren.said, "${wren.said}")
+        kit.camp.bring(listOf("f-rook"))
+        runCurrent()
+        assertEquals(listOf(CampBring("f-kit", "Captain", "f-rook", "Cook")), wren.view.brings)
+        assertEquals(CampSuggested.SENT, kit.camp.suggest(tinRoof))
+        runCurrent()
+        assertEquals("Captain", wren.view.suggestions.single().name)
+        wren.camp.answerSuggestion(add = true)
+        runCurrent()
+        assertTrue(CampSaid.Added("Captain", ferry) in wren.said, "${wren.said}")
+        assertTrue(wren.camp.changeRules(CampSettings(membersAdd = true)))
+        wait(1_000)
+        assertTrue(kit.camp.add(listOf(copperMoon)), "the rule has come to Kit")
+        wait(1_000)
+        assertTrue(CampSaid.Added("Captain", bell) in wren.said, "${wren.said}")
+        assertEquals(emptyList(), net.sent.filter { sent -> listOf("Captain", "Cook").any { it in sent.message.toString() } })
+    }
+
     @Test
     fun `a host silent for 60 s hands over to the longest-present member and only that one`() = runTest {
         val net = camped()

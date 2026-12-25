@@ -26,8 +26,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * invite), Lifecycle and repeatOnLifecycle (the player's clock), withResumed (a sheet that comes back), an owner and registry of a test's own and
  * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
  * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
- * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the uses written
- * down here, and its two purpose strings aren't empty.
+ * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the data the
+ * server keeps and the uses written down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -217,7 +217,7 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `the iPhone's privacy manifest names these uses and no others`() {
+    fun `the iPhone's privacy manifest names what the server keeps and these uses and no others`() {
         // Without the DTD its first lines name, which is on Apple's server.
         val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
@@ -226,6 +226,14 @@ class SharedSourceRulesTest {
         assertEquals(
             mapOf(
                 "NSPrivacyTracking" to false,
+                "NSPrivacyCollectedDataTypes" to listOf("EmailsOrTextMessages", "DeviceID").map { type ->
+                    mapOf(
+                        "NSPrivacyCollectedDataType" to "NSPrivacyCollectedDataType$type",
+                        "NSPrivacyCollectedDataTypeLinked" to false,
+                        "NSPrivacyCollectedDataTypeTracking" to false,
+                        "NSPrivacyCollectedDataTypePurposes" to listOf("NSPrivacyCollectedDataTypePurposeAppFunctionality"),
+                    )
+                },
                 "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
             ),
             manifest,

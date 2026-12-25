@@ -169,7 +169,7 @@ class CampScreenTest {
         fun adder(view: CampView, by: String?) = campAdder(view.state!!.copy(by = by), view, me)?.let { Triple(it.name, it.key, it.you) }
         assertEquals(Triple("Wren", "s-wren", true), adder(listening, "s-wren"))
         assertEquals(Triple("Auk B", "f-auk", false), adder(listening, "s-auk"), "a friend you renamed")
-        assertEquals(Triple("moss", "s-moss", false), adder(listening, "s-moss"), "a member who is not your friend, by the host's name")
+        assertEquals(Triple("moss", "s-moss", false), adder(listening, "s-moss"), "a member who is not your friend, by the name they go by")
         assertEquals(Triple("kit", "f-kit", false), adder(listening, "s-kit"), "the host, your friend, coloured as the host's face")
         assertEquals(Triple("rook", "f-rook", false), adder(listening, "s-rook"), "a friend who left")
         assertNull(adder(listening, "s-gone"), "one who left and is not your friend")

@@ -269,7 +269,7 @@ class CampStateTest {
     }
 
     @Test
-    fun aCampQueuesRowSaysWhoAddedItsSongYouAFriendByTheNameYouCallThemElseTheHostsNameAHeartOnlyBesideOneKnown() {
+    fun aCampQueuesRowSaysWhoAddedItsSongYouAFriendByTheNameYouCallThemElseTheNameTheyGoByAHeartOnlyBesideOneKnown() {
         val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
         val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
@@ -277,7 +277,7 @@ class CampStateTest {
         assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
         assertEquals(CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"), "the host, your friend")
         assertEquals("Quillon", row("s-quill").by, "a friend you renamed")
-        assertEquals("moss", row("s-moss").by, "a member who is not your friend, by the host's name")
+        assertEquals("moss", row("s-moss").by, "a member who is not your friend, by the name they go by")
         assertEquals(CampQueueRow(bell, null, now = false, local = null), row("s-gone"), "one who left and is not your friend")
         assertEquals(CampQueueRow(bell, null, now = false, local = null), row(null), "a 4.2 host's state")
         assertFalse(row("s-kit", favourite = false).favourite)

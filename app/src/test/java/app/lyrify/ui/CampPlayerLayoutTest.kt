@@ -805,7 +805,7 @@ class CampPlayerLayoutTest {
         compose.waitForIdle()
         assertEquals(listOf(activity.getString(R.string.camp_added_by, "Aukie")), added())
         assertTrue("Auk's face on Linnet's phone", shown(CHIP, AUK_PHOTO).size > FACE_PX)
-        // Not Linnet's friend: by the host's name for them.
+        // Not Linnet's friend: by the name they go by.
         phone = linnets.first.copy(friends = listOf(wrenFriend)) to linnets.second
         compose.waitForIdle()
         assertEquals(listOf(activity.getString(R.string.camp_added_by, "Auk")), added())

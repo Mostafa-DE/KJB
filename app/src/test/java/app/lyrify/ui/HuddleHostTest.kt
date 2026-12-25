@@ -1429,17 +1429,29 @@ class HuddleHostTest {
         showing(sharedWords("huddle_paste"))
         compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
         compose.onNodeWithText(sharedWords("huddle_privacy_title")).performClick()
-        fun says(vararg parts: String) {
-            compose.waitForIdle()
-            compose.onNodeWithText(parts.joinToString(" ") { sharedWords("huddle_privacy$it") }).assertExists()
+        val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests", "_invite")
+        fun saysAllBut(vararg left: String) {
+            val said = all - left.toSet()
+            // By its whole text: one that is part of another is not taken for it.
+            fun drawn() = all.filter { compose.onAllNodes(hasText(sharedWords("huddle_privacy$it"))).fetchSemanticsNodes().isNotEmpty() }
+            runCatching { compose.waitUntil(5_000) { drawn() == said } }
+            assertEquals(said, drawn())
         }
-        says("", "_plays", "_server", "_wake", "_camp", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertExists()
-        change = { it.copy(wakesItself = false) }
-        says("", "_plays", "_server", "_wake_iphone", "_camp", "_lyrics", "_invite")
-        change = { it.copy(camp = false) }
-        says("", "_plays_no_camp", "_server", "_wake", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertDoesNotExist()
+        // Android as it is.
+        saysAllBut("_wake_iphone")
+        // The iPhone in release 1: its Camps, songs, song files and Settings on.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
+        saysAllBut("_wake")
+        // No Settings, so no word of a choice there.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = false) }
+        saysAllBut("_wake", "_copy")
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = false, songFiles = true, tools = true) }
+        saysAllBut("_wake_iphone", "_songs")
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = true, songFiles = false, tools = true) }
+        saysAllBut("_wake_iphone", "_files", "_copy")
+        // An iPhone as it is.
+        change = { it.copy(camp = false, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
+        saysAllBut("_wake", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests")
     }
 
     @Test

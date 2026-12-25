@@ -130,13 +130,19 @@ import app.lyrify.sharedui.huddle_paste
 import app.lyrify.sharedui.huddle_paste_none
 import app.lyrify.sharedui.huddle_played
 import app.lyrify.sharedui.huddle_privacy
+import app.lyrify.sharedui.huddle_privacy_address
 import app.lyrify.sharedui.huddle_privacy_camp
+import app.lyrify.sharedui.huddle_privacy_camp_files
+import app.lyrify.sharedui.huddle_privacy_camp_open
 import app.lyrify.sharedui.huddle_privacy_camp_requests
+import app.lyrify.sharedui.huddle_privacy_camp_songs
+import app.lyrify.sharedui.huddle_privacy_copy
+import app.lyrify.sharedui.huddle_privacy_files
 import app.lyrify.sharedui.huddle_privacy_invite
-import app.lyrify.sharedui.huddle_privacy_lyrics
 import app.lyrify.sharedui.huddle_privacy_plays
-import app.lyrify.sharedui.huddle_privacy_plays_no_camp
 import app.lyrify.sharedui.huddle_privacy_server
+import app.lyrify.sharedui.huddle_privacy_songs
+import app.lyrify.sharedui.huddle_privacy_tells
 import app.lyrify.sharedui.huddle_privacy_title
 import app.lyrify.sharedui.huddle_privacy_wake
 import app.lyrify.sharedui.huddle_privacy_wake_iphone
@@ -704,16 +710,24 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         val features = graph.features
         val leaves = listOfNotNull(
             Res.string.huddle_privacy,
-            if (features.camp) Res.string.huddle_privacy_plays else Res.string.huddle_privacy_plays_no_camp,
+            Res.string.huddle_privacy_songs.takeIf { features.sendSongs },
+            Res.string.huddle_privacy_files.takeIf { features.songFiles },
+            Res.string.huddle_privacy_copy.takeIf { features.songFiles && features.tools },
+            Res.string.huddle_privacy_tells,
+            Res.string.huddle_privacy_plays,
             Res.string.huddle_privacy_server,
             if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
+            Res.string.huddle_privacy_address,
             Res.string.huddle_privacy_camp.takeIf { features.camp },
-            Res.string.huddle_privacy_lyrics,
+            Res.string.huddle_privacy_camp_songs.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_open.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_files.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_requests.takeIf { features.camp },
             Res.string.huddle_privacy_invite,
         )
         HelpSheet(
             stringResource(Res.string.huddle_privacy_title),
-            *listOfNotNull(leaves.map { stringResource(it) }.joinToString(" "), stringResource(Res.string.huddle_privacy_camp_requests).takeIf { features.camp }).toTypedArray(),
+            *leaves.map { stringResource(it) }.toTypedArray(),
             onDismiss = { privacy = false },
         )
     }
