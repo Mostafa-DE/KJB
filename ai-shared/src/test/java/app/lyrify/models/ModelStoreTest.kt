@@ -154,6 +154,11 @@ class ModelStoreTest {
         assertNull(RangeResume.contentRange(null))
         assertNull(RangeResume.contentRange("items 1-2/3"))
         assertNull(RangeResume.contentRange("bytes 99-40/100"))
+        // Numbers too long to be a place in a file.
+        for (range in listOf("bytes 40-99999999999999999999/100", "bytes 99999999999999999999-99/100")) {
+            assertNull(RangeResume.contentRange(range))
+            assertTrue(RangeResume.reply(206, range, 60, offset = 40, expected = 100) is Reply.Busy)
+        }
     }
 
     @Test

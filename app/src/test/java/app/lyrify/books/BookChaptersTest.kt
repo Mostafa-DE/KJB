@@ -75,6 +75,17 @@ class BookChaptersTest {
         assertNull(chapterTime("-1:00:00.000"))
     }
 
+    @Test
+    fun `a chapter time is read only from digits that make a number, and the chapters around it are kept`() {
+        assertEquals("Arabic digits", 3_723_500L, chapterTime("\u0661:\u0660\u0662:\u0660\u0663.\u0665"))
+        val ogg = listOf<Metadata.Entry>(
+            VorbisComment("CHAPTER001", "00:00:00.000"), VorbisComment("CHAPTER002", "00:00:0\uD835\uDFD2.000"),
+            VorbisComment("CHAPTER003", "\uD835\uDFCE:00:05.000"), VorbisComment("CHAPTER004", "00:0\uD835\uDFCE:06.000"),
+            VorbisComment("CHAPTER005", "00:00:07.\uD835\uDFD3"), VorbisComment("CHAPTER006", "00:00:08.000"),
+        )
+        assertEquals(listOf(Chapter(0, 8_000, null), Chapter(8_000, 12_000, null)), chaptersOf(ogg, 12_000))
+    }
+
     // Media3's entries
 
     private fun frame(id: String, start: Int, end: Int, title: String?): ChapterFrame =
