@@ -84,16 +84,16 @@ class PushAddress(
             val gone = huddle.partings
             val done = check(whileKept)
             if (done && whileKept) return
-            withTimeoutOrNull(if (done) Long.MAX_VALUE else wait) {
-                huddle.state.first { huddle.partings != gone || (it.friends.isNotEmpty() to it.push) != key }
-            }
+            val changed: suspend () -> Unit = { huddle.state.first { huddle.partings != gone || (it.friends.isNotEmpty() to it.push) != key } }
+            // No time limit once done: off the main thread the iPhone wakes ten times a second for as long as one runs.
+            if (done) changed() else withTimeoutOrNull(wait) { changed() }
             wait = if (done) RETRY_MS else (wait * 2).coerceAtMost(RETRY_MAX_MS)
         }
     }
 
     /**
      * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
-     * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
+     * made, once Firebase runs; then, with friends as the try began, the address Firebase has now is told ([Huddle.setPush], nothing when
      * it is the one told) and the outbox posted, so a profile the server did not take is sent with [keep]'s waits
      * (council c2 round 4). False when the old address could not be deleted, or, with friends, Firebase gave none, it could
      * not be written or the server did not answer. [whileKept] ([newToken]'s retry): done once none is kept, as [keep]

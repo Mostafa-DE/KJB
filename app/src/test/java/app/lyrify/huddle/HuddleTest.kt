@@ -3430,6 +3430,7 @@ class HuddleTest {
         assertTrue("the same address again tells nobody", wren.setPush(push()))
         assertTrue("kept meanwhile, as Firebase told it by itself", wren.setPush(push(), over = HuddleState()))
         assertFalse("another kept since it was asked for", wren.setPush(push(2), over = HuddleState()))
+        assertFalse("a friend went since it was asked for", wren.setPush(push(2), gone = wren.partings - 1))
         assertEquals(push(), wrenState.now.push)
         assertEquals(sends, server.requests.count { it == "send" })
 

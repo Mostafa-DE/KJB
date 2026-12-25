@@ -191,7 +191,9 @@ class SharedSourceRulesTest {
 
         // One answer held, the last one asked for: the try before has given up.
         assertTrue("private var registering: ((KotlinBoolean) -> Void)?" in firebase)
-        assertTrue("self.registering = answer" in firebase.substringAfter("func register(").substringBefore("\n    }\n"))
+        val register = firebase.substringAfter("func register(").substringBefore("\n    }\n")
+        assertTrue("self.registering = answer" in register)
+        assertEquals("asked for, given at once, or held: nowhere else", 3, Regex("""\banswer\b""").findAll(register).count())
         assertTrue(come, come.trimEnd().endsWith("registering?(KotlinBoolean(bool: token != nil)) registering = nil"))
     }
 

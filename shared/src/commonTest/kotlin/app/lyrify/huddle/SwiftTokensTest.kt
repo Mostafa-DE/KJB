@@ -12,6 +12,7 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -416,5 +417,22 @@ class SwiftTokensTest {
         advanceTimeBy(60 * 60_000)
         assertEquals("delete", asked.last(), "not deleted")
         assertEquals(1, asked.count { it == "delete" })
+    }
+
+    @Test
+    fun `an address made and told is kept with no timer running`() = runTest {
+        held.value = held.value.copy(friends = listOf(friend("Kit")))
+        val huddle = huddle()
+        val keeper = launch { PushAddress(huddle, tokens, backgroundScope).keep() }
+        runCurrent()
+        assertEquals("wren-1", held.value.push)
+        // Asked for again only once a time limit ran out, however long: over then, or this would never end.
+        token = {
+            keeper.cancel()
+            null
+        }
+        advanceUntilIdle()
+        assertEquals(0, currentTime, "a timer ran")
+        keeper.cancel()
     }
 }

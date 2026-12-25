@@ -691,7 +691,8 @@ class Huddle(
 
     /**
      * The friends gone in this run of KJB, counted as each goes: an address asked for before the last one went is asked for
-     * again ([setPush]), which the state alone does not show when none is kept before and after.
+     * again ([setPush]), which the state alone does not show when none is kept before and after. It may count too
+     * many (a change tried again, or not written), never too few.
      */
     @Volatile
     var partings: Int = 0
