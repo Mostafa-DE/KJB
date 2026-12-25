@@ -855,21 +855,24 @@ class AppShellTest {
                         TourShell(nav, songs = true, bar = false, ownSong = false)
                     }
                     BackHandler(enabled = beside) { beside = false }
+                    if (beside) Text("Beside")
                 }
             }
         }
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
-        fun back() {
-            repeat(3) { compose.mainClock.advanceTimeByFrame() }
-            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        fun drawn(words: String) = compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty()
+        fun waits(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            done()
         }
         // It was there before the tour began.
         compose.runOnUiThread { tour.start() }
-        back()
-        assertFalse("Back is not its own", beside)
+        waits("the tour shows") { drawn(sharedWords("tour_skip")) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waits("Back is its own") { !drawn("Beside") }
         assertNotNull("Back skipped the tour under it", tour.state)
-        back()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         assertNull(tour.state)
         assertEquals("the shell took Back under the tour", 0, shell)
     }
