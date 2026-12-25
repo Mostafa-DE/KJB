@@ -83,10 +83,14 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
@@ -108,11 +112,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -1409,26 +1416,42 @@ class HuddleHostTest {
     }
 
     @Test
-    fun aSendFromAnAsksNotificationThatDoesNotGoSaysSoAndTheNotificationStays() {
+    fun anAskThatWaitsShowsItsNotificationAndASendOfItThatDoesNotGoSaysSo() {
         val activity = compose.activity
+        val wma = song("Music/Made up/Made-up Tide.wma", title = tideCard.title, artist = tideCard.artist, album = tideCard.album, durationMs = tideCard.durationMs)
         shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
-        // A friend of this test alone: their ask stays in the song files' book.
-        val rook = wren.copy(id = "f-rook-asks", name = "Rook")
-        val want = Message.CampSignal("m-want", 1, null, CampSignalType.WANT, song = tideCard)
-        inTime("the ask") {
-            HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(rook)) }
-            // The library can't be read here, so the ask waits, and its Send can't go.
-            HuddleGraph.files(activity).received(rook, want)
-            HuddleGraph.push(activity).received(rook, want)
+        fun asked(name: String) = notifications.allNotifications.filter { it.extras.getString(Notification.EXTRA_TITLE) == activity.getString(R.string.huddle_file_wants, name, tideCard.title) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun library(read: SongsRead) = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(read), flowOf(Settings()), scope))
+        /** A friend of this test alone, as their ask can stay in the song files' book. Nothing can be sealed for them, so nothing goes to a server. */
+        fun asks(name: String) = wren.copy(id = "f-asks-$name", name = name, outKey = "k").also { friend ->
+            val want = Message.CampSignal("m-want", 1, null, CampSignalType.WANT, song = tideCard)
+            inTime("$name's ask") {
+                HuddleFiles.of(activity).change { it.copy(name = "Kit", friends = it.friends + friend) }
+                HuddleGraph.files(activity).received(friend, want)
+                HuddleGraph.push(activity).received(friend, want)
+            }
         }
-        fun asked() = notifications.allNotifications.filter { it.extras.getString(Notification.EXTRA_TITLE) == activity.getString(R.string.huddle_file_wants, "Rook", tideCard.title) }
-        val send = asked().single().actions.first()
-        assertEquals(activity.getString(R.string.huddle_file_send_again), send.title.toString())
-        send.actionIntent.send()
-        runCatching { pumped(10_000) { ShadowToast.shownToastCount() > 0 } }
-        assertEquals(sharedWords("huddle_file_not_sent"), ShadowToast.getTextOfLatestToast())
-        assertEquals("there to be tried again", 1, asked().size)
+        val before = library(SongsRead.Unavailable("made up: no All files access"))
+        try {
+            asks("Rook")
+            val send = asked("Rook").single().actions.first()
+            assertEquals(activity.getString(R.string.huddle_file_send_again), send.title.toString())
+            // Read now, and a song no KJB plays.
+            library(SongsRead.Songs(listOf(wma)))
+            send.actionIntent.send()
+            runCatching { pumped(10_000) { ShadowToast.shownToastCount() > 0 } }
+            assertEquals(sharedWords("huddle_file_not_sent"), ShadowToast.getTextOfLatestToast())
+            assertEquals("there to be tried again", 1, asked("Rook").size)
+            // Asked for once the library is read, it is answered at once: nothing to choose.
+            val auk = asks("Auk")
+            assertEquals("Auk's notification", 0, asked("Auk").size)
+            assertEquals("Auk's ask", emptyList<ResendAsk>(), HuddleGraph.files(activity).asks.value.filter { it.friendId == auk.id })
+        } finally {
+            LibraryGraph.putRepository(before)
+            scope.cancel()
+        }
     }
 
     @Test

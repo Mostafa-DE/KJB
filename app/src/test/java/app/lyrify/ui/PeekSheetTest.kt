@@ -949,7 +949,8 @@ class PeekSheetTest {
             drawn("Made-up $ext", 0 to 0)
             assertEquals(ext, 1, compose.onAllNodes(hasContentDescription(toAuk)).fetchSemanticsNodes().size)
         }
-        // To Wren, whose KJB takes files: the card alone goes, and no file is asked for once Undo is gone.
+        // To Wren, whose KJB takes files: it goes as a card (nothing can be sealed with Wren's made-up key, so none goes out),
+        // and no file is asked for once the message is gone.
         compose.onNode(hasContentDescription(sharedWords("huddle_send_to", "Wren"))).performSemanticsAction(SemanticsActions.OnClick)
         runCatching {
             compose.waitUntil(5_000) {
@@ -957,7 +958,7 @@ class PeekSheetTest {
                 toasts.current != null
             }
         }
-        assertEquals(sharedWords("huddle_sent", "Wren"), toasts.current?.toast?.text)
+        assertEquals(sharedWords("lib_not_saved"), toasts.current?.toast?.text)
         compose.runOnIdle { toasts.current?.dismiss() }
         runCatching {
             compose.waitUntil(1_000) {
