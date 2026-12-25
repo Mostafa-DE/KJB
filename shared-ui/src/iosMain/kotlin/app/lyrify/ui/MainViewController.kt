@@ -8,7 +8,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -39,6 +43,7 @@ import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.IosSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -142,7 +147,23 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                     LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
                                     val page = shown.stack.lastOrNull()
                                     if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
-                                        DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
+                                        DockTab.LIBRARY -> {
+                                            // For the person already on it. A look gives no answer: the ring stays long enough to be seen.
+                                            var looking by remember { mutableStateOf(false) }
+                                            LaunchedEffect(looking) {
+                                                if (!looking) return@LaunchedEffect
+                                                IosLibraryGraph.graph().repository.look()
+                                                delay(LOOK_SHOWS_MS)
+                                                looking = false
+                                            }
+                                            val pulled = rememberPullToRefreshState()
+                                            PullToRefreshBox(
+                                                isRefreshing = looking,
+                                                onRefresh = { looking = true },
+                                                state = pulled,
+                                                indicator = { PullToRefreshDefaults.Indicator(pulled, looking, Modifier.align(Alignment.TopCenter).statusBarsPadding()) },
+                                            ) { LibraryPage(onAddMusic = { addMusic = true }) }
+                                        }
                                         DockTab.PLAYLISTS -> PlaylistsPage()
                                         DockTab.SEARCH -> SearchPage()
                                         DockTab.HUDDLE -> HuddlePage(onBack = null)
@@ -188,6 +209,9 @@ internal fun IosApp(dock: List<DockItemSetting>) {
         }
     }
 }
+
+/** How long the ring of a pulled-down Library turns. */
+private const val LOOK_SHOWS_MS = 600L
 
 /** The screen of [page] on the iPhone; null while it has none, no `else`, so a new page has to be placed here. */
 private fun screenOf(page: Page): (@Composable () -> Unit)? = when (page) {
