@@ -2,11 +2,14 @@
 
 package app.lyrify.library
 
+import app.lyrify.lyrics.EmbeddedLyrics
+import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.player.BackgroundTasks
 import app.lyrify.player.fixture
 import app.lyrify.player.wav
 import app.lyrify.settings.Settings
 import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.TagFixtures
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CompletableDeferred
@@ -34,6 +37,7 @@ import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
+import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
 import platform.Foundation.NSCocoaErrorDomain
@@ -267,6 +271,23 @@ class MusicImportIosTest {
         assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions, Mira Solen, 1, 2021", song.run { "$title, $artist, $album, $albumArtist, $track, $year" })
         assertTrue(song.durationMs in 1_900..2_200, "${song.durationMs}")
         assertNotNull(PayloadHash.of(file))
+        assertContentEquals(assertNotNull(AvTagReader().artwork(tagged / "paper-comet-v23.mp3")), AvTagReader().artwork(file))
+        assertEquals(assertNotNull(EmbeddedLyrics.read(tagged / "paper-comet-v23.mp3")), EmbeddedLyrics.read(file))
+    }
+
+    @Test
+    fun `an MP3 without a title or an artist gets the Music app's and keeps its other tags`() = runBlocking<Unit> {
+        fun text(id: String, text: String) = LyricsTagFixtures.frame(id, byteArrayOf(0) + text.encodeToByteArray(), version = 3)
+        // The comet's audio, between its ID3v2 and its ID3v1 tag.
+        val audio = FileSystem.SYSTEM.read(tagged / "paper-comet-v23.mp3") { readByteArray() }.let { it.copyOfRange(995, it.size - 128) }
+        FileSystem.SYSTEM.write(temporary / "untitled.mp3") { write(TagFixtures.id3v2(text("TALB", "Tides") + text("TRCK", "3/12") + text("TPOS", "1/2") + text("TCON", "(17)") + text("TYER", "1999")) + audio) }
+
+        val import = import()
+        import.addSongs(listOf(MusicAppSong(7u, "Tide Bell", "Wren", 2_000, NSURL.fileURLWithPath("$temporary/untitled.mp3"))))
+
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+        val song = (AvTagReader().read(temporary / "library/Wren - Tide Bell.m4a", listed(1).single(), 10_000) as TagsRead.Read).song
+        assertEquals("Tide Bell, Wren, Tides, null, 3, 1, 1999, Rock", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" })
     }
 
     @Test
@@ -325,24 +346,22 @@ class MusicImportIosTest {
             override fun get(index: Int): Double = index % 100 / 200.0
         }
         wav(temporary / "tone.wav", 44_100, tone)
-        val sessions = mutableListOf<AVAssetExportSession>()
+        // Encoded, which takes a while: iOS passes a WAV on as it is, too fast to stop.
+        val session = assertNotNull(AVAssetExportSession.exportSessionWithAsset(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), AVAssetExportPresetAppleM4A)).apply {
+            outputURL = NSURL.fileURLWithPath("$temporary/tone.m4a")
+            outputFileType = AVFileTypeAppleM4A
+        }
         suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
             withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
-            "not $what: ${sessions.map { "${it.presetName}, status ${it.status}, ${it.progress} done" }}",
+            "not $what: status ${session.status}, ${session.progress} done",
         )
-        val running = launch {
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / "tone.m4a") { session ->
-                sessions += session
-                MusicImport.exported(session)
-            }
-        }
-        // A WAV can't be passed on, so iOS encodes it.
-        waitFor("encoding") { sessions.any { it.presetName == AVAssetExportPresetAppleM4A && it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
+        val running = launch { MusicImport.exported(session) }
+        waitFor("encoding") { session.status == AVAssetExportSessionStatusExporting && session.progress > 0f }
         running.cancel()
         waitFor("stopped") { running.isCompleted }
-        waitFor("ended by iOS") { sessions.last().status != AVAssetExportSessionStatusExporting }
+        waitFor("ended by iOS") { session.status != AVAssetExportSessionStatusExporting }
 
-        assertEquals(AVAssetExportSessionStatusCancelled, sessions.last().status)
+        assertEquals(AVAssetExportSessionStatusCancelled, session.status)
     }
 
     @Test
