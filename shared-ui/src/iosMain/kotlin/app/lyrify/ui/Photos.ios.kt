@@ -127,12 +127,22 @@ internal const val COVERS_KEPT = 32
  */
 internal const val COVER_CLAIM_MAX = 1024
 
-private fun coverPicture(jpeg: ByteArray): ImageBitmap? {
-    if (jpeg.isEmpty()) return null
-    val data = jpeg.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), jpeg.size.convert()) } ?: return null
+private fun coverPicture(jpeg: ByteArray): ImageBitmap? =
+    pictureIn(jpeg, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } }
+
+/** The cover in a song's file or its folder's picture, [bytes], its longer side at most [px]; null for no picture, or a header claiming over [COVER_PIXELS_MAX]. */
+internal fun songCover(bytes: ByteArray, px: Int): ImageBitmap? =
+    pictureIn(bytes, turned = true) { shorter, longer -> if (shorter.toLong() * longer > COVER_PIXELS_MAX) null else min(longer, px) }
+
+/** 8000 x 8000: 256 MB should ImageIO hold it whole while it scales it, and [FileCovers] scales one at a time. */
+internal const val COVER_PIXELS_MAX = 64_000_000L
+
+private fun pictureIn(bytes: ByteArray, turned: Boolean, side: (shorter: Int, longer: Int) -> Int?): ImageBitmap? {
+    if (bytes.isEmpty()) return null
+    val data = bytes.usePinned { CFDataCreate(null, it.addressOf(0).reinterpret(), bytes.size.convert()) } ?: return null
     val source = CGImageSourceCreateWithData(data, null)
     CFRelease(data)
-    return source?.let { picture(it, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } } }
+    return source?.let { picture(it, turned, side) }
 }
 
 /**
