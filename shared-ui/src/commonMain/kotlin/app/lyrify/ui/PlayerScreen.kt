@@ -451,7 +451,7 @@ private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: Lyri
         ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = ui })
     }
     menu?.let { opened ->
-        val about = if (opened.item.uid == ui.item.uid) ui else ui.copy(item = opened.item, song = opened.song, opened = opened.opened)
+        val about = ui
         val path = about.item.song.path
         val book = knownBookPart(path, about.library)
         val lyrics = if (about === ui) lyricsShare else if (book != false) null else LocalUiGraph.current.rememberLyricsShare(path, LocalLedger.current.value.entries[path])

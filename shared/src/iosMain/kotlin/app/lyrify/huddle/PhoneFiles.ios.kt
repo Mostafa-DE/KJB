@@ -186,8 +186,6 @@ internal class IosPhoneFiles(
         try {
             val bytes = LrcFormat.encode(text)
             writeSynced(files, hidden, bytes)
-            // So it goes when its song is deleted.
-            keepOrigin(hidden, FolderSource.lyricsMark(audio, bytes))
             if (!moveWithoutReplacing(hidden, sidecar)) phoneLog("song file: its lyrics not written (some there)")
         } catch (e: IOException) {
             phoneLog("song file: its lyrics not written (${e::class.simpleName})")
