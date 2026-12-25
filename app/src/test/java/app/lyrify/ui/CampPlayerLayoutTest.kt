@@ -4993,6 +4993,61 @@ class CampPlayerLayoutTest {
     /** Huddle's sends in [inTheAppsCamp]: each mailbox and the sealed message put in it. */
     private val sent = CopyOnWriteArrayList<Pair<String, String>>()
 
+    /** A probe, never to land: what is left on screen once the first of two friends' asks is put away. */
+    @Test
+    fun probeTwoFriendsAskAndTheFirstIsPutAway() {
+        val kit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit")
+        val view = HuddleGraph.camp(compose.activity).view
+        val auks = sharedWords("camp_asks_join", "Auk")
+        val kits = sharedWords("camp_asks_join", "Kit")
+        val settle = {
+            repeat(3) {
+                compose.waitForIdle()
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.mainClock.advanceTimeBy(1_000)
+            }
+            compose.waitForIdle()
+        }
+        val away = { way: String, title: String ->
+            when (way) {
+                "content" -> compose.onNodeWithText(title).performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+                "handle" -> compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
+                "scrim" -> compose.onNode(hasContentDescription("Close sheet")).performSemanticsAction(SemanticsActions.OnClick)
+                "back" -> (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
+                else -> compose.onNode(hasText(compose.activity.getString(R.string.camp_not_now)) and hasClickAction()).performClick()
+            }
+            settle()
+        }
+        val found = mutableListOf<String>()
+        inTheAppsCamp(listOf(friend, kit)) {
+            compose.setContent { Shell(1f) { CampAnswerSheets(rememberCampView()) } }
+            for (way in listOf("button", "content", "handle", "scrim", "back", "button then content")) {
+                camp(CampView(CampPhase.HOSTING, "Y2FtcC1vbmUtMTIzNDU2Nw", knocks = listOf(CampKnock("f-auk", "Auk"), CampKnock("f-kit", "Kit"))))
+                compose.waitUntil(10_000) { compose.onAllNodes(hasText(auks)).fetchSemanticsNodes().isNotEmpty() }
+                settle()
+                away(way.substringBefore(" then"), auks)
+                if (" then" in way) away("content", kits)
+                val left = view.value.knocks.map { it.name }
+                val nodes = compose.onAllNodes(hasText(kits)).fetchSemanticsNodes()
+                val seen = nodes.map { "${it.boundsInWindow} in a root of ${it.root?.semanticsOwner?.rootSemanticsNode?.size}" }
+                val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
+                val window = dialog?.window
+                val flags = window?.attributes?.flags ?: 0
+                val takesTaps = flags and (android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0
+                found += "PROBE $way: still asking $left; Kit's ask $seen; window up ${dialog?.isShowing}, ${window?.decorView?.width} x ${window?.decorView?.height}, takes every tap $takesTaps"
+                if (dialog?.isShowing == true) {
+                    (dialog as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
+                    settle()
+                    found += "PROBE $way, then Back: still asking ${view.value.knocks.map { it.name }}, window up ${dialog.isShowing}"
+                }
+                camp(CampView())
+                settle()
+            }
+        }
+        found.forEach(::println)
+        assertEquals("a probe: read its lines", emptyList<String>(), found)
+    }
+
     /** Made in [inTheAppsCamp]: a friend request's slot waits for this, the server's answer. */
     private var creating = CompletableDeferred(Unit)
 
