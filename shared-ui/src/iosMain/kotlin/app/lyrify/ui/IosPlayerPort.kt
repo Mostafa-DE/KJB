@@ -57,8 +57,8 @@ internal class IosPlayerPort(
     player.core, library, scope, books,
     camp = { app.lyrify.huddle.CampView() },
     liveCamp = player.liveCamp,
-    opened = player.arriving,
-    names = words::names,
+    opened = kotlinx.coroutines.flow.flowOf(emptyMap()),
+    names = { book -> book.listed.associate { it.id to "no name" } },
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {

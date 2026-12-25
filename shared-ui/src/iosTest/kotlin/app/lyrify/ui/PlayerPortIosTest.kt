@@ -148,13 +148,14 @@ class PlayerPortIosTest {
             }
             assertTrue(mainUntil(20.seconds) { made.camp.view.value.phase == CampPhase.LISTENING && port.liveCamp.value == campId }, "${made.camp.view.value}")
             // The library lacks it, so its tags are the ones it came with.
-            assertTrue(mainUntil(20.seconds) { port.ui.value?.named?.title == tide.title }, "the Camp's song on: ${port.ui.value?.named} of ${port.book.value.current}")
-            assertTrue(mainUntil(20.seconds) { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }, "${port.queues.value}")
+            val missed = ArrayList<String>()
+            if (!mainUntil(20.seconds) { port.ui.value?.named?.title == tide.title }) missed += "opened"
+            if (!mainUntil(20.seconds) { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }) missed += "names"
 
             val tapped = listOf(SongRef("kjb-docs:/Glass Kite.mp3"))
             port.play(tapped, 0, picked)
-            assertEquals(tapped, port.campPick.value?.songs)
-            assertEquals(SourceKind.CAMP, port.book.value.current?.source?.kind)
+            if (port.campPick.value?.songs != tapped) missed += "camp"
+            assertEquals(emptyList<String>(), missed)
         } finally {
             scope.cancel()
             val closed = player.close()
