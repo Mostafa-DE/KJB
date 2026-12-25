@@ -3,7 +3,9 @@
 // or Android imports in commonMain (SharedSourceRulesTest). AGP 9 lets no module apply both KMP and
 // com.android.application, hence the Android-KMP library plugin.
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -24,7 +26,29 @@ kotlin {
     }
     // Phones, and the simulator for CI's tests only. The iPhone's framework is :shared-ui's.
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        // The import's tests run last, in a booted simulator: a standalone test process has none of iOS's servers (file
+        // coordination). The others stay standalone, which is much faster.
+        val served = "app.lyrify.library.MusicImportIosTest.*"
+        val main = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64Test") { filter.excludeTestsMatching(served) }
+        testRuns.create("booted")
+        val booted = tasks.named<KotlinNativeSimulatorTest>("iosSimulatorArm64BootedTest") {
+            device.set(main.flatMap { it.device })
+            filter.includeTestsMatching(served)
+            // The workflow lists the main run's report only.
+            testLogging.events("passed", "skipped", "failed")
+            testLogging.showStandardStreams = true
+            standalone.set(false)
+            val simulator = device
+            doFirst {
+                val boot = ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").inheritIO().start()
+                val ended = boot.waitFor(10, TimeUnit.MINUTES)
+                if (!ended) boot.destroyForcibly()
+                check(ended && boot.exitValue() == 0) { "the simulator didn't boot" }
+            }
+        }
+        main.configure { finalizedBy(booted) }
+    }
 
     // From the first expect class (SecureRandom): quiets the Beta warning (KT-61573).
     compilerOptions {
