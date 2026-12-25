@@ -352,9 +352,11 @@ class PayloadHashTest {
     fun `a WAV or AIFF or AAC that is not whole and any other file has no sound of its own`() {
         val cut = wav().let { it.copyOf(it.size / 2) }
         val noSound = chunk("RIFF", "WAVE".encodeToByteArray() + chunk("LIST", ByteArray(40), true), true)
-        val files = listOf("cut.wav" to cut, "no sound.wav" to noSound, "unfinished.wav" to wav(audio = ByteArray(0)) + ByteArray(90), "unfinished.aiff" to aiff(audio = ByteArray(0)) + ByteArray(90), "aiff.wav" to aiff(), "wav.aiff" to wav(), "empty.wav" to ByteArray(0), "text.aac" to "not audio".encodeToByteArray(),
+        val noLength = chunk("FORM", "AIFF".encodeToByteArray() + chunk("COMM", ByteArray(18), false) + chunk("SSND", ByteArray(0), false), false)
+        val files = listOf("cut.wav" to cut, "no sound.wav" to noSound, "unfinished.wav" to wav(audio = ByteArray(0)) + ByteArray(90),
+            "unfinished.aiff" to aiff(audio = ByteArray(0)) + ByteArray(90), "no length.aiff" to noLength + ByteArray(90), "aiff.wav" to aiff(), "wav.aiff" to wav(), "empty.wav" to ByteArray(0), "text.aac" to "not audio".encodeToByteArray(),
             "layer 3.aac" to mp3(), "a.mp3" to wav(), "a.lrc" to wav())
-        for ((name, bytes) in files) assertNull(file(name, bytes).let { path -> PayloadHash.sound(name, { PayloadHash.handle(path) }) }, name)
+        assertEquals(emptyList(), files.filter { (name, bytes) -> file(name, bytes).let { path -> PayloadHash.sound(name, { PayloadHash.handle(path) }) } != null }.map { it.first })
         assertNull(PayloadHash.sound("missing.wav", { PayloadHash.handle(folder / "missing.wav") }))
     }
 
