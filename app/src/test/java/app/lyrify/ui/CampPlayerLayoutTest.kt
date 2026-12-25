@@ -5241,7 +5241,10 @@ class CampPlayerLayoutTest {
         // Greyed, a tap on each does nothing; a seek button offers TalkBack none either.
         val seeks = listOf(sharedPlural("player_back_seconds", 30, "30"), sharedPlural("player_forward_seconds", 10, "10"))
         for (label in seeks + activity.getString(R.string.player_play)) button(label).assertIsNotEnabled().performTouchInput { click() }
+        compose.waitForIdleAnyTime()
         compose.runOnIdle { assertEquals(emptyList<String>(), asked) }
+        // A seek goes to the Camp here, which would say that Kit controls.
+        assertNull("a greyed seek says nothing", toasts.current?.toast?.text)
         for (label in seeks) button(label).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         // The heart and More name no song's action: there is none.
         val waits = compose.onAllNodes(hasContentDescription(sharedWords("camp_wait_download")) and inPlayer)
