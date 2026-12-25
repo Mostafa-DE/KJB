@@ -135,7 +135,7 @@ class ExtrasDriver(
         if (song.inBook || inCamp) return
         // At a place already: a bookmark's jump, a song held by its part, or the queue's own place, as a restart brings it.
         val placed = jump || extras.state.value.part?.path == song.path || !natural && lastMs >= FROM_THE_START_MS
-        if (placed) extras.chose(song.path) else extras.heard(song.path)
+        if (placed) extras.chose(song.song) else extras.heard(song.path)
         // Not a new play: a lap, or a park at the start.
         if (placed || lap || parked) return
         waits = !extras.readable
@@ -159,11 +159,11 @@ class ExtrasDriver(
         if (!waits || !extras.readable) return
         waits = false
         val was = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
-        extras.chose(was.path)
+        extras.chose(was.song)
         // Named again: its length and its new path may be known only since the library was read, and a later pause keeps its place by that path.
         val song = songOf(was.uid) ?: was
         current = song
-        extras.chose(song.path)
+        extras.chose(song.song)
         if (extras.state.value.part?.path != song.path) resume(song, startMs = 0, natural = false)
     }
 
@@ -179,7 +179,7 @@ class ExtrasDriver(
 
     /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part); not in a Camp. */
     fun seeked(toMs: Long) {
-        if (!inCamp && abs(toMs - lastMs) > OWN_SEEK_MS) current?.let { extras.chose(it.path) }
+        if (!inCamp && abs(toMs - lastMs) > OWN_SEEK_MS) current?.let { extras.chose(it.song) }
         lastMs = toMs
         val part = extras.state.value.part?.takeIf { it.path == current?.path && !inCamp } ?: return
         loopTo(part, toMs)?.let {

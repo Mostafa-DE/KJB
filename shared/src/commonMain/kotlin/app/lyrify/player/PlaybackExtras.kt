@@ -402,7 +402,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     private val writing = Mutex()
 
     /** The songs the person went to a place in ([chose]), by path. */
-    private val chosen = HashSet<String>()
+    private val chosen = HashMap<String, SongRef>()
 
     /** The songs started from their start before their places could be read ([heard]), by path. */
     private val unplaced = HashSet<String>()
@@ -440,7 +440,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             // What was set meanwhile first: under a moved song's old path it would lose to the kept place.
             followNow()
             // The library may know songs by new paths already, as the player may since: a song started or loaded goes by both.
-            val library = library?.value
+            val library = followed
             val follow = (library?.let(stored::followLibrary) ?: stored).withoutPlaces(finished)
             val gone = played || loaded != null && loaded != stored.part?.path && loaded != follow.part?.path
             readable = true
@@ -464,11 +464,16 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         libraries.collect { followNow() }
     }
 
-    /** The state after the library as it is now: a song can start by its new path, or a late read end, before [followLibrary] hears of it. */
+    /**
+     * The state and the places the person went to, after the library as it is now: a song can start by its new path, or a
+     * late read end, before [followLibrary] hears of it.
+     */
     fun followNow() {
         val read = library?.value?.takeIf { it !== followed } ?: return
         followed = read
         change { it.followLibrary(read) }
+        val songs = (read as? LibraryState.Ready)?.library ?: return
+        chosen += chosen.values.mapNotNull { songs.resolver.find(it)?.ref }.associateBy(SongRef::path)
     }
 
     /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */
@@ -476,10 +481,10 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         if (readable) unplaced -= path else if (path !in chosen) unplaced += path
     }
 
-    /** The person went to a place in the song at [path] (a seek, a bookmark, its part): the kept place does not take it from there. */
-    fun chose(path: String) {
-        chosen += path
-        unplaced -= path
+    /** The person went to a place in [song] (a seek, a bookmark, its part): the kept place does not take it from there. */
+    fun chose(song: SongRef) {
+        chosen[song.path] = song
+        unplaced -= song.path
     }
 
     /** The song at [path] was heard to its end: a place kept before is not taken any more, also when it is read only later. */
