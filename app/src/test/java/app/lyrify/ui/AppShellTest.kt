@@ -15,6 +15,7 @@ import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,6 +46,7 @@ import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -1026,6 +1028,90 @@ class AppShellTest {
         compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
+    }
+
+    private fun said(what: SemanticsMatcher) = compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+
+    /** A back swipe from the left edge, moved halfway. */
+    private fun halfABackSwipe() {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun whatIsUnderAnOpenViewOfTheRealShellSaysNothingAndIsBackAsTheViewCloses() {
+        val track = CurrentTrack("Harbour Glass", "Rook", player = Player("app.example.player", "Example Player"))
+        showShell(Tour(), track)
+        val bar = hasContentDescription("Open what plays in Example Player, Harbour Glass")
+        val close = hasContentDescription(compose.activity.getString(R.string.companion_close))
+        /** Library's song, its tab on the dock and the Now bar, then the view. */
+        fun said() = listOf(hasContentDescription("Paper Lantern, Wren", substring = true), hasContentDescription("Library") and isSelectable(), bar, close).map(::said)
+        val pages = listOf(true, true, true, false)
+        val view = listOf(false, false, false, true)
+        compose.waitUntil("the shell shows", 10_000) { said() == pages }
+        compose.onNode(bar).performClick()
+        compose.waitForIdle()
+        assertEquals("under the view", view, said())
+        halfABackSwipe()
+        assertEquals("under a back swipe", view, said())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        assertEquals("after a back swipe given up", view, said())
+        halfABackSwipe()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals("after a back swipe", pages, said())
+        compose.onNode(bar).performClick()
+        compose.waitForIdle()
+        assertEquals("under the view again", view, said())
+        compose.mainClock.autoAdvance = false
+        compose.onNode(close).performClick()
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("while the view still leaves", listOf(true, true, true, true), said())
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("closed", pages, said())
+    }
+
+    @Test
+    fun aViewUnderAnotherOrUnderAPageABackSwipeTakesSaysNothing() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY).show(FullScreen.Player).show(FullScreen.FullLyrics))
+        var preview by mutableStateOf(emptyList<FullScreen>())
+        val drawn = mutableSetOf<FullScreen>()
+        compose.setContent {
+            LyrifyTheme {
+                SharedTransitionLayout {
+                    ViewLayers(nav.state.views, preview, barOnScreen = false, remember { BackSwipe() }, reduced = false, remember { Kept(0f) }) { view ->
+                        DisposableEffect(view) {
+                            drawn += view
+                            onDispose { drawn -= view }
+                        }
+                        Text(if (view == FullScreen.Player) "The player" else "The lyrics")
+                    }
+                }
+            }
+        }
+        /** Whether the player and the lyrics are drawn, and whether each is said. */
+        fun views(): Pair<Set<FullScreen>, List<Boolean>> {
+            compose.waitForIdle()
+            return drawn.toSet() to listOf(said(hasText("The player")), said(hasText("The lyrics")))
+        }
+        assertEquals("under the lyrics", setOf(FullScreen.Player, FullScreen.FullLyrics) to listOf(false, true), views())
+        compose.runOnUiThread { nav.close(FullScreen.FullLyrics) }
+        assertEquals("the lyrics closed", setOf<FullScreen>(FullScreen.Player) to listOf(true, false), views())
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        assertEquals("both closed", emptySet<FullScreen>() to listOf(false, false), views())
+        compose.runOnUiThread { preview = listOf(FullScreen.Player) }
+        assertEquals("under the page a swipe takes", setOf<FullScreen>(FullScreen.Player) to listOf(false, false), views())
+        compose.runOnUiThread {
+            nav.show(FullScreen.Player)
+            preview = emptyList()
+        }
+        assertEquals("back on the player", setOf<FullScreen>(FullScreen.Player) to listOf(true, false), views())
     }
 
     /** An icon is drawn on another thread: the main looper runs until it is back. */

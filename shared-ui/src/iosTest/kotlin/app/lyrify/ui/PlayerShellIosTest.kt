@@ -26,6 +26,11 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
@@ -525,6 +530,76 @@ class PlayerShellIosTest {
             tap(hasContentDescription("Back") and onScreen)
         }
         waitFor(links)
+    }
+
+    @Test
+    fun whatThePlayerLiesOverSaysNothingToVoiceOverAndIsBackAsItCloses() = runComposeUiTest {
+        val edge = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(edge) }
+        }
+        val graph = graph()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) { IosApp() }
+        }
+        fun count(what: SemanticsMatcher) = onAllNodes(what).fetchSemanticsNodes().size
+        val row = hasContentDescription("Bell Buoy, Rook Tern", substring = true)
+        val tab = hasContentDescription("Library") and isSelectable()
+        val bar = hasContentDescription("Open the player, Tide Line", substring = true)
+        /** Whether Library's song, its tab on the bar and the Now bar are said, then the player and the full lyrics. */
+        fun said() = listOf(row, tab, bar, hasContentDescription("Close the player"), hasContentDescription("Back to the player")).map { count(it) > 0 }
+        val library = listOf(true, true, true, false, false)
+        val player = listOf(false, false, false, true, false)
+        val lyrics = listOf(false, false, false, false, true)
+        fun halfASwipe() = runOnUiThread {
+            edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
+            edge.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
+        }
+        fun settled(expected: List<Boolean>, what: String) {
+            settle()
+            waitForIdle()
+            assertEquals(expected, said(), what)
+        }
+        waitFor(row)
+        runOnUiThread { this@PlayerShellIosTest.player.play(music.map { it.ref }, 0, SongsTabSource) }
+        waitFor(bar)
+        settled(library, "Library")
+        onNode(bar).performClick()
+        settled(player, "the player")
+        assertEquals(1, count(hasContentDescription("More options")), "the player's own and no other")
+        halfASwipe()
+        settled(player, "under a back swipe")
+        runOnUiThread { edge.backCancelled() }
+        settled(player, "after a back swipe given up")
+
+        runOnUiThread { nav().show(FullScreen.FullLyrics) }
+        settled(lyrics, "the full lyrics")
+        halfASwipe()
+        settled(lyrics, "the full lyrics under a back swipe")
+        runOnUiThread { edge.backCompleted() }
+        settled(player, "back on the player")
+
+        // A page opened from the player: a swipe back shows the player under it.
+        runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
+        settle()
+        assertEquals(false, said()[3], "the player under its artist's page")
+        halfASwipe()
+        settle()
+        assertEquals(false, said()[3], "the player a back swipe shows under the page")
+        runOnUiThread { edge.backCompleted() }
+        settled(player, "back on the player from the page")
+
+        halfASwipe()
+        runOnUiThread { edge.backCompleted() }
+        settled(library, "after a back swipe")
+        onNode(bar).performClick()
+        settled(player, "the player again")
+        mainClock.autoAdvance = false
+        onNode(hasContentDescription("Close the player")).performClick()
+        repeat(2) { mainClock.advanceTimeByFrame() }
+        assertEquals(listOf(true, true, true, true, false), said(), "while the player still leaves")
+        mainClock.autoAdvance = true
+        settled(library, "closed")
     }
 
     @Test
