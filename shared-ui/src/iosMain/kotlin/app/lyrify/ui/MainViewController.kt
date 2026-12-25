@@ -109,7 +109,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             )
         } else {
             val features = LocalUiGraph.current.features
-            val nav = rememberNavigator(DockTab.LIBRARY, has = ::hasScreen, offers = features::offers) { NavState.start(DockTab.LIBRARY) }
+            val nav = rememberNavigator(DockTab.LIBRARY, has = { hasScreen(it) || true }) { NavState.start(DockTab.LIBRARY) }
             val items = remember(dock, features) { dockItems(dock, features::offers) }
             val reachable = remember(items) { items.toSet() + DockTab.SEARCH + DockTab.TOOLS }
             val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
@@ -139,7 +139,7 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                     // Nothing tells KJB of a song copied in while it is in front. A tab stays composed behind the others,
                                     // so each page looks each time it comes to the front, not once.
                                     val shows = LocalLayerHeaded.current
-                                    LaunchedEffect(shows) { if (shows) IosLibraryGraph.graph().repository.look() }
+                                    LaunchedEffect(shows) { if (shows && shown.stack.isEmpty()) IosLibraryGraph.graph().repository.look() }
                                     val page = shown.stack.lastOrNull()
                                     if (page != null) screenOf(page)?.invoke() else when (shown.tab) {
                                         DockTab.LIBRARY -> LibraryPage(onAddMusic = { addMusic = true })
