@@ -17,11 +17,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
@@ -650,11 +653,14 @@ class PeekSheetTest {
     @Test
     fun anInviteThatOpenedKjbWaitsWhileTheHuddleCannotBeReadAndShowsOnceItIs() {
         val files = huddleFiles("""{"schemaVersion":99}""")
-        val toasts = ToastState()
+        // Its 3 s could end before the huddle is read again: on a phone set to keep messages, it is there to be seen.
+        val toasts = ToastState(object : AccessibilityManager {
+            override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 3_600_000L
+        })
         opened = inviteLink("Kit")
         compose.setContent {
             OnHuddle(files, toasts = toasts) {
-                // The shell's, under the sheet: the message's time runs from here.
+                // The shell's, under the sheet.
                 ToastSlot()
                 Host()
             }
@@ -667,8 +673,9 @@ class PeekSheetTest {
         assertEquals(0, count(sharedWords("huddle_accept_title", "Kit")))
         readAgain()
         waits(sharedWords("huddle_accept_title", "Kit"))
-        compose.waitForIdle()
-        assertEquals("its own time, whatever the sheet does", "Couldn't read Huddle", toasts.current?.toast?.text)
+        fun inTheSheet() = compose.onAllNodes(hasText("Couldn't read Huddle") and hasAnyAncestor(hasAnyDescendant(hasText(sharedWords("huddle_accept_title", "Kit"))))).fetchSemanticsNodes().size
+        runCatching { compose.waitUntil(5_000) { inTheSheet() > 0 } }
+        assertEquals("still said as the sheet comes, now by the sheet's own slot", 1, inTheSheet())
     }
 
     @Test

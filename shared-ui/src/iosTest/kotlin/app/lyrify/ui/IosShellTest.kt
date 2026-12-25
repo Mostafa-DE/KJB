@@ -7,10 +7,13 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -473,7 +476,10 @@ class IosShellTest {
     fun anInviteWaitsWhileTheIphoneCannotReadTheHuddleAndShowsOnceItCan() = runComposeUiTest {
         // As before the first unlock (U1g's settings test), here huddle.json.
         val graph = OfflineGraph(state = HuddleState(name = "Auk"), locked = true)
-        val toasts = ToastState()
+        // Its 3 s could end before the huddle is read again: on a phone set to keep messages, it is there to be seen.
+        val toasts = ToastState(object : AccessibilityManager {
+            override fun calculateRecommendedTimeoutMillis(originalTimeoutMillis: Long, containsIcons: Boolean, containsText: Boolean, containsControls: Boolean) = 3_600_000L
+        })
         try {
             openedInvite.value = inviteLink("Rook")
             setContent {
@@ -491,7 +497,8 @@ class IosShellTest {
             graph.unlock()
             // Read again on its backoff, up to 30 s between two tries (ReadAgain).
             waitFor(hasText("Rook invites you to Huddle"), timeout = 40_000)
-            assertEquals("Couldn't read Huddle", toasts.current?.toast?.text, "its own time, whatever the sheet does")
+            // Still said as the sheet comes, now by the sheet's own slot.
+            waitFor(hasText("Couldn't read Huddle") and hasAnyAncestor(hasAnyDescendant(hasText("Rook invites you to Huddle"))))
         } finally {
             graph.close()
         }
