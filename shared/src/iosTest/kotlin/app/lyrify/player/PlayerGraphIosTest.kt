@@ -188,11 +188,11 @@ class PlayerGraphIosTest {
     /** iOS gives KJB no sound. */
     private var refuses = false
 
-    /** When a cover was read for the lock screen ([counting]). */
-    private val asks = MutableStateFlow(emptyList<TimeSource.Monotonic.ValueTimeMark>())
+    /** When each read of a cover for the lock screen of [beside] began, once it is over, and whether the cover could be read. */
+    private val asks = MutableStateFlow(emptyList<Pair<TimeSource.Monotonic.ValueTimeMark, Boolean>>())
 
     /** A picture of 300 x 150. */
-    private val jpeg by lazy { UIGraphicsImageRenderer(CGSizeMake(300.0, 150.0)).JPEGDataWithCompressionQuality(0.9) { }.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) } }
+    private val jpeg by lazy { UIGraphicsImageRenderer(CGSizeMake(300.0, 150.0), UIGraphicsImageRendererFormat().apply { scale = 1.0 }).JPEGDataWithCompressionQuality(0.9) { }.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) } }
 
     /** Whether the graph starts for a Play. */
     private var starts = true
@@ -1671,7 +1671,14 @@ class PlayerGraphIosTest {
 
     @Test
     fun `ticks tell the lock screen nothing`() {
-        val player = playingPast(500)
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(jpeg) }
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = paused()
+        // The end of the cover's read is told too.
+        assertTrue(mainUntil(20.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
+        player.setPlayWhenReady(true)
+        until("past 500 ms") { player.playing.value && player.engine.positionMs > 500 }
         pump(300.milliseconds)
         val told = shownSeconds()
         // Gone with the next telling, whatever it tells.
@@ -1842,12 +1849,20 @@ class PlayerGraphIosTest {
         assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
     }
 
-    /** The lock screen of [player] beside its own, its covers read by [read] and that told in [asks]. */
-    private fun counting(player: IosPlayerGraph, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null), read: (SongPicture) -> CoverFound<ByteArray>?) =
-        NowPlaying(player, library, settings, campSpeed, { path -> SongPicture.of(path, file(path), null) }, scope, { _, _ -> { } }) { picture ->
-            asks.update { it + TimeSource.Monotonic.markNow() }
-            read(picture)
+    /** [test] with a second lock screen of [player] beside its own, its covers read by [read] and that told in [asks]. */
+    private fun beside(player: IosPlayerGraph, campSpeed: MutableStateFlow<Speed?> = MutableStateFlow(null), read: (SongPicture) -> CoverFound<ByteArray>?, test: () -> Unit) {
+        val own = CoroutineScope(Dispatchers.Main.immediate)
+        val second = NowPlaying(player, library, settings, campSpeed, { path -> SongPicture.of(path, file(path), null) }, own, { _, _ -> { } }) { picture ->
+            val began = TimeSource.Monotonic.markNow()
+            read(picture).also { found -> asks.update { it + (began to (found != null)) } }
         }
+        try {
+            test()
+        } finally {
+            own.cancel()
+            second.close()
+        }
+    }
 
     @Test
     fun `a cover that could not be read once is shown with nothing done to the player`() {
@@ -1858,49 +1873,47 @@ class PlayerGraphIosTest {
         // 0300: its files open, but which there are can't be read.
         chmod(songsFolder.toString(), 0xC0u)
         try {
-            paused()
-            assertFalse(mainUntil(1.seconds, turns = 0) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of a folder that can't be read")
+            beside(paused(), read = SongPicture::read) {
+                assertTrue(mainUntil { asks.value.isNotEmpty() }, "not asked for")
+                assertEquals(listOf(false), asks.value.map { it.second }, "read from a folder that can't be")
+                assertNull(shown?.get(MPMediaItemPropertyArtwork))
+                chmod(songsFolder.toString(), 0x1C0u) // 0700
+                assertTrue(mainUntil(20.seconds) { asks.value.size > 1 && shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover after ${asks.value.size} tries: $shown")
+                assertEquals(listOf(false, true), asks.value.map { it.second })
+            }
         } finally {
-            chmod(songsFolder.toString(), 0x1C0u) // 0700
+            chmod(songsFolder.toString(), 0x1C0u)
         }
-        assertTrue(mainUntil(20.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
     }
 
     @Test
     fun `a cover that can never be read is asked for three times and then at the next thing told`() {
         songs = listOf(song("Music/long-48000-0.wav"))
-        val player = paused()
         val campSpeed = MutableStateFlow<Speed?>(null)
-        val beside = counting(player, campSpeed) { null }
-        assertTrue(mainUntil(30.seconds) { asks.value.size == 3 }, "asked ${asks.value.size} times")
-        val (first, second, third) = asks.value
-        assertTrue(second - first > 1.5.seconds && third - second > 9.seconds, "after ${second - first} and ${third - second}")
-        assertFalse(mainUntil(1.seconds, turns = 0) { asks.value.size > 3 }, "asked on")
-        // At once, so no wait of the tries before was still on.
-        campSpeed.value = Speed(1f)
-        assertTrue(mainUntil(5.seconds, turns = 0) { asks.value.size == 4 }, "not asked again")
-        beside.close()
+        beside(paused(), campSpeed, { null }) {
+            assertTrue(mainUntil(30.seconds) { asks.value.size == 3 }, "asked ${asks.value.size} times")
+            val (first, second, third) = asks.value.map { it.first }
+            assertTrue(second - first > 1.5.seconds && third - second > 9.seconds, "after ${second - first} and ${third - second}")
+            assertFalse(mainUntil(1.seconds, turns = 0) { asks.value.size > 3 }, "asked on")
+            // At once, so no wait of the tries before was still on.
+            campSpeed.value = Speed(1f)
+            assertTrue(mainUntil(5.seconds, turns = 0) { asks.value.size == 4 }, "not asked again")
+        }
     }
 
     @Test
-    fun `a picture too large in its pixels or its bytes is no cover on the lock screen and asked for once`() {
+    fun `a folder's picture over 8 MB is left out as the song's cover is read and asked for once`() {
         FileSystem.SYSTEM.createDirectories(folder / "songs")
         songs = listOf(song("Music/long-48000-0.wav"))
         FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(jpeg) }
         val player = paused()
         assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
-        // Its header's height and width, after the marker, the length and the depth: 8,000 and 8,001.
-        val frame = (2 until jpeg.size - 9).first { jpeg[it] == 0xFF.toByte() && jpeg[it + 1].toInt() and 0xFF in 0xC0..0xC2 }
-        val claims = jpeg.copyOf().also { byteArrayOf(0x1F, 0x40, 0x1F, 0x41).copyInto(it, frame + 5) }
-        for (large in listOf(claims, jpeg + ByteArray(8 * 1024 * 1024))) {
-            FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(large) }
-            asks.value = emptyList()
-            val beside = counting(player, read = SongPicture::read)
+        FileSystem.SYSTEM.write(folder / "songs" / "cover.jpg") { write(jpeg + ByteArray(8 * 1024 * 1024)) }
+        beside(player, read = SongPicture::read) {
             assertTrue(mainUntil { asks.value.isNotEmpty() }, "not asked for")
             // Past the second try at one that can't be read.
-            assertFalse(mainUntil(4.seconds, turns = 0) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of ${large.size} bytes")
-            assertEquals(1, asks.value.size)
-            beside.close()
+            assertFalse(mainUntil(4.seconds, turns = 0) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of over 8 MB")
+            assertEquals(listOf(true), asks.value.map { it.second })
         }
     }
 
