@@ -205,11 +205,11 @@ class IosShellTest {
         // Library's pager also places the tabs beside the one shown, off the screen.
         val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
         val tall = with(density) { 64.dp.roundToPx() }
-        // What opens a page is the only thing to tap this high, but for the dock and the songs, which play.
-        val row = hasClickAction() and !isSelectable() and !hasContentDescription("Made-up", substring = true) and onScreen and SemanticsMatcher("as high as a row") { it.size.height >= tall }
+        // What opens a page is the only thing to tap this high, but for the dock, Search's field and the songs, which play.
+        val row = hasClickAction() and !isSelectable() and !hasSetTextAction() and !hasContentDescription("Made-up", substring = true) and onScreen and SemanticsMatcher("as high as a row") { it.size.height >= tall }
         val back = hasContentDescription("Back") and onScreen
         // Each of [names] is there with its count, and it and every other row shown opens its own page.
-        fun open(vararg names: String) {
+        fun openEach(vararg names: String) {
             for (name in names) waitFor(row and hasContentDescription("$name, ", substring = true))
             for (words in onAllNodes(row).fetchSemanticsNodes().map { it.config[SemanticsProperties.ContentDescription].first() }) {
                 waitFor(row and hasContentDescription(words))
@@ -222,17 +222,17 @@ class IosShellTest {
         for ((tab, names) in listOf("Albums" to arrayOf("Harbour Glass", "Unknown album"), "Artists" to arrayOf("Wren Vale"), "Folders" to arrayOf("Rips"), "Genres" to arrayOf("Sea songs"), "Playlists" to arrayOf("Favourites", "Recently added", "Night drive"))) {
             waitFor(hasText(tab) and isSelectable() and onScreen)
             onNode(hasText(tab) and isSelectable() and onScreen).performClick()
-            open(*names)
+            openEach(*names)
         }
         waitFor(hasText("Songs") and isSelectable() and onScreen)
         onNode(hasText("Songs") and isSelectable() and onScreen).performClick()
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
-        open("Favourites", "Recently added", "Night drive")
+        openEach("Favourites", "Recently added", "Night drive")
         onNode(hasContentDescription("Search") and isSelectable()).performClick()
         waitFor(hasSetTextAction() and onScreen)
         for (name in listOf("Harbour Glass", "Wren Vale", "Rips", "Night drive", "Recently added")) {
             onNode(hasSetTextAction() and onScreen).performTextReplacement(name)
-            open(name)
+            openEach(name)
         }
         onNode(hasSetTextAction() and onScreen).performTextReplacement("Made-up")
         waitFor(hasText("View all") and onScreen)
