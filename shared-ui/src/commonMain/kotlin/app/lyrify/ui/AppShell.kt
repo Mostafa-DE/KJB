@@ -432,7 +432,7 @@ fun SharedTransitionScope.ViewLayers(
                         // way back into the bar.
                         val content = if (growing) Modifier.animateEnterExit(containerContentEnter(), ExitTransition.None).graphicsLayer { alpha = closeContentAlpha(end.along()) } else Modifier
                         Box(content) {
-                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState, LocalLayerCovered provides covered) { content(view) }
+                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState, LocalLayerPlace provides if (covered) LayerPlace.COVERED else LayerPlace.TOP) { content(view) }
                         }
                     }
                 }

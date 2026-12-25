@@ -434,8 +434,11 @@ val LocalContainer = compositionLocalOf<Container?> { null }
  */
 val LocalLayerHeaded = compositionLocalOf { true }
 
-/** Whether a view covers the layer around this: a page or a view under another. No message shows there ([ToastSlot]). */
-val LocalLayerCovered = compositionLocalOf { false }
+/** Where a layer lies: a page or a view [COVERED] by a view, on [TOP], or in a [WINDOW] of its own over them all. */
+enum class LayerPlace { COVERED, TOP, WINDOW }
+
+/** Where the layer around this lies: no message shows in a covered one ([ToastSlot]). */
+val LocalLayerPlace = compositionLocalOf { LayerPlace.TOP }
 
 private const val CONTAINER_SURFACE = "player surface"
 private const val CONTAINER_COVER = "player cover"

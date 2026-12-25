@@ -565,16 +565,16 @@ data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null
  * screen at once, as Android's Snackbar does: the replaced one's caller hears "no action" (its Undo goes away, its change
  * stays done), but a message with an action only at its own time ([toastMillis]), so what its Undo needs (a backup, a
  * record) is never let go sooner than had it stayed. [show] waits until its message has gone and says whether its action
- * was tapped. A message floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the
- * open sheet's or full screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager],
- * stretches each message's time to the phone's accessibility timeout.
+ * was tapped. A message floats at the newest [ToastSlot] of an open sheet's or full screen's window, else at the newest
+ * one no view covers (the shell's above the Now bar and the dock), over the content, never moving it. [a11y], the window's
+ * [LocalAccessibilityManager], stretches each message's time to the phone's accessibility timeout.
  */
 @Stable
 class ToastState private constructor(private val live: Boolean, private val a11y: AccessibilityManager?) {
     constructor(a11y: AccessibilityManager? = null) : this(live = true, a11y)
 
-    /** The newest last, each with whether a view covers it. */
-    private val slots = mutableStateListOf<State<Boolean>>()
+    /** The newest last, each with where its layer lies. */
+    private val slots = mutableStateListOf<State<LayerPlace>>()
 
     /** How a message left the screen. */
     internal enum class End {
@@ -631,19 +631,20 @@ class ToastState private constructor(private val live: Boolean, private val a11y
         current?.dismiss()
     }
 
-    internal fun register(slot: State<Boolean>) {
+    internal fun register(slot: State<LayerPlace>) {
         slots += slot
     }
 
-    internal fun unregister(slot: State<Boolean>) {
+    internal fun unregister(slot: State<LayerPlace>) {
         slots -= slot
     }
 
     /**
-     * Whether [slot] shows the message: the newest slot no view covers does, so one raised in an open sheet takes it. The
-     * newest alone may be under a view: what Android brings back registers as it is read.
+     * Whether [slot] shows the message: the newest in a window does, else the newest on top. The newest of all may be under
+     * them: the player's slot comes once its queues are read, and a Scaffold's (Settings') as it is laid out.
      */
-    internal fun showsIn(slot: State<Boolean>): Boolean = slots.lastOrNull { !it.value } === slot
+    internal fun showsIn(slot: State<LayerPlace>): Boolean =
+        (slots.lastOrNull { it.value == LayerPlace.WINDOW } ?: slots.lastOrNull { it.value == LayerPlace.TOP }) === slot
 
     @HiddenFromObjC
     companion object {
@@ -728,9 +729,9 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * Where the app's message floats in this window. The slot takes no space: the message, a compact pill as wide as its
  * words, is drawn centred over the content, up from the slot ([ToastFloat.UP], its bottom edge the bottom of [padding]
  * above it) or down from it (the top of [padding] below it), and nothing under it moves. Each slot registers while it is
- * composed and only the newest no view covers ([LocalLayerCovered]) shows the message, so one raised under an open sheet
- * appears in the sheet. Put the slot after the content it floats over, so it draws on top. A newer message replaces the
- * one shown at once: the old one fades, the new one rises in (the prototype's toastIn).
+ * composed and one alone shows the message, by where its layer lies ([LocalLayerPlace]): one raised under an open sheet
+ * appears in the sheet, and never under a view. Put the slot after the content it floats over, so it draws on top. A newer
+ * message replaces the one shown at once: the old one fades, the new one rises in (the prototype's toastIn).
  */
 @Composable
 fun ToastSlot(
@@ -739,7 +740,7 @@ fun ToastSlot(
     float: ToastFloat = ToastFloat.UP,
     state: ToastState = LocalToasts.current,
 ) {
-    val slot = rememberUpdatedState(LocalLayerCovered.current)
+    val slot = rememberUpdatedState(LocalLayerPlace.current)
     DisposableEffect(state) {
         state.register(slot)
         onDispose { state.unregister(slot) }
