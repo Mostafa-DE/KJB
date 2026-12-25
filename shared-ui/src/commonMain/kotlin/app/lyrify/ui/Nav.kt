@@ -844,6 +844,7 @@ class Navigator(initial: NavState, private val has: (Page) -> Boolean = { true }
         private set
 
     fun open(page: Page, sheet: SheetReturn? = null, keepOrigin: Boolean = false, parksEditor: Boolean = false) {
+        if (!has(page)) return
         state = state.open(page, sheet, docked, keepOrigin, parksEditor)
         opened = PageOpened(page, opened.count + 1)
     }
