@@ -16,6 +16,7 @@ import app.lyrify.ui.PanelLyrics
 import app.lyrify.ui.picture
 import app.lyrify.ui.readLrc
 import app.lyrify.ui.songLyrics
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -25,6 +26,7 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
@@ -97,6 +99,9 @@ class SongFilesTest {
     private val rook = friend("f-rook", "Rook", level = 1)
     private val robbet = friend("f-robbet", "Robbet")
     private val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000)
+
+    /** The song of a Camp's end-to-end test, not over however long its looks take. */
+    private val dayLong = lantern.copy(durationMs = DAY_MS)
 
     // The sealed format
 
@@ -823,7 +828,7 @@ class SongFilesTest {
     @Test
     fun `A Camp's host asked again for a song uploads it once and sends the same card, one asked in another stay a card that works, end to end`() = runTest(timeout = END_TO_END_MAX) {
         val logs = ArrayList<JdbcHuddleLog>()
-        // On real time, as the test's own clock runs past the song while this waits for the disk.
+        // On real time, as the test's own clock runs on by itself while this waits for the disk.
         val live = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         fun boot() = System.nanoTime() / 1_000_000
         try {
@@ -838,7 +843,7 @@ class SongFilesTest {
             val camp = Camp(campLink(hostPhone), files, live, ticks = System::nanoTime, bootMs = ::boot).also(hostPhone::plug)
             val mine = song.ref
             camp.attach(object : CampPlayer {
-                override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(lantern to song.ref))
+                override suspend fun playing(): CampNow = CampNow(dayLong, "h-lantern", 60_000, true, emptyList(), readMs = boot(), queue = listOf(dayLong to song.ref))
                 override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(mine, null)
                 override suspend fun campSong(song: SongRef): CampSong? = null
                 override fun control(action: CampAction, positionMs: Long?) = Unit
@@ -857,8 +862,7 @@ class SongFilesTest {
             // One ask, its card waited for: one that came before the last send was over goes [Camp.NEED_AGAIN_MS] after it.
             suspend fun ask(stay: Long, done: () -> Boolean) {
                 camp.received(friend, Message.CampSignal("m-need", 1, campId, CampSignalType.NEED, hash = "h-lantern", startedAt = stay))
-                withContext(Dispatchers.IO) { for (look in 1..3_000) if (!done()) delay(20) }
-                assertTrue("in stay $stay: ${files()}", done())
+                lookTill({ "a card asked for in stay $stay, after ${files()}" }) { done() }
             }
             ask(stay = 1) { files().isNotEmpty() && host.phone.uploads.isNotEmpty() }
             server.grants = false
@@ -870,14 +874,14 @@ class SongFilesTest {
             assertEquals("a card for each stay, the old token was given back", 2, files().distinct().size)
             assertEquals("one file", 1, files().distinctBy { it.fileId }.size)
         } finally {
-            // Both ended first: a sync still under way would write to a log that is closed.
-            listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() }
+            // Both ended first: a sync still under way would write to a log that is closed. Also when the test ran out of time.
+            withContext(NonCancellable) { listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() } }
             logs.forEach(JdbcHuddleLog::close)
         }
     }
 
     @Test
-    fun `A Camp's host whose first card got lost sends it once more by itself for the ask that came in its slow send, and the song is there to play, end to end`() = runTest(timeout = END_TO_END_MAX) {
+    fun `A Camp's host whose first card got lost sends it once more by itself for the asks that came in its slow send, and the song is there to play, end to end`() = runTest(timeout = END_TO_END_MAX) {
         val logs = ArrayList<JdbcHuddleLog>()
         val rooms = ArrayList<TwoCamps>()
         try {
@@ -904,8 +908,10 @@ class SongFilesTest {
             two.till("the song to play") { two.files.playable(two.hash) != null }
             two.till("listening") { two.camp.view.value.phase == CampPhase.LISTENING }
         } finally {
-            rooms.forEach { it.close() }
-            backgroundScope.coroutineContext.job.cancelAndJoin()
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
             logs.forEach(JdbcHuddleLog::close)
         }
     }
@@ -955,8 +961,10 @@ class SongFilesTest {
                 assertEquals(CampPhase.LISTENING, two.camp.view.value.phase)
             }
         } finally {
-            rooms.forEach { it.close() }
-            backgroundScope.coroutineContext.job.cancelAndJoin()
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
             logs.forEach(JdbcHuddleLog::close)
         }
     }
@@ -8771,7 +8779,7 @@ class SongFilesTest {
 
     /**
      * Juniper's phone hosting a Camp that Wren's joins ([phones], as [huddles] gives them), each its own Huddle, Camp and song
-     * files, the song on Juniper's alone. The Camps' time goes on only as [till] looks: none runs out while the disk is slow.
+     * files, the song on Juniper's alone. The Camps' time goes on by [till]'s looks, a step at each, never by the time they take.
      */
     private inner class TwoCamps(name: String, private val scope: TestScope, phones: Pair<Huddle, Huddle>) {
         val wrenPhone = phones.first
@@ -8781,7 +8789,7 @@ class SongFilesTest {
         val host = Side("host-$name", server, listOf(wrenThere))
         val member = Side("member-$name", server, listOf(juniper))
         val song = host.song(Random(142).nextBytes(200_000)).also { host.phone.library += it }
-        val hash = host.phone.hashOf(File(song.path).readBytes())
+        val hash = runBlocking { checkNotNull(host.phone.hash(song.path, song.sizeBytes)) }
         val hostFiles = host.files(scope.backgroundScope).also(juniperPhone::plug)
         val files = member.files(scope.backgroundScope).also(wrenPhone::plug)
         private val clock = TestCoroutineScheduler()
@@ -8803,7 +8811,7 @@ class SongFilesTest {
             }
             return Camp(link, files, live, ticks = { clock.currentTime * 1_000_000 }, bootMs = { clock.currentTime }).also(phone::plug).also { camp ->
                 camp.attach(object : CampPlayer {
-                    override suspend fun playing(): CampNow = CampNow(lantern, hash, 60_000, true, emptyList(), readMs = clock.currentTime, queue = listOf(lantern to song.ref))
+                    override suspend fun playing(): CampNow = CampNow(dayLong, hash, 60_000, true, emptyList(), readMs = clock.currentTime, queue = listOf(dayLong to song.ref))
                     override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(copy, null)
                     override suspend fun campSong(song: SongRef): CampSong? = null
                     override fun control(action: CampAction, positionMs: Long?) = Unit
@@ -8827,16 +8835,12 @@ class SongFilesTest {
             return campId
         }
 
-        /** Looks for [what] till it is [done], a minute at least, the Camps [stepMs] on at each. */
-        suspend fun till(what: String, stepMs: Long = 20, done: suspend () -> Boolean) {
-            for (look in 1..3_000) if (!done()) {
-                clock.advanceTimeBy(stepMs)
-                juniperPhone.sync()
-                wrenPhone.sync()
-                withContext(Dispatchers.IO) { delay(20) }
-            }
-            assertTrue("$what: ${host.friends.cards}, ${camp.view.value}", done())
-        }
+        /** Looks for [what] till it is [done], the Camps [stepMs] on and both phones synced after each look in vain. */
+        suspend fun till(what: String, stepMs: Long = 20, done: suspend () -> Boolean) = lookTill({ "$what: ${host.friends.cards}, ${camp.view.value}" }, {
+            clock.advanceTimeBy(stepMs)
+            juniperPhone.sync()
+            wrenPhone.sync()
+        }, done)
 
         /** [card] from Juniper to Wren as Huddle sends it. */
         suspend fun hand(card: Card) {
@@ -8844,10 +8848,22 @@ class SongFilesTest {
             scope.advanceTimeBy(Huddle.UNDO_MS + 1)
         }
 
-        /** Both Camps ended, before the phones' logs are closed: a sync still under way would write to a closed one. */
+        /** Both Camps' jobs stopped, before the phones' logs are closed: a sync still under way would write to a closed one. */
         suspend fun close() {
             live.coroutineContext.job.cancelAndJoin()
             runs.cancelAndJoin()
+        }
+    }
+
+    /** Looks till [done], with [inVain] and 20 ms after each look that isn't. Only the test's own time limit ends it, and the failure then says [what] it waited for. */
+    private suspend fun lookTill(what: () -> String, inVain: suspend () -> Unit = {}, done: suspend () -> Boolean) {
+        try {
+            while (!done()) {
+                inVain()
+                withContext(Dispatchers.IO) { delay(20) }
+            }
+        } catch (e: CancellationException) {
+            throw AssertionError("Still waited for ${what()}", e)
         }
     }
 
@@ -8863,7 +8879,7 @@ class SongFilesTest {
         const val DAY_MS: Long = 24 * 60 * 60_000L
         const val HUDDLE_NOW = 1_700_000_000_000L
 
-        /** Above all the looks of an end-to-end test of two Camps, 11 of a minute at most each. */
+        /** The time limit of a Camp's end-to-end test, the only one its looks have ([lookTill]). */
         val END_TO_END_MAX = 30.minutes
         const val WORLD_SEEDS = 25
         const val WORLD_STEPS = 25
