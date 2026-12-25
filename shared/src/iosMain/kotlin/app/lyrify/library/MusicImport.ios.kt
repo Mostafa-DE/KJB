@@ -318,21 +318,23 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
          */
         suspend fun export(asset: AVURLAsset, to: Path, title: String? = null, artist: String? = null, reader: (AVURLAsset) -> AvTagReader = { opened -> AvTagReader { opened } }, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
-            val own by lazy { tags(asset, to, title, artist, reader(asset)) }
+            val own by lazy { tags(asset, to, title, artist, reader) }
             var error: NSError? = null
             for (preset in listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A)) {
-                // Stopped just as the first way failed: nobody would end the second.
-                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
                     if (preset == AVAssetExportPresetAppleM4A) metadata = own
                 }
-                error = run(session() ?: continue) ?: return
+                val session = session() ?: continue
+                // Stopped just as the first way failed, or while the tags were read: nobody would end this one.
+                currentCoroutineContext().ensureActive()
+                error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
                 if (cut(error)) {
+                    val again = session() ?: break
                     currentCoroutineContext().ensureActive()
-                    error = run(session() ?: break) ?: return
+                    error = run(again) ?: return
                     FileSystem.SYSTEM.delete(to)
                 }
                 if (cut(error) || error.noRoom()) break
@@ -340,8 +342,12 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             throw failure("export", error)
         }
 
-        /** What KJB reads of [asset]'s tags, by iTunes' names: iOS drops every other when it encodes. What isn't there is left out. */
-        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?, reader: AvTagReader): List<AVMetadataItem> {
+        /**
+         * What KJB lists and shows of [asset]'s tags, and its plain lyrics, by iTunes' names: iOS drops every other when it encodes.
+         * What isn't there is left out, and so are synced lyrics (SYLT) and ReplayGain. Tags that don't load in time, or at all,
+         * leave [title] and [artist].
+         */
+        private fun tags(asset: AVURLAsset, to: Path, title: String?, artist: String?, open: (AVURLAsset) -> AvTagReader): List<AVMetadataItem> {
             fun item(identifier: String?, value: NSObject, type: CFStringRef? = null) = AVMutableMetadataItem().apply {
                 setIdentifier(identifier)
                 setValue(value)
@@ -353,9 +359,21 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             fun number(identifier: String?, value: Int?, size: Int) = value?.let { number ->
                 item(identifier, data(ByteArray(size).also { it[2] = (number shr 8).toByte(); it[3] = number.toByte() }), kCMMetadataBaseDataType_RawData)
             }
+            // Opened once more: the reader cancels an asset whose tags hang, and [asset] is still to be exported.
+            val opened = AVURLAsset(uRL = asset.URL, options = null)
+            val reader = open(opened)
             // Nothing is at [to] yet: the reader takes a path only to look for a FLAC's picture, and the Music app has no FLAC.
             val untagged = Song(SongRef(""), title.orEmpty(), artist = null, album = null, albumArtist = null, durationMs = 0, track = null, disc = null, year = null, genre = null, folder = "", addedAt = null, modifiedAt = null, sizeBytes = 0, mimeType = null)
-            val song = (reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read)?.song ?: untagged
+            val read = reader.read(to, untagged, FolderSource.SONG_MS) as? TagsRead.Read
+            val song = read?.song ?: untagged
+            // An M4A's cover is one of these two; a wrong type could fail the export.
+            val cover = read?.let { reader.artwork(to) }?.let { bytes ->
+                when {
+                    bytes.size > 1 && bytes[0] == 0x89.toByte() -> kCMMetadataBaseDataType_PNG
+                    bytes.size > 1 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xD8.toByte() -> kCMMetadataBaseDataType_JPEG
+                    else -> null
+                }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
+            }
             return listOfNotNull(
                 text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
                 text(AVMetadataIdentifieriTunesMetadataArtist, song.artist ?: artist),
@@ -365,8 +383,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 text(AVMetadataIdentifieriTunesMetadataReleaseDate, song.year?.toString()),
                 number(AVMetadataIdentifieriTunesMetadataTrackNumber, song.track, size = 8),
                 number(AVMetadataIdentifieriTunesMetadataDiscNumber, song.disc, size = 6),
-                reader.artwork(to)?.takeIf { it.isNotEmpty() }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(it), if (it[0] == PNG) kCMMetadataBaseDataType_PNG else kCMMetadataBaseDataType_JPEG) },
-                text(AVMetadataIdentifieriTunesMetadataLyrics, asset.lyrics),
+                cover,
+                text(AVMetadataIdentifieriTunesMetadataLyrics, read?.let { opened.lyrics }),
             )
         }
 
@@ -404,9 +422,6 @@ private val setAttribute by lazy { attribute<(CPointer<ByteVar>?, CPointer<ByteV
 /** sys/xattr.h's function [name], which Kotlin's own libraries leave out. Without it every song is known by its audio. */
 private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>>? =
     dlsym(RTLD_DEFAULT, name)?.reinterpret<CFunction<T>>().also { if (it == null) phoneLog("import: this iOS has no $name") }
-
-/** A PNG's first byte. */
-private const val PNG = 0x89.toByte()
 
 private const val ORIGIN = "app.lyrify.origin"
 
