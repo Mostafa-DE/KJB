@@ -114,6 +114,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_not_found
 import app.lyrify.sharedui.huddle_note
 import app.lyrify.sharedui.huddle_note_quoted
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_nothing_yet
 import app.lyrify.sharedui.huddle_paused
 import app.lyrify.sharedui.huddle_play
@@ -203,6 +204,14 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
     val settings = rememberSettings()
     val change = rememberSettingsChange()
     val state = rememberHuddleState() ?: return
+    if (state.standIn) {
+        // huddle.json can't be read: said, and nobody is asked their name again.
+        LaunchedEffect(Unit) {
+            lifecycle.launch { toasts.say(Res.string.huddle_not_read) }
+            onDismiss()
+        }
+        return
+    }
     if (songs.isEmpty()) {
         // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
         LaunchedEffect(Unit) { onDismiss() }
@@ -377,12 +386,13 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
     var asking by rememberSaveable { mutableStateOf<Int?>(null) }
     // One Get it, or No thanks, at a time: a second tap while one goes does nothing (u6).
     var getting by remember { mutableStateOf(false) }
-    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     if (kept == null || (friend == null && past == null)) {
-        // Gone meanwhile: Delete history let it go with the rest of theirs.
-        LaunchedEffect(id) { onDismiss() }
+        // Gone meanwhile (Delete history let it go with the rest of theirs), or it waits till its friend can be read.
+        if (kept == null || state.gone(kept.friend)) LaunchedEffect(id) { onDismiss() }
         return
     }
+    // No longer New once it is on screen, not before.
+    LaunchedEffect(id) { if (!mine) huddle.opened(id) }
     val card = kept.card
     val from = friend?.shownName ?: past?.name.orEmpty()
     // Who it is from, on its face and as the queue it plays as: the friend, or you.
@@ -513,7 +523,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
             }
             // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).
             if (match != null || arriving != null) {
-                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.had == true, file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })
+                HaveChip(if (match is Match.Maybe && said[0] == false) Match.Missing else match, Modifier.align(Alignment.CenterHorizontally), had = arriving?.hadHere == true, file = arriving?.let { it.shown to copyWords(CopyState.File(it), from, wifiOnly) })
             }
             when {
                 // The question, where the chip says the song is here (a chip of its file says it itself).
@@ -745,8 +755,8 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
         HuddleSheet.Ticket, HuddleSheet.Privately, null -> null
     }?.let { id ->
         state.friends.firstOrNull { it.id == id } ?: run {
-            // Gone meanwhile: they removed you, or you removed them.
-            LaunchedEffect(id) { close() }
+            // Gone meanwhile: they removed you, or you removed them, or Huddle started over.
+            if (state.gone(id, past = false)) LaunchedEffect(id) { close() }
             return
         }
     }

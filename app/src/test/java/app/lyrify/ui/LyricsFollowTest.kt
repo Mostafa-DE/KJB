@@ -36,11 +36,13 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -198,6 +200,47 @@ class LyricsFollowTest {
         compose.runOnIdle { selects = false }
         assertNull(hold())
         compose.onNodeWithText("Lantern line 10").assert(hasClickAction())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aHoldOnALineWithNoWordsToSelectIsATapOnThePlayerAndTheLockScreen() {
+        var selects by mutableStateOf(false)
+        var ui by mutableStateOf<PlayerUi?>(playing)
+        val tapped = mutableListOf<LrcLine>()
+        compose.setContent {
+            val toasts = remember { ToastState() }
+            val app = rememberAndroidUiGraph(toasts)
+            val graph = remember(app) { object : UiGraph by app { override val features get() = app.features.copy(selectLyrics = selects) } }
+            CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) {
+                LyrifyTheme {
+                    Box(Modifier.fillMaxWidth().height(600.dp)) {
+                        SyncedLyrics(lines, { 40_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = ui, entry = null, quote = remember { mutableStateOf(null) }) { tapped += it }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        fun hold(line: Int) {
+            compose.onNodeWithText("Lantern line $line").performTouchInput { longClick() }
+            compose.waitForIdle()
+        }
+        // The iPhone's player: its graph selects no words.
+        hold(10)
+        assertNull(textWith("Lantern line 10"))
+        assertEquals(listOf(lines[10]), tapped)
+        // Android's lock screen: no song to select words of.
+        compose.runOnIdle { selects = true; ui = null }
+        hold(11)
+        assertNull(textWith("Lantern line 11"))
+        assertEquals(listOf(lines[10], lines[11]), tapped)
+        // Android's player: the same hold selects a word, and is no tap.
+        compose.runOnIdle { ui = playing }
+        hold(12)
+        compose.waitUntil(5_000) {
+            compose.waitForIdle()
+            textWith("Lantern line 12") != null
+        }
+        assertEquals(listOf(lines[10], lines[11]), tapped)
     }
 
     @Test(timeout = TIMEOUT_MS)

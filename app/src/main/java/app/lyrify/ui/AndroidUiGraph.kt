@@ -33,7 +33,6 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.SongFilesPort
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.FavouritesPort
@@ -117,6 +116,9 @@ class AndroidUiGraph(
     override fun huddleInFront(): Job = HuddleGraph.push(context).inFront()
 
     override suspend fun noticesUndecided(): Boolean = false
+
+    @Composable
+    override fun rememberNoticeAsk(): () -> Unit = app.lyrify.ui.rememberNoticeAsk()
 
     override val player: PlayerUiPort get() = PlayerGraph.connection(context)
 
@@ -242,9 +244,6 @@ class AndroidUiGraph(
 
     @Composable
     override fun rememberOnRepeatLine(library: Library): String = onRepeatLine(rememberOnRepeat(library))
-
-    @Composable
-    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = app.lyrify.ui.BookFolderRow(folder, library, close)
 
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit {

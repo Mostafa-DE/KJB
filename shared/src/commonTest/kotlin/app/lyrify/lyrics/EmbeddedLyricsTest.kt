@@ -12,6 +12,7 @@ import app.lyrify.lyrics.LyricsTagFixtures.sylt
 import app.lyrify.lyrics.LyricsTagFixtures.txxx
 import app.lyrify.lyrics.LyricsTagFixtures.uslt
 import app.lyrify.tags.PayloadFile
+import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import okio.Buffer
 import okio.Deflater
@@ -24,6 +25,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.minutes
@@ -109,8 +111,7 @@ class EmbeddedLyricsTest {
     fun `an unsynchronised frame one with a data length and a compressed one are read`() {
         // 0xFF before a 0x00 in the text: unsynchronisation adds a 0x00 after it.
         val body = uslt("Made-up ÿ line", LATIN1)
-        val unsynced = Buffer().apply { body.forEach { writeByte(it.toInt()); if (it == 0xFF.toByte()) writeByte(0) } }.readByteArray()
-        val withLength = LyricsTagFixtures.syncsafe(body.size) + unsynced
+        val withLength = LyricsTagFixtures.syncsafe(body.size) + LyricsTagFixtures.unsynced(body)
         assertEquals(TagLyrics.Plain("Made-up ÿ line"), read("a.mp3", LyricsTagFixtures.mp3(frame("USLT", withLength, flags = 0x03))))
 
         assertEquals(TagLyrics.Plain(plain), read("b.mp3", LyricsTagFixtures.mp3(frame("USLT", compressed(uslt(plain)), version = 3, flags = 0x80), version = 3)))
@@ -119,8 +120,7 @@ class EmbeddedLyricsTest {
     @Test
     fun `a 2_3 tag unsynchronised as a whole is read`() {
         val frames = frame("USLT", uslt("Made-up ÿ line", LATIN1), version = 3)
-        val unsynced = Buffer().apply { frames.forEach { writeByte(it.toInt()); if (it == 0xFF.toByte()) writeByte(0) } }.readByteArray()
-        val tag = TagFixtures.id3v2(unsynced, version = 3).also { it[5] = 0x80.toByte() }
+        val tag = TagFixtures.id3v2(LyricsTagFixtures.unsynced(frames), version = 3).also { it[5] = 0x80.toByte() }
         assertEquals(TagLyrics.Plain("Made-up ÿ line"), read("a.mp3", TagFixtures.mp3(tag = tag)))
     }
 
@@ -208,6 +208,22 @@ class EmbeddedLyricsTest {
         val broken = Opened(LyricsTagFixtures.oggVorbis("LYRICS" to plain).also { it[0] = 0 })
         assertNull(EmbeddedLyrics.read("a.ogg") { broken })
         assertEquals(1, broken.closed)
+    }
+
+    @Test
+    fun `a file that gives nothing each time it is asked is not asked forever`() {
+        var asked = 0
+        val file = object : PayloadFile {
+            override fun size(): Long = 1_000
+
+            override fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int = 0.also { check(++asked < 100) { "asked again and again" } }
+
+            override fun close() = Unit
+        }
+
+        assertNull(EmbeddedLyrics.read("a.mp3") { file })
+        assertNull(PayloadHash.of("a.mp3", { file }))
+        assertFailsWith<IOException> { PayloadHash.fileHash(file) }
     }
 
     // Files made to use up memory or time

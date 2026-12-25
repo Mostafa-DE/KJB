@@ -121,7 +121,11 @@ import app.lyrify.sharedui.setup_files_detail
 import app.lyrify.sharedui.setup_intro
 import app.lyrify.sharedui.setup_not_now
 import app.lyrify.sharedui.setup_privacy
-import app.lyrify.sharedui.setup_privacy_iphone
+import app.lyrify.sharedui.setup_privacy_covers
+import app.lyrify.sharedui.setup_privacy_huddle
+import app.lyrify.sharedui.setup_privacy_lyrics
+import app.lyrify.sharedui.setup_privacy_similar
+import app.lyrify.sharedui.setup_privacy_updates
 import app.lyrify.sharedui.setup_restricted_detail
 import app.lyrify.sharedui.setup_restricted_title
 import app.lyrify.sharedui.step_count
@@ -198,7 +202,7 @@ fun OnboardingScreen(
                     val title = remember { FocusRequester() }
                     LaunchedEffect(Unit) { if (moved) title.requestFocus() }
                     when (screen) {
-                        SetupScreen.WELCOME -> Welcome(title, appName, grants)
+                        SetupScreen.WELCOME -> Welcome(title, appName)
                         SetupScreen.FILES -> GrantScreen(
                             icon = glyph(Glyph.FOLDER_OPEN),
                             on = access.allFiles,
@@ -324,9 +328,9 @@ private fun SetupBottom(bar: SetupBar, edge: Boolean, onPrimary: () -> Unit, onS
 /** A screen's title: a heading that takes the focus ([focus]) when the screen is reached by a move. */
 private fun Modifier.screenTitle(focus: FocusRequester): Modifier = focusRequester(focus).focusable().semantics { heading() }
 
-/** The hero (the mark and a sung line), KJB, what it does, and what leaves the phone: the iPhone's without [grants]. */
+/** The hero (the mark and a sung line), KJB, what it does, and what leaves the phone by the features that are on. */
 @Composable
-private fun Welcome(title: FocusRequester, appName: String, grants: Boolean) {
+private fun Welcome(title: FocusRequester, appName: String) {
     val colors = MaterialTheme.colorScheme
     val scale = LocalDensity.current.fontScale
     // With large text the hero gives its room to the words: the mark and the lines go, and the name shrinks.
@@ -337,7 +341,16 @@ private fun Welcome(title: FocusRequester, appName: String, grants: Boolean) {
     Text(appName, style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
     Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
     Text(stringResource(Res.string.ob_welcome_text), style = BodyText)
-    SmallFact(glyph(Glyph.LOCK), stringResource(if (grants) Res.string.setup_privacy else Res.string.setup_privacy_iphone))
+    val features = LocalUiGraph.current.features
+    val leaves = listOfNotNull(
+        Res.string.setup_privacy,
+        Res.string.setup_privacy_lyrics.takeIf { features.lyricsLookup },
+        Res.string.setup_privacy_covers.takeIf { features.coversTags },
+        Res.string.setup_privacy_similar.takeIf { features.suggestions },
+        Res.string.setup_privacy_huddle.takeIf { features.huddle },
+        Res.string.setup_privacy_updates.takeIf { features.updates },
+    )
+    SmallFact(glyph(Glyph.LOCK), leaves.map { stringResource(it) }.joinToString(" "))
 }
 
 /** The hero card: a warm glow, the app's mark, and three lines with the middle one sung once. Decorative. */

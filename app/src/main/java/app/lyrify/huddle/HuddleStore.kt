@@ -106,7 +106,7 @@ class HuddleFiles internal constructor(private val store: DataStore<HuddleState>
         if (e !is IOException) throw e
         readable = false
         log("huddle unreadable: ${e.javaClass.simpleName}")
-        emit(HuddleState())
+        emit(HuddleState(standIn = true))
     }
 
     override suspend fun change(change: (HuddleState) -> HuddleState): Boolean =

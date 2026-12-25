@@ -40,7 +40,6 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.FavouritesPort
-import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
@@ -415,6 +414,9 @@ class ChromeTest {
             compose.setContent { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
             compose.waitForIdle()
             assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+            covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
         } finally {
             appCovers = old
         }
@@ -768,6 +770,9 @@ class ChromeTest {
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
+
+        @Composable
+        override fun rememberNoticeAsk(): () -> Unit = error("ChromeTest asks to notify of nothing")
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
         override val books: BookStore get() = error("ChromeTest reads no books")
@@ -789,9 +794,6 @@ class ChromeTest {
         override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("ChromeTest shows no artist")
 
         override fun openAlbumCoversTags(song: Song, nav: Navigator) = error("ChromeTest shows no album")
-
-        @Composable
-        override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = error("ChromeTest shows no folder")
 
         @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")

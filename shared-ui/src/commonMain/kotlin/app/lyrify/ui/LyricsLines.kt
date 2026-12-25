@@ -554,8 +554,9 @@ val PanelFrame = LyricsFrame(sides = 12.dp, top = 0.26f, anchor = 0.38f, bottom 
 val FullFrame = LyricsFrame(sides = 16.dp, top = 0.38f, anchor = 0.4f, bottom = 0.45f)
 
 /**
- * Plain lyrics of the song [ui] plays as still text, with the "Aa" choices: where [UiFeatures.selectLyrics] is on, words to
- * select with your phone's text menu, Quote and Copy all lyrics ([SelectableLyrics]; [entry], its ledger entry), when [enabled].
+ * Plain lyrics of the song [ui] plays as still text, with the "Aa" choices, as the app's [UiGraph.SelectableLyrics] draws
+ * them: on Android words to select with your phone's text menu, Quote and Copy all lyrics ([entry], its ledger entry), when
+ * [enabled]; on the iPhone words only, till U3f's f-4.
  */
 @HiddenFromObjC
 @Composable

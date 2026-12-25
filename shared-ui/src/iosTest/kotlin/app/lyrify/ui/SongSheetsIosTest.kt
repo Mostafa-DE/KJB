@@ -29,9 +29,20 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSDate
+import platform.Foundation.NSRunLoop
+import platform.Foundation.NSThread
 import platform.Foundation.NSURL
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runUntilDate
 import platform.UIKit.UIModalPresentationPopover
 import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
@@ -40,6 +51,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 /** A song's, an album's and a selection's sheets on the iPhone (U4c): their words, icons and rows, and what each hands back. */
 @OptIn(ExperimentalTestApi::class)
@@ -208,7 +221,11 @@ class SongSheetsIosTest {
             assertEquals(names.map { FileSystem.SYSTEM.canonicalize(songs / it).toString() }, opened.single().map { it.path })
             assertTrue(opened.single().all { it.fileURL })
             assertEquals(Shared.Failed(2), shareSongFiles(both, source::fileOf) { false })
-            // From here on through the graph's own share sheet, which must refuse before it asks for the window a test binary has none of.
+            // Files found go on to the window's screen; a test binary has no window, so nothing opens.
+            var askedForScreen = 0
+            assertEquals(Shared.Failed(2), IosShareSheet { askedForScreen++; null }.shareSongs(both, Song::title))
+            assertEquals(1, askedForScreen, "asked where to show the share sheet")
+            // From here on through the graph's own share sheet, which must refuse before it asks for the window.
             val sheet = IosUiGraph.shareSheet
             FileSystem.SYSTEM.delete(songs / names[0])
             assertEquals(Shared.NotFound(1), sheet.shareSongs(both, Song::title))
@@ -221,12 +238,26 @@ class SongSheetsIosTest {
     }
 
     @Test
+    fun theShareSheetIsShownFromTheMainThreadWhoeverCalls() {
+        val askedOnMain = mutableListOf<Boolean>()
+        val worker = CoroutineScope(Dispatchers.Default).launch { IosShareSheet { askedOnMain += NSThread.isMainThread; null }.shareText("made-up words") }
+        val end = TimeSource.Monotonic.markNow() + 10.seconds
+        while (!worker.isCompleted && end.hasNotPassedNow()) NSRunLoop.mainRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(0.02))
+        assertTrue(worker.isCompleted, "the share never ended")
+        assertEquals(listOf(true), askedOnMain)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
     fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
         val top = UIViewController()
-        // A plain controller for the share sheet: a real UIActivityViewController has no place in a test binary with no app.
+        top.view.setFrame(CGRectMake(0.0, 0.0, 300.0, 500.0))
+        // Never a UIActivityViewController in a test: making one starts Apple's share service a little later, which stops a
+        // process that is no app (Mac run 51722477500's crash report).
         val sheet = UIViewController().apply { modalPresentationStyle = UIModalPresentationPopover }
-        val popover = assertNotNull(shareSheetOn(top, sheet).popoverPresentationController)
+        val popover = checkNotNull(shareSheetOn(top, sheet).popoverPresentationController) { "a controller shown as a popover has no popover" }
         assertEquals(top.view, popover.sourceView)
+        assertEquals(listOf(150.0, 250.0, 0.0, 0.0), popover.sourceRect.useContents { listOf(origin.x, origin.y, size.width, size.height) })
         assertEquals(0uL, popover.permittedArrowDirections)
     }
 }
