@@ -436,34 +436,34 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `PROBE whether an export that nobody ends goes on to be whole`() = runBlocking {
-        val tone = object : AbstractList<Double>() {
-            override val size = 5 * 60 * 44_100
-            override fun get(index: Int): Double = index % 100 / 200.0
-        }
-        wav(temporary / "tone.wav", 44_100, tone)
-        val presets = mutableListOf<String>()
-        suspend fun export(name: String, ends: Boolean) = MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / name) { session ->
-            presets += session.presetName
-            suspendCancellableCoroutine { done ->
-                if (ends) done.invokeOnCancellation { session.cancelExport() }
-                session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) }
+    fun `PROBE the stop test is red without cancelExport`() = runBlocking {
+        val red = assertFailsWith<AssertionError> {
+            val tone = object : AbstractList<Double>() {
+                override val size = 5 * 60 * 44_100
+                override fun get(index: Int): Double = index % 100 / 200.0
             }
-            if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+            wav(temporary / "tone.wav", 44_100, tone)
+            val sessions = mutableListOf<AVAssetExportSession>()
+            suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
+                withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
+                "not $what: ${sessions.map { "${it.presetName}, status ${it.status}, ${it.progress} done" }}",
+            )
+            val running = launch {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / "tone.m4a") { session ->
+                    sessions += session
+                    suspendCancellableCoroutine { done -> session.exportAsynchronouslyWithCompletionHandler { done.resume(Unit) } }
+                    if (session.status == AVAssetExportSessionStatusCompleted) null else session.error ?: NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+                }
+            }
+            // A WAV can't be passed on, so iOS encodes it.
+            waitFor("encoding") { sessions.any { it.presetName == AVAssetExportPresetAppleM4A && it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
+            running.cancel()
+            waitFor("stopped") { running.isCompleted }
+            waitFor("ended by iOS") { sessions.last().status != AVAssetExportSessionStatusExporting }
+
+            assertEquals(AVAssetExportSessionStatusCancelled, sessions.last().status)
         }
-        fun file(name: String) = (temporary / name).let { "${FileSystem.SYSTEM.metadataOrNull(it)?.size} whole ${PayloadHash.of(it) != null}" }
-        val first = measureTime { export("first.m4a", ends = true) }
-        val took = measureTime { export("whole.m4a", ends = true) }
-        println("PROBE stop first $first then $took ${file("whole.m4a")} $presets")
-        for (ends in listOf(false, true)) {
-            presets.clear()
-            val running = launch { export("ends-$ends.m4a", ends) }
-            delay(took / 4)
-            println("PROBE stop ends $ends at a quarter: active ${running.isActive} $presets ${file("ends-$ends.m4a")}")
-            running.cancelAndJoin()
-            delay(took * 2)
-            println("PROBE stop ends $ends later: ${file("ends-$ends.m4a")}")
-        }
+        println("PROBE planned red: ${red.message}")
     }
 
     @Test
