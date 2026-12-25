@@ -349,11 +349,12 @@ class HuddleGraphIosTest {
 
     /**
      * Huddle's server and its bucket for one song file of [size] bytes: each part PUT waits till [let] has let it through,
-     * and [sealed] is what a download gives. Its `clock` always says the same time. [inbox] is handed out to the first read. A new file is the next of [files], then
-     * the last again.
+     * and [sealed] is what a download gives. Its `clock` goes on from 1,800,000,000,000, in ms with a fraction. [inbox] is
+     * handed out to the first read. A new file is the next of [files], then the last again.
      */
     private inner class SongServer(private val size: Long, private val sealed: List<ByteArray> = emptyList(), private var inbox: String? = null, let: Int = Int.MAX_VALUE, files: List<String> = listOf(FILE)) : HttpPort {
         private val files = MutableStateFlow(files)
+        private val ahead = 1_800_000_000_000_000_000 - sinceBootNanos()
         private val parts = (FileSeal.records(size) + FileSeal.PART_RECORDS - 1) / FileSeal.PART_RECORDS
         val let = MutableStateFlow(let)
 
@@ -400,7 +401,7 @@ class HuddleGraphIosTest {
                     answer(201, """{"file":"$file","parts":$parts,"expiresAt":4000000000000,"urls":[${(0 until parts).joinToString(",") { "\"https://bucket.test/$file/$it\"" }}]}""")
                 }
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
-                name == "clock" -> answer(200, """{"now":1800000000000}""")
+                name == "clock" -> answer(200, """{"now":${(ahead + sinceBootNanos()) / 1e6}}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
                 name == "messages/send" -> when {
                     unanswered.getAndUpdate { maxOf(0, it - 1) } > 0 -> HttpAnswer.Unsent
@@ -1673,11 +1674,12 @@ class HuddleGraphIosTest {
         val toAuk = MutableStateFlow(0)
         val threw = MutableStateFlow(0)
         val throws = MutableStateFlow(false)
+        val ahead = 1_800_000_000_000_000_000 - sinceBootNanos()
         val http = object : HttpPort {
             override suspend fun exchange(request: HttpRequest): HttpAnswer {
                 val body = request.body?.decodeToString().orEmpty()
                 return when (request.url.substringAfterLast("/api/v1/")) {
-                    "clock" -> HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray())
+                    "clock" -> HttpAnswer.Answered(200, emptyMap(), """{"now":${(ahead + sinceBootNanos()) / 1e6}}""".encodeToByteArray())
                     "messages/send" -> {
                         if (throws.value && "out-kit" in body) {
                             threw.update { it + 1 }
@@ -2519,12 +2521,12 @@ class HuddleGraphIosTest {
             route("/api/v1/clock") {
                 handle {
                     asked += "${call.request.uri} ${call.request.headers[HttpHeaders.UserAgent]}"
-                    call.respondText("""{"now":1800000000000}""")
+                    call.respondText("""{"now":1800000000000.5}""")
                 }
             }
         }
     }) { port ->
-        assertEquals(1.8e12, launch(http = local(port)).huddle.serverClock()?.serverMs)
+        assertEquals(1_800_000_000_000.5, launch(http = local(port)).huddle.serverClock()?.serverMs)
         assertEquals(listOf("/api/v1/clock KJB/4.6.0 ( https://github.com/Mostafa-DE/KJB )"), asked)
     }
 
