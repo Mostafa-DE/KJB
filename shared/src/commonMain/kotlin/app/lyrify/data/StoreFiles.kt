@@ -4,6 +4,7 @@ import androidx.datastore.core.IOException as DataStoreIOException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.onEach
@@ -76,7 +77,8 @@ internal class ReadAgain {
 
     /**
      * [data], with what [failed] gives in its place until it can be read, asked once for reads that fail in a row. A read
-     * that fails after one that worked changes nothing for who collects: what they have stays.
+     * that fails after one that worked is asked again, with the waits from the start, but changes nothing for who
+     * collects: what they have stays.
      */
     fun <T> reading(data: Flow<T>, failed: (IOException) -> T): Flow<T> = flow {
         var seen = works.value
@@ -97,6 +99,9 @@ internal class ReadAgain {
             },
         )
     }
+
+    /** What [load] gives, once it can. */
+    suspend fun <T : Any> read(load: suspend () -> T): T = reading<T?>(flow { emit(load()) }) { null }.filterNotNull().first()
 
     private companion object {
         const val FIRST_WAIT_MS: Long = 1_000

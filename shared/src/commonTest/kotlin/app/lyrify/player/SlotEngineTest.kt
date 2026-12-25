@@ -905,6 +905,37 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `the length stays known over a pause and is no other song's`() {
+        graph.formats[songs[1].path] = SongFormat(48_000, frames(200))
+        playing()
+        engine.setPlayWhenReady(false)
+        assertEquals(180_000L, engine.durationMs)
+        engine.apply(Edit.Replace(0, Projected(1, song("Music/Harbour Glass/Disc 1/01 Paper Lantern 1.flac", album = "Harbour Glass", track = 1, durationMs = 180_000))))
+        assertEquals(180_000L, engine.durationMs, "paused, its file moved")
+        engine.seek(1, 0)
+        assertEquals(0L, engine.durationMs)
+        engine.setPlayWhenReady(true)
+        engine.setPlayWhenReady(false)
+        assertEquals(200_000L, engine.durationMs, "paused after a Play of the song sought")
+        engine.setPlayWhenReady(true)
+        graph.render(0, frames(196), atNs = 1_000)
+        engine.tick()
+        graph.finish(0)
+        graph.deliver()
+        engine.setPlayWhenReady(false)
+        assertEquals(2 to 180_000L, engine.index to engine.durationMs, "paused in the song that followed")
+        engine.load(emptyList(), -1, 0)
+        assertEquals(0L, engine.durationMs)
+        // As a restore into an empty app brings queues with uids of their own.
+        engine.load(listOf(Projected(3, songs[3])), 0, 0)
+        assertEquals(0L, engine.durationMs, "another song by the same uid")
+        graph.formats[songs[3].path] = SongFormat(48_000, frames(210))
+        engine.setPlayWhenReady(true)
+        engine.setPlayWhenReady(false)
+        assertEquals(210_000L, engine.durationMs, "that song paused after its Play")
+    }
+
+    @Test
     fun `a done posted before a pause or a seek or a next song taken back never moves the engine on`() {
         playing()
         graph.render(0, frames(176), atNs = 1_000)

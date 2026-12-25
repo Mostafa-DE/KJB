@@ -72,7 +72,7 @@ interface CampHold {
 /**
  * What the phone's notices do to the [engine]: calls, outputs that come and go, a media services reset, and leaving the
  * front (i-plan.md, I3e). [player] is the player's Play and Pause, [rebuild] its new graph, [refused] tells the person that
- * a call holds the sound (S-12). Every call on the main thread.
+ * a Play got no sound (S-12): a call holds it, or, inCall false, iOS gave none and said no more. Every call on the main thread.
  */
 @HiddenFromObjC
 class PhoneStates(
@@ -81,11 +81,11 @@ class PhoneStates(
     private val scope: CoroutineScope,
     private val player: (Boolean) -> Unit,
     private val rebuild: () -> Unit,
-    private val refused: () -> Unit,
+    private val refused: (inCall: Boolean) -> Unit,
     private val nowMs: () -> Long,
     private val log: (String) -> Unit,
     private val camp: CampHold? = null,
-    /** KJB is in front: not when iOS started it in the background. */
+    /** KJB is in front. False as the player is made may only mean that iOS has not said so yet: [inFront] then tells it. */
     private var front: Boolean = true,
 ) {
     /** Who made the last pause. */
@@ -145,23 +145,32 @@ class PhoneStates(
 
     fun play() {
         if (engine.loaded.isEmpty()) return playOnceLoaded()
-        if (!phone.activate()) return refused()
+        if (!phone.activate()) return refused(held)
         stops = 0
         start()
     }
 
     /**
      * The queues or the library are not read yet: a Play waits [LOAD_MS] for its songs and no longer. They may come at the
-     * phone's first unlock, hours later, and KJB never starts by itself then.
+     * phone's first unlock, hours later, and KJB never starts by itself then. In the background the task lasts as long, but iOS
+     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1).
      */
     private fun playOnceLoaded() {
         loading?.cancel()
+        if (!front) beginTask()
         val until = nowMs() + LOAD_MS
         loading = scope.launch {
             while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
+            loading = null
             // KJB may have been suspended in the wait.
             if (nowMs() < until) play() else log("a Play found no song to play")
+            if (!engine.playWhenReady) waited()
         }
+    }
+
+    /** A Play's wait for its songs is over and nothing started: its task ends, but for what else still needs it. */
+    private fun waited() {
+        if (leaving?.isActive != true && settling?.isActive != true) endTask()
     }
 
     /**
@@ -233,6 +242,12 @@ class PhoneStates(
      */
     fun interruptionBegan(outputLost: Boolean) {
         if (outputLost) return outputChanged(lost = true)
+        // Refused as a Play pressed in the call is, also where iOS would let KJB take the sound from it.
+        if (loading?.isActive == true) {
+            loading?.cancel()
+            waited()
+            refused(true)
+        }
         if (!engine.playWhenReady && (held || !holds)) return
         stopWaiting()
         held = true
@@ -266,7 +281,10 @@ class PhoneStates(
     /** The output changed: the device before went away ([lost]), or another one came or was chosen. */
     fun outputChanged(lost: Boolean) {
         output = phone.output
-        if (lost) loading?.cancel()
+        if (lost && loading?.isActive == true) {
+            loading?.cancel()
+            waited()
+        }
         if (!lost || !held && !resumes && !engine.playWhenReady && (front || !holds)) return
         held = false
         resumes = false
@@ -287,7 +305,7 @@ class PhoneStates(
     /** The wait, then a start with [tries] left. */
     private fun settle(tries: Int) {
         if (!front) beginTask()
-        // A guard for a notice told inside a start: the glue tells each in a turn of its own.
+        // A guard only: the glue tells a notice posted inside a start once that start is over.
         settling?.cancel()
         settling = scope.launch {
             delay(SETTLE_MS)
@@ -430,14 +448,15 @@ class PhoneStates(
     }
 
     private fun endTask() {
-        if (!tasked) return
+        // A Play's wait for its songs in the background keeps it, whoever is done with it.
+        if (!tasked || !front && loading?.isActive == true) return
         tasked = false
         phone.endTask()
     }
 
     companion object {
-        /** How long a Play with nothing loaded waits for its songs: the queues and the library are read well within it. */
-        const val LOAD_MS: Long = 5_000
+        /** How long a Play with nothing loaded waits for its songs: well within a background task. Not measured yet (I6). */
+        const val LOAD_MS: Long = 10_000
         private const val LOAD_LOOK_MS: Long = 50
 
         /** After a configuration change or a failed start, how long KJB waits for what else the phone tells of it. A guess (I6). */

@@ -248,8 +248,8 @@ class OkioPlaylistsTest {
         runCurrent()
         assertEquals(listOf("Long drive", "Long drive"), listOf(opened, shown).map { it.last().playlist("p1")?.name })
 
-        // The next failure is said too, by both, and their waits start over: they read again at once, since the file could be
-        // read meanwhile, and then after 2 s, not after the 30 s they had come to.
+        // The next failure is said too, by both, and their waits start over: both have read again within 2 s, not after the
+        // 30 s they had come to.
         assertEquals(2, unreadable())
         full = true
         assertFalse(store.setSongs(listOf(bell), favourite = true))

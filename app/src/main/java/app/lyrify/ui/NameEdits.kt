@@ -122,6 +122,7 @@ private fun RenameArtist(library: Library, name: String, onDone: () -> Unit) {
     LyrifySheet(
         onDismiss = onDone,
         spacing = 12.dp,
+        room = false,
         footer = {
             LyrifyButton(pluralStringResource(R.plurals.edit_rename_songs, plans.size, plans.size), onClick = { asking = true }, modifier = Modifier.fillMaxWidth(), icon = R.drawable.ic_edit)
         },
