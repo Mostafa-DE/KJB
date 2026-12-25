@@ -51,11 +51,24 @@ import kotlin.test.assertTrue
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class SlotFollowTest {
-    /** What Kit's speaker gives at [atMs]: song [path] at [positionMs], as loud as [gain], [aheadMs] of the Camp's place in it. */
-    private data class Heard(val atMs: Long, val path: String, val positionMs: Long, val gain: Float, val aheadMs: Long?)
+    /**
+     * What Kit's speaker gives at [atMs]: song [path] at [positionMs], as loud as [gain], [aheadMs] of the Camp's place in it,
+     * at [speed]. All by the engine's own place but [earAheadMs], which is by the graph's clock: the engine's reading a
+     * steady bit wrong is followed till it reads 0, and only that one tells.
+     */
+    private data class Heard(val atMs: Long, val path: String, val positionMs: Long, val gain: Float, val aheadMs: Long?, val speed: Float, val earAheadMs: Long?)
+
+    /**
+     * An iPhone's way to the speaker: it renders [ioMs] at a time and starts a song two of these after its Play
+     * (AvNodeGraph.play), and the output takes [outputMs] more than the speed unit's own (AvNodeGraph.pathDelayUs). It stamps
+     * a render [stampAheadMs] ahead of when it ran.
+     */
+    private data class Output(val ioMs: Long, val outputMs: Long, val stampAheadMs: Long = 0) {
+        val pathUs: Long get() = (outputMs + ioMs) * 1_000 + LOOK_AHEAD_US
+    }
 
     /** Kit's iPhone, wired as IosPlayerGraph wires one; its files are [shorterMs] shorter than the Camp's songs. */
-    private inner class IPhone(private val scope: TestScope, val sim: CampSim, shorterMs: Long = 0, bridged: CoroutineContext = EmptyCoroutineContext) {
+    private inner class IPhone(private val scope: TestScope, val sim: CampSim, shorterMs: Long = 0, bridged: CoroutineContext = EmptyCoroutineContext, output: Output? = null) {
         private val songs: List<Song> = refs.zip(listOf(lantern.durationMs, bell.durationMs, 180_000L, 180_000L)) { ref, ms -> song("Music/Harbour Glass/${ref.path.substringAfterLast('/')}", durationMs = ms).copy(ref = ref) }
         val camp: Camp = sim["kit"].camp
         val graph = SlotEngineTest.FakeNodeGraph().apply {
@@ -149,6 +162,12 @@ class SlotFollowTest {
         val heard = mutableListOf<Heard>()
 
         init {
+            output?.let {
+                graph.pathDelayUs = it.pathUs
+                graph.ioBufferUs = it.ioMs * 1_000
+                graph.startFrames = 2 * it.ioMs * 48
+                graph.stampAheadMs = it.stampAheadMs
+            }
             scope.backgroundScope.launch(bridged) { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             scope.backgroundScope.launch {
                 var ticked = 0
@@ -156,7 +175,7 @@ class SlotFollowTest {
                     delay(10)
                     graph.advance(10)
                     if (engine.playWhenReady && ++ticked % 25 == 0) engine.tick()
-                    if (engine.isHeard) heard += Heard(scope.testScheduler.currentTime, playing.orEmpty(), engine.positionMs, engine.campGain, aheadMs)
+                    if (engine.isHeard) heard += Heard(scope.testScheduler.currentTime, playing.orEmpty(), engine.positionMs, engine.campGain, aheadMs, engine.speed, aheadMs?.let { ahead -> graph.earMs()?.let { ahead - engine.positionMs + it } })
                 }
             }
             scope.runCurrent()
@@ -185,11 +204,11 @@ class SlotFollowTest {
         private val aheadMs: Long? get() = camp.serverNow()?.let { now -> camp.view.value.timeline?.let { campPlace(it, now) } }?.takeIf { refs[if (it.hash == "h-lantern") 0 else 1].path == playing }?.let { engine.positionMs - it.positionMs }
 
         /** Heard on the Camp's song at full gain, for the last [forMs] never further off its place than a follower leaves it be. */
-        fun assertInStep(forMs: Long = 1_000) {
-            assertTrue(engine.isHeard, "heard")
+        fun assertInStep(forMs: Long = 1_000, about: String = "") {
+            assertTrue(engine.isHeard, "$about heard")
             val last = heard.filter { it.atMs > scope.testScheduler.currentTime - forMs }
-            assertEquals(emptyList(), last.filter { it.aheadMs == null || abs(it.aheadMs) >= CORRECT_FROM_MS || it.gain != 1f }.take(3))
-            assertEquals(forMs / 10, last.size.toLong(), "heard all the while")
+            assertEquals(emptyList(), last.filter { it.aheadMs == null || abs(it.aheadMs) >= CORRECT_FROM_MS || it.gain != 1f }.take(3), about)
+            assertEquals(forMs / 10, last.size.toLong(), "$about heard all the while")
         }
 
         /** Till the Camp has [leftMs] of [lantern] left. */
@@ -673,4 +692,68 @@ class SlotFollowTest {
         assertEquals(refs[2].path, kit.playing, "no pause at its end")
         assertTrue(kit.follow.playing)
     }
+
+    /**
+     * An iPhone in front and one that is locked, which renders 4,096 frames at a time (Apple, QA1606), at its speaker, with
+     * AirPods (about 160 ms, as developers measured) and with a slower Bluetooth speaker.
+     */
+    private val outputs = listOf(Output(23, 0), Output(93, 0), Output(23, 160), Output(93, 160), Output(93, 260))
+
+    /** [outputs] with each render stamped with when it ran, and with when its buffer is out. */
+    private val stamped = outputs.flatMap { listOf(it, it.copy(stampAheadMs = it.ioMs)) }
+
+    @Test
+    fun `a member's iPhone is in step within 20 s of its join and stays so in front and locked at its speaker and over Bluetooth`() = runTest {
+        for (output in stamped) {
+            val kit = IPhone(this, camped(own = setOf("kit")), output = output)
+            val loop = kit.follows()
+            wait(80_000)
+            kit.assertInStep(forMs = 60_000, "$output")
+            assertEquals(emptyList(), kit.heard.filter { it.atMs > testScheduler.currentTime - 60_000 }.zipWithNext().filter { (a, b) -> a.speed != b.speed || b.positionMs - a.positionMs !in 5..15 }.take(3), "$output: no jump and no other speed")
+            loop.cancel()
+        }
+    }
+
+    @Test
+    fun `a member's iPhone is silent under a second at the host's Next and Previous and in step 20 s later over every output`() = runTest {
+        for (output in outputs) {
+            val kit = IPhone(this, camped(own = setOf("kit")), output = output)
+            val loop = kit.follows()
+            wait(30_000)
+            for (action in listOf(CampAction.NEXT, CampAction.PREVIOUS)) {
+                kit.heard.clear()
+                kit.sim["wren"].camp.control(action)
+                wait(23_000)
+                assertTrue(kit.heard.zipWithNext().maxOf { (a, b) -> b.atMs - a.atMs } < 1_000, "$output $action: ${kit.heard.zipWithNext().maxBy { (a, b) -> b.atMs - a.atMs }}")
+                kit.assertInStep(forMs = 3_000, "$output $action")
+            }
+            loop.cancel()
+        }
+    }
+
+    @Test
+    fun `a locked iPhone sounds the Camp's place to 20 ms over every output however iOS stamps a render`() = runTest {
+        val offMs = stamped.filter { it.ioMs == 93L }.associateWith { output ->
+            val kit = IPhone(this, camped(own = setOf("kit")), output = output)
+            val loop = kit.follows()
+            wait(40_000)
+            loop.cancel()
+            kit.heard.filter { it.atMs > testScheduler.currentTime - 20_000 }.map { it.earAheadMs ?: Long.MAX_VALUE }.let { it.min()..it.max() }
+        }
+        assertEquals(emptyMap(), offMs.filterValues { it.first <= -20 || it.last >= 20 })
+    }
+
+    @Test
+    fun `a locked iPhone's start over a slow Bluetooth speaker is led by all of its time`() = runTest {
+        val kit = IPhone(this, camped(own = setOf("kit")), output = Output(93, 260))
+        kit.follows()
+        wait(30_000)
+        kit.sim["wren"].camp.control(CampAction.NEXT)
+        wait(20_000)
+        // Two buffers till its first sample, less what of one was gone, and the way to the speaker: under the 600 ms a lead goes to.
+        assertTrue(kit.follower.leadMs(CampSeek.START) in 520L until 600, "${kit.follower.leadMs(CampSeek.START)} ms")
+    }
 }
+
+/** What the speed unit reads ahead at speed 1: AvNodeGraph.ios.kt's LOOK_AHEAD and LOOK_AHEAD_AT_RATE at 48 kHz, copied, as no test on the JVM sees them. */
+private const val LOOK_AHEAD_US: Long = (2_048 + 1_536) * 1_000_000L / 48_000
