@@ -1032,7 +1032,7 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `iOS's time up gives it back at once and no more is asked for till KJB was in front or music played`() = runBlocking {
+    fun `iOS's time up gives it back at once and no more is asked for till KJB was in front`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         sending(server)
         post(UIApplicationDidEnterBackgroundNotification)
@@ -1049,16 +1049,25 @@ class HuddleGraphIosTest {
 
     @Test
     fun `iOS's time used up behind the front is asked for anew as the music played since stops`() = runBlocking {
-        val server = SongServer(FIVE_PARTS.toLong(), let = 0)
-        sending(server)
+        val answer = MutableStateFlow<HttpAnswer?>(SENT)
+        val player = playing(answer)
         post(UIApplicationDidEnterBackgroundNotification)
+        answer.value = null
+        player.setPlayWhenReady(false)
+        // On its way to Kit till the end: were it done, that alone would let KJB ask again.
+        assertTrue(mainUntil { tasks == listOf("asked") && answer.subscriptionCount.value > 0 }, "$tasks")
         expire()
-        IosHuddleGraph.sounding.value = true
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil { IosHuddleGraph.sounding.value }, "no sound")
         assertEquals(listOf("asked", "given back"), tasks, "asked for while it plays")
-        IosHuddleGraph.sounding.value = false
+
+        player.setPlayWhenReady(false)
+        assertTrue(mainUntil { !IosHuddleGraph.sounding.value }, "its last sound is not out")
         assertEquals(listOf("asked", "given back", "asked"), tasks, "up before the music")
-        server.let.value = 5
+        assertFalse(mainUntil(1.seconds) { tasks.size > 3 }, "given back before Kit was told")
+        answer.value = SENT
         assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
+        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED, NowState.PAUSED), nows.map { it.state })
     }
 
     @Test
@@ -1536,7 +1545,7 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a live link whose close is never done keeps iOS's time for three seconds and no longer`() = runBlocking {
+    fun `a live link whose close is never done keeps iOS's time for three seconds and then gives it back`() = runBlocking {
         befriend()
         val links = LiveLinks()
         launch(started = true, sockets = links)

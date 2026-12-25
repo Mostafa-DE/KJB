@@ -371,7 +371,7 @@ class IosHuddleGraph(
     private var networks: (() -> Unit)? = null
     private var observers = emptyList<NSObjectProtocol>()
 
-    /** Gives back the background time [finishParts] asked for; null while it has none. Main queue only. */
+    /** Gives back the background time [finishParts] asked for; [usedUp] once that ran out with nothing playing, null while it may ask. Main queue only. */
     private var finishing: (() -> Unit)? = null
 
     /** [finishing] once iOS's time is up: no more is asked for till KJB is in front, all is done or music plays. */
