@@ -364,6 +364,15 @@ internal class FakeFiles : CampFiles {
     /** Each card a send posts, to whom: none unset ([Net.cards]). */
     var cards: ((friendId: String, card: Card) -> Unit)? = null
 
+    /** Its songs have an ending KJB doesn't send: each goes as this card alone, as its library names it, with no file. */
+    var alone: CardSong? = null
+
+    /** Each card sent once more to a friend who asked again ([cardAgain]). */
+    val again = mutableListOf<Triple<SongRef, List<String>, String>>()
+
+    /** How often the disk was looked at ([playableNow]). */
+    var looks = 0
+
     /** The next sends the server gives no answer to: no file made, no card. */
     var sendsLost = 0
 
@@ -375,8 +384,18 @@ internal class FakeFiles : CampFiles {
         }
         booked += song
         delay(postMs)
-        friendIds.forEach { cards?.invoke(it, Card(CardKind.SONG, listOf(CardSong(song.path, "", null, 0)), file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId))) }
+        friendIds.forEach { card(song, it, campId) }
         return sent.add(Triple(song, friendIds, campId))
+    }
+
+    override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean {
+        card(song, friendId, campId)
+        return again.add(Triple(song, listOf(friendId), campId))
+    }
+
+    private fun card(song: SongRef, friendId: String, campId: String) {
+        val file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId).takeIf { alone == null }
+        cards?.invoke(friendId, Card(CardKind.SONG, listOf(alone ?: CardSong(song.path, "", null, 0)), file = file))
     }
 
     /** Songs whose upload this phone has under way. */
@@ -395,7 +414,10 @@ internal class FakeFiles : CampFiles {
     /** Songs [playable] still names from an earlier look, though their files were deleted since. */
     val gone = mutableSetOf<String>()
 
-    override suspend fun playableNow(hash: String): SongRef? = here[hash]?.takeIf { hash !in gone }
+    override suspend fun playableNow(hash: String): SongRef? {
+        looks++
+        return here[hash]?.takeIf { hash !in gone }
+    }
 
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = hash in here
 
@@ -505,9 +527,8 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         phone.files.cards = { friendId, card ->
             scope.backgroundScope.launch {
                 delay(Huddle.UNDO_MS)
-                val file = card.file!!
-                val hash = phone.player.mine.entries.first { it.value.path == file.hash }.key
-                phone.link.post(friendId) { id, at -> Message.Share(id, at, card.copy(file = file.copy(hash = hash))) }
+                val file = card.file?.let { file -> file.copy(hash = phone.player.mine.entries.first { it.value.path == file.hash }.key) }
+                phone.link.post(friendId) { id, at -> Message.Share(id, at, card.copy(file = file)) }
             }
         }
     }

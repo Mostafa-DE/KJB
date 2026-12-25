@@ -241,6 +241,7 @@ class CardsTest {
             Message.CampSignal("m11", 11, campId, CampSignalType.ASK_SKIP, seq = 12),
             Message.CampSignal("m12", 12, campId, CampSignalType.ADD, song = bell, hash = "audio-flac:" + "b2".repeat(32)),
             Message.CampSignal("m13", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32)),
+            Message.CampSignal("m13b", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32), startedAt = 86_400_000),
             Message.CampSignal("m14", 14, campId, CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 90_000),
             Message.CampSignal("m15", 15, campId, CampSignalType.CONTROL, action = CampAction.NEXT),
             Message.CampSignal("m16", 16, null, CampSignalType.RESEND, song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA"),
