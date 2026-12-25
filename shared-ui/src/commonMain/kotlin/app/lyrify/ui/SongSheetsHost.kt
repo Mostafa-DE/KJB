@@ -116,7 +116,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     song = song,
                     title = ui.title(song),
                     artists = artists,
-                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext).filter(graph::offers),
+                    rows = sheetRows(step.place, album != null, artists.isNotEmpty(), features.coversTags, cut, suggested, playNext),
                     onArtist = { name -> sheets.close(); nav.open(Page.Artist(name), SheetReturn(at, step)) },
                     onAlbum = album?.let { page -> { sheets.close(); nav.open(page, SheetReturn(at, step)) } },
                     onShareLyrics = lyrics?.let { share -> { sheets.show(OpenSheet.ShareLyrics(song.ref, share == LyricsShare.SYNCED)) } },
@@ -231,7 +231,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             is OpenSheet.Info -> {
                 val song = songOf(step.song) ?: return@SheetFlow Gone(sheets)
                 // The tag editor over where Song info was opened (the player too); Back comes back there.
-                SongInfoSheet(song, ui, if (features.playCounts) tools?.rememberSongPlays(song.ref) else null, onEditTags = if (true) ({
+                SongInfoSheet(song, ui, if (features.playCounts) tools?.rememberSongPlays(song.ref) else null, onEditTags = if (features.tagEditing) ({
                     sheets.close()
                     nav.show(FullScreen.EditTags(listOf(song.ref)))
                 }) else null, onDismiss = sheets::close)
@@ -287,12 +287,13 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
+            moveToTrash?.invoke(open.songs.mapNotNull(::songOf), onActed)
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)
             tools?.ToneEditorFor(song, ui.ledger.entries[song.path], onSaved = { said ->
                 sheets.close()
+                scope.launch { toasts.show(said) }
             }, onClose = sheets::close)
         }
         is OpenSheet.Cut -> {

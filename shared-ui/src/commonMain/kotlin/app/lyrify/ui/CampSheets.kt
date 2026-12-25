@@ -1431,7 +1431,7 @@ fun CampAnswerSheets(view: CampView) {
     // this phone is out of the Camp (spec 2.6).
     var trashing by remember { mutableStateOf<String?>(null) }
     var later by rememberSaveable(campPlayer(view) || campRejoin(view)) { mutableStateOf(listOf<String>()) }
-    val trash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) rememberSongSheets().also { SongSheetsHost(it) {} } else null
+    val trash = if (graph.offers(SheetRow.MOVE_TO_TRASH)) rememberSongSheets().also { SongSheetsHost(it) { trashing?.let(camp::settled) } } else null
     val host = view.hostName.orEmpty()
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->
