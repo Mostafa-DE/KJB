@@ -836,7 +836,7 @@ class SongFilesTest {
             val friend = hostPhone.state.first().friends.single()
             val server = FakeFiles { 1_000L }
             val host = Side("host", server, listOf(friend))
-            val song = host.song(Random(141).nextBytes(200_000))
+            val song = host.song(Random(141).nextBytes(200_000)).copy(durationMs = DAY_MS)
             host.phone.library += song
             val files = host.files(backgroundScope)
             hostPhone.plug(files)
@@ -874,7 +874,7 @@ class SongFilesTest {
             assertEquals("a card for each stay, the old token was given back", 2, files().distinct().size)
             assertEquals("one file", 1, files().distinctBy { it.fileId }.size)
         } finally {
-            // Both ended first: a sync still under way would write to a log that is closed. Also when the test ran out of time.
+            // Both stopped first: a sync still under way would write to a log that is closed. Also when the test ran out of time.
             withContext(NonCancellable) { listOf(live, backgroundScope).forEach { it.coroutineContext.job.cancelAndJoin() } }
             logs.forEach(JdbcHuddleLog::close)
         }
@@ -884,12 +884,12 @@ class SongFilesTest {
     fun `A Camp's host whose first card got lost sends it once more by itself for the asks that came in its slow send, and the song is there to play, end to end`() = runTest(timeout = END_TO_END_MAX) {
         val logs = ArrayList<JdbcHuddleLog>()
         val rooms = ArrayList<TwoCamps>()
+        val answered = CompletableDeferred<Unit>()
         try {
             val two = TwoCamps("lost", this, huddles(logs)).also(rooms::add)
             // Counted once Juniper's Camp, plugged before this, has heard them. All three, so that no ask after the send makes the second card.
             val asks = AtomicInteger()
             two.juniperPhone.plug { _, message -> if ((message as? Message.CampSignal)?.type == CampSignalType.NEED) asks.incrementAndGet() }
-            val answered = CompletableDeferred<Unit>()
             two.server.beforeCreate = { answered.await() }
             two.joined()
             two.till("all its asks made in the send", stepMs = 250) { asks.get() == 3 }
@@ -908,6 +908,8 @@ class SongFilesTest {
             two.till("the song to play") { two.files.playable(two.hash) != null }
             two.till("listening") { two.camp.view.value.phase == CampPhase.LISTENING }
         } finally {
+            // A send still held would never end, nor a close that waits for it.
+            answered.complete(Unit)
             withContext(NonCancellable) {
                 rooms.forEach { it.close() }
                 backgroundScope.coroutineContext.job.cancelAndJoin()
@@ -8788,7 +8790,7 @@ class SongFilesTest {
         val server = FakeFiles { 1_000L }
         val host = Side("host-$name", server, listOf(wrenThere))
         val member = Side("member-$name", server, listOf(juniper))
-        val song = host.song(Random(142).nextBytes(200_000)).also { host.phone.library += it }
+        val song = host.song(Random(142).nextBytes(200_000)).copy(durationMs = DAY_MS).also { host.phone.library += it }
         val hash = runBlocking { checkNotNull(host.phone.hash(song.path, song.sizeBytes)) }
         val hostFiles = host.files(scope.backgroundScope).also(juniperPhone::plug)
         val files = member.files(scope.backgroundScope).also(wrenPhone::plug)
@@ -8855,7 +8857,7 @@ class SongFilesTest {
         }
     }
 
-    /** Looks till [done], with [inVain] and 20 ms after each look that isn't. Only the test's own time limit ends it, and the failure then says [what] it waited for. */
+    /** Looks till [done], with [inVain] and 20 ms after each look that isn't. No count of looks ends it, a cancel does (the test's own time limit is one), and the failure says [what] it waited for. */
     private suspend fun lookTill(what: () -> String, inVain: suspend () -> Unit = {}, done: suspend () -> Boolean) {
         try {
             while (!done()) {
@@ -8863,7 +8865,7 @@ class SongFilesTest {
                 withContext(Dispatchers.IO) { delay(20) }
             }
         } catch (e: CancellationException) {
-            throw AssertionError("Still waited for ${what()}", e)
+            throw AssertionError("Cancelled while it waited for ${what()}", e)
         }
     }
 
