@@ -168,7 +168,13 @@ class SettingsPageTest {
     fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
         show(iphone) { BottomBarScreen(Settings(), onChange = {}) {} }
         val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
-        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.TOOLS, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+    }
+
+    @Test
+    fun `the bottom bar's page lists Tools on Android, whose KJB has it`() {
+        show { BottomBarScreen(Settings(), onChange = {}) {} }
+        compose.onNode(hasText(sharedWords(DockTab.TOOLS.label)) and isToggleable()).assertExists()
     }
 
     @Test
