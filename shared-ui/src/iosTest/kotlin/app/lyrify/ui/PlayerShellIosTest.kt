@@ -152,6 +152,7 @@ class PlayerShellIosTest {
     @BeforeTest
     fun open() {
         coverPort = IosCovers
+        library.value = LibraryState.Ready(songs)
         start()
     }
 
@@ -342,6 +343,8 @@ class PlayerShellIosTest {
         show(graph())
         val books = hasContentDescription("Books") and isSelectable()
         onNode(books).performClick()
+        waitForIdle()
+        onNode(books).assertIsSelected()
         library.value = LibraryState.Ready(Library.of(music, Settings()))
         waitUntil("no Books in the bar", 10_000) { onAllNodes(books).fetchSemanticsNodes().isEmpty() }
         waitForIdle()
