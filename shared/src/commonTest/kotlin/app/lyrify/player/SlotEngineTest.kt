@@ -905,6 +905,17 @@ class SlotEngineTest {
     }
 
     @Test
+    fun `the length stays known over a pause and is no other song's`() {
+        playing()
+        engine.setPlayWhenReady(false)
+        assertEquals(180_000L, engine.durationMs)
+        engine.seek(1, 0)
+        assertEquals(0L, engine.durationMs)
+        engine.load(emptyList(), -1, 0)
+        assertEquals(0L, engine.durationMs)
+    }
+
+    @Test
     fun `a done posted before a pause or a seek or a next song taken back never moves the engine on`() {
         playing()
         graph.render(0, frames(176), atNs = 1_000)

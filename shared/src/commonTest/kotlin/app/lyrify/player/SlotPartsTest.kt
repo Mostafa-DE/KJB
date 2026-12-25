@@ -173,6 +173,24 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aSongWhoseFileIsGoneKeepsItsPlaceAndTheNextOneStartsAtItsOwn() = runTest {
+        for (tapped in listOf(false, true)) {
+            val rig = Rig(this, songs, SongState(places = mapOf(songs[1].path to 60_000L)))
+            rig.graph.formats -= songs[1].path
+            rig.play(list)
+            rig.extras.sleep.value = sleepAfter(5)
+            rig.rendered(100_000)
+            if (tapped) rig.engine.seek(1, 0) else rig.toTheEnd()
+            runCurrent()
+            assertEquals(2 to 0L, rig.engine.index to rig.engine.positionMs, "tapped: $tapped")
+            assertEquals(emptyList(), rig.said, "tapped: $tapped")
+            assertEquals(if (tapped) mapOf(songs[0].path to 100_000L, songs[1].path to 60_000L) else mapOf(songs[1].path to 60_000L), rig.extras.state.value.places)
+            // The song that ended counts, the one nobody heard does not, as on Android.
+            assertEquals<SleepTimer?>(SleepTimer.BySongs(songs = 5, left = if (tapped) 5 else 4), rig.extras.sleep.value)
+        }
+    }
+
+    @Test
     fun thePartRepeatingGoesBackToItsStart() = runTest {
         val rig = Rig(this, songs, SongState(part = AbPart(songs[0].path, 10_000, 20_000)))
         rig.play(album)
@@ -198,6 +216,35 @@ class SlotPartsTest {
         assertEquals(1f, rig.engine.volume)
         assertNull(rig.extras.sleep.value)
         assertEquals(listOf<ExtrasSaid>(ExtrasSaid.SleepEnded), rig.said)
+    }
+
+    @Test
+    fun theSleepTimersLastSongPausesAtTheStartOfTheSongAfterAGoneOne() = runTest {
+        val rig = Rig(this, songs, SongState(places = mapOf(songs[2].path to 60_000L)))
+        rig.graph.formats -= songs[1].path
+        rig.play(list)
+        rig.extras.sleep.value = sleepAfter(1)
+        rig.rendered(176_000)
+        rig.toTheEnd()
+        assertFalse(rig.engine.playWhenReady)
+        assertEquals(2 to 0L, rig.engine.index to rig.engine.positionMs)
+        assertEquals(listOf<ExtrasSaid>(ExtrasSaid.SleepEnded), rig.said)
+    }
+
+    @Test
+    fun aPauseInTheSleepTimersFadeHoldsItAndThePlayAfterItComesBackThere() = runTest {
+        val rig = Rig(this, songs)
+        rig.play(list)
+        rig.extras.sleep.value = sleepAfter(1)
+        rig.rendered(175_000)
+        advanceTimeBy(1_001)
+        val faded = rig.engine.volume
+        assertTrue(faded < 0.05f, "5 s from the end the volume is $faded")
+        rig.engine.setPlayWhenReady(false)
+        advanceTimeBy(1_001)
+        assertEquals(faded, rig.engine.volume)
+        rig.engine.setPlayWhenReady(true)
+        assertEquals<Float?>(faded, rig.graph.gains[0])
     }
 
     @Test
@@ -237,6 +284,17 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aTimerBySongsEndsWhenTheOnlySongLeavesTheQueue() = runTest {
+        val rig = Rig(this, songs.take(1))
+        rig.play(list)
+        rig.extras.sleep.value = sleepAfter(5)
+        runCurrent()
+        rig.remove()
+        assertEquals(emptyList(), rig.engine.loaded)
+        assertNull(rig.extras.sleep.value)
+    }
+
+    @Test
     fun aBookPlaysAtItsSpeedKeepsItsPlaceAndIsFinishedAtItsEnd() = runTest {
         val parts = (1..2).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
         val rig = Rig(this, parts) { BookState().withSpeed(it.books.single(), Speed(1.25f)) }
@@ -268,6 +326,21 @@ class SlotPartsTest {
             rig.sync()
             assertEquals(2 to 300_000L, rig.engine.index to rig.engine.positionMs, "the first part gone: $gone")
         }
+    }
+
+    @Test
+    fun aGonePartTappedBeforeTheBooksPlaceCouldBeReadIsNoTapOnTheKeptPartAfterIt() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        val rig = Rig(this, parts) { library -> BookState().withPlace(library.books.single(), BookPlace(2, 300_000), 1) }
+        rig.locked = true
+        rig.graph.formats -= parts[1].path
+        rig.play(bookSource(rig.library.books.single()))
+        rig.engine.seek(1, 0)
+        assertEquals(2, rig.engine.index)
+        rig.locked = false
+        advanceTimeBy(2_001)
+        rig.sync()
+        assertEquals(2 to 0L, rig.engine.index to rig.engine.positionMs)
     }
 
     @Test
