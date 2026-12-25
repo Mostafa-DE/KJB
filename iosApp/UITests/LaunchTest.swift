@@ -90,5 +90,25 @@ final class LaunchTest: XCTestCase {
         atSecond.name = "U1g second launch"
         atSecond.lifetime = .keepAlways
         add(atSecond)
+        // U4e: Tools > Settings > Theme > Dark. The clock follows the theme, which only the picture shows.
+        app.buttons["Back"].tap()
+        let tools = app.buttons["bar TOOLS"]
+        XCTAssertTrue(tools.waitForExistence(timeout: 30))
+        tools.tap()
+        XCTAssertTrue(app.buttons["Settings"].waitForExistence(timeout: 30))
+        app.buttons["Settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Playback"].waitForExistence(timeout: 30))
+        let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
+        for _ in 0..<6 where !(theme.exists && theme.isHittable) { app.swipeUp() }
+        theme.tap()
+        let dark = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dark'")).firstMatch
+        XCTAssertTrue(dark.waitForExistence(timeout: 30))
+        dark.tap()
+        let chosen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme' AND label CONTAINS 'Dark'")).firstMatch
+        XCTAssertTrue(chosen.waitForExistence(timeout: 30), "Settings says Dark")
+        let atDark = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        atDark.name = "U4e Settings, Dark"
+        atDark.lifetime = .keepAlways
+        add(atDark)
     }
 }
