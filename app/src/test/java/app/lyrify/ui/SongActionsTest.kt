@@ -737,6 +737,49 @@ class SongActionsTest {
     }
 
     @Test
+    fun `hearts taken off come back with Undo, also when nothing could be read right before`() = runBlocking {
+        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
+        listOf(false, true).forEach { unread ->
+            val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref, bell.ref), favouriteCollections = listOf(album)), unread = unread)
+            val actions = SongActions(NoPlayback, store)
+
+            val songs = actions.favourite(listOf(lantern.ref, bell.ref), listOf(lantern.ref, bell.ref))
+            assertEquals(Said.Favourites(added = false), songs.said)
+            assertEquals(emptyList<SongRef>(), store.now.favouriteSongs)
+            songs.undo?.invoke()
+            assertEquals("unread $unread", setOf(lantern.path, bell.path), store.now.favouriteSongs.map { it.path }.toSet())
+
+            val collection = actions.favourite(album, on = false)
+            assertEquals(Said.Favourites(added = false), collection.said)
+            assertEquals(emptyList<FavouriteCollection>(), store.now.favouriteCollections)
+            collection.undo?.invoke()
+            assertEquals("unread $unread", listOf(album), store.now.favouriteCollections)
+        }
+    }
+
+    @Test
+    fun `a double tap while playlists_json can't be read saves the heart, with no Undo that could take an old one off`() = runBlocking {
+        val album = FavouriteCollection(CollectionKind.ALBUM, """["Kit Calloway","Harbour Glass"]""")
+        // A heart kept on a whole tag of two artists stands for each of them, which nobody can know here.
+        val duet = FavouriteCollection(CollectionKind.ARTIST, "Kit Calloway, Mira Solen")
+        val library = Library.of(listOf(song("Music/a/Tin Roof.mp3", artist = "Kit Calloway, Mira Solen")), Settings())
+        val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref), favouriteCollections = listOf(album, duet)), unread = true)
+        val actions = SongActions(NoPlayback, store)
+        listOf(FavouriteTarget.Song(lantern.ref), FavouriteTarget.Song(bell.ref), FavouriteTarget.album(album.key), FavouriteTarget.artist("Mira Solen")).forEach {
+            val outcome = actions.addFavourite(it, PlaylistsState.UNREADABLE, library)
+            assertEquals("$it", Said.Favourites(added = true), outcome.said)
+            assertNull("$it", outcome.undo)
+        }
+        assertEquals(listOf(lantern.path, bell.path), store.now.favouriteSongs.map { it.path }.sorted())
+        assertEquals(setOf(album, duet, FavouriteCollection(CollectionKind.ARTIST, "Mira Solen")), store.now.favouriteCollections.toSet())
+
+        store.fail = true
+        val unsaved = actions.addFavourite(FavouriteTarget.Song(water.ref), PlaylistsState.UNREADABLE, library)
+        assertEquals(Said.NotSaved, unsaved.said)
+        assertNull(unsaved.undo)
+    }
+
+    @Test
     fun `a double tap only adds, so a song not yet a favourite comes with Undo and one already there stays and says so`() = runBlocking {
         val store = MemoryPlaylists(PlaylistsState(favouriteSongs = listOf(lantern.ref)))
         val actions = SongActions(NoPlayback, store)

@@ -157,6 +157,7 @@
     <string name="huddle_photo_add">Add a photo</string>
     <string name="huddle_photo_change">Change photo</string>
     <string name="huddle_photo_crop">Drag and pinch to fit the circle</string>
+    <string name="huddle_photo_getting">Getting your photo…</string>
     <string name="huddle_photo_note">Friends see your photo on KJB 4.3 or newer</string>
     <string name="huddle_photo_remove">Remove photo</string>
     <string name="huddle_photo_use">Use this photo</string>

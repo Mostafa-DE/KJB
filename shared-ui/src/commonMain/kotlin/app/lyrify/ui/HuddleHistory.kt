@@ -271,7 +271,8 @@ private fun CardsPage(onBack: () -> Unit) {
                 SentToYouSelectionBar(sent, under, backdrop)
             } else {
                 BackTopBar(stringResource(Res.string.huddle_inbox_title), under, backdrop, actions = {
-                    if (sent.canPick) ChromeIconButton(glyph(Glyph.CHECKLIST), stringResource(Res.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
+                    // Picking does nothing but Shuffle and Play: no Select without the player.
+                    if (sent.canPick && LocalUiGraph.current.features.player) ChromeIconButton(glyph(Glyph.CHECKLIST), stringResource(Res.string.huddle_select_cards), { sent.startPicking() }, enabled = sent.pickReady)
                 }, onBack = onBack)
             }
         },
@@ -313,7 +314,7 @@ private fun CardsPage(onBack: () -> Unit) {
                                 playNow = true
                                 opened = received.id
                             },
-                            onHold = if (sent.selecting || !sent.pickReady) null else ({ sent.startPicking(received.id) }),
+                            onHold = if (sent.selecting || !sent.pickReady || !LocalUiGraph.current.features.player) null else ({ sent.startPicking(received.id) }),
                             onPick = if (sent.selecting) ({ sent.toggle(received.id) }) else null,
                             pick = sent.pickOf(received.id),
                         )
@@ -433,23 +434,25 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
                                         if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)
                                     }
                                 },
-                            ) {
-                                when (match) {
-                                    is Match.Found -> playIt(graph.player, match.song, play, name, player)
-                                    is Match.Maybe -> asking = play to match.song
-                                    // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
-                                    // its line says so.
-                                    Match.Missing -> if (copy?.offered == true && !getting) {
-                                        getting = true
-                                        scope.launch {
-                                            if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)
-                                            getting = false
+                                // Without the player only one not here does something: their phone's copy.
+                                onClick = if (!graph.features.player && (match != Match.Missing || copy?.offered != true)) null else ({
+                                    when (match) {
+                                        is Match.Found -> playIt(graph.player, match.song, play, name, player)
+                                        is Match.Maybe -> asking = play to match.song
+                                        // Their phone's copy while it can be asked for; asked for, on its way, or not to be had:
+                                        // its line says so.
+                                        Match.Missing -> if (copy?.offered == true && !getting) {
+                                            getting = true
+                                            scope.launch {
+                                                if (files.getCopy(friendId, play.song)) toasts.show(getString(Res.string.huddle_copy_asked, name)) else toasts.say(Res.string.huddle_no_answer)
+                                                getting = false
+                                            }
                                         }
+                                        // Not matched yet (the library is being read): nothing to play or ask for.
+                                        null -> Unit
                                     }
-                                    // Not matched yet (the library is being read): nothing to play or ask for.
-                                    null -> Unit
-                                }
-                            }
+                                }),
+                            )
                         }
                     }
                 }

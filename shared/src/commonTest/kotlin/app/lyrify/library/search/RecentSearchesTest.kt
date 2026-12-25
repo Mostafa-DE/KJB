@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -122,6 +123,20 @@ class RecentSearchesTest {
         assertTrue(stored().save(listOf("ferry")))
         val full = object : ForwardingFileSystem(files) {
             override fun atomicMove(source: Path, target: Path): Unit = throw IOException("no space")
+        }
+        assertFalse(stored(fileSystem = full).save(listOf("bell")))
+        assertEquals(listOf("ferry"), stored().load())
+        assertEquals(listOf("search-history.json"), names())
+    }
+
+    @Test
+    fun `a write that fails halfway leaves no part of a file`() {
+        assertTrue(stored().save(listOf("ferry")))
+        val full = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+                files.write(file) { writeUtf8("{") }
+                throw IOException("no space")
+            }
         }
         assertFalse(stored(fileSystem = full).save(listOf("bell")))
         assertEquals(listOf("ferry"), stored().load())

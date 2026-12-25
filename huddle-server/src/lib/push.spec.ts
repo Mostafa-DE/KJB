@@ -5,7 +5,7 @@ import { messages } from "@/db/schema"
 import { enforceRate } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 import { handleSendMessage } from "@/routes/api/v1/messages/send"
-import { advanceClock, call, randomId, randomIp, sealed } from "@/tests/api"
+import { advanceClock, apiRequest, call, randomId, randomIp, sealed } from "@/tests/api"
 import { fakeFcm, pushToken } from "@/tests/fcm"
 
 const MINUTE_MS = 60 * 1000
@@ -18,6 +18,18 @@ const UNREGISTERED = {
       message: "Requested entity was not found.",
       status: "NOT_FOUND",
       details: [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "UNREGISTERED" }],
+    },
+  },
+}
+
+/** The iPhone's part of every wake-up; until when Apple keeps it is asked on its own. */
+const IPHONE_ALERT = {
+  headers: { "apns-priority": "10", "apns-expiration": expect.stringMatching(/^\d+$/), "apns-collapse-id": "kjb" },
+  payload: {
+    aps: {
+      alert: { title: "KJB", body: "Your friends sent something. Open KJB to see it." },
+      sound: "default",
+      "mutable-content": 1,
     },
   },
 }
@@ -41,7 +53,7 @@ function decoded(part: string) {
 }
 
 describe("wake-ups", () => {
-  it("wakes the friend's phone with an empty high-priority message, kept a day for a card and 10 minutes for a signal", async () => {
+  it("wakes an Android phone with an empty high-priority message, kept a day for a card and 10 minutes for a signal", async () => {
     const token = pushToken()
     const card = await sendWith(token, "card")
     const signal = await sendWith(token, "signal")
@@ -53,14 +65,50 @@ describe("wake-ups", () => {
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" }, apns: IPHONE_ALERT } },
       },
       {
         path: "/v1/projects/kjb-test/messages:send",
         authorization: "Bearer access-1",
-        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" } } },
+        body: { message: { token, data: { w: "1" }, android: { priority: "HIGH", ttl: "600s", collapseKey: "kjb" }, apns: IPHONE_ALERT } },
       },
     ])
+  })
+
+  it("shows an iPhone one alert that names no one and nothing, kept as long, with Android's block as it was", async () => {
+    const before = Math.floor(Date.now() / 1000)
+    await sendWith(pushToken(), "card")
+    await sendWith(pushToken(), "signal")
+    const after = Math.ceil(Date.now() / 1000)
+
+    const messages = fcm.sends.map((send) => (send.body as { message: Record<string, unknown> }).message)
+    expect(messages.map((message) => message.android)).toEqual([
+      { priority: "HIGH", ttl: "86400s", collapseKey: "kjb" },
+      { priority: "HIGH", ttl: "600s", collapseKey: "kjb" },
+    ])
+    // iOS shows the alert itself, as KJB does not run then: the same words whatever came, so Google and Apple learn nothing.
+    for (const message of messages)
+      expect(message.apns).toEqual(IPHONE_ALERT)
+    const kept = messages.map((message) => Number((message.apns as { headers: Record<string, string> }).headers["apns-expiration"]))
+    for (const [i, seconds] of [86_400, 600].entries()) {
+      expect(kept[i]).toBeGreaterThanOrEqual(before + seconds)
+      expect(kept[i]).toBeLessThanOrEqual(after + seconds)
+    }
+  })
+
+  it("answers KJB 4.6.0, and has Firebase wake its phones, byte for byte as before the iPhone's part", async () => {
+    const wake = pushToken()
+    const response = await handleSendMessage(apiRequest({ mailbox: randomId(), kind: "card", data: sealed(200), wake }))
+    const text = await response.text()
+    const { id, sentAt, expiresAt } = JSON.parse(text)
+
+    expect(response.status).toBe(201)
+    expect([...response.headers]).toEqual([["cache-control", "no-store"], ["content-type", "application/json"]])
+    expect(text).toBe(`{"id":"${id}","sentAt":${sentAt},"expiresAt":${expiresAt},"wake":"sent"}`)
+    const { apns: _apns, ...message } = (fcm.sends[0].body as { message: Record<string, unknown> }).message
+    expect(JSON.stringify({ message })).toBe(
+      `{"message":{"token":"${wake}","data":{"w":"1"},"android":{"priority":"HIGH","ttl":"86400s","collapseKey":"kjb"}}}`,
+    )
   })
 
   it("signs its own RS256 token for the service account, an hour long, and exchanges it at token_uri", async () => {
@@ -172,6 +220,21 @@ describe("wake-ups", () => {
     expect(refused.body.wake).toBe("failed")
     expect(next.body.wake).toBe("sent")
     expect(fcm.sends.map((send) => send.authorization)).toEqual(["Bearer access-1", "Bearer access-2"])
+  })
+
+  it("keeps its access token when only Apple's key is refused, and says so in the log", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {})
+    const details = [{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "THIRD_PARTY_AUTH_ERROR" }]
+    fcm.answer.send = (count) => (count === 1 ? { status: 401, body: { error: { code: 401, status: "UNAUTHENTICATED", details } } } : { status: 200, body: {} })
+    const iphone = await sendWith(pushToken())
+    const android = await sendWith(pushToken())
+    const logged = errors.mock.calls.map((line) => line.join(" "))
+    errors.mockRestore()
+
+    expect(iphone.body.wake).toBe("failed")
+    expect(android.body.wake).toBe("sent")
+    expect(fcm.sends.map((send) => send.authorization)).toEqual(["Bearer access-1", "Bearer access-1"])
+    expect(logged).toEqual(["huddle: wake-up failed: FCM 401 THIRD_PARTY_AUTH_ERROR"])
   })
 
   it("skips wake-ups, still sending the message, without FCM_SERVICE_ACCOUNT or with one it cannot read", async () => {

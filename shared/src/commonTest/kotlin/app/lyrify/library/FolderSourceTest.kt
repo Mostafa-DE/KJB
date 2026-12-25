@@ -11,6 +11,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
@@ -32,7 +33,9 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.time.Duration.Companion.hours
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 /** The iPhone's library: the songs in KJB's folder, as LibraryReader lists MediaStore's on Android. */
@@ -276,6 +279,34 @@ class FolderSourceTest {
 
         FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined).read()
         assertEquals(5, tried.count { it == "Kit - Tin Roof.flac" })
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `looks that follow a change end though a file is never read`() = runTest {
+        fun looks(tags: TagReader): Int {
+            var looks = 0
+            val source = FolderSource(files, root, tags, emptyFlow(), Dispatchers.Unconfined)
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val counted = object : LibrarySource by source {
+                override fun stamp(): String? = source.stamp().also { looks++ }
+            }
+            val library = LibraryRepository(counted, flowOf(Settings()), backgroundScope, io = dispatcher, compute = dispatcher)
+            val following = backgroundScope.launch { library.keepLooking(3.seconds) }
+            advanceTimeBy(1.minutes)
+            val inAMinute = looks
+            advanceTimeBy(1.hours)
+            assertEquals(inAMinute, looks)
+            following.cancel()
+            return looks
+        }
+
+        // Two tries, one more read as the stamp counts again, and a look that finds nothing new.
+        write("Kit - Tin Roof.flac")
+        assertEquals(4, looks(lanternTags))
+        // Eight of them have their two tries in two scans, so twenty need six.
+        repeat(19) { write("Hangs ${it + 10}.mp3") }
+        assertEquals(8, looks { _, _, _ -> TagsRead.Hung })
     }
 
     @Test

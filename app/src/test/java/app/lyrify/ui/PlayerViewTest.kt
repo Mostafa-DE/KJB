@@ -100,6 +100,8 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
+import kotlin.time.TimeSource
+import kotlin.time.measureTime
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -116,6 +118,7 @@ import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.ResourceReader
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.getSystemResourceEnvironment
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -971,11 +974,19 @@ class PlayerViewTest {
     fun theFlipHintIsNeitherSaidNorKeptOnceTheCoverIsTurnedWhileItsWordsAreRead() {
         kept.value = Settings()
         val says = mutableListOf<String>()
+        var readHereToo = false
         val read = holdWords("player_flip_hint")
         try {
             over({ it }) {
                 PlayerView(Settings())
                 KeepSaid(says)
+                // Asked for after the player has, so the player goes on with them first.
+                if (kept.collectAsState().value.playerUi.showLyrics) {
+                    LaunchedEffect(Unit) {
+                        getString(sharedResources<StringResource>("getAllStringResources").getValue("player_flip_hint"))
+                        readHereToo = true
+                    }
+                }
             }
             compose.onNodeWithContentDescription(sharedWords("player_cover", lantern.title!!)).performClick()
             compose.waitForIdle()
@@ -983,8 +994,7 @@ class PlayerViewTest {
         } finally {
             read.complete(Unit)
         }
-        // Read here too, so the player has them, and has gone on with them once it is idle.
-        sharedWords("player_flip_hint")
+        compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode(); readHereToo }
         compose.waitForIdle()
         assertEquals(emptyList<String>() to false, says to kept.value.playerUi.flipHintShown)
     }
@@ -1088,13 +1098,16 @@ class PlayerViewTest {
         } finally {
             read.complete(Unit)
         }
-        opened()
-        compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode(); says.isNotEmpty() }
+        val saying = measureTime {
+            opened()
+            compose.waitUntil(10_000) { compose.onRoot().fetchSemanticsNode(); says.isNotEmpty() }
+        }
         assertTrue(said(kept.value.playerUi))
         closed()
+        // As long again as saying it took: said a second time, it would be there by then.
+        val end = TimeSource.Monotonic.markNow() + saying
         opened()
-        sharedWords(hint)
-        compose.waitForIdle()
+        compose.waitUntil(30_000) { compose.onRoot().fetchSemanticsNode(); end.hasPassedNow() }
         assertEquals(listOf(words), says)
     }
 

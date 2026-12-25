@@ -28,6 +28,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -175,6 +177,27 @@ class LyricsFollowTest {
             else -> null
         }
         return find(compose.activity.window.decorView)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aLineOffersSelectWordsOnlyWhereTheGraphSelectsThem() {
+        var selects by mutableStateOf(true)
+        compose.setContent {
+            val app = rememberAndroidUiGraph(remember { ToastState() })
+            val graph = remember(app) { object : UiGraph by app { override val features get() = app.features.copy(selectLyrics = selects) } }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                LyrifyTheme {
+                    Box(Modifier.fillMaxWidth().height(600.dp)) {
+                        SyncedLyrics(lines, { 40_500L }, playing = false, enabled = true, PanelLine, PanelFrame, ui = playing, entry = null, quote = remember { mutableStateOf(null) }) {}
+                    }
+                }
+            }
+        }
+        val hold = { compose.onNodeWithText("Lantern line 10").fetchSemanticsNode().config.getOrNull(SemanticsActions.OnLongClick)?.label }
+        assertEquals("Select words", hold())
+        compose.runOnIdle { selects = false }
+        assertNull(hold())
+        compose.onNodeWithText("Lantern line 10").assert(hasClickAction())
     }
 
     @Test(timeout = TIMEOUT_MS)

@@ -83,6 +83,15 @@ class ShareTest {
         assertThrows(IllegalStateException::class.java) { launchShare(1) { throw IllegalStateException("a made-up bug") } }
     }
 
+    // Lyrics. ShareSheetsTest has the rest; this one is Android's, as the iPhone's patterns know no such digit.
+
+    @Test
+    fun `a time that makes no number, on its own line and beside one that does, is not shared`() {
+        val untold = "[0:\uD835\uDFCE]First made-up line\n[00:04.00][0:\uD835\uDFCE]Second made-up line\n"
+        assertEquals(LyricsShare.SYNCED, lyricsShare(untold, null))
+        assertEquals("Paper Lantern\n\nSecond made-up line", lyricsText("Paper Lantern", null, untold))
+    }
+
     // The lyrics' two shares
 
     @Test

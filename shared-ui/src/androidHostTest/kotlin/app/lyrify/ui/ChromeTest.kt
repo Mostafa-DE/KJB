@@ -509,6 +509,15 @@ class ChromeTest {
     }
 
     @Test
+    fun `the iPhone's photo picker tells the sheet it reads a photo, through the reads PhotosIosTest tests`() {
+        // A test binary has no window to open the picker over, so its one line of wiring is read here.
+        val picker = File("src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").readText().substringAfter("internal actual fun rememberPhotoPicker(").substringBefore("\n}\n")
+        assertTrue(picker, "val read = rememberPhotoReads(px, onReading, onPicked)" in picker && "PhotoPick(read)" in picker)
+        val sheet = File("src/commonMain/kotlin/app/lyrify/ui/HuddleProfile.kt").readText()
+        assertTrue("{ px, onReading, onPicked -> rememberPhotoPicker(px, onReading, onPicked) }" in sheet)
+    }
+
+    @Test
     fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
         val graph = FakeGraph()
         var read: UiGraph? = null
@@ -580,6 +589,25 @@ class ChromeTest {
             compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
             assertEquals("$readAtTheTap", Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
             assertTrue("$readAtTheTap", kit in kept.hearts.value)
+        }
+    }
+
+    @Test
+    fun `Undo turns a song's heart back, one taken off also when nothing could be read right before`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(false to true, true to true, true to false).forEach { (was, readable) ->
+            val case = "a favourite $was, read $readable"
+            val graph = FakeGraph(readable = readable).also { if (was) it.hearts.value = listOf(kit) }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.waitUntil(case, 5_000) { heart?.first == was }
+            compose.runOnIdle { heart?.second?.invoke() }
+            compose.waitUntil(case, 5_000) { toasts.current != null }
+            assertEquals(case, Toast(if (was) "Removed from Favourites" else "Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo"), toasts.current?.toast)
+            assertEquals(case, !was, kit in graph.hearts.value)
+            compose.runOnIdle { toasts.current?.dismiss(acted = true) }
+            compose.waitUntil(case, 5_000) { toasts.current == null && (kit in graph.hearts.value) == was }
         }
     }
 
@@ -687,9 +715,9 @@ class ChromeTest {
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false, equalizer = false, outputPicker = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
         )
 
         override val settings = object : SettingsStore {
