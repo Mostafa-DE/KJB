@@ -26,6 +26,7 @@ import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -93,6 +94,7 @@ class SlotCampTest {
         /** How often the session went back. */
         var given = 0
         var tasked = false
+        private var ticks: Job? = null
         val states: PhoneStates = PhoneStates(
             engine,
             object : Phone {
@@ -118,7 +120,13 @@ class SlotCampTest {
                 }
             },
             scope.backgroundScope,
-            player = engine::setPlayWhenReady,
+            player = { play ->
+                engine.setPlayWhenReady(play)
+                if (play) {
+                    ticks?.cancel()
+                    ticks = scope.backgroundScope.launch { engine.keepTicking() }
+                }
+            },
             rebuild = {},
             refused = {},
             nowMs = { scope.testScheduler.currentTime },
@@ -131,11 +139,9 @@ class SlotCampTest {
             val bridge = QueueBridge(engine) { states.pause() }
             scope.backgroundScope.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
             scope.backgroundScope.launch {
-                var ticked = 0
                 while (true) {
                     delay(10)
                     graph.advance(10)
-                    if (engine.playWhenReady && ++ticked % 25 == 0) engine.tick()
                 }
             }
             scope.runCurrent()
@@ -243,7 +249,10 @@ class SlotCampTest {
         kit.states.play()
         wait(15_000)
         kit.assertInStep()
-        runsOut(kit)
+        // On by itself to the end of the Camp's last song: no start of the Camp's own meanwhile.
+        wait(lantern.durationMs + bell.durationMs)
+        assertTrue(kit.sim["wren"].camp.ranOutAt())
+        assertFalse(kit.engine.isHeard)
         kit.others = true
         kit.sim["wren"].camp.control(CampAction.PREVIOUS)
         wait(15_000)
@@ -273,11 +282,13 @@ class SlotCampTest {
     }
 
     @Test
-    fun `a Camp started while paused plays`() = runTest {
+    fun `a Camp started while paused plays over another app's sound`() = runTest {
         val kit = IPhone(this, sim())
         kit.playsOwn()
         kit.states.pause()
         wait(1_000)
+        kit.leftAndBack()
+        kit.others = true
         assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
         wait(10_000)
         kit.assertInStep()
@@ -286,12 +297,16 @@ class SlotCampTest {
     @Test
     fun `a new output's longer way to the ear is no slip for its first two seconds and is then taken back`() = runTest {
         val kit = listening()
-        kit.graph.pathDelayUs = 240_000
+        // The phone's first word on a new output is far off.
+        kit.graph.pathDelayUs = 640_000
+        kit.graph.calls.clear()
         kit.states.outputChanged(lost = false)
         repeat(19) {
             wait(100)
             assertEquals(1f, kit.engine.speed, "after ${it * 100 + 100} ms")
+            if (it == 14) kit.graph.pathDelayUs = 240_000
         }
+        assertEquals(emptyList(), kit.graph.calls, "nothing sought")
         wait(20_000)
         kit.assertInStep()
     }
