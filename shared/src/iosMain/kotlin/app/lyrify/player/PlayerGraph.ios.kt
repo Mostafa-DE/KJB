@@ -178,7 +178,10 @@ class IosPlayerGraph(
         player = ::drive,
         rebuild = ::rebuild,
         // IosPhone logs iOS's code just before.
-        refused = { inCall -> log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}") },
+        refused = { inCall ->
+            log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}")
+            nowPlaying.refused()
+        },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
         front = front,
@@ -220,7 +223,7 @@ class IosPlayerGraph(
         scope.launch { extras.followLibrary(library) }
     }
 
-    private val nowPlaying = NowPlaying(this, library, this.settings, campSpeed, ::fileAt, scope, listen)
+    private val nowPlaying: NowPlaying = NowPlaying(this, library, this.settings, campSpeed, ::fileAt, scope, listen)
 
     /**
      * Huddle's graph once it is made, off the main thread, which never waits for it: its Camp drives this player from now on, and
@@ -325,12 +328,15 @@ class IosPlayerGraph(
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     private fun drive(play: Boolean) {
         val stopped = !engine.running
+        val told = _transport.value.playing
         engine.setPlayWhenReady(play)
         // A pause before the first tick, or in a live Camp's hold, is no change of [playing].
         if (!play) {
             if (_transport.value.playing) {
                 say()
                 camp.value?.stir()
+            } else if (!told) {
+                nowPlaying.anew()
             }
             return savePlace()
         }
@@ -351,6 +357,8 @@ class IosPlayerGraph(
     fun rebuild() {
         engine.replace(newNodes(::fileAt))
         savePlace()
+        // A held start stops with no change of [playing].
+        say()
         nowPlaying.again()
     }
 

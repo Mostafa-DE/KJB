@@ -69,7 +69,7 @@ internal class NowPlaying(
     scope: CoroutineScope,
     private val listen: (MPRemoteCommand, (Double?) -> MPRemoteCommandHandlerStatus) -> () -> Unit,
 ) {
-    private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: UIImage?)
+    private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: MPMediaItemArtwork?)
 
     /** A song's cover, by its file and when that last changed. */
     private data class CoverOf(val path: String, val modifiedAt: Long?)
@@ -81,7 +81,10 @@ internal class NowPlaying(
     private var toldAt = 0L
 
     private val wanted = MutableStateFlow<CoverOf?>(null)
-    private var cover: Pair<CoverOf, UIImage>? = null
+    private var cover: Pair<CoverOf, MPMediaItemArtwork>? = null
+
+    /** iOS gave the last Play no sound ([refused]). */
+    private var soundRefused = false
 
     private var targets = listenToAll()
 
@@ -92,7 +95,7 @@ internal class NowPlaying(
             // One read at a time: a song skipped past is waited for, and its cover dropped.
             wanted.collectLatest { of ->
                 val file = of?.takeIf { it != cover?.first }?.let { fileAt(it.path) } ?: return@collectLatest
-                cover = of to (withContext(Dispatchers.IO) { AvTagReader().artwork(file)?.let(::lockCover) } ?: return@collectLatest)
+                cover = of to (withContext(Dispatchers.IO) { AvTagReader().artwork(file)?.let(::lockCover)?.let { image -> MPMediaItemArtwork(image.size) { image } } } ?: return@collectLatest)
                 tell()
             }
         }
@@ -140,10 +143,10 @@ internal class NowPlaying(
                 it.artist?.let { artist -> MPMediaItemPropertyArtist to artist },
                 it.album?.let { album -> MPMediaItemPropertyAlbumTitle to album },
                 if (it.durationMs > 0) MPMediaItemPropertyPlaybackDuration to NSNumber(double = it.durationMs / 1_000.0) else null,
-                it.cover?.let { image -> MPMediaItemPropertyArtwork to MPMediaItemArtwork(image.size) { image } },
+                it.cover?.let { cover -> MPMediaItemPropertyArtwork to cover },
                 MPNowPlayingInfoPropertyElapsedPlaybackTime to NSNumber(double = positionMs / 1_000.0),
                 MPNowPlayingInfoPropertyDefaultPlaybackRate to NSNumber(double = it.speed.toDouble()),
-                // Paused is rate 0: iOS reads no other state of an app's.
+                // 0 for paused: Apple names no other way to say so on an iPhone.
                 MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = if (it.playing) it.speed.toDouble() else 0.0),
             ).toMap<Any?, Any>()
         }
@@ -180,13 +183,15 @@ internal class NowPlaying(
     }
 
     private fun play(): MPRemoteCommandHandlerStatus {
+        soundRefused = false
         player.setPlayWhenReady(true)
-        val song = player.engine.loaded.getOrNull(player.engine.index)?.let { uid -> player.core.book.value.current?.items?.firstOrNull { it.uid == uid }?.song }
-        if (song == null || player.engine.playWhenReady && !player.states.suppressed) return answer()
-        // Told anew, as iOS may show it playing since the tap.
-        told = null
-        tell()
-        return if (fileAt(song.path) == null) MPRemoteCommandHandlerStatusNoSuchContent else MPRemoteCommandHandlerStatusCommandFailed
+        return when {
+            soundRefused -> MPRemoteCommandHandlerStatusCommandFailed
+            // A live Camp waiting at a song's end takes the Play and stays paused till its next song.
+            player.engine.run { playWhenReady || campWaits && atItemEnd || loaded.isEmpty() } -> answer()
+            // The player stopped again at once: it can read none of its songs.
+            else -> MPRemoteCommandHandlerStatusNoSuchContent
+        }
     }
 
     private fun pause(): MPRemoteCommandHandlerStatus {
@@ -202,6 +207,18 @@ internal class NowPlaying(
     /** Whether there was a song to press a button for; one still being read is waited for. */
     private fun answer(): MPRemoteCommandHandlerStatus =
         if (player.engine.loaded.isEmpty() && player.core.ready.value && library.value is LibraryState.Ready) MPRemoteCommandHandlerStatusNoActionableNowPlayingItem else MPRemoteCommandHandlerStatusSuccess
+
+    /** iOS gave a Play no sound. */
+    fun refused() {
+        soundRefused = true
+        anew()
+    }
+
+    /** Told again with nothing changed: a Play came to nothing, and iOS may show the song playing since the tap. */
+    fun anew() {
+        told = null
+        tell()
+    }
 
     /** After a media services reset. Apple doesn't say whether iOS still has the buttons and the song then. */
     fun again() {
@@ -244,4 +261,4 @@ internal fun lockCover(own: ByteArray): UIImage? = autoreleasepool {
     cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times))
 }
 
-internal const val LOCK_COVER_PX: Double = 1_024.0
+private const val LOCK_COVER_PX: Double = 1_024.0
