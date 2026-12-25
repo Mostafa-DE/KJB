@@ -1434,7 +1434,9 @@ class EditTagsUiTest {
         }
 
         assertEquals(2 * one, fields())
-        assertEquals(0, compose.onAllNodesWithText("Reading").fetchSemanticsNodes().size)
+        // Said by the new editor: the one under it says nothing.
+        assertEquals(1, compose.onAllNodesWithText(compose.activity.getString(R.string.edit_save)).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Reading", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     /**
