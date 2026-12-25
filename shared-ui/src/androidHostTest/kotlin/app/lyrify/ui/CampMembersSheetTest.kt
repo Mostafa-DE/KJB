@@ -8,6 +8,13 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_getting_song
+import app.lyrify.sharedui.camp_host
+import app.lyrify.sharedui.camp_listening
+import app.lyrify.sharedui.camp_you
+import kotlinx.coroutines.runBlocking
+import org.jetbrains.compose.resources.getString
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -26,10 +33,11 @@ class CampMembersSheetTest {
         var getting by mutableStateOf<Boolean?>(null)
         val people = listOf(CampFace("Kit", "f-kit", you = false, host = true, away = false), CampFace("Wren", "s-wren", you = true, host = false, away = false))
         compose.setContent { CompositionLocalProvider(LocalToasts provides ToastState()) { CampMembersSheet(people, getting, onDismiss = {}) } }
-        for ((value, words) in listOf(null to "You", true to "You · Getting the song", false to "You · Listening")) {
+        val (you, host, listening, gets) = runBlocking { listOf(Res.string.camp_you, Res.string.camp_host, Res.string.camp_listening, Res.string.camp_getting_song).map { getString(it) } }
+        for ((value, words) in listOf(null to you, true to "$you · $gets", false to "$you · $listening")) {
             compose.runOnIdle { getting = value }
             compose.onNode(hasText("Wren") and hasText(words)).assertExists("getting $value")
-            compose.onNode(hasText("Kit") and hasText("Host · Listening")).assertExists("getting $value")
+            compose.onNode(hasText("Kit") and hasText("$host · $listening")).assertExists("getting $value")
         }
     }
 }
