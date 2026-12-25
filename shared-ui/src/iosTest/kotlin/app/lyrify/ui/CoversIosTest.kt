@@ -24,8 +24,15 @@ import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.sizeOf
+import kotlinx.cinterop.value
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -36,9 +43,14 @@ import okio.Buffer
 import okio.FileSystem
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIApplicationDidReceiveMemoryWarningNotification
-import platform.posix.RUSAGE_SELF
-import platform.posix.getrusage
-import platform.posix.rusage
+import platform.darwin.KERN_SUCCESS
+import platform.darwin.TASK_VM_INFO
+import platform.darwin.integer_tVar
+import platform.darwin.mach_msg_type_number_tVar
+import platform.darwin.mach_task_self_
+import platform.darwin.task_info
+import platform.darwin.task_vm_info_data_t
+import platform.posix.usleep
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -273,18 +285,55 @@ class CoversIosTest {
         assertNull(songCover(greyJpeg(8_001), 192), "over the most a cover may claim")
         // 7,900 x 7,900 in grey is 62 MB whole, in colour 250.
         val large = greyJpeg(7_900)
-        val before = peakBytes()
-        assertEquals(192, songCover(large, 192)?.width)
-        val more = peakBytes() - before
-        println("covers: scaling a 7,900 px cover raised the process's peak from ${before / 1_000_000} MB by ${more / 1_000_000} MB")
+        val more = growth("scaling a 7,900 px cover") { assertEquals(192, songCover(large, 192)?.width) }
         assertTrue(more < 62_000_000, "$more bytes more")
     }
 
-    /** The most memory this process has had, in bytes. */
+    @Test
+    fun threeCoversOf3000PxReadAtOnceTakeUnder100Mb() = runComposeUiTest {
+        // 5 MB each, as a real one's: comments of 64 KB after the JPEG's first two bytes, which take no part in the picture.
+        val comment = byteArrayOf(-1, -2, -1, -1) + ByteArray(65_533)
+        val large = green(3_000).let { jpeg -> Buffer().write(jpeg, 0, 2).apply { repeat(76) { write(comment) } }.write(jpeg, 2, jpeg.size - 2).readByteArray() }
+        val all = List(3) { "Low Harbour/$it.flac" }.onEach { write(it, flac(large)) }
+        val counted = Counted()
+        var shown by mutableStateOf(emptyList<String>())
+        setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
+        val more = growth("three reads of a 3,000 px cover") {
+            shown = all
+            waitUntil("all three are in memory", 20_000) { counted.covers.bytes == 3 * 192 * 192 * 4 }
+        }
+        assertTrue(shows(Color.Green))
+        assertTrue(more < 100_000_000, "$more bytes more")
+    }
+
+    /** How many bytes this process's memory grew by at the most while [work] ran, asked all the while on another thread. */
+    private fun growth(what: String, work: () -> Unit): Long {
+        val before = footprint()
+        val done = MutableStateFlow(false)
+        val most = CoroutineScope(Dispatchers.Default).async {
+            var most = before
+            while (!done.value) {
+                most = maxOf(most, footprint())
+                usleep(200u)
+            }
+            most
+        }
+        try {
+            work()
+        } finally {
+            done.value = true
+        }
+        val more = runBlocking { most.await() } - before
+        println("covers: $what took ${more / 1_000_000} MB more at the most, over ${before / 1_000_000} MB")
+        return more
+    }
+
+    /** The memory iOS counts for this process, in bytes. */
     @OptIn(ExperimentalForeignApi::class)
-    private fun peakBytes(): Long = memScoped {
-        val usage = alloc<rusage>()
-        getrusage(RUSAGE_SELF, usage.ptr)
-        usage.ru_maxrss
+    private fun footprint(): Long = memScoped {
+        val info = alloc<task_vm_info_data_t>()
+        val count = alloc<mach_msg_type_number_tVar>().apply { value = (sizeOf<task_vm_info_data_t>() / sizeOf<integer_tVar>()).convert() }
+        check(task_info(mach_task_self_, TASK_VM_INFO.convert(), info.ptr.reinterpret(), count.ptr) == KERN_SUCCESS)
+        info.phys_footprint.toLong()
     }
 }

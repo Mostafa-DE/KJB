@@ -60,7 +60,7 @@ internal open class FileCovers(
         val bytes = if (cover == null) NONE_BYTES else cover.width * cover.height * 4
     }
 
-    /** One read of a file, for all the places that [wait] for it. */
+    /** One read of a file, for all the places [waiting] for it. */
     private class Reading(val found: Deferred<CoverFound<ByteArray>?>) {
         var waiting = 0
     }
