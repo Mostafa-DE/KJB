@@ -34,6 +34,7 @@ import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -854,6 +855,8 @@ class HuddleHostTest {
         val matcher = MutableStateFlow(cardMatcher(emptyList()))
         val cards = MutableStateFlow(emptyMap<String, IncomingFile>())
         val done = mutableListOf<String>()
+        var plays by mutableStateOf(true)
+        var player by mutableStateOf(false)
         runBlocking {
             HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
             assertTrue(history().keep(listOf(Received("c-tide", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(tideCard), file = file))), playsFrom = 0))
@@ -862,8 +865,9 @@ class HuddleHostTest {
             Shell(
                 graph = { app ->
                     object : UiGraph by app {
-                        override val features = app.features.copy(player = false, sendSongs = false)
+                        override val features get() = app.features.copy(player = player, sendSongs = false)
                         override val cardMatcher = matcher
+                        override fun plays(ending: String) = plays
                         override val songFiles = object : SongFilesPort by app.songFiles {
                             override val cards = cards
                             override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { done += "copy" }
@@ -889,6 +893,22 @@ class HuddleHostTest {
             compose.waitForIdle()
         }
         assertEquals(listOf("copy", "no ${file.fileId}", "get ${file.fileId}"), done)
+        // Theirs in a format this phone can't play: not asked about, the song here as any, and without it here the button says why.
+        plays = false
+        compose.waitForIdle()
+        val question = sharedWords("huddle_file_other_copy")
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        assertTrue(shown(sharedWords("huddle_found")))
+        matcher.value = cardMatcher(emptyList())
+        showing(sharedWords("huddle_file_never_plays"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        // The song here on another album: maybe it, and with the player that is what is asked.
+        matcher.value = cardMatcher(listOf(tide.copy(album = "Another Album")))
+        showing(sharedWords("huddle_maybe"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
+        player = true
+        showing(sharedWords("huddle_maybe_title"))
+        assertEquals(emptyList<String>(), listOf(get, no, question).filter(::shown))
     }
 
     @Test
@@ -946,6 +966,86 @@ class HuddleHostTest {
             name to listOf(cannotPlay, found, copy, notHere).filter(::shown)
         }
         assertEquals(expected, said)
+    }
+
+    @Test
+    fun aSongThatDidNotComeAndThatThisPhoneCannotPlayIsNotAskedForAgainAnywhere() {
+        // U2h-c2: the friend's phone would send the same file. A format the iPhone plays, and Android, ask as before.
+        val file = SongFile("h-tide", "opus", "Zm9vYmFyYmF6cXV4MTIzNA", "host", 4_000_000, 4, Long.MAX_VALUE)
+        val now = System.currentTimeMillis()
+        val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file))
+        // The album's other song is here, so the one Get it a row can show is the first song's.
+        val here = song("Music/Auk/Harbour.mp3", title = "Harbour", artist = "Auk", album = "Lights", durationMs = 200_000)
+        val album = Received("c-album", wren.id, now, Card(CardKind.ALBUM, listOf(tideCard, CardSong("Harbour", "Auk", "Lights", 200_000))))
+        val incoming = MutableStateFlow(emptyMap<String, IncomingFile>())
+        val done = mutableListOf<String>()
+        var at by mutableStateOf("postcard")
+        var iphone by mutableStateOf(true)
+        runBlocking {
+            HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
+            assertTrue(history().keep(listOf(card, album), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), playsFrom = 0))
+        }
+        compose.setContent {
+            Shell(
+                graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow(cardMatcher(listOf(here)))
+                        override fun plays(ending: String) = if (iphone) ending != "opus" else app.plays(ending)
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = incoming
+                            override suspend fun getCopy(friendId: String, song: CardSong): Boolean = true.also { done += "copy" }
+                            override suspend fun askAgain(fileId: String): Boolean = true.also { done += "ask again" }
+                        }
+                    }
+                },
+            ) {
+                when (at) {
+                    "postcard" -> KeptPostcard(card, "Wren", friendColor(wren.id), cardMatcher(emptyList()), tilt = 0f, onOpen = {}, onPlay = {})
+                    "sheet" -> ReceivedHost(card.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "album" -> ReceivedHost(album.id, onPlayer = {}, onSendBack = {}, onClose = {})
+                    "play" -> HuddleHistoryPage(Page.HuddlePlays(wren.id))
+                }
+            }
+        }
+        val never = sharedWords("huddle_file_never_plays")
+        val notHere = sharedWords("huddle_not_found")
+        val getIt = sharedWords("huddle_get_it")
+        val copy = sharedWords("huddle_get_copy", "Wren")
+        val expected = mutableListOf<Pair<String, List<String>>>()
+        val said = mutableListOf<Pair<String, List<String>>>()
+        for ((stage, why, button) in listOf(
+            Triple(FileStage.FAILED, sharedWords("huddle_file_failed"), sharedWords("huddle_get_failed")),
+            Triple(FileStage.NO_ROOM, sharedWords("huddle_file_no_room"), sharedWords("huddle_get_no_room")),
+            Triple(FileStage.EXPIRED, sharedWords("huddle_file_expired"), sharedWords("huddle_file_ask_again", "Wren")),
+        )) for ((phone, ext) in listOf(true to "opus", true to "mp3", false to "opus")) for (place in listOf("postcard", "sheet", "album", "play")) {
+            val name = "$stage $ext, an iPhone: $phone, $place"
+            // What it says, then what a tap does.
+            expected += name to if (phone && ext == "opus") {
+                listOfNotNull(never, notHere.takeIf { place == "album" })
+            } else {
+                when (place) {
+                    "postcard" -> listOf(why)
+                    "sheet" -> listOf(why, button, if (stage == FileStage.EXPIRED) "ask again" else "copy")
+                    "album" -> listOf(why, notHere, getIt, "copy")
+                    else -> listOf(why, copy, "copy")
+                }
+            }
+            done.clear()
+            at = place
+            iphone = phone
+            incoming.value = mapOf(file.fileId to IncomingFile(file.fileId, wren.id, tideCard, file.copy(ext = ext), stage, at = now))
+            compose.waitForIdle()
+            compose.waitUntil("$name says why", 5_000) { shown(never) || shown(why) }
+            val words = listOf(never, why, button, notHere, getIt, copy).filter(::shown)
+            when (place) {
+                "sheet" -> compose.onAllNodes(hasText(button) or hasText(never)).onLast().performClick()
+                "album" -> if (getIt in words) compose.onNodeWithText(getIt).performClick()
+                "play" -> compose.onAllNodes(hasContentDescription(tideCard.title, substring = true)).onFirst().performClick()
+            }
+            compose.waitForIdle()
+            said += name to words + done
+        }
+        assertEquals(expected.joinToString("\n"), said.joinToString("\n"))
     }
 
     @Test
