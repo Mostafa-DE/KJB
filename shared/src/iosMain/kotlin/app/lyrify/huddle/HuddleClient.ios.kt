@@ -56,7 +56,6 @@ internal class KtorHttp : HttpPort {
                 // Ktor sets the content type from the body, never from a header.
                 val type = request.headers.entries.firstOrNull { it.key.equals(HttpHeaders.ContentType, ignoreCase = true) }
                 request.headers.forEach { (name, value) -> if (name != type?.key) header(name, value) }
-                header(HttpHeaders.AcceptLanguage, ANY_LANGUAGE)
                 request.body?.let { setBody(ByteArrayContent(it, type?.let { header -> ContentType.parse(header.value) })) }
             }.execute { response ->
                 val status = response.status.value

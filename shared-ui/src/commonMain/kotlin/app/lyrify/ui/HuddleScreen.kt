@@ -711,8 +711,8 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         val leaves = listOfNotNull(
             Res.string.huddle_privacy,
             Res.string.huddle_privacy_songs.takeIf { features.sendSongs },
-            Res.string.huddle_privacy_files.takeIf { features.songFiles },
-            Res.string.huddle_privacy_copy.takeIf { features.songFiles && features.tools },
+            Res.string.huddle_privacy_files,
+            Res.string.huddle_privacy_copy,
             Res.string.huddle_privacy_tells,
             Res.string.huddle_privacy_plays,
             Res.string.huddle_privacy_server,
