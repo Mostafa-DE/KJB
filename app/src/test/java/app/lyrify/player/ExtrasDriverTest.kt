@@ -564,6 +564,24 @@ class ExtrasDriverTest {
     @Test
     fun `a song started at its old path before the library found it moved goes on from the kept place too`() = runTest { movedUnread(long) }
 
+    @Test
+    fun `a part read late stays with its moved song loaded paused by either path, and is let go beside another song or once it played`() = runTest {
+        val moved = long.copy(song = movedFile.ref)
+        val part = AbPart(long.path, 60_000, 90_000)
+        listOf(moved to false, long to false, short to false, moved to true).forEach { (loaded, plays) ->
+            val (run, disk) = drivingUnread(SongState(part = part, ids = mapOf(long.path to 101L))) { loaded }
+            backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
+            runCurrent()
+            run.start(loaded, atMs = 70_000)
+            run.driver.playingChanged(plays)
+            read(run, disk)
+            val back = part.copy(path = moved.path).takeIf { loaded != short && !plays }
+            assertEquals("${loaded.path}, plays: $plays", emptyList<Pair<Int, Long>>(), run.port.seeks)
+            assertEquals("${loaded.path}, plays: $plays", back, run.extras.state.value.part)
+            assertEquals("${loaded.path}, plays: $plays", back, disk.stored.part)
+        }
+    }
+
     // Books (books/BookPlayback.kt)
 
     @Test
