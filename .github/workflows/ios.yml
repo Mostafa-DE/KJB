@@ -144,6 +144,14 @@ jobs:
           # The asset catalog's icon, which App Store Connect requires (ITMS-90713 family).
           test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon
           echo "archive Info.plist: pass ($KJB_VERSION, $KJB_BUILD_DAY, AppIcon)"
+          # App Store Connect asks for both texts and for KJB's own privacy manifest (ITMS-90683, ITMS-91053).
+          for text in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+            echo "$text"
+            words=$(plutil -extract "$text" raw "$app/Info.plist")
+            test -n "$words"
+          done
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
+          echo "archive privacy: pass (manifest, camera, microphone)"
       - name: Pack the archive
         id: pack
         run: |
