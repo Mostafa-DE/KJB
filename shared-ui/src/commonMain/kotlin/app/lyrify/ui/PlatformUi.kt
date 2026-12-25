@@ -110,6 +110,9 @@ internal expect fun SheetWindowExit()
  */
 internal expect fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset)
 
+/** Whether Compose's own drags read their speed on the screen, not inside what goes along with the finger ([addFinger]). */
+internal expect val dragsReadTheScreen: Boolean
+
 /** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
 @Composable
 @HiddenFromObjC

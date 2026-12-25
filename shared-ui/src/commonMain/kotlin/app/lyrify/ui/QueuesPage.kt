@@ -432,7 +432,8 @@ private fun SwipeRow(
         if (state.settledValue) onOpen(id) else if (open == id) onOpen(null)
     }
     LaunchedEffect(open == id) { if (open != id && state.settledValue) state.animateTo(false) }
-    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))) {
+    // Dragged on the box that stands still: the iPhone reads the finger's speed inside it.
+    Box(modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).anchoredDraggable(state, Orientation.Horizontal, enabled = enabled)) {
         if (shown) {
             Row(Modifier.matchParentSize(), horizontalArrangement = Arrangement.End) {
                 val colors = MaterialTheme.colorScheme
@@ -454,7 +455,6 @@ private fun SwipeRow(
         Box(
             Modifier
                 .offset { IntOffset(state.requireOffset().roundToInt(), 0) }
-                .anchoredDraggable(state, Orientation.Horizontal, enabled = enabled)
                 .background(MaterialTheme.colorScheme.background),
         ) {
             content(

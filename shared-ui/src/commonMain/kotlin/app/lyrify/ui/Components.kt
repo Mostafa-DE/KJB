@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -418,6 +419,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             Box(
                 Modifier
                     .align(Alignment.CenterHorizontally)
+                    .then(if (dragsReadTheScreen) Modifier else Modifier.fillMaxWidth().dragStrip())
                     .padding(vertical = 9.dp)
                     .size(36.dp, 4.dp)
                     .then(if (dismissible) Modifier.testTag(SHEET_HANDLE_TAG).background(colors.outline.copy(alpha = 0.5f), CircleShape) else Modifier),
@@ -499,6 +501,13 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
             sheet.dispatchPostFling(consumed, fling - consumed)
         }
     }
+}
+
+/** The strip around a sheet's handle dragged as its content is ([dragDownCloses]), where the sheet's own drag misreads the finger's speed. */
+@Composable
+private fun Modifier.dragStrip(): Modifier {
+    val sheet = remember { NestedScrollDispatcher() }
+    return nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, remember { mutableSetOf() }) { true }.wrapContentWidth()
 }
 
 /**
