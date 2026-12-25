@@ -37,13 +37,17 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.huddle.CampLog
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.RecapSong
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
@@ -52,6 +56,7 @@ import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerCore
+import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SongsTabSource
@@ -582,10 +587,12 @@ class PlayerShellIosTest {
         // A page opened from the player: a swipe back shows the player under it.
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         settle()
-        assertEquals(false, said()[3], "the player under its artist's page")
+        /** Whether the player is drawn, and whether it is said. */
+        fun shows() = (onAllNodes(hasContentDescription("Close the player"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) to said()[3]
+        assertEquals(false to false, shows(), "the player has left for its artist's page")
         halfASwipe()
         settle()
-        assertEquals(false, said()[3], "the player a back swipe shows under the page")
+        assertEquals(true to false, shows(), "the player a back swipe shows under the page")
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player from the page")
 
@@ -600,6 +607,36 @@ class PlayerShellIosTest {
         assertEquals(listOf(true, true, true, true, false), said(), "while the player still leaves")
         mainClock.autoAdvance = true
         settled(library, "closed")
+    }
+
+    @Test
+    fun aRecapSaysThatItsSetlistIsSavedOverThePlayerAndOverTheTabs() = runComposeUiTest {
+        val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000), 1_764_000_000_000, 200_000)))
+        val app = graph()
+        show(object : UiGraph by app {
+            override val campLog = object : CampLog by app.campLog {
+                override suspend fun recapOf(campId: String): CampRecap? = recap
+            }
+            override val player = object : PlayerUiPort by app.player {
+                override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(name)
+            }
+        })
+        val save = hasText("Save the setlist 🎸")
+        val saved = hasText("Saved as a playlist", substring = true)
+        fun shown(what: SemanticsMatcher, drawn: Boolean = false) = onAllNodes(what, useUnmergedTree = drawn).fetchSemanticsNodes().isNotEmpty()
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        for (over in listOf(listOf(FullScreen.Player), emptyList())) {
+            runOnUiThread { (over + FullScreen.CampRecap("c-1")).forEach(nav()::show) }
+            waitFor(save)
+            waitForIdle()
+            onNode(save).performScrollTo().performClick()
+            waitUntil("the message shows over $over", 10_000) { shown(saved, drawn = true) }
+            assertTrue(shown(saved), "the message is said over $over")
+            onNode(saved).performSemanticsAction(SemanticsActions.Dismiss)
+            waitUntil("the message goes over $over", 10_000) { !shown(saved, drawn = true) }
+            runOnUiThread { nav().state.views.reversed().forEach(nav()::close) }
+            waitFor(hasContentDescription("Library") and isSelectable())
+        }
     }
 
     @Test
