@@ -578,7 +578,7 @@ fun FriendCard(friend: FriendNow, offer: PeekOffer, copy: CopyState?, name: Stri
  * its length, [lengthMs], on a song's card), whether you have it ([have], or [some] of a list; a card you sent that
  * never got there, [undelivered], says so there instead) and a play button. Tilted a little, [tilt] degrees. A tap
  * opens the card; the play button plays it (or opens it, when it is not here). [id]: whose face, for its photo ([FriendFace]).
- * [had]: its file's audio was here already, as [HaveChip].
+ * [had]: its file's audio was here already, as [HaveChip]; false for one this phone can't play ([hadHere]).
  * Sent to you's picking ([cardPicking]): held, [onHold] starts it; while it picks ([onPick] not null) a tap picks the card
  * and the play button's place shows whether it is picked, [pick] its place in the pick order ([PickMark]).
  */

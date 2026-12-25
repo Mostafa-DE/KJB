@@ -186,6 +186,7 @@ class ReceivedCardTest {
             "kjb-docs:/Paper Lantern.OGG" to false,
             "kjb-docs:/Paper Lantern.oga" to false,
             "kjb-docs:/Paper Lantern.mka" to false,
+            "kjb-docs:/Paper Lantern.webm" to false,
             "kjb-docs:/Paper Lantern.lowtide" to false,
             "kjb-docs:/Paper Lantern.mp3" to true,
             "/storage/emulated/0/Music/kjb/Paper Lantern.opus" to true,

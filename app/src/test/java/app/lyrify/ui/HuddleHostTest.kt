@@ -917,7 +917,7 @@ class HuddleHostTest {
             at = place
             incoming.value = mapOf(file.fileId to IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = "kjb-docs:/Made-up Tide.$ext", at = now, had = true))
             compose.waitForIdle()
-            waitFor(words.first())
+            compose.waitUntil("$name says ${words.first()}", 5_000) { shown(words.first()) }
             name to listOf(cannotPlay, found, copy, notHere).filter(::shown)
         }
         assertEquals(expected, said)
