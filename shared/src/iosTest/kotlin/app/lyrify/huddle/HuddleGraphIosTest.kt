@@ -4,6 +4,7 @@ import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
@@ -1103,7 +1104,9 @@ class HuddleGraphIosTest {
             override fun endTask() = Unit
         }
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
-        return IosPlayerGraph(library, libraries.single().source::fileOf, BookStore(books, made.scope), flowOf(Settings()), folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
+        val store = BookStore(books, made.scope)
+        // No book plays here, so no file is read for chapters.
+        return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(Settings()), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { phone }, tellPlaying = { IosHuddleGraph.sounding.value = it }).also {
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
