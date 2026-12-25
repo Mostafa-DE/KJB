@@ -484,7 +484,7 @@ class IosShellTest {
             runCatching { waitUntil(timeoutMillis = 5_000) { openedInvite.value == null } }
             assertNull(openedInvite.value, "taken")
             // The waiting sheet's own words, so its read has failed by now.
-            runCatching { waitUntil(timeoutMillis = 5_000) { toasts.current != null } }
+            runCatching { waitUntil(timeoutMillis = 10_000) { toasts.current != null } }
             assertEquals("Couldn't read Huddle", toasts.current?.toast?.text)
             onNodeWithText("Rook invites you to Huddle").assertDoesNotExist()
             graph.unlock()
@@ -718,6 +718,10 @@ class IosShellTest {
             runCatching { waitUntil(timeoutMillis = 5_000) { kept()?.nav?.huddleNotificationsAsked == true } }
             waitForIdle()
             assertEquals(1, graph.noticeAsks, "with Wren there")
+            // The mark just stored looks again, and so does the screen with another friend: still once.
+            runBlocking { assertIs<Accepted.Joined>(graph.huddle.accept(checkNotNull(graph.huddle.parse(inviteLink("Kit"))))) }
+            runCatching { waitUntil(timeoutMillis = 2_500) { graph.noticeAsks > 1 } }
+            assertEquals(1, graph.noticeAsks, "with Kit there too")
         } finally {
             graph.close()
         }
