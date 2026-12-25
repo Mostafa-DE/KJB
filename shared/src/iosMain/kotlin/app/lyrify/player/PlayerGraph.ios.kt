@@ -88,7 +88,8 @@ class IosPlayerGraph internal constructor(
         scope,
         player = ::drive,
         rebuild = ::rebuild,
-        refused = { log("a Play refused: a call holds the sound") },
+        // IosPhone logs iOS's code just before.
+        refused = { inCall -> log("a Play refused: ${if (inCall) "a call holds the sound" else "iOS gave no sound"}") },
         nowMs = { sinceBootNanos() / 1_000_000 },
         log = log,
         front = front,

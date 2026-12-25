@@ -798,6 +798,8 @@ class PlayerGraphIosTest {
 
     @Test
     fun `a Play before the library is read plays the stored queue once it is also with KJB left meanwhile`() {
+        // Long enough for a tick to tell it playing, as above.
+        songs = listOf(song("Music/long-48000-0.wav"))
         val first = player()
         first.playAll()
         first.setPlayWhenReady(false)
