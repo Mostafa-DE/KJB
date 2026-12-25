@@ -20,7 +20,6 @@ import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
-import platform.AVFoundation.metadata
 import platform.AVFoundation.supportedFileTypes
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -148,10 +147,12 @@ internal class MusicImport(private val library: IosLibraryGraph) {
         }
     }
 
-    /** Asks iOS for the file before the copy, which would hold its thread, deaf to Stop, while a file listed by its own name came from iCloud. */
+    /**
+     * Asks iOS for the file right before the copy, which would hold its thread, deaf to Stop, while the file came from iCloud:
+     * one in a folder may be listed by its own name, and iCloud may take back one that was here when the import began.
+     */
     private fun file(parent: String, name: String, folders: List<String>) = Picked(parent, name, folders) { to ->
-        // One picked by itself was asked for already, by the URL the picker gave.
-        if (folders.isNotEmpty()) download(NSURL.fileURLWithPath("$parent/$name"))
+        download(NSURL.fileURLWithPath("$parent/$name"))
         copy("$parent/$name", to)
     }
 
@@ -165,7 +166,9 @@ internal class MusicImport(private val library: IosLibraryGraph) {
     companion object {
         /**
          * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
-         * also when iOS said it could pass the audio on and then failed. [run] runs an export and gives its error.
+         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS then
+         * translates the song's tags into an M4A's, and leaves out an MP3's given to it as they are. [run] runs an export and
+         * gives its error.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             var error: NSError? = null
@@ -175,7 +178,6 @@ internal class MusicImport(private val library: IosLibraryGraph) {
                 val session = AVAssetExportSession.exportSessionWithAsset(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes } ?: continue
                 session.outputURL = NSURL.fileURLWithPath(to.toString())
                 session.outputFileType = AVFileTypeAppleM4A
-                session.metadata = asset.metadata
                 error = run(session) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
             }
