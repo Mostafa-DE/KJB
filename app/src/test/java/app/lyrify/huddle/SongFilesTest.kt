@@ -1485,6 +1485,7 @@ class SongFilesTest {
                 server.holdGet = { if (gets.incrementAndGet() > 1) rest.await() }
                 val receiver = Side("receiver-$seed", server, listOf(juniper))
                 receiver.phone.playsArriving = plays
+                receiver.phone.hashFails = true
                 val files = receiver.files(scope)
                 files.received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = file)))
                 files.fetch(file, how)
@@ -1499,7 +1500,17 @@ class SongFilesTest {
                 assertEquals(case, plays, files.ready(file.hash, 0, lantern.durationMs))
                 assertNull(case, files.file(address.path))
 
+                // All of it here, its hash not looked at yet.
                 rest.complete(Unit)
+                withTimeout(5_000) {
+                    while (files.incoming.value[file.fileId]?.got != FileSeal.records(file.size)) delay(10)
+                }
+                assertEquals(case, address.takeIf { plays }, files.playable(file.hash))
+                assertEquals(case, plays, files.ready(file.hash, 0, lantern.durationMs))
+                assertNull(case, files.file(address.path))
+
+                receiver.phone.hashFails = false
+                files.receive(file.fileId)
                 withTimeout(5_000) {
                     while (files.incoming.value[file.fileId]?.stage != FileStage.SAVED) delay(10)
                 }
