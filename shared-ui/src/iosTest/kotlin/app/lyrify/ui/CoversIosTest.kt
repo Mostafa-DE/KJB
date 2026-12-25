@@ -34,6 +34,7 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.sizeOf
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -233,7 +234,7 @@ class CoversIosTest {
     fun theGlowIsKeptAtTheRowsSizeHoweverLargeItIsDrawnAndTheirFileIsReadOnce() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green(1_200)))
         val counted = Counted()
-        // Nothing is found till the glow has its size, so what is scaled first is scaled for that.
+        // Nothing is found till the glow is laid out: one that took its step from its size would be kept at that.
         counted.see.value = false
         var row by mutableStateOf(false)
         setContent {
@@ -259,13 +260,31 @@ class CoversIosTest {
     @Test
     fun aSongWhoseFileCouldNotBeReadIsNotTakenForOneWithoutACoverTheNextTime() = runComposeUiTest {
         write("Low Harbour/tide.flac", flac(green()))
+        val others = List(3) { "Low Harbour/$it.flac" }.onEach { write(it, flac(red())) }
+        val looks = MutableStateFlow<Set<String>>(emptySet())
         val reads = MutableStateFlow(0)
-        appCovers = FileCovers(read = { picture -> if (reads.updateAndGet { it + 1 } == 1) null else picture.read() })
+        val go = CompletableDeferred<Unit>()
+        appCovers = FileCovers(find = { path ->
+            looks.update { it + path }
+            SongPicture.of(path)
+        }, read = { picture ->
+            if (picture.file.name != "tide.flac") {
+                runBlocking { withTimeoutOrNull(20.seconds) { go.await() } } ?: error("the test never let the others be read")
+                picture.read()
+            } else if (reads.updateAndGet { it + 1 } == 1) null else picture.read()
+        })
         var shown by mutableStateOf(true)
-        setContent { LyrifyTheme { Box { if (shown) SongCover(art("Low Harbour/tide.flac")) } } }
-        waitUntil("it can't be read", 10_000) { reads.value == 1 }
-        // Till the row has been told.
-        halfASecond()
+        setContent {
+            LyrifyTheme {
+                Column {
+                    if (shown) SongCover(art("Low Harbour/tide.flac"))
+                    others.forEach { SongCover(art(it), size = 20.dp) }
+                }
+            }
+        }
+        // Three have a turn at once and the others keep theirs: the fourth looks only once this row was told and gave its own back.
+        waitUntil("the row is told", 10_000) { looks.value.size == 4 }
+        go.complete(Unit)
         shown = false
         waitForIdle()
         shown = true
@@ -282,6 +301,7 @@ class CoversIosTest {
         setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
         waitUntil("three begin", 10_000) { counted.reads.value.size == 3 }
         halfASecond()
+        assertEquals(3, counted.looks.value.size, "the others don't look either")
         val begun = counted.reads.value
         assertEquals(3, begun.size, "the others wait")
         // Those three reads go on without their rows, whose turns the next rows have at once: these wait for a read, and leave too.
@@ -305,6 +325,7 @@ class CoversIosTest {
             setContent { LyrifyTheme { Column { all.forEach { path -> SongCover(art(path), size = 20.dp) } } } }
             waitUntil("three are read", 10_000) { counted.reads.value.size >= 3 && counted.atOnce.value == 0 }
             halfASecond()
+            assertEquals(3, counted.looks.value.size, "the others don't look either")
             assertEquals(3, counted.reads.value.size, "the others wait for a scaled cover")
             letGo()
             waitUntil("all twelve arrive", 10_000) { counted.covers.bytes == 12 * 192 * 192 * 4 }
@@ -376,7 +397,7 @@ class CoversIosTest {
         shown = true
         mainClock.advanceTimeByFrame()
         waitUntil("the first frame's effects have run, the row's before this one", 10_000) { ran }
-        // As long as a phone's frame may last: a look it began, if any, has come to its read before the next.
+        // Far longer than a phone's frame: a look it began, if any, has come to its read before the next.
         val since = TimeSource.Monotonic.markNow()
         waitUntil("a look, or two seconds without one", 10_000) { counted.looks.value.isNotEmpty() || since.elapsedNow() > 2.seconds }
         if (counted.looks.value.isNotEmpty()) waitUntil("its read begins", 10_000) { counted.reads.value.isNotEmpty() }
