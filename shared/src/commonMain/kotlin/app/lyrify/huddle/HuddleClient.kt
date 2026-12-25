@@ -270,16 +270,16 @@ class HuddleClient(
     /** [json]'s `urls`, each text; null when one is not. */
     private fun links(json: JsonObject): List<String>? = (json[URLS] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null }
 
-    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", emptyMap(), body) { false }?.status
+    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", mapOf("User-Agent" to userAgent), body) { false }?.status
 
     // A range is a part at most (1 MiB): within what an answer may be.
     override suspend fun get(url: String, from: Long, to: Long): Got? =
-        bucket(url, "GET", mapOf("Range" to "bytes=$from-$to"), null) { true }?.let { answer -> answer.body?.let { Got(answer.status, it) } }
+        bucket(url, "GET", mapOf("User-Agent" to userAgent, "Range" to "bytes=$from-$to"), null) { true }?.let { answer -> answer.body?.let { Got(answer.status, it) } }
 
     /**
-     * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it); null for a link that is not
-     * HTTPS, or no answer. A redirect is not followed: its status is the answer. The log gets the method and why only,
-     * never the link.
+     * [method] on the bucket's presigned [url], as it is, under KJB's own User-Agent, never the phone's (no header of
+     * KJB's is signed in the link); null for a link that is not HTTPS, or no answer. A redirect is not
+     * followed: its status is the answer. The log gets the method and why only, never the link.
      */
     private suspend fun bucket(url: String, method: String, headers: Map<String, String>, body: ByteArray?, readsBodyOf: (Int) -> Boolean): HttpAnswer.Answered? {
         if (!url.startsWith("https://")) return null

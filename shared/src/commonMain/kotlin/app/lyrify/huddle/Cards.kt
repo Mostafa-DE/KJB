@@ -112,8 +112,8 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
 
 /**
  * A Camp's member as its state lists them, the listening ones on time first, each group the longest present first: the
- * [name] the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
- * itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
+ * [name] they gave, or its stand-in at the host ([Friend.toldName]), where they are, and who they are
+ * ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
  * cm1; a KJB before passes over both and reads the member as it was). Whether they are grabbing a [drink], as their HERE
  * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
