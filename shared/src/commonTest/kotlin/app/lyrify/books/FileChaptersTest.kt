@@ -141,6 +141,15 @@ class FileChaptersTest {
     }
 
     @Test
+    fun `ID3 chapters with huge ids still come as the root table lists them`() = runTest {
+        suspend fun titles(one: String, two: String) = read(LyricsTagFixtures.mp3(frame("CHAP", chap(one, 0, 4_000, title("Lantern One"))), frame("CHAP", chap(two, 0, 6_000, title("Lantern Two"))), frame("CTOC", ctoc(two, one))))?.map { it.title }
+
+        assertEquals(listOf("Lantern Two", "Lantern One"), titles("a".repeat(2_000), "b".repeat(2_000)))
+        // Only 1,024 characters of an id are kept, so two alike that far are one and stay as the file has them.
+        assertEquals(listOf("Lantern One", "Lantern Two"), titles("c".repeat(1_024) + "a", "c".repeat(1_024) + "b"))
+    }
+
+    @Test
     fun `an ID3 chapter cut short or that ends before it starts is left out and the others kept`() = runTest {
         val tag = LyricsTagFixtures.mp3(
             frame("CHAP", chap("a", 4_000, 3_000, title("Backwards"))),
@@ -173,5 +182,17 @@ class FileChaptersTest {
         val file = folder / "book.mp3"
         FileSystem.SYSTEM.write(file) { write(LyricsTagFixtures.mp3(*Array(BookState.MAX_CHAPTERS + 5) { frame("CHAP", chap("a", it, it)) })) }
         assertEquals(BookState.MAX_CHAPTERS, PayloadHash.handle(file).use { EmbeddedLyrics.id3Chapters(it) }.size)
+    }
+
+    @Test
+    fun `a huge ID3 chapter title is not kept whole`() = runTest {
+        assertEquals("a".repeat(1_024), read(LyricsTagFixtures.mp3(frame("CHAP", chap("a", 0, 4_000, title(" " + "a".repeat(300_000))))))?.single()?.title)
+    }
+
+    @Test
+    fun `a FLAC's chapters are read from its comments`() = runTest {
+        val book = LyricsTagFixtures.flac("TITLE" to "Lantern Keeper", "CHAPTER002" to "00:00:04.000", "chapter002name" to "Lantern Two", "CHAPTER001" to "00:00:00.000", "CHAPTER001NAME" to "Lantern One")
+
+        assertEquals(listOf(Chapter(0, 4_000, "Lantern One"), Chapter(4_000, 12_000, "Lantern Two")), read(book))
     }
 }
