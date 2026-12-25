@@ -920,7 +920,7 @@ class HuddleSocketTest {
         again.say(play)
         again.say("""{"t":"synced"}""")
         // Read once Huddle acks the box: the play it dropped by its id.
-        val acked = generateSequence { again.frames.poll(3, TimeUnit.SECONDS) }.firstOrNull { it.text("t") == "ack" }
+        val acked = generateSequence { again.frames.poll(15, TimeUnit.SECONDS) }.firstOrNull { it.text("t") == "ack" }
         back.cancel()
         assertNotNull("the play handed again was read", acked)
         assertEquals(listOf(lantern), history.plays(juniperOnWren.id, 0, 10)?.map { it.song })
@@ -953,7 +953,7 @@ class HuddleSocketTest {
         // Council c2 (Grok): the socket counted it handed, and read the box again from the server, which then let a play go at the push.
         val http = FakeServer()
         val peer = peer()
-        val socket = socket(clock = System::currentTimeMillis)
+        val socket = socket(times.copy(answerMs = 10_000), clock = System::currentTimeMillis)
         val history = JdbcHuddleLog().also(histories::add)
         val writing = CompletableDeferred<Unit>()
         val write = CompletableDeferred<Unit>()

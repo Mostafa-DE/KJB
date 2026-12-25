@@ -486,7 +486,19 @@ describe("plays a phone has", () => {
     }
   }
 
-  it("takes a hello with acks as today's server did, so a phone that sends it works with either", async () => {
+  /** [kept] once another phone's play went from its push to its pong's delete: one begun wrongly before this had that long. */
+  async function stillKept(mailbox: string) {
+    const other = randomId()
+    const to = phone()
+    await hello(to, [other])
+    await send(other, "play")
+    await to.next()
+    expect(await keptAfterPong(other)).toEqual([])
+    to.socket.close()
+    return kept(mailbox)
+  }
+
+  it("takes a hello with acks as a server before D12 did, so a phone that sends it works with either", async () => {
     const to = phone()
     const { ready } = await hello(to, [randomId()], ["plays"])
     to.socket.close()
@@ -509,11 +521,16 @@ describe("plays a phone has", () => {
   it("keeps a play pushed to a phone that acks plays through its pongs, until its ack", async () => {
     const mailbox = randomId()
     const to = phone()
+    let pings = 0
+    to.socket.on("ping", () => pings++)
     await hello(to, [mailbox], ["plays"])
     const play = await send(mailbox, "play")
     await to.next()
-    await sleep(500)
-    const ponged = await kept(mailbox)
+    // The second from here on was sent after the push, and its pong is read before the clock is asked.
+    for (const seen = pings; pings < seen + 2; ) await sleep(10)
+    to.send({ t: "clock", r: 0 })
+    await to.next()
+    const ponged = await stillKept(mailbox)
     to.send({ t: "ack", r: 1, acks: [{ mailbox, upTo: play.id }] })
     await to.next()
     const acked = await kept(mailbox)
@@ -571,16 +588,20 @@ describe("plays a phone has", () => {
     LIMITS.socketPushPingMs = 100
     const mailbox = randomId()
     const to = phone({ autoPong: false })
-    const pings: number[] = []
-    to.socket.on("ping", () => pings.push(Date.now()))
+    let pings = 0
+    to.socket.on("ping", () => pings++)
     await hello(to, [mailbox])
-    while (pings.length < 1) await sleep(10)
+    while (pings < 1) await sleep(10)
+    // Pings and frames come in order: those seen as the play comes, one or more, were sent before it.
+    let before = 0
+    to.socket.once("message", () => (before = pings))
     const play = await send(mailbox, "play")
     await to.next()
-    to.socket.pong()
-    await sleep(150)
-    const inFlight = await kept(mailbox)
-    while (pings.length < 2) await sleep(10)
+    for (let pong = 0; pong < before; pong++) to.socket.pong()
+    to.send({ t: "clock", r: 1 })
+    await to.next()
+    const inFlight = await stillKept(mailbox)
+    while (pings === before) await sleep(10)
     to.socket.pong()
     const after = await keptAfterPong(mailbox)
     to.socket.terminate()
@@ -621,9 +642,11 @@ describe("plays a phone has", () => {
       await hello(gone, [dead], acks)
       gone.socket.pause()
       const intoDead = await send(dead, "play")
-      await sleep(500)
-      left.push({ acks, closing: await kept(closing), dead: await kept(dead) })
-      pushed.push({ acks, closing: [asItClosed.id], dead: [intoDead.id] })
+      left.push({ acks, dead: await stillKept(dead), closing: await kept(closing) })
+      pushed.push({ acks, dead: [intoDead.id], closing: [asItClosed.id] })
+      // It was pushed: what the phone reads now was on its way all along.
+      gone.socket.resume()
+      expect((await gone.next()).messages?.map((message) => message.id)).toEqual([intoDead.id])
       gone.socket.terminate()
     }
 
