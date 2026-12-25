@@ -27,6 +27,9 @@ object LyricsTagFixtures {
     fun frame22(id: String, body: ByteArray): ByteArray =
         id.encodeToByteArray() + byteArrayOf((body.size shr 16).toByte(), (body.size shr 8).toByte(), body.size.toByte()) + body
 
+    /** An ID3v2.2 frame with a front cover, whose [type] is three letters there: JPG or PNG. */
+    fun pic22(type: String, image: ByteArray): ByteArray = frame22("PIC", byteArrayOf(0) + type.encodeToByteArray() + byteArrayOf(3, 0) + image)
+
     /** A USLT body: [encoding], a language, an empty description, then [text]. */
     fun uslt(text: String, encoding: Int = UTF8, description: String = ""): ByteArray =
         byteArrayOf(encoding.toByte()) + "eng".encodeToByteArray() + string(description, encoding, terminated = true) + string(text, encoding, terminated = false)
