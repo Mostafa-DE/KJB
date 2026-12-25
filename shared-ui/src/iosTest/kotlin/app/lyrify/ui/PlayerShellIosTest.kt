@@ -234,11 +234,10 @@ class PlayerShellIosTest {
             return takers()
         }
         for ((place, go) in places) {
-            val dark = shell(place, go, on = false).map { (taker, says) -> says to taker.second }
             var at = 0
             do {
-                // By what they say, as a new shell's nodes are others.
-                val left = dark.toMutableList()
+                // By what they say, as a new shell's nodes are others; the dark one anew each time, as a tap changes which song's row says Playing.
+                val left = shell(place, go, on = false).map { (taker, says) -> says to taker.second }.toMutableList()
                 val new = shell(place, go, on = true).entries.filterNot { (taker, says) -> left.remove(says to taker.second) }
                 new.elementAtOrNull(at)?.let { (taker, says) ->
                     val (node, held) = taker
