@@ -1,7 +1,6 @@
 package app.lyrify.library.search
 
-import app.lyrify.reading.CharClass
-import app.lyrify.reading.classOf
+import app.lyrify.reading.UNICODE
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -11,7 +10,7 @@ import kotlin.random.Random
 /**
  * [fold] and [match] held to :app's before their move (U4d), over java.lang.Character and java.text.Normalizer: the
  * lyrics index on people's phones holds lines folded so, but for characters newer than the phone's Unicode, which KJB's
- * table now names. [Before] is that code, not to be changed.
+ * tables now name. [Before] is that code, not to be changed.
  */
 class SearchFoldTest {
     /** Every code point's fold, some 100 MB, not left for the tests after this one. */
@@ -25,17 +24,23 @@ class SearchFoldTest {
     }
 
     @Test
-    fun `a code point Java doesn't know is a space unless KJB's table has it, and so is half a pair`() {
-        val wrong = (0..0x10FFFF).filter { point ->
-            val unknown = point in 0xD800..0xDFFF || !Character.isDefined(point) && classOf(point) != CharClass.LETTER && classOf(point) != CharClass.MARK
-            unknown && fold("a${String(Character.toChars(point))}b") != "a b"
+    fun `of what Java doesn't know a letter of Unicode 16 stays itself, in lower case, and a mark goes, all else is a space, and so is half a pair`() {
+        val letters = points(LETTERS)
+        val marks = points(MARKS)
+        val wrong = (0..0x10FFFF).filter { it in 0xD800..0xDFFF || !Character.isDefined(it) }.filter { point ->
+            val folded = fold("a${String(Character.toChars(point))}b")
+            when {
+                point in letters -> folded != "a${String(Character.toChars(UNICODE.lower[point] ?: point))}b"
+                point in marks -> folded != "ab"
+                else -> folded != "a b"
+            }
         }
-        assertEquals("the first of ${wrong.size} that are no space", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
+        assertEquals("the first of ${wrong.size} that fold another way", emptyList<String>(), wrong.take(20).map { "%X".format(it) })
     }
 
     @Test
-    fun `Java doesn't know Garay, so SearchIndexTest's Garay letters are answered by KJB's table`() {
-        assertEquals(emptyList<Int>(), listOf(0x10D50, 0x10D69, 0x10D70).filter(Character::isDefined))
+    fun `Java doesn't know Garay or Tulu-Tigalari, so KJB's tables answer for them in SearchIndexTest`() {
+        assertEquals(emptyList<Int>(), listOf(0x10D50, 0x10D51, 0x10D69, 0x10D70, 0x10D71, 0x11380, 0x11381, 0x113B8).filter(Character::isDefined))
     }
 
     @Test
@@ -99,6 +104,16 @@ class SearchFoldTest {
     }
 
     private companion object {
+        /** UnicodeData.txt 16.0.0's letters (L*) and marks (Mn, Me, Mc) that 15.0.0, Java 21's, does not have. */
+        const val LETTERS = """1c89-1c8a a7cb-a7cd a7da-a7dc 105c0-105f3 10d4a-10d65 10d6f-10d85 10ec2-10ec4 11380-11389 1138b
+            1138e 11390-113b5 113b7 113d1 113d3 11bc0-11be0 13460-143fa 16100-1611d 16d40-16d6c 18cff 1e5d0-1e5ed 1e5f0
+            2ebf0-2ee5d"""
+        const val MARKS = """897 10d69-10d6d 10efc 113b8-113c0 113c2 113c5 113c7-113ca 113cc-113d0 113d2 113e1-113e2 11f5a
+            1611e-1612f 1e5ee-1e5ef"""
+
+        fun points(ranges: String): Set<Int> =
+            ranges.split(Regex("\\s+")).flatMapTo(HashSet()) { range -> range.split('-').map { it.toInt(16) }.let { it.first()..it.last() } }
+
         val PLAIN = mapOf(
             'ß'.code to "ss",
             'ς'.code to "σ",

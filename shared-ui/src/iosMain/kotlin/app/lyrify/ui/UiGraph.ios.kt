@@ -2,19 +2,17 @@ package app.lyrify.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
@@ -104,9 +102,9 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = false, camp = false, sendSongs = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
         books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
-        lyricsLookup = false, equalizer = false, outputPicker = false,
+        lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false,
     )
 
     override val settings: SettingsStore
@@ -276,7 +274,7 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("No suggestions on the iPhone: ask only while UiFeatures.suggestions is on.")
 
-    /** Still words till U3f's f-4 lets them be selected: a line held goes straight back to the lines that follow the song. */
+    /** Plain lyrics as still words, none to select: no line is held while UiFeatures.selectLyrics is off (U3f's f-4). */
     @Composable
     override fun SelectableLyrics(
         lines: List<String>,
@@ -292,9 +290,11 @@ internal object IosUiGraph : UiGraph {
         held: HeldLine?,
         onDone: (() -> Unit)?,
     ) {
-        LaunchedEffect(held) { if (held != null) onDone?.invoke() }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(padding), verticalArrangement = Arrangement.spacedBy(gap)) {
-            lines.forEach { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+        // Another song's lyrics start at their top.
+        key(lines) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(gap), userScrollEnabled = enabled) {
+                items(lines) { Text(it, Modifier.fillMaxWidth(), style = style, textAlign = align, color = MaterialTheme.colorScheme.onSurface) }
+            }
         }
     }
 
@@ -376,9 +376,6 @@ internal object IosUiGraph : UiGraph {
         /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
         override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
             shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(keyRoot(), it) }
-
-        private fun keyRoot(): UIViewController? =
-            UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
     }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
@@ -407,9 +404,7 @@ internal suspend fun shareSongFiles(songs: List<Song>, fileOf: (SongRef) -> Path
  * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up.
  */
 internal fun shareFrom(root: UIViewController?, items: List<Any>): Boolean {
-    var top = root ?: return false
-    while (true) top = top.presentedViewController ?: break
-    if (top.viewIfLoaded?.window == null || top.beingPresented || top.beingDismissed || top is UIActivityViewController) return false
+    val top = topController(root)?.takeIf { it !is UIActivityViewController } ?: return false
     top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
     return true
 }
@@ -425,6 +420,16 @@ internal fun shareSheetOn(top: UIViewController, items: List<Any>): UIActivityVi
         popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
         popover.permittedArrowDirections = 0u
     }
+}
+
+/** The key window's root controller; null without a window. */
+internal fun keyRoot(): UIViewController? = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>().firstNotNullOfOrNull { it.keyWindow }?.rootViewController
+
+/** The controller shown on top from [root], to present over; null where iOS would show nothing: no window, a controller out of one, one on its way in or out. */
+internal fun topController(root: UIViewController?): UIViewController? {
+    var top = root ?: return null
+    while (true) top = top.presentedViewController ?: break
+    return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

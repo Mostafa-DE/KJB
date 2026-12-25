@@ -215,7 +215,7 @@ fun LazyListScope.songRows(
     offset: Int = 0,
     place: (Int) -> SheetPlace = { SheetPlace.List },
     note: (@Composable (Song) -> String?)? = null,
-    keys: List<Any> = songRowKeys(shown),
+    keys: List<String> = songRowKeys(shown),
     reorder: SongReorder? = null,
     mark: @Composable (Song, onTap: () -> Unit) -> Modifier = { _, _ -> Modifier },
     reason: ((Song) -> String?)? = null,
@@ -258,7 +258,7 @@ fun LazyListScope.songRows(
  * each one new. A list that may hold a song twice keys its rows by entry instead ([OrderedEntries]).
  */
 @HiddenFromObjC
-fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
+fun songRowKeys(songs: List<Song>): List<String> = songs.map { "song ${it.path}" }
 
 /**
  * The key of the row at [at] of a list's rows, by place ([keys]). A page takes its rows and their keys from one list
@@ -266,7 +266,7 @@ fun songRowKeys(songs: List<Song>): List<Any> = songs.map { "song ${it.path}" }
  * no row's and saveable as a lazy list's key must be, never a crash.
  */
 @HiddenFromObjC
-fun songRowKey(keys: List<Any>, at: Int): Any = keys.getOrNull(at) ?: "past the keys $at"
+fun songRowKey(keys: List<String>, at: Int): String = keys.getOrNull(at) ?: "past the keys $at"
 
 /** The longest Library waits for what leads its list before it shows the songs without it. */
 internal const val HEAD_WAIT_MS: Long = 250

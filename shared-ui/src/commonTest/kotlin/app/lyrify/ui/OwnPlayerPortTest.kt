@@ -110,7 +110,7 @@ class OwnPlayerPortTest {
         override fun sourceName(source: QueueSource, songs: Int): String = "Album · ${source.name}"
         override suspend fun copyOf(path: String, library: Library): Song? = null
         override fun extras(): PlayerExtras = extras
-        override fun playlists(): PlaylistStore = error("No queue is saved as a playlist here")
+        override fun playlists(): PlaylistStore = error("OwnPlayerPortTest saves no playlist")
     }
 
     private val camp = MutableStateFlow(CampView())

@@ -51,7 +51,7 @@ import kotlinx.datetime.YearMonth
 
 /**
  * What a shared screen asks of the app, one member group per screen that needs it (lyrify-bench handoff/ios/u-plan.md,
- * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph is idle until its screens come.
+ * D4): Android's AndroidUiGraph forwards to today's graphs; the iPhone's IosUiGraph answers for the screens it has and is idle for the rest.
  */
 @HiddenFromObjC
 interface UiGraph {
@@ -166,7 +166,7 @@ interface UiGraph {
 
     /**
      * [lines] as one text to select words in, with Quote and Copy all lyrics ([StillLyrics], and [SyncedLyrics] once a line
-     * is [held]); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
+     * is [held], only while [UiFeatures.selectLyrics] is on); [onDone] once a held line's text is done with. A slot (u-plan.md 8.1's Slots rule): Android's is
      * LyricsSelection.kt's SelectableLyrics, till U3f's f-4 moves it and drops this.
      */
     @Composable
@@ -373,8 +373,10 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library, and Settings' rows for friends' song files: off on the iPhone until its picker (U4b) and transfer (I2d). */
+    /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
     val sendSongs: Boolean,
+    /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
+    val songFiles: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
@@ -400,6 +402,8 @@ data class UiFeatures(
     val crashReports: Boolean,
     /** LRCLIB asked for lyrics, and KJB writing them: Search myself, Make synced and Edit timing. */
     val lyricsLookup: Boolean,
+    /** A hold on the lyrics selects their words, with Quote and Copy all lyrics ([UiGraph.SelectableLyrics]): off on the iPhone till U3f's f-4. */
+    val selectLyrics: Boolean,
     /** KJB's equalizer, a row of the player's "⋯". */
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn]): off on the iPhone till its own output picker. */

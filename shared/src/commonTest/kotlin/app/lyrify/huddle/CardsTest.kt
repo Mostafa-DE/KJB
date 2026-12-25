@@ -4,6 +4,8 @@ import app.lyrify.SecureRandom
 import app.lyrify.data.LyricsStatus
 import app.lyrify.library.Song
 import app.lyrify.library.song
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.LrcLine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -1202,6 +1204,23 @@ class CardsTest {
         }
         assertNull((Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"share","c":${Messages.cardJson(card)},"l":"x"}""")) as Message.Share).lyrics)
         assertNull(Messages.lyrics("x".repeat(Messages.LYRICS_MAX_BYTES + 1), lantern.durationMs, null))
+    }
+
+    @Test
+    fun `a friend's lyrics are read and sent only with times that make a number`() {
+        val untold = "[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n"
+        val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
+        val written = listOf("", "\u200B").map { between -> untold.replace("[0:", "$between[0:") }
+        val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) + written.map { Messages.lyrics(it, lantern.durationMs, null) }
+        // The iPhone's patterns know no such digit, so there it stays in the words.
+        val dawn = if (Regex("""\p{Nd}""").containsMatchIn("\uD835\uDFCE")) "Made-up dawn" else "[0:\uD835\uDFCE]Made-up dawn"
+        val lines = listOf(LrcLine(1_000, dawn), LrcLine(2_000, "Made-up noon"), LrcLine(3_000, "Made-up dusk"))
+        // As they were written too: what a card carries has been cleaned by writing it again.
+        for (lrc in written + read.map { it!!.lrc }) assertEquals(lines, LrcFormat.parseLrclib(lrc))
+        val hidden = untold.replace("[0:\uD835\uDFCE]", "\u200B[00:04.000]")
+        for (lrc in listOf(hidden, Messages.lyrics(hidden, lantern.durationMs, null)!!.lrc)) {
+            assertEquals(lines.map { it.copy(text = it.text.substringAfter(']')) } + LrcLine(4_000, "Made-up dawn"), LrcFormat.parseLrclib(lrc))
+        }
     }
 
     @Test

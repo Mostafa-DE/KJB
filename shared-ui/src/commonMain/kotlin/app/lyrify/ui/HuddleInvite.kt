@@ -386,7 +386,7 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
                 LyrifyButton(stringResource(Res.string.huddle_done), onClick = onDismiss, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY)
             } else {
                 // A song you have plays as you join; an album or a playlist waits in Sent to you.
-                if (card?.kind == CardKind.SONG && found is Match.Found) {
+                if (card?.kind == CardKind.SONG && found is Match.Found && LocalUiGraph.current.features.player) {
                     LyrifyButton(stringResource(Res.string.huddle_join_play, card.songs.first().title), onClick = { join(true) }, modifier = Modifier.fillMaxWidth(), icon = glyph(Glyph.PLAY_ARROW_FILL), enabled = ready)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -395,7 +395,7 @@ fun AcceptInviteSheet(link: String, onDismiss: () -> Unit, onPlay: (String) -> U
                         stringResource(Res.string.huddle_join),
                         onClick = { join(false) },
                         modifier = Modifier.weight(1f),
-                        kind = if (card?.kind == CardKind.SONG && found is Match.Found) ButtonKind.SECONDARY else ButtonKind.PRIMARY,
+                        kind = if (card?.kind == CardKind.SONG && found is Match.Found && LocalUiGraph.current.features.player) ButtonKind.SECONDARY else ButtonKind.PRIMARY,
                         enabled = ready,
                     )
                 }

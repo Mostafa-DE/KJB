@@ -54,6 +54,10 @@ class FakeLibrarySource(var result: SongsRead = SongsRead.Songs(emptyList()), va
     var reads: Int = 0
         private set
 
+    /** How often [stamp] was asked for: once a look. */
+    var stamps: Int = 0
+        private set
+
     val signals: MutableSharedFlow<Unit> = MutableSharedFlow(extraBufferCapacity = 64)
 
     override val changes: Flow<Unit> = signals
@@ -63,5 +67,5 @@ class FakeLibrarySource(var result: SongsRead = SongsRead.Songs(emptyList()), va
         return result
     }
 
-    override fun stamp(): String? = stampNow
+    override fun stamp(): String? = stampNow.also { stamps++ }
 }
