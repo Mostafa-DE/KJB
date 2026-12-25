@@ -3,7 +3,9 @@
 // or Android imports in commonMain (SharedSourceRulesTest). AGP 9 lets no module apply both KMP and
 // com.android.application, hence the Android-KMP library plugin.
 import org.gradle.api.tasks.testing.logging.TestExceptionFormat
+import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeSimulatorTest
 import org.jetbrains.kotlin.gradle.targets.native.tasks.KotlinNativeTest
+import java.util.concurrent.TimeUnit
 
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
@@ -111,4 +113,16 @@ tasks.withType<KotlinNativeTest>().configureEach {
     val books = layout.projectDirectory.dir("../app/src/androidTest/assets/books")
     inputs.dir(books).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("bookFixtures")
     environment("SIMCTL_CHILD_KJB_BOOK_FIXTURES", books.asFile.path)
+}
+
+// In a booted simulator: a standalone test process has none of iOS's servers (file coordination, audio encoding).
+tasks.withType<KotlinNativeSimulatorTest>().configureEach {
+    standalone.set(false)
+    val simulator = device
+    doFirst {
+        val boot = ProcessBuilder("/usr/bin/xcrun", "simctl", "bootstatus", simulator.get(), "-b").inheritIO().start()
+        val ended = boot.waitFor(10, TimeUnit.MINUTES)
+        if (!ended) boot.destroyForcibly()
+        check(ended && boot.exitValue() == 0) { "the simulator didn't boot" }
+    }
 }
