@@ -42,10 +42,10 @@ internal fun fixture(name: String): Path {
     return folder / name
 }
 
-/** A tone of [LONG_SECONDS] made in [folder], named long-<rate>-<n>.wav: the [n]th piece of the fixtures' one tone, past SlotEngine's look-ahead. */
-internal fun longSong(folder: Path, name: String): Path {
+/** A tone of [seconds] made in [folder], named long-<rate>-<n>.wav: the [n]th piece of the fixtures' one tone, past SlotEngine's look-ahead. */
+internal fun longSong(folder: Path, name: String, seconds: Double = LONG_SECONDS): Path {
     val (rate, piece) = name.removePrefix("long-").removeSuffix(".wav").split("-").map { it.toInt() }
-    val count = (LONG_SECONDS * rate).roundToInt()
+    val count = (seconds * rate).roundToInt()
     val song = folder / name
     if (FileSystem.SYSTEM.exists(song)) return song
     FileSystem.SYSTEM.createDirectories(folder)

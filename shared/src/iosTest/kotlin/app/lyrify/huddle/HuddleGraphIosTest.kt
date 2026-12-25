@@ -890,12 +890,15 @@ class HuddleGraphIosTest {
         val library = library()
         FileSystem.SYSTEM.write(folder / "Documents" / "Paper Lantern.mp3") { write(audio(FIVE_PARTS)) }
         library.repository.refresh()
-        val made = launch(started = true, http = server, library = library)
+        return launch(started = true, http = server, library = library).also { threeParts(it, library, server) }
+    }
+
+    /** [made], KJB in front, sending Kit the one song of [library], three parts of it under way at [server]. */
+    private suspend fun threeParts(made: IosHuddleGraph, library: IosLibraryGraph, server: SongServer) {
         assertTrue(mainUntil { made.front.value })
         made.network.value = FileNetwork.WIFI
         assertEquals(SendAnswer.SENT, made.files.send(song(library), listOf("f-kit"), note = null))
         assertTrue(mainUntil(20.seconds) { server.begun.value == 3 }, "three at a time")
-        return made
     }
 
     /** The main queue run till [parts] more of an upload's parts wait for KJB's front than [before] did. */
@@ -1050,11 +1053,12 @@ class HuddleGraphIosTest {
     @Test
     fun `iOS's time used up behind the front is asked for anew as the music played since stops`() = runBlocking {
         val answer = MutableStateFlow<HttpAnswer?>(SENT)
-        val player = playing(answer)
+        // The song's parts are held till the end: with nothing under way, that alone would let KJB ask again.
+        val server = SongServer(MINUTE.size.toLong(), let = 0)
+        val player = playing(answer, server)
         post(UIApplicationDidEnterBackgroundNotification)
         answer.value = null
         player.setPlayWhenReady(false)
-        // On its way to Kit till the end: were it done, that alone would let KJB ask again.
         assertTrue(mainUntil { tasks == listOf("asked") && answer.subscriptionCount.value > 0 }, "$tasks")
         expire()
         player.setPlayWhenReady(true)
@@ -1064,10 +1068,11 @@ class HuddleGraphIosTest {
         player.setPlayWhenReady(false)
         assertTrue(mainUntil { !IosHuddleGraph.sounding.value }, "its last sound is not out")
         assertEquals(listOf("asked", "given back", "asked"), tasks, "up before the music")
-        assertFalse(mainUntil(1.seconds) { tasks.size > 3 }, "given back before Kit was told")
         answer.value = SENT
+        assertTrue(mainUntil { nows.map { it.state } == listOf(NowState.PLAYING, NowState.PAUSED, NowState.PAUSED) }, "Kit heard ${told.value}")
+        assertEquals(listOf("asked", "given back", "asked"), tasks, "given back with parts under way")
+        server.let.value = 5
         assertTrue(mainUntil { tasks == listOf("asked", "given back", "asked", "given back") }, "$tasks")
-        assertEquals(listOf(NowState.PLAYING, NowState.PAUSED, NowState.PAUSED), nows.map { it.state })
     }
 
     @Test
@@ -1680,10 +1685,10 @@ class HuddleGraphIosTest {
     private val told = MutableStateFlow<List<Message>>(emptyList())
     private val nows: List<Message.Now> get() = told.value.filterIsInstance<Message.Now>()
 
-    /** Huddle's server for what Kit is told: each message waits while [answer] is null. */
-    private fun kits(answer: StateFlow<HttpAnswer?> = MutableStateFlow(SENT)) = object : HttpPort {
+    /** Huddle's server for what Kit is told: each message waits while [answer] is null. Song files are [files]'. */
+    private fun kits(answer: StateFlow<HttpAnswer?> = MutableStateFlow(SENT), files: HttpPort? = null) = object : HttpPort {
         override suspend fun exchange(request: HttpRequest): HttpAnswer {
-            if (!request.url.endsWith("/messages/send")) return HttpAnswer.Unsent
+            if (!request.url.endsWith("/messages/send")) return files?.takeIf { request.method == "PUT" || "/files/" in request.url }?.exchange(request) ?: HttpAnswer.Unsent
             val given = answer.filterNotNull().first()
             if (given == SENT) {
                 val data = Json.parseToJsonElement(checkNotNull(request.body).decodeToString()).jsonObject.getValue("data").jsonPrimitive.content
@@ -1778,10 +1783,11 @@ class HuddleGraphIosTest {
         assertNull(friendsCover(audio(100)))
     }
 
-    /** KJB in front, the real player telling Huddle as the process's does, and Kit told that it plays; its server's next answers are [answer]'s. */
-    private suspend fun playing(answer: MutableStateFlow<HttpAnswer?>): IosPlayerGraph {
-        val (library, song) = lantern(FileSystem.SYSTEM.read(longSong(folder / "tones", "long-48000-0.wav")) { readByteArray() }, "Paper Lantern.wav")
-        val graph = launch(started = true, http = kits(answer), library = library)
+    /** KJB in front, the real player telling Huddle as the process's does, and Kit told that it plays; its server's next answers are [answer]'s. With [files] the song goes to Kit too, three parts of it under way. */
+    private suspend fun playing(answer: MutableStateFlow<HttpAnswer?>, files: SongServer? = null): IosPlayerGraph {
+        val (library, song) = lantern(MINUTE, "Paper Lantern.wav")
+        val graph = launch(started = true, http = kits(answer, files), library = library)
+        files?.let { threeParts(graph, library, it) }
         val out = OfflineOutput().also { output = it }
         val made = player(graph, listOf(song(library)), out).also { player = it }
         made.core.switch(Move.START) { it.play(listOf(song), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
@@ -2120,6 +2126,12 @@ class HuddleGraphIosTest {
         const val IO_THREADS = 64
 
         val SENT = HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
+
+        /** A song of a minute, made once: [mainUntil] plays half of what it waits at most, so no test's waits reach its end. */
+        val MINUTE: ByteArray by lazy {
+            val tones = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-minute-${Random.nextLong().toULong()}"
+            FileSystem.SYSTEM.read(longSong(tones, "long-48000-0.wav", seconds = 60.0)) { readByteArray() }.also { FileSystem.SYSTEM.deleteRecursively(tones) }
+        }
 
         /** An upload's end in the background, its parts aside. */
         val ENDED = listOf("asked", "files/done", "messages/send", "given back")
