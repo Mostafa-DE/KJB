@@ -383,7 +383,7 @@ data class UiFeatures(
     val playCounts: Boolean,
     /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
-    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till its player (U3h), whose bookmarks and queues they read. */
+    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,

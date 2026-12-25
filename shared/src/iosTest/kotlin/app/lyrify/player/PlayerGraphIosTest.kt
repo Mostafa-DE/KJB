@@ -581,7 +581,7 @@ class PlayerGraphIosTest {
 
     @Test
     fun `an m4b tapped in a list sounds and goes on from its kept place after music`() {
-        // As the iPhone's screens start one ([IosPlayerPort]) while it has no Books tab: from Huddle, a playlist or a queue.
+        // As the iPhone's screens start one ([IosPlayerPort]) from a list: Huddle's, a playlist or a queue.
         val music = songs
         songs = music + song("Stories/Quiet Orchard.m4b", durationMs = 300)
         val player = player()

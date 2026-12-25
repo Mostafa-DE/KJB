@@ -283,7 +283,7 @@ class AndroidChromeTest {
     }
 
     @Test
-    fun `the iPhone's bar leaves the keyboard to the screen and gives way to a full-screen view, by the shared bottomSlot`() {
+    fun `the iPhone's bar leaves the keyboard to the screen and gives way to a view and to Tools' pages but Huddle's, by the shared bottomSlot`() {
         // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
         // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it. A Camp's recap
         // covers the bar, as every view does (U2h-b slice 2).
