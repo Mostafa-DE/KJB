@@ -1,23 +1,211 @@
+@file:OptIn(BetaInteropApi::class, ExperimentalForeignApi::class)
+
 package app.lyrify.player
 
+import app.lyrify.books.BOOK_SKIP_MS
+import app.lyrify.books.inBook
+import app.lyrify.library.AvTagReader
 import app.lyrify.library.LibraryState
+import app.lyrify.library.displayTitle
 import app.lyrify.settings.Settings
+import app.lyrify.sinceBootNanos
+import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
+import kotlinx.cinterop.useContents
+import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okio.Path
+import platform.CoreGraphics.CGSizeMake
+import platform.Foundation.NSData
+import platform.Foundation.NSNumber
+import platform.Foundation.NSThread
+import platform.Foundation.create
+import platform.MediaPlayer.MPChangePlaybackPositionCommandEvent
+import platform.MediaPlayer.MPMediaItemArtwork
+import platform.MediaPlayer.MPMediaItemPropertyAlbumTitle
+import platform.MediaPlayer.MPMediaItemPropertyArtist
+import platform.MediaPlayer.MPMediaItemPropertyArtwork
+import platform.MediaPlayer.MPMediaItemPropertyPlaybackDuration
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
+import platform.MediaPlayer.MPNowPlayingInfoPropertyElapsedPlaybackTime
+import platform.MediaPlayer.MPNowPlayingInfoPropertyPlaybackRate
 import platform.MediaPlayer.MPRemoteCommand
+import platform.MediaPlayer.MPRemoteCommandCenter
+import platform.MediaPlayer.MPRemoteCommandHandlerStatusSuccess
 import platform.UIKit.UIImage
+import platform.UIKit.imageByPreparingThumbnailOfSize
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+import kotlin.math.abs
 
-/** Tells iOS nothing yet. */
-@Suppress("UNUSED_PARAMETER")
-internal class NowPlaying(player: IosPlayerGraph, library: StateFlow<LibraryState>, settings: StateFlow<Settings>, campSpeed: StateFlow<Speed?>, fileAt: (String) -> Path?, scope: CoroutineScope, listen: (MPRemoteCommand, (Double?) -> Unit) -> () -> Unit) {
-    fun again() = Unit
+/**
+ * The song playing on the lock screen, in Control Centre and in a car, and the buttons there and on headphones, which do
+ * what KJB's own do. iOS counts the place on by itself, so it is told of changes only. Main thread only.
+ */
+internal class NowPlaying(
+    private val player: IosPlayerGraph,
+    private val library: StateFlow<LibraryState>,
+    private val settings: StateFlow<Settings>,
+    /** A live Camp's speed, null outside one. */
+    private val campSpeed: StateFlow<Speed?>,
+    private val fileAt: (String) -> Path?,
+    scope: CoroutineScope,
+    private val listen: (MPRemoteCommand, (Double?) -> Unit) -> () -> Unit,
+) {
+    private data class Told(val title: String, val artist: String?, val album: String?, val durationMs: Long, val speed: Float, val playing: Boolean, val book: Boolean, val cover: UIImage?)
 
-    fun close() = Unit
+    /** A song's cover, by its file and when that last changed. */
+    private data class CoverOf(val path: String, val modifiedAt: Long?)
+
+    private val arriving = player.arriving.stateIn(scope, SharingStarted.Eagerly, emptyMap())
+
+    private var told: Told? = null
+    private var toldMs = 0L
+    private var toldAt = 0L
+
+    private val wanted = MutableStateFlow<CoverOf?>(null)
+    private var cover: Pair<CoverOf, UIImage>? = null
+
+    private var targets = listenToAll()
+
+    init {
+        write(null)
+        listOf(player.transport, library, arriving, settings).forEach { flow -> scope.launch { flow.collect { tell() } } }
+        scope.launch {
+            // One read at a time: a song skipped past is waited for, and its cover dropped.
+            wanted.collectLatest { of ->
+                val file = of?.let { fileAt(it.path) } ?: return@collectLatest
+                cover = of to (withContext(Dispatchers.IO) { AvTagReader().artwork(file)?.let(::lockCover) } ?: return@collectLatest)
+                tell()
+            }
+        }
+    }
+
+    private fun nowMs(): Long = sinceBootNanos() / 1_000_000
+
+    /** The song the player holds, as KJB's screens show it. */
+    private fun shown(): PlayerUi? {
+        val transport = player.transport.value
+        return playerUi(player.core.book.value, player.core.repeat.value, null, transport, (library.value as? LibraryState.Ready)?.library, nowMs(), arriving.value)?.takeIf { it.item.uid == transport.uid }
+    }
+
+    private fun tell() {
+        val ui = shown()
+        // The queue is on another song, which the player tells of next.
+        if (ui == null && player.transport.value.uid != null) return
+        wanted.value = ui?.let { CoverOf(it.item.song.path, it.named?.modifiedAt) }
+        val next = ui?.let {
+            Told(
+                it.named?.let { song -> displayTitle(song, settings.value.library) } ?: it.item.song.path.substringAfterLast('/'),
+                it.named?.artist,
+                it.named?.album,
+                it.durationMs,
+                // A Camp's own is its drift, some hundredths about 1.
+                if (campSpeed.value != null) 1f else it.speed,
+                it.playing,
+                inBook(it.queue),
+                cover?.takeIf { (of) -> of == wanted.value }?.second,
+            )
+        }
+        val now = nowMs()
+        val positionMs = ui?.positionAt(now) ?: 0
+        val counted = toldMs + (told?.takeIf { it.playing }?.let { (now - toldAt) * it.speed } ?: 0f).toLong()
+        if (next != told || abs(positionMs - counted) > OFF_MS) write(next, positionMs)
+    }
+
+    private fun write(next: Told?, positionMs: Long = 0) {
+        told = next
+        toldMs = positionMs
+        toldAt = nowMs()
+        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = next?.let {
+            listOfNotNull(
+                MPMediaItemPropertyTitle to it.title,
+                it.artist?.let { artist -> MPMediaItemPropertyArtist to artist },
+                it.album?.let { album -> MPMediaItemPropertyAlbumTitle to album },
+                if (it.durationMs > 0) MPMediaItemPropertyPlaybackDuration to NSNumber(double = it.durationMs / 1_000.0) else null,
+                it.cover?.let { image -> MPMediaItemPropertyArtwork to MPMediaItemArtwork(image.size) { image } },
+                MPNowPlayingInfoPropertyElapsedPlaybackTime to NSNumber(double = positionMs / 1_000.0),
+                MPNowPlayingInfoPropertyDefaultPlaybackRate to NSNumber(double = it.speed.toDouble()),
+                // Paused is rate 0: iOS reads no other state of an app's.
+                MPNowPlayingInfoPropertyPlaybackRate to NSNumber(double = if (it.playing) it.speed.toDouble() else 0.0),
+            ).toMap<Any?, Any>()
+        }
+        MPRemoteCommandCenter.sharedCommandCenter().run {
+            listOf(nextTrackCommand, previousTrackCommand, changePlaybackPositionCommand).forEach { it.enabled = next != null }
+            listOf(skipForwardCommand, skipBackwardCommand).forEach { it.enabled = next?.book == true }
+        }
+    }
+
+    /** What each button does, and how to take each back. In a book Next and Previous go 30 s, as on Android (bookPress and bookSeek in :app). */
+    private fun listenToAll(): List<() -> Unit> = MPRemoteCommandCenter.sharedCommandCenter().run {
+        listOf(skipForwardCommand, skipBackwardCommand).forEach { it.preferredIntervals = listOf(NSNumber(double = BOOK_SKIP_MS / 1_000.0)) }
+        listOf(
+            listen(playCommand) { player.setPlayWhenReady(true) },
+            listen(pauseCommand) { player.setPlayWhenReady(false) },
+            listen(togglePlayPauseCommand) { player.setPlayWhenReady(!player.transport.value.playing) },
+            listen(nextTrackCommand) { if (inBook(player.core.book.value.current)) skip(BOOK_SKIP_MS) else player.next() },
+            listen(previousTrackCommand) { if (inBook(player.core.book.value.current)) skip(-BOOK_SKIP_MS) else player.previous() },
+            listen(skipForwardCommand) { skip(BOOK_SKIP_MS) },
+            listen(skipBackwardCommand) { skip(-BOOK_SKIP_MS) },
+            listen(changePlaybackPositionCommand) { seconds -> if (seconds != null) player.seekTo((seconds * 1_000).toLong()) },
+        )
+    }
+
+    private fun skip(deltaMs: Long) {
+        val ui = shown() ?: return
+        player.seekTo(seekTarget(ui.positionAt(nowMs()), ui.durationMs, deltaMs))
+    }
+
+    /** After a media services reset. Apple doesn't say whether iOS still has the buttons and the song then. */
+    fun again() {
+        close()
+        targets = listenToAll()
+        tell()
+    }
+
+    fun close() {
+        targets.forEach { it() }
+        write(null)
+    }
+
+    private companion object {
+        /** How far iOS's own count of the place may be off before it is told again. */
+        const val OFF_MS: Long = 1_000
+    }
 }
 
-@Suppress("UNUSED_PARAMETER")
-internal fun listenTo(command: MPRemoteCommand, pressed: (Double?) -> Unit): () -> Unit = {}
+/** [pressed] at each press of [command] on the main thread, with the place in seconds it asks for, if it does; what comes back ends that. */
+internal fun listenTo(command: MPRemoteCommand, pressed: (Double?) -> Unit): () -> Unit {
+    val target = command.addTargetWithHandler { event ->
+        val seconds = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime
+        // Apple names no thread for it.
+        if (NSThread.isMainThread) pressed(seconds) else dispatch_async(dispatch_get_main_queue()) { pressed(seconds) }
+        MPRemoteCommandHandlerStatusSuccess
+    }
+    return { command.removeTarget(target) }
+}
 
-@Suppress("UNUSED_PARAMETER")
-internal fun lockCover(own: ByteArray): UIImage? = null
+/** [own], a song's cover, decoded and at most [LOCK_COVER_PX] on its longer side; null when it is no picture. */
+internal fun lockCover(own: ByteArray): UIImage? = autoreleasepool {
+    if (own.isEmpty()) return@autoreleasepool null
+    val cover = own.usePinned { UIImage.imageWithData(NSData.create(bytes = it.addressOf(0), length = own.size.toULong())) } ?: return@autoreleasepool null
+    val (width, height) = cover.size.useContents { width to height }
+    val times = minOf(1.0, LOCK_COVER_PX / maxOf(width, height))
+    // Never the whole cover decoded: some are of 100 megapixels.
+    cover.imageByPreparingThumbnailOfSize(CGSizeMake(width * times, height * times))
+}
+
+internal const val LOCK_COVER_PX: Double = 1_024.0
