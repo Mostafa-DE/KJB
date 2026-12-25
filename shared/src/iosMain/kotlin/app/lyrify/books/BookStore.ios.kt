@@ -50,8 +50,8 @@ object IosBooks {
     }
 
     /**
-     * The store let go, so the next [store] reads the file again, the job over once its work is, on the main queue: for tests,
-     * as the process's lives as long as KJB.
+     * The store and the reader of its chapters let go, so the next [store] or [chapters] makes both and reads the file again,
+     * the job over once their work is, on the main queue: for tests, as the process's live as long as KJB.
      */
     fun close(): Job? = synchronized(lock) { made.also { made = null } }?.scope?.coroutineContext?.job?.also { it.cancel() }
 }

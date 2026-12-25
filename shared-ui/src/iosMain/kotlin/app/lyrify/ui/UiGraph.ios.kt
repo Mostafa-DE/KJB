@@ -101,7 +101,7 @@ import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
-/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]) and its playlists and Favourites ([IosPlaylists]); the rest idle until U3h, U4m. */
+/** Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, its settings kept ([IosSettings]), its playlists and Favourites ([IosPlaylists]) and its books with their files' chapters ([IosBooks]); the rest idle until U3h, U4m. */
 internal object IosUiGraph : UiGraph {
     /** None of the features design.md section 7 drops or leaves for later. */
     override val features: UiFeatures = UiFeatures(

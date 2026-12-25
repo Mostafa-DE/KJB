@@ -46,7 +46,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 
-/** Books on the iPhone (U3d-3b): the Books tab's cards, a book's sheet and a folder menu's book row. */
+/** Books on the iPhone: the Books tab's cards, a book's sheet and a folder menu's book row (U3d-3b), and the graph reading a file's chapters into `books.json` (U3d-4). */
 @OptIn(ExperimentalTestApi::class)
 class BooksIosTest {
     private val part = Song(SongRef("Audiobooks/Lantern Keeper.m4b"), "Lantern Keeper", "Wren", null, null, 900_000, null, null, null, null, "Audiobooks/", null, null, 4_000_000, "audio/mp4")
@@ -141,8 +141,11 @@ class BooksIosTest {
         assertTrue(mainUntil { work.isCompleted }, "books not closed")
     }
 
-    @Test
-    fun theIphonesGraphReadsABooksChaptersFromTheFileItsStoredPathNamesAndKeepsThem() {
+    /** [part]'s book with its file at [path] in KJB's own songs, as the iPhone's library stores it. */
+    private fun stored(path: String): Book = Library.of(listOf(part.copy(ref = SongRef("kjb-docs:/$path"))), Settings()).books.single()
+
+    /** [test] over a folder of its own for the process's books and songs, with a file at [part]'s path that has one chapter. */
+    private fun withBookFile(test: (OwnSettings) -> Unit) {
         val own = OwnSettings()
         val songs = own.folder / "Documents"
         own.start()
@@ -157,17 +160,34 @@ class BooksIosTest {
                 writeUtf8("ID3").writeByte(3).writeShort(0).writeInt(28)
                 writeUtf8("CHAP").writeInt(18).writeShort(0).writeUtf8("c").writeByte(0).writeInt(0).writeInt(4_000).writeInt(-1).writeInt(-1)
             }
-            val kept = Library.of(listOf(part.copy(ref = SongRef("kjb-docs:/${part.path}"))), Settings()).books.single()
-            IosUiGraph.readChapters(kept)
-            fun chapters() = IosBooks.store().state.value.entryOf(kept)?.chapters
-            assertTrue(mainUntil { chapters() != null }, "no chapters read")
-            assertEquals(listOf(Chapter(0, 4_000, null)), chapters())
-            assertEquals(IosBooks.store(), IosUiGraph.books)
+            test(own)
         } finally {
             runBlocking { IosLibraryGraph.close() }
             closeBooks()
             own.close()
         }
+    }
+
+    @Test
+    fun theIphonesGraphReadsABooksChaptersFromTheFileItsStoredPathNamesAndKeepsThem() = withBookFile {
+        val kept = stored(part.path)
+        IosUiGraph.readChapters(kept)
+        fun chapters() = IosBooks.store().state.value.entryOf(kept)?.chapters
+        assertTrue(mainUntil { chapters() != null }, "no chapters read")
+        assertEquals(listOf(Chapter(0, 4_000, null)), chapters())
+        assertEquals(IosBooks.store(), IosUiGraph.books, "the graph's books")
+    }
+
+    @Test
+    fun onlyTheBookWhoseFileIsThereHasChaptersOnceBooksJsonIsReadAgain() = withBookFile { own ->
+        val kept = stored(part.path)
+        IosUiGraph.readChapters(stored("Audiobooks/Gone.m4b"))
+        IosUiGraph.readChapters(kept)
+        assertTrue(mainUntil { FileSystem.SYSTEM.exists(own.folder / "datastore" / "books.json") }, "books.json not written")
+        closeBooks()
+        val again = IosBooks.store { own.folder }
+        assertTrue(mainUntil { again.ready.value }, "books.json not read")
+        assertEquals(mapOf(kept.id to listOf(Chapter(0, 4_000, null))), again.state.value.books.mapValues { it.value.chapters }, "books.json read again")
     }
 
     @Test

@@ -69,8 +69,8 @@ class FileChaptersTest {
         val file = folder / "moved"
         FileSystem.SYSTEM.write(file) { write(fixture("lantern-qt-only.m4b")) }
         val chapters = FileChapters({ path -> file.takeIf { path == "kjb-docs:/Lantern Tale.m4b" } })
-        assertEquals(three, chapters.read("kjb-docs:/Lantern Tale.m4b", 12_000))
-        assertNull(chapters.read("kjb-docs:/gone.m4b", 12_000))
+        assertEquals(three, chapters.read("kjb-docs:/Lantern Tale.m4b", 12_000), "the file the stored path names")
+        assertNull(chapters.read("kjb-docs:/gone.m4b", 12_000), "a stored path that names no file")
     }
 
     @Test
