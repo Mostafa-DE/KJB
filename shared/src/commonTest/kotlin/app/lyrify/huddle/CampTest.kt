@@ -6833,12 +6833,105 @@ class CampTest {
     fun `an end an iPhone back from a freeze reads before it has seen the freeze is at the look before`() = runTest {
         val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000) { backgroundScope.launch { it["wren"].camp.end() } }
         val kit = net["kit"]
+        assertEquals(emptyList(), kit.link.thawCalls, "no check yet")
         kit.link.mailbox.last()()
         runCurrent()
         assertEquals(CampPhase.ENDED, kit.view.phase)
-        assertEquals(emptyList(), kit.link.thawCalls, "no check yet")
         val kept = checkNotNull(log.recapOf(camp(net)))
         assertEquals(listOf(90_000L, 90_000L), listOf(checkNotNull(kept.endedAt) - kept.startedAt, kept.inMs))
+    }
+
+    @Test
+    fun `an old state an iPhone back from a freeze reads before it has seen the freeze does not keep a Camp that is gone`() = runTest {
+        // Wren plays on a while, then is gone with no End; its states still come off Kit's socket from before the freeze.
+        val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000) {
+            wait(200_000)
+            it["wren"].link.online = false
+        }
+        val kit = net["kit"]
+        assertEquals(emptyList(), kit.link.thawCalls, "no check yet")
+        kit.link.mailbox.last()()
+        runCurrent()
+        assertEquals(bell, kit.view.state?.song)
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        val kept = checkNotNull(log.recapOf(camp(net)))
+        assertEquals(listOf(90_000L, 90_000L), listOf(checkNotNull(kept.endedAt) - kept.startedAt, kept.inMs))
+        assertEquals(listOf("h-lantern"), kept.songs.map { it.hash })
+    }
+
+    @Test
+    fun `an iPhone that hosts counts on with no network after a freeze too short for anyone to take its Camp over`() = runTest {
+        val (net, log) = loggedFrozen(-20_000, lookMs = 1, who = "wren")
+        val host = net["wren"]
+        // Asleep 35 s right after a state of its own, 65 s and more since the last look, and back with no network.
+        wait(15_000)
+        host.camp.changed(player = false)
+        wait(1_000)
+        host.link.online = false
+        net.asleepMs = 35_000
+        wait(5_000)
+        assertEquals(listOf("drop", "sync"), host.link.thawCalls.takeLast(2))
+        assertEquals(CampPhase.HOSTING to false, host.view.phase to host.view.thawing)
+        // Past its next look.
+        wait(60_000)
+        host.camp.control(CampAction.NEXT)
+        wait(2_000)
+        val song = checkNotNull(log.campHistorySince(0)).songs.last()
+        assertEquals(host.view.state?.hash, song.hash)
+        assertTrue(host.bootMs() - song.at <= 2_000, "${host.bootMs() - song.at} ms ago")
+        host.camp.end()
+        runCurrent()
+        assertEquals(host.bootMs(), checkNotNull(log.recapOf(camp(net))).endedAt)
+    }
+
+    @Test
+    fun `an iPhone that took a Camp over and gives it back to its host while it waits for a late invite counts on`() = runTest {
+        val (net, log) = loggedFrozen(240_000, lookMs = 30_000)
+        val kit = net["kit"]
+        val wren = net["wren"]
+        wait(5_000)
+        wren.link.online = false
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        net.freeze("kit")
+        wait(Camp.WAITING_MS + 5_000)
+        net.thaw("kit")
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING to true, kit.view.phase to kit.view.thawing)
+        // Its host was only out of reach.
+        wren.link.online = true
+        wren.camp.changed(player = false)
+        wait(1_000)
+        assertEquals(CampPhase.LISTENING to false, kit.view.phase to kit.view.thawing)
+        wren.camp.control(CampAction.NEXT)
+        wait(2_000)
+        val song = checkNotNull(log.campHistorySince(0)).songs.last()
+        assertEquals(kit.view.state?.hash, song.hash)
+        assertTrue(kit.bootMs() - song.at <= 2_000, "${kit.bootMs() - song.at} ms ago")
+        kit.camp.leave()
+        runCurrent()
+        assertEquals(kit.bootMs(), checkNotNull(log.recapOf(camp(net))).endedAt)
+    }
+
+    @Test
+    fun `a Camp an iPhone was handing over as it froze ends in its history at the look before`() = runTest {
+        val (net, log) = loggedFrozen(-20_000, lookMs = 1, who = "wren")
+        val host = net["wren"]
+        wait(3_000)
+        // Kit takes it over at once; its invite comes back once Wren is frozen.
+        net["kit"].link.slowTo["f-wren"] = 1_000
+        backgroundScope.launch { host.camp.handOver() }
+        runCurrent()
+        assertTrue(host.view.handing)
+        net.freeze("wren")
+        val over = host.bootMs()
+        wait(18_000_000)
+        assertEquals(CampPhase.HOSTING, net["kit"].view.phase)
+        net.thaw("wren")
+        wait(5_000)
+        assertEquals(CampPhase.INVITED, host.view.phase)
+        assertEquals(over, checkNotNull(log.recapOf(camp(net))).endedAt)
     }
 
     @Test
