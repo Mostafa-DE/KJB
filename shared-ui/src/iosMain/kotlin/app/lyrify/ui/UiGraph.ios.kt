@@ -151,7 +151,7 @@ internal object IosUiGraph : UiGraph {
 
     override val campLog: CampLog get() = IosHuddleGraph.graph().history
 
-    override val cardMatcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
+    override val cardMatcher: StateFlow<CardMatcher?> get() = IosHuddleGraph.graph().matcher
 
     override val songFiles: SongFilesPort = NoSongFiles
 

@@ -97,8 +97,8 @@ import kotlin.time.Clock
 
 /**
  * Huddle's objects on the iPhone, built as Android's HuddleGraph builds them (app/huddle/HuddleGraph.kt), one per process
- * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays and matcher come with the
- * items that bring plays and Camp. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
+ * ([graph]), made as KJB launches: an idle Camp ([camp]) (design I2c-D1); Android's SharedPlays comes with the
+ * item that brings plays. Its files are in [folder] (I2c-D3): plays.db with the started-over notes,
  * card-answers.json and huddle-photos; huddle.json, which holds the keys, and the song files' book and parts (I2d) in a
  * folder of their own that iCloud backups leave out, as Android keeps keys out of its backups. The folder carries the mark:
  * a file's would go with DataStore's next write, which puts a new file in its place. Songs received are saved into
@@ -247,7 +247,9 @@ class IosHuddleGraph(
     }
 
     /** The library's matcher for friends' songs, as Android's HuddleGraph.matcher; null till the library is read. */
-    val matcher: StateFlow<CardMatcher?> = MutableStateFlow(null)
+    val matcher: StateFlow<CardMatcher?> by lazy {
+        cardMatchers(library.repository.state, answers.kept.map { emptyList<Pair<CardSong, String>>() to it }, files.incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
+    }
 
     /**
      * Whether the phone's network is Wi-Fi or another unmetered one, as Android's: never cellular, a personal hotspot, or
