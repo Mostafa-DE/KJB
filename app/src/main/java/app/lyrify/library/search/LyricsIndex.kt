@@ -76,9 +76,9 @@ interface LrcFiles {
 
 /**
  * The lines of a `.lrc` file's [text], synced or plain, as Search reads them. Line timestamps (`[01:02.30]`, several on
- * one line too) give the line its first time and leave the text, as do word timestamps (`<01:02.30>`) and anything else
+ * one line too) give the line its earliest time and leave the text, as do word timestamps (`<01:02.30>`) and anything else
  * in brackets (header tags such as `[ar:…]` and `[offset:…]`, "[Chorus]"); lines left with no letter or digit go. In time
- * order, lines without a time after the others in file order, each text once (case and accents aside) at its first
+ * order, lines without a time after the others in file order, each text once (case and accents aside) at its earliest
  * time, at most [SqliteLyricsIndexStore.MAX_LINES].
  */
 fun lrcLines(text: String): List<LyricLine> {
@@ -90,30 +90,13 @@ fun lrcLines(text: String): List<LyricLine> {
 }
 
 private fun lrcLine(line: String): LyricLine? {
-    var rest = line
-    var time: Long? = null
-    while (true) {
-        val stamp = LINE_STAMP.find(rest) ?: break
-        val (minutes, seconds, fraction) = stamp.destructured
-        val at = minutes.toLong() * 60_000 + seconds.toLong() * 1_000 + fractionMs(fraction)
-        time = time?.let { minOf(it, at) } ?: at
-        rest = rest.substring(stamp.range.last + 1)
-    }
-    val shown = rest.replace(WORD_STAMP, " ").replace(BRACKETS, " ").replace(CONTROL, " ").replace(SPACES, " ").trim()
+    // Its timestamps as the player reads them; they leave the text with the other brackets.
+    val time = LrcFormat.parseLrclib(line).minOfOrNull { it.timeMs }
+    val shown = line.replace(WORD_STAMP, " ").replace(BRACKETS, " ").replace(CONTROL, " ").replace(SPACES, " ").trim()
     val folded = fold(shown)
     return if (folded.isEmpty()) null else LyricLine(time, shown, folded)
 }
 
-/** `.5` is half a second: LRC means tenths, hundredths or thousandths by the digit count. */
-private fun fractionMs(digits: String): Long = when (digits.length) {
-    0 -> 0
-    1 -> digits.toLong() * 100
-    2 -> digits.toLong() * 10
-    else -> digits.toLong()
-}
-
-/** A line's timestamp at its start: `[mm:ss]`, `[mm:ss.x]` to `[mm:ss.xxx]`, also with `:` before the fraction. */
-private val LINE_STAMP = Regex("""^\s*\[(\d{1,4}):(\d{1,2})(?:[.:](\d{1,3}))?]""")
 private val WORD_STAMP = Regex("""<\d{1,4}:\d{1,2}(?:[.:]\d{1,3})?>""")
 private val BRACKETS = Regex("""\[[^\[\]]*]""")
 private val CONTROL = Regex("""\p{Cc}""")
@@ -417,10 +400,11 @@ class SqliteLyricsIndexStore(
         const val NAME: String = "search.db"
 
         /**
-         * Bump on any change to the tables or to [fold]: the index is then read again from the `.lrc` files. 2: the
-         * unicode61 tokenizer in place of simple.
+         * Bump on any change to the tables, to [fold] or to what [lrcLines] reads: the index is then read again from the
+         * `.lrc` files. 2: the unicode61 tokenizer in place of simple. 3: times as the player reads them, past hidden
+         * characters, and [fold]'s letters and marks newer than the phone's Unicode.
          */
-        const val SCHEMA: Int = 2
+        const val SCHEMA: Int = 3
 
         /** Lines a song may have in the index: its place takes the docid's low 16 bits. */
         const val MAX_LINES: Int = 2_000

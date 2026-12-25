@@ -1,8 +1,10 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -19,7 +21,10 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -50,6 +55,7 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.AbPart
 import app.lyrify.player.CampPart
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerConnection
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -298,17 +304,17 @@ class PlayerExtrasRowTest {
 
     /**
      * The real player, its library the made-up one, playing [playing] as a suggestion [by] after [seed]: for
-     * [Suggested.MOOD], in the queue that keeps [seed]'s mood.
+     * [Suggested.MOOD], in the queue that keeps [seed]'s mood. [over] is drawn over the player.
      */
-    private fun player(by: Suggested): Unit = player(listOf(seed, playing), playing) {
+    private fun player(by: Suggested, over: @Composable () -> Unit = {}): Unit = player(listOf(seed, playing), playing, over) {
         val book = QueueBook().play(listOf(seed.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book.let { if (by == Suggested.MOOD) it.moodOn() else it }
         val queue = book.current!!
         val fed = book.suggest(queue.id, listOf(queue.items[0].uid to playing.ref), by)
         fed.at(fed.current!!.items.last().uid, now = 2)
     }
 
-    /** The real player, its library [songs], playing [shown] in the queues [queues] makes. */
-    private fun player(songs: List<Song>, shown: Song, queues: () -> QueueBook) {
+    /** The real player, its library [songs], playing [shown] in the queues [queues] makes; [over] is drawn over it. */
+    private fun player(songs: List<Song>, shown: Song, over: @Composable () -> Unit = {}, queues: () -> QueueBook) {
         val activity = compose.activity
         val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(songs)), flowOf(Settings()), scope))
         // The player's connection is made once per process, over the library of its time: made again over this one.
@@ -328,7 +334,7 @@ class PlayerExtrasRowTest {
             core.ready.value && PlayerGraph.extras(activity).ready.value
         }
         compose.runOnUiThread { core.change { queues() } }
-        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) } } }
+        compose.setContent { Shell(fontScale) { key(fontScale) { PlayerView(Settings()) }; over() } }
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()
             PlayerGraph.connection(activity).ui.value?.song?.path == shown.path
@@ -495,6 +501,54 @@ class PlayerExtrasRowTest {
             compose.onNodeWithText(words(R.string.speed_value, "1.25")).assertDoesNotExist()
         } finally {
             compose.runOnUiThread { books.change { before } }
+        }
+    }
+
+    @Test
+    fun aBookmarkInTheSongSheetPlaysItsSongFromThereInsideTheQueuePlaying() {
+        var closed = 0
+        bookmarkPlays({ Column { SongBookmarks(seed.ref) { closed++ } } })
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun aBookmarkInToolsPlaysItsSongFromThereAndItsSongsLengthIsAtItsArtistsLinesEnd() = bookmarkPlays({ BookmarksPage {} }) {
+        val artist = compose.onNodeWithText(seed.artist!!, useUnmergedTree = true).getBoundsInRoot()
+        val length = compose.onNode(hasText("3:20") and hasAnySibling(hasText(seed.artist!!)), useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("the length ${length.left} starts after the artist ${artist.right}", length.left >= artist.right)
+        assertEquals("on the same line", (artist.top + artist.bottom).value / 2, (length.top + length.bottom).value / 2, 2f)
+    }
+
+    /** [bookmarks] over the real player, with [seed]'s bookmark at 1:02 in them, for [check]; then a tap on it plays [seed] from there, in the queue playing. */
+    private fun bookmarkPlays(bookmarks: @Composable () -> Unit, check: () -> Unit = {}) {
+        // Its play asks the session's controller: here the service binds to nothing (ReorderHandleTest), else media3 gets a null name.
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+        player(Suggested.AUTOPLAY, bookmarks)
+        val core = PlayerGraph.core(compose.activity)
+        val extras = PlayerGraph.extras(compose.activity)
+        val before = extras.state.value
+        val queue = core.book.value.currentId
+        try {
+            compose.runOnUiThread { extras.change { it.withBookmark(seed.ref, 62_000, "Tide in")!!.first } }
+            val mark = sharedWords("bookmark_play_from", "1:02", "Tide in")
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodesWithContentDescription(mark).fetchSemanticsNodes().isNotEmpty()
+            }
+            check()
+            compose.onNodeWithContentDescription(mark).performClick()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                core.book.value.current?.let { it.items[it.index].song.path } == seed.path
+            }
+            assertEquals(queue, core.book.value.currentId)
+            assertEquals(62_000L, core.book.value.current?.positionMs)
+            assertEquals(seed.path, extras.jumpingTo)
+        } finally {
+            compose.runOnUiThread {
+                extras.change { before }
+                extras.jumpingTo = null
+            }
         }
     }
 
