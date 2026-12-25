@@ -13,18 +13,24 @@ Credits
 
 Third-party software built into the app (screens, storage and network)
 
-- Compose Multiplatform 1.13.0 (org.jetbrains.compose, with org.jetbrains.androidx: lifecycle, savedstate and
-  navigationevent; https://github.com/JetBrains/compose-multiplatform), Apache License 2.0, Copyright JetBrains s.r.o.
-  and respective authors and developers, on AndroidX's libraries.
-- AndroidX DataStore 1.3.0 and SQLite 2.5.0, and the AndroidX libraries they and Compose Multiplatform bring
-  (androidx.*, https://developer.android.com/jetpack/androidx), Apache License 2.0, Copyright The Android Open Source
-  Project.
+- Compose Multiplatform 1.13.0 (org.jetbrains.compose, with org.jetbrains.androidx: lifecycle and navigationevent;
+  https://github.com/JetBrains/compose-multiplatform), Apache License 2.0, Copyright JetBrains s.r.o. and respective
+  authors and developers, on AndroidX's libraries.
+- AndroidX DataStore 1.3.0 and SQLite 2.5.0 (androidx.*, https://developer.android.com/jetpack/androidx), and the
+  AndroidX libraries they and Compose Multiplatform bring, SavedState 1.5.0 among them, Apache License 2.0, Copyright
+  The Android Open Source Project.
 - SQLite (https://sqlite.org), inside AndroidX SQLite, in the public domain.
 - The Kotlin standard library 2.4.21, kotlinx.coroutines 1.11.0, kotlinx.serialization 1.12.0, kotlinx-datetime 0.8.0
   and atomicfu 0.33.0 (https://github.com/JetBrains/kotlin, https://github.com/Kotlin), Apache License 2.0, Copyright
   JetBrains s.r.o. Their NOTICE files are below.
-- Parts of Apache Harmony (Apache License 2.0, Copyright The Apache Software Foundation) and Dmitry Vyukov's bounded
-  queue (BSD 2-Clause License), inside Kotlin's native library and runtime.
+- kotlinx-io 0.9.3 (kotlinx-io-core and kotlinx-io-bytestring, https://github.com/Kotlin/kotlinx-io), Apache License
+  2.0, Copyright JetBrains s.r.o. Brought in by Ktor and cryptography-kotlin. Its NOTICE file is below.
+- ThreeTen backport (https://github.com/ThreeTen/threetenbp), which kotlin.time and kotlinx-datetime are based on, BSD
+  3-Clause License, Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos.
+- Kotlin/Native 2.4.21's library and runtime (https://github.com/JetBrains/kotlin), Apache License 2.0, Copyright
+  JetBrains s.r.o., with parts of Apache Harmony (Copyright The Apache Software Foundation), GWT (Copyright 2007-08
+  Google Inc.) and Guava (Copyright 2011 The Guava Authors), Apache License 2.0; Boost's hash functions (Copyright
+  2005-2014 Daniel James), Boost Software License 1.0; and Dmitry Vyukov's bounded queue, BSD 2-Clause License.
 - Okio 3.18.2 (https://github.com/square/okio), Apache License 2.0, Copyright Square, Inc.
 - Ktor 3.6.2 (io.ktor, https://github.com/ktorio/ktor), Apache License 2.0, Copyright JetBrains s.r.o. and
   contributors. Huddle's requests and its live link to its server.
@@ -40,18 +46,24 @@ Third-party software built into the app (drawing)
 
 - Skiko 0.156.1 (org.jetbrains.skiko, https://github.com/JetBrains/skiko), Apache License 2.0, Copyright JetBrains
   s.r.o. and contributors. Brought in by Compose Multiplatform, with Skia and the libraries below.
-- Skia m156 (https://skia.org), BSD 3-Clause License, Copyright (c) 2011 Google Inc.
-- HarfBuzz (https://harfbuzz.github.io), the "Old MIT" License, Copyright its authors, whom its licence names.
+- Skia m156 (https://skia.org), BSD 3-Clause License, Copyright (c) 2011 Google Inc. Its Spider
+  Symbol font, Copyright (c) 2015 Google, is under the SIL Open Font License 1.1.
+- HarfBuzz (https://harfbuzz.github.io), the "Old MIT" License, Copyright its authors, whom its licence names. Its
+  tables are made from data under the MIT License, Copyright (c) Microsoft Corporation, and the Unicode License V3,
+  Copyright Unicode, Inc.
 - ICU (https://icu.unicode.org), Unicode License V3, Copyright Unicode, Inc. and others.
 - libjpeg-turbo (https://libjpeg-turbo.org), IJG License and BSD 3-Clause License, Copyright D. R. Commander and others.
   This software is based in part on the work of the Independent JPEG Group.
 - libpng (http://www.libpng.org), PNG Reference Library License version 2, Copyright The PNG Reference Library Authors.
 - libwebp (https://chromium.googlesource.com/webm/libwebp), BSD 3-Clause License, Copyright (c) 2010 Google Inc.
 - zlib (https://zlib.net), zlib License, Copyright Jean-loup Gailly and Mark Adler.
+- Chromium's zlib (https://chromium.googlesource.com/chromium/src/third_party/zlib): Chromium's additions to it, BSD
+  3-Clause License, Copyright The Chromium Authors.
+- Wuffs 0.3 (https://github.com/google/wuffs), Apache License 2.0, Copyright The Wuffs Authors. Skia's GIF decoder.
 - Expat (https://libexpat.github.io), MIT License, Copyright Thai Open Source Software Center Ltd, Clark Cooper and the
   Expat maintainers.
 - piex (https://android.googlesource.com/platform/external/piex), Apache License 2.0, Copyright Google Inc.
-- Adobe's DNG SDK, under the DNG SDK License Agreement. This product includes DNG technology under license by Adobe
+- DNG SDK, Adobe's, under the DNG SDK License Agreement. This product includes DNG technology under license by Adobe
   Systems Incorporated.
 
 Icons, fonts and emoji
@@ -106,6 +118,15 @@ Copyright 2016-2025 JetBrains s.r.o and contributors
 
    kotlinx.atoimcfu library.
    Copyright 2017 JetBrains s.r.o and respective authors and developers
+
+   =========================================================================
+   ==  NOTICE file corresponding to the section 4 d of                    ==
+   ==  the Apache License, Version 2.0,                                   ==
+   ==  in this case for the kotlinx-io library.                            ==
+   =========================================================================
+
+   kotlinx-io library.
+   Copyright 2017-2023 JetBrains s.r.o and respective authors and developers
 
    Apache Harmony, inside Kotlin's native library
 

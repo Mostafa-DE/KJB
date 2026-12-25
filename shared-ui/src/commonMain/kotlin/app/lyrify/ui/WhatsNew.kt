@@ -320,7 +320,7 @@ fun WhatsNewSheet(releases: List<Release>, onDismiss: () -> Unit) {
     val tryIt = card.tryIt?.takeIf { !it.needsSong || LocalPlayingPath.current != null }
     val last = pager.currentPage == cards.lastIndex
     val skip = stringResource(Res.string.whats_new_skip)
-    val count = stringResource(Res.string.whats_new_card_count, plainNumber(pager.currentPage.toLong()), plainNumber(cards.size.toLong()))
+    val count = stringResource(Res.string.whats_new_card_count, plainNumber(pager.currentPage + 1L), plainNumber(cards.size.toLong()))
     LyrifySheet(
         onDismiss = onDismiss,
         padding = 0.dp,

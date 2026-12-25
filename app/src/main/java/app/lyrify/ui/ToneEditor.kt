@@ -71,6 +71,8 @@ import app.lyrify.R
 import app.lyrify.ai.MixDecoder
 import app.lyrify.ai.MixSource
 import app.lyrify.data.LedgerEntry
+import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Song
 import app.lyrify.lyrics.LrcLine
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.tones.Peaks
@@ -431,6 +433,21 @@ internal suspend fun loadPeaks(context: Context, path: String, durationMs: Long,
         Log.w(LOG_TAG, "waveform not cached: ${e.javaClass.simpleName}")
     }
     peaks
+}
+
+/**
+ * Today's Tone editor with a library song. The editor reads only the song's path, title and length, so a song KJB has
+ * not looked up yet gets an entry made for it here, never stored.
+ */
+@Composable
+internal fun ToneEditorFor(song: Song, entry: LedgerEntry?, onSaved: (SavedTone) -> Unit, onClose: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val files = remember(context) { ToneFiles.of(context.applicationContext) }
+    val player = remember(context, scope) { TonePlayer(context, scope) }
+    DisposableEffect(player) { onDispose { player.stop() } }
+    val tone = entry ?: LedgerEntry(path = song.path, title = song.title, artist = song.artist, album = song.album, durationMs = song.durationMs, status = LyricsStatus.NOT_FOUND, updatedAt = 0)
+    ToneEditor(song = tone, files = files, player = player, onSaved = onSaved, onClose = onClose)
 }
 
 /** The editors' head: the song's cover, its title (a heading), its artist and its length, one TalkBack stop. */

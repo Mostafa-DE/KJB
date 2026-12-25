@@ -15,7 +15,10 @@ import app.lyrify.newCollator
 import app.lyrify.normalize
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
+import app.lyrify.reading.CharClass
+import app.lyrify.reading.UNICODE
 import app.lyrify.reading.Utf16
+import app.lyrify.reading.classOf
 import app.lyrify.settings.LibrarySettings
 import kotlin.concurrent.Volatile
 
@@ -40,8 +43,9 @@ data class LibraryHits(
  * [text] as Search compares it: decomposed (NFKD) without its accents and other marks, in lower case, with "ß" as "ss",
  * "&" as "and", a few letters that have no decomposition as their plain letter ("ø" as "o"), invisible format
  * characters dropped, and every run of anything but letters and digits as one space, trimmed. TrackNames.normalize's
- * rules, one character at a time so a match maps back to the text ([match]). The lyrics index stores its lines folded
- * so: a change here needs a new SqliteLyricsIndexStore.SCHEMA.
+ * rules, one character at a time so a match maps back to the text ([match]). A letter or mark newer than the phone's own
+ * Unicode goes by KJB's table ([classOf]), so every phone finds it. The lyrics index stores its lines folded so: a change
+ * to a character phones know needs a new SqliteLyricsIndexStore.SCHEMA.
  */
 fun fold(text: String): String = fold(text, places = null)
 
@@ -106,15 +110,15 @@ class SearchIndex private constructor(
 
         /**
          * [of], or the last one built while it is for the same library and the same "Show file names", so opening Search
-         * again or a "View all" does not build it again. A library's index is built first, then put in place whole. Two
-         * built at once both serve; the last one is kept.
+         * again or a "View all" does not build it again. Called on Dispatchers.Default, as a new one folds every name. A
+         * library's index is built first, then put in place whole. Two built at once both serve; the last one is kept.
          */
         fun kept(library: Library, settings: LibrarySettings): SearchIndex {
             last?.let { (built, fileNames, index) -> if (built === library && fileNames == settings.showFileNames) return index }
             return of(library, settings).also { last = Triple(library, settings.showFileNames, it) }
         }
 
-        /** The index of [library]'s names, titles as [settings] shows them. Built on Dispatchers.Default. */
+        /** The index of [library]'s names, titles as [settings] shows them: see [kept] for the thread. */
         fun of(library: Library, settings: LibrarySettings): SearchIndex {
             val collator = Comparator(newCollator()::compare)
             fun <T> entries(items: List<T>, text: (T) -> String): List<Entry<T>> =
@@ -194,14 +198,14 @@ private fun foldPoint(point: Int): String = buildString {
         val part = Utf16.codePointAt(parts, at)
         at += Utf16.size(part)
         when {
-            isMarkOrFormatCodePoint(part) -> Unit
+            isMarkOrFormatCodePoint(part) || classOf(part) == CharClass.MARK -> Unit
             part == '&'.code -> append(" and ")
-            isLetterOrDigitCodePoint(part) -> {
-                val lower = lowerCodePoint(part)
+            isLetterOrDigitCodePoint(part) || classOf(part) == CharClass.LETTER -> {
+                val lower = lowerCodePoint(part).let { UNICODE.lower[it] ?: it }
                 val plain = PLAIN[lower]
                 if (plain != null) append(plain) else Utf16.append(this, lower)
             }
-            else -> append(' ')
+            else -> if (part !in 0x40000..0x4FFFF) append(' ')
         }
     }
 }
@@ -229,4 +233,4 @@ private val PLAIN: Map<Int, String> = mapOf(
 )
 
 /** Folded code points beyond ASCII, as met: a few hundred in a library, a few thousand with CJK. */
-private val FOLDED = ConcurrentMap<Int, String>()
+internal val FOLDED = ConcurrentMap<Int, String>()

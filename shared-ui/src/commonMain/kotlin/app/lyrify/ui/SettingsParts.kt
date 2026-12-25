@@ -104,7 +104,7 @@ fun SettingsSectionCard(section: SettingsSection, sections: SettingsSections, fi
             Text(stringResource(section.title), style = SectionLabel, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
             Icon(painterOf(glyph(Glyph.EXPAND_MORE)), contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp).graphicsLayer { rotationZ = turn })
         }
-        AnimatedVisibility(!open, enter = expandIn(reduced), exit = shrinkOut(reduced)) { CompositionLocalProvider(LocalFoundSetting provides sections.found) { rows() } }
+        AnimatedVisibility(open, enter = expandIn(reduced), exit = shrinkOut(reduced)) { CompositionLocalProvider(LocalFoundSetting provides sections.found) { rows() } }
     }
 }
 

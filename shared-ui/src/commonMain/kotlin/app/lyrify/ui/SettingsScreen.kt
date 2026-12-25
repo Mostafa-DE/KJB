@@ -46,6 +46,7 @@ import app.lyrify.settings.AdvancedSettings
 import app.lyrify.settings.AudioSettings
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.Levelling
+import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
@@ -162,7 +163,8 @@ private enum class SettingsSheet { REMEMBER, PLAY_SHARE, SKIPS, LEVELLING, CROSS
  * in [settings] through [onChange]. A row this phone's KJB doesn't have ([settingShown]) or can't offer now ([missing]) is
  * neither drawn nor found, and a section without rows isn't drawn. The phone draws the sections and rows only it has
  * ([phoneSection], [phoneRow]). A link into a [section] opens it and starts there. The search box under the top bar
- * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights it up ([foundMark]), or opens the page of Settings it is on.
+ * (item 90) lists the rows its words find ([findSettings]); a tap goes to one, its section or Advanced opened, and lights
+ * it up ([foundMark]), or opens the page of Settings it is on.
  */
 @Composable
 fun SettingsScreen(
@@ -193,10 +195,11 @@ fun SettingsScreen(
     val features = LocalUiGraph.current.features
     // The rows this phone shows now, which are the ones search finds.
     val shown = SettingItem.entries.filter { it !in missing && settingShown(it, features, settings) }
-    val drawn = SettingsSection.entries.filter { at -> shown.any { it.section == at && it.page == null } }
+    // About always has the version, which is no setting.
+    val drawn = SettingsSection.entries.filter { at -> at == SettingsSection.ABOUT || shown.any { it.section == at && it.page == null } }
     fun first(item: SettingItem) = item == shown.first { it.section == item.section }
     // Each section is one item, in SettingsSection's order: a link starts at its section.
-    val list = rememberLazyListState(initialFirstVisibleItemIndex = drawn.indexOf(section).coerceAtLeast(0))
+    val list = rememberLazyListState(initialFirstVisibleItemIndex = section?.ordinal ?: 0)
     // The link again while this page is on top: its section opens again (the user may have closed it) and the list goes there.
     val opened = LocalNavigator.current.opened
     LaunchedEffect(opened) {
@@ -252,27 +255,29 @@ fun SettingsScreen(
             fun phone(at: SettingsSection) {
                 if (at in drawn) item(key = at.name, contentType = "section") { phoneSection(at, sections) }
             }
-            section(SettingsSection.PLAYBACK, sections, first = true) {
+            if (SettingsSection.PLAYBACK in drawn) section(SettingsSection.PLAYBACK, sections, first = true) {
                 if (SettingItem.REMEMBER in shown) ValueRow(SettingItem.REMEMBER, stringResource(playback.rememberPlace.label), first = true) { sheet = SettingsSheet.REMEMBER }
                 if (SettingItem.HEADSET in shown) SwitchRow(SettingItem.HEADSET, stringResource(Res.string.set_headset_detail), playback.headsetButtons) { on -> setPlayback { it.copy(headsetButtons = on) } }
                 if (SettingItem.AUTOSTART in shown) phoneRow(SettingItem.AUTOSTART, first(SettingItem.AUTOSTART))
-                SwitchRow(SettingItem.CLIPS, stringResource(Res.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
+                if (SettingItem.CLIPS in shown) SwitchRow(SettingItem.CLIPS, stringResource(Res.string.set_clips_detail), playback.skipShortClips, first = first(SettingItem.CLIPS)) { on -> setPlayback { it.copy(skipShortClips = on) } }
                 if (SettingItem.PLAY_SHARE in shown) ValueRow(SettingItem.PLAY_SHARE, stringResource(Res.string.set_playpct_value, plainNumber(playback.countPlayAfterPercent.toLong()))) { sheet = SettingsSheet.PLAY_SHARE }
                 if (SettingItem.SKIPS in shown) ValueRow(SettingItem.SKIPS, stringResource(Res.string.set_skips_value, plainNumber(playback.skipBackSeconds.toLong()), plainNumber(playback.skipForwardSeconds.toLong()))) { sheet = SettingsSheet.SKIPS }
                 if (SettingItem.LEVELLING in shown) ValueRow(SettingItem.LEVELLING, stringResource(settings.audio.levelling.label)) { sheet = SettingsSheet.LEVELLING }
                 if (SettingItem.CROSSFADE in shown) ValueRow(SettingItem.CROSSFADE, crossfadeText(settings.audio.crossfadeSeconds)) { sheet = SettingsSheet.CROSSFADE }
             }
             phone(SettingsSection.SUGGESTIONS)
-            section(SettingsSection.LIBRARY, sections) {
-                val tabs = library.tabs.count { it.shown }
+            if (SettingsSection.LIBRARY in drawn) section(SettingsSection.LIBRARY, sections) {
+                val tabs = library.tabs.count { it.shown && features.offers(it.tab) }
                 ValueRow(SettingItem.TABS, pluralStringResource(Res.plurals.set_tabs_value, tabs, plainNumber(tabs.toLong())), first = true) { onOpen(Page.LibraryTabs) }
                 val skipped = library.foldersToSkip.size
                 ValueRow(SettingItem.SKIP_FOLDERS, if (skipped > 0) pluralStringResource(Res.plurals.set_skip_value, skipped, plainNumber(skipped.toLong())) else stringResource(Res.string.set_skip_none)) {
                     onOpen(Page.FoldersToSkip)
                 }
-                val hidden = library.hiddenSongs.size
-                ValueRow(SettingItem.HIDDEN, if (hidden > 0) pluralStringResource(Res.plurals.set_hidden_value, hidden, plainNumber(hidden.toLong())) else stringResource(Res.string.set_hidden_none)) {
-                    onOpen(Page.HiddenSongs)
+                if (SettingItem.HIDDEN in shown) {
+                    val hidden = library.hiddenSongs.size
+                    ValueRow(SettingItem.HIDDEN, if (hidden > 0) pluralStringResource(Res.plurals.set_hidden_value, hidden, plainNumber(hidden.toLong())) else stringResource(Res.string.set_hidden_none)) {
+                        onOpen(Page.HiddenSongs)
+                    }
                 }
                 ValueRow(SettingItem.SPLIT_ARTISTS, splitArtistsValue(library.artistSplit)) { onOpen(Page.SplitArtists) }
                 SwitchRow(SettingItem.FILE_NAMES, stringResource(Res.string.set_filenames_detail), library.showFileNames) { on ->
@@ -285,7 +290,7 @@ fun SettingsScreen(
                     }
                 }
             }
-            section(SettingsSection.DISPLAY, sections) {
+            if (SettingsSection.DISPLAY in drawn) section(SettingsSection.DISPLAY, sections) {
                 val display = settings.display
                 ValueRow(SettingItem.THEME, stringResource(display.theme.label), first = true) { sheet = SettingsSheet.THEME }
                 // Pure black darkens a dark theme only: with Light chosen it waits, switched off.
@@ -306,25 +311,29 @@ fun SettingsScreen(
             phone(SettingsSection.DOWNLOADS)
             if (SettingsSection.HUDDLE in drawn) section(SettingsSection.HUDDLE, sections) {
                 // Huddle's song files follow the switch (huddle/HuddleGraph.kt): the downloads still to come move to it.
-                val wifiOnly = settings.huddle.wifiOnly
-                SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) Res.string.set_huddle_wifi_on else Res.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
+                if (SettingItem.HUDDLE_WIFI in shown) {
+                    val wifiOnly = settings.huddle.wifiOnly
+                    SwitchRow(SettingItem.HUDDLE_WIFI, stringResource(if (wifiOnly) Res.string.set_huddle_wifi_on else Res.string.set_huddle_wifi_off), wifiOnly, first = true) { on ->
+                        onChange { it.copy(huddle = it.huddle.copy(wifiOnly = on)) }
+                    }
                 }
                 // A friend's song file is fetched at once, or waits on the server for its Download (fx13).
-                val download = settings.huddle.autoDownload
-                SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) Res.string.set_huddle_download_on else Res.string.set_huddle_download_off), download) { on ->
-                    onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
+                if (SettingItem.HUDDLE_DOWNLOAD in shown) {
+                    val download = settings.huddle.autoDownload
+                    SwitchRow(SettingItem.HUDDLE_DOWNLOAD, stringResource(if (download) Res.string.set_huddle_download_on else Res.string.set_huddle_download_off), download) { on ->
+                        onChange { it.copy(huddle = it.huddle.copy(autoDownload = on)) }
+                    }
                 }
                 // A friend's open Camp (cm1): a notification, or only its card in KJB (the default).
                 if (SettingItem.HUDDLE_OPEN_CAMPS in shown) {
                     val openCamps = settings.huddle.openCamps
-                    SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) Res.string.set_huddle_open_camps_on else Res.string.set_huddle_open_camps_off), openCamps) { on ->
+                    SwitchRow(SettingItem.HUDDLE_OPEN_CAMPS, stringResource(if (openCamps) Res.string.set_huddle_open_camps_on else Res.string.set_huddle_open_camps_off), openCamps, first = first(SettingItem.HUDDLE_OPEN_CAMPS)) { on ->
                         onChange { it.copy(huddle = it.huddle.copy(openCamps = on)) }
                     }
                 }
                 // A friend's "Get <name>'s copy" (item 140): Ask me, a notification and an ask on the Huddle page first, or
                 // Send automatically (fx13).
-                ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
+                if (SettingItem.HUDDLE_ASK in shown) ValueRow(SettingItem.HUDDLE_ASK, stringResource(if (settings.huddle.askFirst) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto)) { sheet = SettingsSheet.SONG_REQUESTS }
             }
             phone(SettingsSection.BACKUP)
             section(SettingsSection.ABOUT, sections) {
@@ -357,7 +366,7 @@ fun SettingsScreen(
                     if (advanced) CompositionLocalProvider(LocalFoundSetting provides found) {
                         val engine = settings.advanced
                         if (SettingItem.GAPLESS in shown) SwitchRow(SettingItem.GAPLESS, stringResource(Res.string.set_gapless_detail), engine.gaplessPlayback) { on -> setAdvanced { it.copy(gaplessPlayback = on) } }
-                        if (SettingItem.OFFLOAD !in shown) phoneRow(SettingItem.OFFLOAD, false)
+                        if (SettingItem.OFFLOAD in shown) phoneRow(SettingItem.OFFLOAD, false)
                         if (SettingItem.NOTIFICATION_BUTTONS in shown) ValueRow(SettingItem.NOTIFICATION_BUTTONS, stringResource(engine.notificationButtons.label)) { sheet = SettingsSheet.NOTIFICATION_BUTTONS }
                         if (SettingItem.BOOST in shown) ValueRow(SettingItem.BOOST, stringResource(Res.string.set_boost_value, signedNumber(engine.levellingBoostDb))) { sheet = SettingsSheet.BOOST }
                         if (SettingItem.ALBUMS_GAPLESS in shown) SwitchRow(SettingItem.ALBUMS_GAPLESS, stringResource(Res.string.set_albums_gapless_detail), engine.keepAlbumsGapless) { on ->
@@ -422,50 +431,55 @@ fun SettingsScreen(
  * with Volume levelling off sets nothing. Every row is named, so a new one chooses.
  */
 private fun settingShown(item: SettingItem, features: UiFeatures, settings: Settings): Boolean = when (item) {
-    SettingItem.CLIPS, SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
+    SettingItem.CLIPS, SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
     SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR, SettingItem.BAR_HIDE,
     SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES,
     -> true
     SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS -> features.player
     SettingItem.BOOST -> features.player && settings.audio.levelling != Levelling.OFF
-    SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.mediaService
+    SettingItem.HEADSET, SettingItem.OFFLOAD, SettingItem.NOTIFICATION_BUTTONS -> features.player
     SettingItem.AUTOSTART -> features.startWhenConnected
     SettingItem.PLAY_SHARE -> features.playCounts
+    // A song is hidden from its sheet.
+    SettingItem.HIDDEN -> features.songSheets
     SettingItem.CROSSFADE -> features.crossfade
-    SettingItem.ALBUMS_GAPLESS -> features.crossfade
+    SettingItem.ALBUMS_GAPLESS -> features.crossfade && settings.audio.crossfadeSeconds > 0
     SettingItem.AUTOPLAY, SettingItem.SMART_SHUFFLE, SettingItem.ADVENTURE, SettingItem.REASONS, SettingItem.WEEKLY_MIX,
     SettingItem.SOUND_PAUSE, SettingItem.NEVER, SettingItem.HEALTH, SettingItem.SIMILAR,
     -> features.suggestions
     SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY -> features.suggestions && settings.suggestions.weeklyMix
-    SettingItem.WIDGET, SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> features.widgets
+    SettingItem.WIDGET -> features.widgets
+    SettingItem.WIDGET_TRANSPARENCY, SettingItem.WIDGET_COVER -> true
     SettingItem.NOTIFICATIONS, SettingItem.FILES, SettingItem.BATTERY -> features.phoneAccess
     SettingItem.LOCK -> features.lockLyrics
     SettingItem.AI, SettingItem.AI_DOWNLOAD -> features.ai
     SettingItem.DL_QUALITY, SettingItem.DL_LANGUAGE, SettingItem.DL_AUDIO_FOLDER, SettingItem.DL_VIDEO_FOLDER, SettingItem.DL_COPIES,
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle
+    // What becomes of the song files friends send and ask for.
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
-    SettingItem.CRASHES -> true
+    SettingItem.CRASHES -> features.crashReports
 }
 
 /**
  * Settings > Library tabs: the tab Library opens on (KJB 3.1: the first in the order, or the one chosen by holding it in
- * Library, with a way back to the first), then every tab once, in its order, each with a switch and arrows to move it.
- * The last tab shown can't be switched off.
+ * Library, with a way back to the first), then every tab this phone's KJB has ([UiFeatures.offers]) once, in its order,
+ * each with a switch and arrows to move it among them. The last tab shown can't be switched off.
  */
 @Composable
 fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> Unit, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
+    val features = LocalUiGraph.current.features
     val tabs = settings.library.tabs
-    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, LocalUiGraph.current.features.books)
+    val shown = shownLibraryTabs(settings.library, rememberLibraryUi()?.library, features.books)
     val opensOn = libraryOpensOn(shown, settings.library.opensOn)
     val chosen = settings.library.opensOn in shown
-    fun move(from: Int, to: Int) = onChange { current ->
-        val list = current.library.tabs.toMutableList().apply { add(to, removeAt(from)) }
-        current.copy(library = current.library.copy(tabs = list))
+    fun move(tab: LibraryTab, up: Boolean) = onChange { current ->
+        val all = current.library.tabs
+        current.copy(library = current.library.copy(tabs = all.moved(all.indexOfFirst { it.tab == tab }, up) { features.offers(it.tab) }))
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -524,8 +538,8 @@ fun LibraryTabsScreen(settings: Settings, onChange: ((Settings) -> Settings) -> 
                             },
                             trailing = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    ChromeIconButton(glyph(Glyph.ARROW_UPWARD), stringResource(Res.string.set_tab_up, name), { move(index, index - 1) }, enabled = index > 0, glass = false, size = 36.dp)
-                                    ChromeIconButton(glyph(Glyph.ARROW_DOWNWARD), stringResource(Res.string.set_tab_down, name), { move(index, index + 1) }, enabled = index < tabs.lastIndex, glass = false, size = 36.dp)
+                                    ChromeIconButton(glyph(Glyph.ARROW_UPWARD), stringResource(Res.string.set_tab_up, name), { move(setting.tab, up = true) }, enabled = index > 0, glass = false, size = 36.dp)
+                                    ChromeIconButton(glyph(Glyph.ARROW_DOWNWARD), stringResource(Res.string.set_tab_down, name), { move(setting.tab, up = false) }, enabled = index < tabs.lastIndex, glass = false, size = 36.dp)
                                     LyrifySwitch(setting.shown, Modifier.padding(start = 4.dp), enabled = !last)
                                 }
                             },

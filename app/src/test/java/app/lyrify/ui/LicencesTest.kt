@@ -193,33 +193,47 @@ class LicencesTest {
         listOf("TagLib", "Kyant0/taglib", "utfcpp", "LLVM libc++").forEach { name -> assertTrue(name, THIRD_PARTY.any { it.name == name }) }
     }
 
-    /** The iPhone's list is iosMain's, which no test here compiles: its names and texts are read from the source. */
+    /** The iPhone's list is iosMain's, which no test here compiles: its rows' names and texts are read from the source. */
     @Test
-    fun `the iPhone's list names every library it is built with, and its texts are the ones it ships`() {
-        val lists = listOf("iosMain/kotlin/app/lyrify/ui/IosLicences.kt", "commonMain/kotlin/app/lyrify/ui/LicencesScreen.kt").joinToString("\n") { File("../shared-ui/src/$it").readText() }
-        val texts = File("../shared-ui/src/iosFont/files/$LICENCE_DIR")
-        assertEquals(texts.list().orEmpty().toSet(), Regex(""""([\w.-]+\.txt)"""").findAll(lists).map { it.groupValues[1] }.toSet())
-        texts.listFiles().orEmpty().forEach { text ->
-            assertTrue(text.name, text.length() > 0)
+    fun `the iPhone's list has a row for each library it is built with, and its texts are the ones it ships`() {
+        val own = File(IPHONE_LIST).readText()
+        assertEquals(IPHONE_SHIPS.keys, Regex("""Shipped\(\s*"([^"]+)"""").findAll(own).map { it.groupValues[1] }.toSet() + (KOTLIN_SHIPPED + ART_SHIPPED).map { it.name })
+        assertEquals(
+            File(IPHONE_TEXTS).list().orEmpty().toSet() - "NOTICE.txt",
+            Regex(""""([\w.-]+\.txt)"""").findAll(own).map { it.groupValues[1] }.toSet() + (KOTLIN_SHIPPED + ART_SHIPPED + KJB_LICENCE).flatMap { it.texts },
+        )
+        File(IPHONE_TEXTS).listFiles().orEmpty().forEach { text ->
+            val words = paragraphs(text.readText()).joinToString(" ")
+            assertTrue("${text.name} is its licence's own words", text.name == "NOTICE.txt" || LICENCE_WORDS.entries.single { text.name.startsWith(it.key) }.value in words)
             // A text Android ships too is that same file.
             if (text.name != "NOTICE.txt" && File(folder, text.name).isFile) assertEquals(File(folder, text.name).canonicalFile, text.canonicalFile)
         }
-        val catalog = File("../gradle/libs.versions.toml").readText()
-        val groups = LIBRARY.findAll(catalog).associate { it.groupValues[1].replace('-', '.') to it.groupValues[2] }
-        val used = listOf("../shared", "../shared-ui").flatMap { module ->
-            val build = File("$module/build.gradle.kts").readText()
-            listOf("commonMain", "iosMain").flatMap { set -> SOURCE_SET_LIBRARY.findAll(build.substringAfter("$set.dependencies {").substringBefore("\n        }")).map { it.groupValues[1] } }
-        }
-        assertTrue(used.toString(), used.size > 12 && "ktor.client.darwin" in used)
-        val notice = File(texts, "NOTICE.txt").readText()
-        used.forEach { alias ->
-            val group = groups[alias] ?: error("$alias not in the catalog")
-            // Compose's groups are org.jetbrains.compose.ui and so on, the androidx ports org.jetbrains.androidx.lifecycle and so on.
-            val listed = listOf("org.jetbrains.compose", "org.jetbrains.androidx").firstOrNull { group.startsWith(it) } ?: group
-            assertTrue("$alias ($group) is not in the iPhone's list", listed in lists)
-        }
-        listOf("Compose Multiplatform", "Ktor", "Okio", "cryptography-kotlin", "Firebase", "nanopb", "Skiko", "Skia", "Independent JPEG Group", "Adobe").forEach { assertTrue(it, it in notice) }
-        assertTrue("firebase-ios-sdk ${FIREBASE_IOS.find(File("../iosApp/project.yml").readText())?.groupValues?.get(1)}" in lists)
+        assertTrue("firebase-ios-sdk ${FIREBASE_IOS.find(File("../iosApp/project.yml").readText())?.groupValues?.get(1)}" in own)
+    }
+
+    @Test
+    fun `every library the iPhone app is linked with, those its own bring too, has a row, and no row is for one it is not linked with`() {
+        val linked = File("../shared-ui/build/ios-libraries.txt").readLines()
+        val listed = IPHONE_SHIPS.values.flatten()
+        assertEquals(emptyList<String>(), linked.filter { module -> listed.none { module.startsWith(it) } })
+        assertEquals(emptyList<String>(), listed.filter { row -> linked.none { it.startsWith(row) } })
+    }
+
+    @Test
+    fun `each phone's NOTICE names every row of its list, and trademarks where the Notices row says it does`() {
+        val android = File(folder, "NOTICE.txt").readText()
+        val iphone = File(IPHONE_TEXTS, "NOTICE.txt").readText()
+        assertEquals(emptyList<String>(), notIn(android, THIRD_PARTY.map { it.name }))
+        assertEquals(emptyList<String>(), notIn(iphone, IPHONE_SHIPS.keys.toList()))
+        assertTrue("trademarks" in NOTICES.parts && "are trademarks of" in android)
+        assertTrue("noticesOf(IOS_THIRD_PARTY, trademarks = false)" in File(IPHONE_LIST).readText())
+        assertFalse("trademark" in noticesOf(emptyList(), trademarks = false).parts || "are trademarks of" in iphone)
+    }
+
+    /** Those of [names] that no item of [notice] is headed by: an item's names stand before its link. */
+    private fun notIn(notice: String, names: List<String>): List<String> {
+        val heads = paragraphs(notice).flatMap { " $it".split(" - ").drop(1) }.flatMap { it.substringBefore(" (").split(", ", " and ") }.map { it.removePrefix("The ") }
+        return names.filter { name -> heads.none { "$it ".startsWith("${NOTICE_NAMES[name] ?: name} ") } }
     }
 
     @Test
@@ -271,8 +285,54 @@ class LicencesTest {
         /** `implementation(libs.x.y)` and `implementation(platform(libs.x.y))`. */
         val IMPLEMENTATION = Regex("""(?m)^\s*implementation\((?:platform\()?libs\.([\w.]+)\)""")
 
-        /** A library of a source set, `api` or `implementation`. */
-        val SOURCE_SET_LIBRARY = Regex("""(?m)^\s*(?:api|implementation)\(libs\.([\w.]+)\)""")
+        const val IPHONE_LIST: String = "../shared-ui/src/iosMain/kotlin/app/lyrify/ui/IosLicences.kt"
+        const val IPHONE_TEXTS: String = "../shared-ui/src/iosFont/files/$LICENCE_DIR"
+
+        /** The rows of the iPhone's list, each with how the linked libraries it stands for begin; none for what is inside another. */
+        val IPHONE_SHIPS: Map<String, List<String>> = mapOf(
+            "Compose Multiplatform" to listOf("org.jetbrains.compose.", "org.jetbrains.androidx."),
+            "AndroidX" to listOf("androidx."),
+            "kotlinx.coroutines" to listOf("org.jetbrains.kotlinx:kotlinx-coroutines-"),
+            "kotlinx.serialization" to listOf("org.jetbrains.kotlinx:kotlinx-serialization-"),
+            "kotlinx-datetime" to listOf("org.jetbrains.kotlinx:kotlinx-datetime"),
+            "atomicfu" to listOf("org.jetbrains.kotlinx:atomicfu"),
+            "kotlinx-io" to listOf("org.jetbrains.kotlinx:kotlinx-io-"),
+            "Okio" to listOf("com.squareup.okio:"),
+            "Ktor" to listOf("io.ktor:"),
+            "cryptography-kotlin" to listOf("dev.whyoleg.cryptography:"),
+            "Skiko" to listOf("org.jetbrains.skiko:"),
+        ) + listOf(
+            "Kotlin", "Kotlin/Native", "ThreeTen backport", "Firebase", "nanopb",
+            "Skia", "HarfBuzz", "ICU", "libjpeg-turbo", "libpng", "libwebp", "zlib", "Chromium's zlib", "Wuffs", "Expat", "piex", "DNG SDK",
+            "Material Symbols", "Bricolage Grotesque", "Roboto Flex", "Noto Animated Emoji", "Noto Emoji",
+        ).associateWith { emptyList<String>() }
+
+        /** Words of each licence's grant, by how its file's name begins: a file that only points to the licence lacks them. */
+        val LICENCE_WORDS: Map<String, String> = mapOf(
+            "apache-" to "You may reproduce and distribute copies of the Work",
+            "bsd-" to "Redistribution and use in source and binary forms",
+            "bsl-" to "Permission is hereby granted, free of charge, to any person or organization",
+            "cc-by-" to "the Licensor hereby grants You a worldwide, royalty-free",
+            "dng-sdk" to "Adobe hereby grants you a non-exclusive",
+            "gpl-" to "You may convey verbatim copies of the Program's source code as you receive it",
+            "ijg-" to "Permission is hereby granted to use, copy, modify, and distribute this software",
+            "kjb-" to "grant you additional permission to convey the resulting work",
+            "libjpeg-turbo" to "Redistribution and use in source and binary forms",
+            "libpng" to "Permission is hereby granted to use, copy, modify, and distribute this source code",
+            "mit-" to "Permission is hereby granted, free of charge, to any person obtaining a copy",
+            "ofl-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of the Font Software",
+            "old-mit-" to "Permission is hereby granted, without written agreement",
+            "unicode-" to "Permission is hereby granted, free of charge, to any person obtaining a copy of data files",
+            "zlib" to "Permission is granted to anyone to use this software for any purpose",
+        )
+
+        /** The rows Android's NOTICE names otherwise. */
+        val NOTICE_NAMES: Map<String, String> = mapOf(
+            "JetBrains annotations" to "JetBrains Java annotations",
+            "ONNX Runtime for sound analysis" to "ONNX Runtime",
+            "Microsoft 1DS SDK for sound analysis" to "Microsoft 1DS C++ SDK",
+            "Essentia sound models" to "Essentia's Discogs-EffNet",
+        )
 
         /** Firebase's version in the iPhone app's project. */
         val FIREBASE_IOS = Regex("""firebase-ios-sdk\s+exactVersion: ([\d.]+)""")

@@ -649,7 +649,7 @@ private fun TourLayer(tour: Tour, state: TourState, nav: Navigator) {
             val tabsBottom = tour.targets.of(TourStop.TABS).mapNotNull { it.bounds(space) }.maxOfOrNull { it.bottom }
             val clear = targetRoom(state.stop, window, tabsBottom, chromeTop)
             val marks = tour.targets.of(state.stop).mapNotNull { node -> node.bounds(space)?.let { node to it } }
-            val mark = pickTarget(marks, clear, nearby = false) { it.second }
+            val mark = pickTarget(marks, clear, nearby = state.stop == TourStop.SONG) { it.second }
             still = if (mark?.second == last) still + 1 else 0
             last = mark?.second
             val resting = still >= STILL_FRAMES || now - seen > ARRIVE_WAIT_MS

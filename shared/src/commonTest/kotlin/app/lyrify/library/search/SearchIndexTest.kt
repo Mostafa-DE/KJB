@@ -63,6 +63,14 @@ class SearchIndexTest {
     }
 
     @Test
+    fun `a letter newer than the phone's own Unicode folds as KJB's table has it`() {
+        // Garay, new in Unicode 16: the tests' Java does not know it (SearchFoldTest), a new phone does. A capital to its small letter, its mark away.
+        assertEquals("\uD803\uDD70", fold("\uD803\uDD50"))
+        assertEquals("\uD803\uDD70b", fold("\uD803\uDD50\uD803\uDD69b"))
+        assertEquals(Match(MatchKind.WORD_START, 2, 6), match("a \uD803\uDD50\uD803\uDD51", fold("\uD803\uDD70\uD803\uDD71")))
+    }
+
+    @Test
     fun `half a surrogate pair is a space never a crash`() {
         assertEquals("a b", fold("a\uD801b"))
         assertEquals("a b", fold("a\uDC00b"))

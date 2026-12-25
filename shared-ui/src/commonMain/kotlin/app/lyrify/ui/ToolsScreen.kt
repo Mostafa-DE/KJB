@@ -160,7 +160,7 @@ private fun ToolRowView(row: ToolRow, first: Boolean, onClick: () -> Unit) {
         minHeight = 72.dp,
         trailing = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                row.badge?.takeIf { it < 0 }?.let { CountBadge(it) }
+                row.badge?.let { CountBadge(it) }
                 if (row.dot) {
                     val attention = stringResource(Res.string.nav_attention)
                     DotBadge(Modifier.semantics { contentDescription = attention })

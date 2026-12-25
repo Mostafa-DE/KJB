@@ -175,6 +175,7 @@
     <string name="lib_way_fewest">Fewest first</string>
     <string name="lib_way_longest">Longest first</string>
     <string name="lib_way_shortest">Shortest first</string>
+    <string name="lib_hide">Hide</string>
     <string name="set_hidden_none">None</string>
     <plurals name="set_hidden_value">
         <item quantity="one">%1$s song</item>

@@ -144,7 +144,7 @@ import org.jetbrains.compose.resources.stringResource
 
 // Settings' search box (user feedback 2026-11-25, item 90): a setting found by the words of its title or its line, and a
 // tap goes to it, its section opened and the row lit up for a moment. Search reads the rows' own definitions
-// ([SettingItem]), the ones Settings draws its rows from, so a row added to Settings is found with nothing else to keep.
+// ([SettingItem]), the ones Settings draws its rows from, so a row added there is found where settingShown (SettingsScreen.kt) shows it.
 
 /** The row's icon, title and the line search reads besides the title. */
 @HiddenFromObjC
@@ -264,7 +264,7 @@ val SettingItem.title: StringResource
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask
         SettingItem.BACKUP_NOW -> Res.string.set_backup_now
         SettingItem.RESTORE -> Res.string.set_restore
-        SettingItem.IMPORT -> Res.string.import_row_detail
+        SettingItem.IMPORT -> Res.string.import_row
         SettingItem.AUTO_BACKUP -> Res.string.set_auto_backup
         SettingItem.TOUR -> Res.string.tour_show
         SettingItem.WHATS_NEW -> Res.string.whats_new_show
@@ -349,7 +349,7 @@ fun findSettings(query: String, rows: List<SettingText>): List<SettingItem> {
     val folded = fold(query)
     if (folded.isEmpty()) return emptyList()
     fun rank(text: String?, start: Int): Int? = text?.let { match(it, folded) }?.let { if (it.kind == MatchKind.WORD_START) start else start + 1 }
-    return rows.mapNotNull { row -> (rank(row.title, 0) ?: rank(row.line, 2) ?: rank(row.section, 4))?.let { row to it } }
+    return rows.mapNotNull { row -> (rank(row.title, 0) ?: rank(row.line, 2) ?: rank(row.section, 4)?.takeIf { it == 4 })?.let { row to it } }
         .sortedWith(compareBy({ it.second }, { it.first.item.ordinal }))
         .map { it.first.item }
 }

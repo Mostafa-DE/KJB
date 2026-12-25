@@ -62,6 +62,11 @@ val KOTLIN_SHIPPED: List<Shipped> = listOf(
     Shipped("kotlinx.serialization", "org.jetbrains.kotlinx: kotlinx-serialization 1.12.0", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("kotlinx-datetime", "org.jetbrains.kotlinx: kotlinx-datetime 0.8.0", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
     Shipped("atomicfu", "org.jetbrains.kotlinx: atomicfu 0.33.0", APACHE, JETBRAINS, listOf(APACHE_TEXT)),
+    Shipped(
+        "ThreeTen backport",
+        "What kotlin.time and kotlinx-datetime are based on",
+        "BSD 3-Clause", "Stephen Colebourne and Michael Nascimento Santos", listOf("bsd-3-clause-threetenbp.txt"),
+    ),
 )
 
 /** The icons, the fonts and the Camp reactions' emoji, which both phones' KJB draws. */
@@ -74,11 +79,11 @@ val ART_SHIPPED: List<Shipped> = listOf(
     Shipped("Noto Emoji", "The Camp reactions' pig face, its still 128 px image", APACHE, "Google LLC", listOf(APACHE_TEXT)),
 )
 
-/** The Notices row: the app's NOTICE, then the full text of every licence of [thirdParty], each once. */
+/** The Notices row: the app's NOTICE, which names [trademarks] or none, then the full text of every licence of [thirdParty], each once. */
 @HiddenFromObjC
-fun noticesOf(thirdParty: List<Shipped>): Shipped = Shipped(
+fun noticesOf(thirdParty: List<Shipped>, trademarks: Boolean): Shipped = Shipped(
     "Notices",
-    "Credits, trademarks, the Apache 2.0 NOTICE files, and the full text of every licence named",
+    "Credits, ${if (trademarks) "" else "trademarks, "}the Apache 2.0 NOTICE files, and the full text of every licence named",
     "Credits and licences",
     "KJB contributors",
     listOf("NOTICE.txt") + thirdParty.flatMap { it.texts }.distinct(),
@@ -141,7 +146,7 @@ private fun LicenceRow(shipped: Shipped, first: Boolean = false) {
 fun LicencePage(name: String, shipped: Shipped?, read: suspend (Shipped) -> List<String>) {
     val nav = LocalNavigator.current
     // Null while reading.
-    val text by produceState<List<String>?>(null, shipped) { value = shipped?.let { emptyList<String>() }.orEmpty() }
+    val text by produceState<List<String>?>(null, shipped) { value = shipped?.let { read(it) }.orEmpty() }
     PageFrame(topBar = { under, backdrop -> BackTopBar(name, under, backdrop) { nav.back() } }) { padding ->
         val reduced = LocalReducedMotion.current
         LazyColumn(

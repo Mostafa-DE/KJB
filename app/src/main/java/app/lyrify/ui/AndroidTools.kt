@@ -30,8 +30,8 @@ import app.lyrify.overnight.NightStatus
 import kotlinx.coroutines.launch
 
 /**
- * The status of a row only Android has, in :app's words: a string, a plural with its count, a plural with its count and a
- * size ("3 songs · 24 MB"), or the AI tile's value and label.
+ * A row's status in :app's own words, as Insights' and the Favourites row on Songs have: a string, a plural with its
+ * count, a plural with its count and a size ("3 songs · 24 MB"), or the AI tile's value and label.
  */
 sealed interface ToolLine : EntryLine {
     data class Text(@StringRes val res: Int) : ToolLine
@@ -126,7 +126,7 @@ fun AndroidToolsScreen(rows: List<ToolRow>, onOpen: (Page) -> Unit) {
     val reduced = LocalReducedMotion.current
     ToolsScreen(rows, onOpen) {
         item(key = "banners", contentType = "banners") { LyricsBanners(lyrics, Modifier.padding(start = ScreenPadding, end = ScreenPadding, bottom = 12.dp)) }
-        if (failed > 1) {
+        if (failed > 0) {
             item(key = "retry", contentType = "retry") {
                 LyrifyCard(rowMotion(reduced).fillMaxWidth().padding(start = ScreenPadding, end = ScreenPadding, bottom = 16.dp)) {
                     Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { RetryRow(failed, lyrics.retrying, canRetry = lyrics.connected, lyrics.onRetryFailed) }

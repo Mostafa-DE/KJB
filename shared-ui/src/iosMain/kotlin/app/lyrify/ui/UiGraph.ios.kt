@@ -313,4 +313,7 @@ internal object IosCovers : CoverPort {
 
     @Composable
     override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
+
+    @Composable
+    override fun backdropReady(art: SongArt): Boolean = false
 }
