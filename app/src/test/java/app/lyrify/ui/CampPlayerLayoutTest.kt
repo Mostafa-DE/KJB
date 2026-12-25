@@ -210,6 +210,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.swipeDown
 import app.lyrify.huddle.CampMeet
 import app.lyrify.huddle.CampSaid
@@ -5028,13 +5029,13 @@ class CampPlayerLayoutTest {
                 away(way.substringBefore(" then"), auks)
                 if (" then" in way) away("content", kits)
                 val left = view.value.knocks.map { it.name }
-                val nodes = compose.onAllNodes(hasText(kits)).fetchSemanticsNodes()
-                val seen = nodes.map { "${it.boundsInWindow} in a root of ${it.root?.semanticsOwner?.rootSemanticsNode?.size}" }
+                val seen = compose.onAllNodes(hasText(kits)).fetchSemanticsNodes().map { it.boundsInWindow }
+                val shown = runCatching { compose.onNodeWithText(kits).assertIsDisplayed() }.isSuccess
                 val dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog()
                 val window = dialog?.window
                 val flags = window?.attributes?.flags ?: 0
                 val takesTaps = flags and (android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL) == 0
-                found += "PROBE $way: still asking $left; Kit's ask $seen; window up ${dialog?.isShowing}, ${window?.decorView?.width} x ${window?.decorView?.height}, takes every tap $takesTaps"
+                found += "PROBE $way: still asking $left; Kit's ask at $seen, displayed $shown; window up ${dialog?.isShowing}, ${window?.decorView?.width} x ${window?.decorView?.height}, takes every tap $takesTaps"
                 if (dialog?.isShowing == true) {
                     (dialog as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed()
                     settle()
