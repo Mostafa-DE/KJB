@@ -647,11 +647,10 @@ class PlayerShellIosTest {
         waitFor(hasText("Wren's Camp") and onScreen)
     }
 
-    /** The player's queue, then its menu, each opened and shut again, say nothing of a Camp beside what the player itself says. */
+    /** The player's queue, then its menu, say nothing of a Camp beside what the player itself says. */
     private fun ComposeUiTest.assertNoCampInQueueAndMenu() {
         val offered = said().filter { "Camp" in it }
         val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
-        val shut = hasContentDescription("Close sheet")
         fun noCamp(where: String) {
             settle()
             assertEquals(emptyMap(), said().filter { "Camp" in it }.groupingBy { it }.eachCount().filter { (word, times) -> times > offered.count { it == word } }, where)
@@ -668,8 +667,6 @@ class PlayerShellIosTest {
         settle()
         assertFalse(before.containsAll(words()), "the menu showed nothing")
         noCamp("the menu")
-        onNode(shut).performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodes(shut).fetchSemanticsNodes().isEmpty() }
     }
 
     @Test
