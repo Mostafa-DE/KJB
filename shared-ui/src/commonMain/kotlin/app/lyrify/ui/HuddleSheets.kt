@@ -765,7 +765,7 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
     when (sheet) {
         null -> Unit
         is HuddleSheet.Peek -> PeekSheet(checkNotNull(friend), state, rememberCardMatcher(), onPlayer, onPage, onSheet)
-        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, { campSheet = CampSheet.Start(friend.id) }.takeIf { graph.features.camp && onPage != null && !campPlayer(campView) && !campRejoin(campView) }, onSheet)
+        is HuddleSheet.Menu -> FriendMenuSheet(checkNotNull(friend), onPage, { campSheet = CampSheet.Start(friend.id) }.takeIf { graph.features.wakesItself && onPage != null && !campPlayer(campView) && !campRejoin(campView) }, onSheet)
         HuddleSheet.Ticket -> InviteTicketSheet(card = null, onDismiss = close)
         HuddleSheet.Privately -> PrivatelySheet(state, onDismiss = close)
         is HuddleSheet.SendTo -> {
@@ -929,7 +929,7 @@ fun PeekSheet(friend: Friend, state: HuddleState, matcher: CardMatcher?, onPlaye
                         close()
                         // On the activity's scope: the join outlives the sheet.
                         lifecycle.launch {
-                            if (camp.join(invite.campId)) onPlayer() else toasts.show(Toast(getString(Res.string.camp_not_joined), glyph(Glyph.ERROR), Tone.ERROR))
+                            if (camp.join(invite.campId)) Unit else toasts.show(Toast(getString(Res.string.camp_not_joined), glyph(Glyph.ERROR), Tone.ERROR))
                         }
                     }
                 }

@@ -39,6 +39,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Deleted
@@ -124,7 +125,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = true, sendSongs = false, songFiles = true, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
+        insights = false, huddle = true, photos = true, camp = true, sendSongs = false, songFiles = false, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
         books = true, newPlaylists = true, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
         lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = true,
     )
@@ -159,7 +160,7 @@ internal object IosUiGraph : UiGraph {
 
     override val cardMatcher: StateFlow<CardMatcher?> get() = IosHuddleGraph.graph().matcher
 
-    override val songFiles: SongFilesPort get() = IosHuddleGraph.graph().files
+    override val songFiles: SongFilesPort = NoSongFiles
 
     override fun plays(ending: String): Boolean = FolderSource.plays(ending)
 

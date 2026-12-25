@@ -1788,7 +1788,7 @@ fun CampCardHost(modifier: Modifier, start: Boolean = false) {
     val player = { nav.show(FullScreen.Player) }
     val join = { campId: String ->
         scope.launch {
-            if (camp.join(campId)) player() else toasts.show(Toast(getString(Res.string.camp_not_joined), glyph(Glyph.ERROR), Tone.ERROR))
+            if (camp.join(campId)) Unit else toasts.show(Toast(getString(Res.string.camp_not_joined), glyph(Glyph.ERROR), Tone.ERROR))
         }
     }
     when (val card = campCard(view, now, rememberHuddleState() ?: HuddleState())) {

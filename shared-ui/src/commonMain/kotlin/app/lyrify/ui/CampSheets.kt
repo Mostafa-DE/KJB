@@ -1453,7 +1453,7 @@ fun CampAnswerSheets(view: CampView) {
     // A friend asking to join an Ask to join Camp (cm1), the first one first; it goes once their KJB stops waiting.
     view.knocks.firstOrNull()?.takeIf { view.phase == CampPhase.HOSTING }?.let { knock ->
         // Its own window: the next ask shows at once, and no late tap on this one answers it.
-        key(knock.friendId) {
+        key("knock") {
             AskAnswerSheet(
                 stringResource(Res.string.camp_asks_join, knock.name),
                 stringResource(Res.string.camp_asks_join_text),

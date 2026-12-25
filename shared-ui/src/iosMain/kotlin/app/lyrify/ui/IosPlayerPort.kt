@@ -55,10 +55,10 @@ internal class IosPlayerPort(
     private val words: Deferred<QueueWords> = scope.async { queueWords() },
 ) : OwnPlayerPort(
     player.core, library, scope, books,
-    camp = player::campView,
+    camp = { app.lyrify.huddle.CampView() },
     liveCamp = player.liveCamp,
-    opened = player.arriving,
-    names = words::names,
+    opened = kotlinx.coroutines.flow.flowOf(emptyMap()),
+    names = { book -> book.listed.associate { it.id to "no name" } },
     ticks = { sinceBootNanos() / 1_000_000 },
     suggests = false,
 ) {

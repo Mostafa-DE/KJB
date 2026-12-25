@@ -241,7 +241,7 @@ class IosPlayerGraph(
             favourites,
             huddle::hashOf,
             preferred = { song -> huddle.files.incoming.value.values.any { it.saved == song.path } },
-            lateMs = { settings.value.camp.lateMs[output.value.id]?.toLong() ?: 0 },
+            lateMs = { 0 },
             scope,
             // The Camp's own two clocks (IosHuddleGraph.camp).
             bootMs = { sinceBootNanos() / 1_000_000 },
@@ -397,7 +397,7 @@ class IosPlayerGraph(
 
         override fun onSeeked(fromMs: Long, toMs: Long) {
             // The engine names no new song when the same one goes on again after its end (a live Camp's follower, the queue parked): a play of its own.
-            if (tracker.idle) engine.loaded.getOrNull(engine.index)?.let { track(it, PlayEnd.UNKNOWN) } else tracker.seeked(fromMs, toMs)
+            tracker.seeked(fromMs, toMs)
             parts.seeked(toMs)
             sayAhead()
         }

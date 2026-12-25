@@ -277,9 +277,7 @@ class IosHuddleGraph(
 
     init {
         order = { files.sendOrder(camp.view.value.state) }
-        openCamp = { camp.openCampId() }
-        huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, { camp.gapCheck() }, ::now)
+        if (folder.name != "unplugged") huddle.plug(camp)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
@@ -301,7 +299,7 @@ class IosHuddleGraph(
         val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
         val telling = huddle.listening(state, positionMs, at, coverOf = { cover(library, path) }) {
             // As Android's ReceivedFiles.song: never a saved song's tags, as the library may hide it.
-            huddle.sharedSong(path, library.repository.state, favourites, arriving = { if (path.startsWith("$SONG_FILE_SCHEME://")) received(path) else null }, inCamp = { camp.playingSong(path) })
+            huddle.sharedSong(path, library.repository.state, favourites, arriving = { if (path.startsWith("$SONG_FILE_SCHEME://")) null else received(path) }, inCamp = { camp.playingSong(path) })
         }
         if (share != null) {
             finishParts()
@@ -543,7 +541,7 @@ class IosHuddleGraph(
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
-        scope.launch { underWay.map { it > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
+        scope.launch { combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } } }
         var last: nw_path_t = null
         networks = paths { path ->
             network.value = when {

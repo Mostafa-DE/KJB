@@ -606,7 +606,7 @@ fun QueueSheet(onClose: () -> Unit) {
     val graph = LocalUiGraph.current
     val connection = remember(graph) { graph.player }
     val book by connection.book.collectAsStateWithLifecycle()
-    if (campCopy(rememberCampView(), book.current, playing = true)) {
+    if (graph.features.camp && rememberHuddleState()?.friends?.isNotEmpty() == true && !campPlayer(rememberCampView())) {
         CampQueue(onClose, window = false)
         return
     }

@@ -704,7 +704,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         val features = graph.features
         val leaves = listOfNotNull(
             Res.string.huddle_privacy,
-            if (features.camp) Res.string.huddle_privacy_plays else Res.string.huddle_privacy_plays_no_camp,
+            if (!features.wakesItself) Res.string.huddle_privacy_plays_no_camp else if (features.camp) Res.string.huddle_privacy_plays else Res.string.huddle_privacy_plays_no_camp,
             Res.string.huddle_privacy_server,
             if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
             Res.string.huddle_privacy_camp.takeIf { features.camp },
