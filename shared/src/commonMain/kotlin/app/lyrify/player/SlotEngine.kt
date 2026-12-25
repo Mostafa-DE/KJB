@@ -324,11 +324,12 @@ class SlotEngine(
     }
 
     /**
-     * Tells a change of [isPlaying], schedules the next song once the one playing is [NEXT_AHEAD_MS] from its end, and ends
-     * a song heard to its end whose done has not come: AVAudioPlayerNode's was seen missing for 10 s.
+     * Tells a change of [isPlaying], but not the gap from a start to its first render ([starting]). Schedules the next song
+     * once the one playing is [NEXT_AHEAD_MS] from its end, and ends a song heard to its end whose done has not come:
+     * AVAudioPlayerNode's was seen missing for 10 s.
      */
     fun tick() = entry {
-        // From a seek till its first render it is not playing, and has not stopped.
+        // From a Play, a seek, a song's start or [playAgain] till the first render it is not playing, and has not stopped.
         val playing = isPlaying || sounded && starting()
         if (playing != sounded) {
             sounded = playing
