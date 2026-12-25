@@ -219,7 +219,7 @@ class QuickTimeChaptersTest {
  * [bytes] as an open file that gives at most [most] bytes a read (none at all for 0), and after [GIVE_UP] reads its end, so
  * a reader that asks forever fails a test instead of hanging it.
  */
-private class Bytes(private val bytes: ByteArray, private val most: Int = Int.MAX_VALUE) : PayloadFile {
+internal class Bytes(private val bytes: ByteArray, private val most: Int = Int.MAX_VALUE) : PayloadFile {
     var reads = 0
         private set
 

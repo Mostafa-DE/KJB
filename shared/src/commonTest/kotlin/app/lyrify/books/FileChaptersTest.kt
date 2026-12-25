@@ -6,7 +6,9 @@ import app.lyrify.lyrics.LyricsTagFixtures.UTF16
 import app.lyrify.lyrics.LyricsTagFixtures.UTF8
 import app.lyrify.lyrics.LyricsTagFixtures.frame
 import app.lyrify.lyrics.LyricsTagFixtures.string
+import app.lyrify.lyrics.LyricsTagFixtures.unsynced
 import app.lyrify.tags.PayloadHash
+import app.lyrify.tags.TagFixtures
 import app.lyrify.tags.TagFixtures.box
 import kotlinx.coroutines.test.runTest
 import okio.Buffer
@@ -19,6 +21,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /**
  * The iPhone's chapter reader ([FileChapters]) on the books BookChaptersDeviceTest reads on Android, then on Nero lists and
@@ -73,12 +76,18 @@ class FileChaptersTest {
 
     // Nero lists
 
-    /** An MP4 whose chpl says it has [count] chapters and holds [marks], each a start in ms and a title. */
-    private fun nero(vararg marks: Pair<Long, String>, count: Int = marks.size): ByteArray {
+    /** A chpl's body: it says it has [count] chapters and holds [marks], each a start in ms and a title. */
+    private fun chpl(vararg marks: Pair<Long, String>, count: Int = marks.size): ByteArray {
         val list = Buffer().writeInt(1 shl 24).writeByte(0).writeInt(count)
         marks.forEach { (ms, title) -> list.writeLong(ms * 10_000).writeByte(title.encodeToByteArray().size).writeUtf8(title) }
-        return box("ftyp", "M4B ".encodeToByteArray(), ByteArray(4)) + box("moov", box("mvhd", ByteArray(100)), box("udta", box("chpl", list.readByteArray())))
+        return list.readByteArray()
     }
+
+    /** An MP4 whose chpl is [list]. */
+    private fun nero(list: ByteArray): ByteArray =
+        box("ftyp", "M4B ".encodeToByteArray(), ByteArray(4)) + box("moov", box("mvhd", ByteArray(100)), box("udta", box("chpl", list)))
+
+    private fun nero(vararg marks: Pair<Long, String>, count: Int = marks.size): ByteArray = nero(chpl(*marks, count = count))
 
     @Test
     fun `a Nero list's titles are UTF-8 and its chapters come in time order each ending where the next starts`() = runTest {
@@ -99,6 +108,12 @@ class FileChaptersTest {
         assertEquals(255, read(nero(0L to "a".repeat(255)))?.single()?.title?.length)
         val many = Array(BookState.MAX_CHAPTERS + 50) { it.toLong() to "Part $it" }
         assertEquals(BookState.MAX_CHAPTERS, read(nero(*many))?.size)
+    }
+
+    @Test
+    fun `a Nero list cut at any byte is no chapters`() {
+        val list = chpl(0L to "Lantern One", 5_000L to "灯台 Keeper")
+        for (cut in list.indices) assertEquals(emptyList(), neroChapters(Bytes(nero(list.copyOf(cut)))), "cut at $cut")
     }
 
     // ID3 tags
@@ -160,6 +175,48 @@ class FileChaptersTest {
             frame("CHAP", chap("c", 1_000, 5_000, title("Lantern One"))),
         )
         assertEquals(listOf(Chapter(1_000, 5_000, "Lantern One")), read(tag))
+    }
+
+    @Test
+    fun `an ID3 chapter or root table cut at any byte loses only what is not whole`() {
+        fun read(vararg frames: ByteArray) = EmbeddedLyrics.id3Chapters(Bytes(LyricsTagFixtures.mp3(*frames)))
+
+        val chapter = chap("a", 0, 4_000, title("Lantern One"))
+        // Its id and four numbers come to 18 bytes, then its title's frame.
+        for (cut in chapter.indices) assertEquals(if (cut < 18) emptyList() else listOf(Chapter(0, 4_000, null)), read(frame("CHAP", chapter.copyOf(cut))), "chapter cut at $cut")
+
+        val chapters = arrayOf(frame("CHAP", chap("a", 0, 4_000)), frame("CHAP", chap("b", 0, 6_000)))
+        val table = ctoc("b", "a")
+        assertEquals(listOf(6_000L, 4_000L), read(*chapters, frame("CTOC", table)).map { it.endMs })
+        // Its last byte only ends the last id.
+        for (cut in 0 until table.size - 1) assertEquals(listOf(4_000L, 6_000L), read(*chapters, frame("CTOC", table.copyOf(cut))).map { it.endMs }, "table cut at $cut")
+    }
+
+    @Test
+    fun `any byte of a Nero list or an ID3 tag changed at random never fails the read`() {
+        val random = Random(20261225)
+        val m4b = fixture("lantern-chpl-only.m4b")
+        val mp3 = fixture("lantern-chap.mp3")
+        // The MP3's tag is its first 303 bytes.
+        fun changed(bytes: ByteArray, until: Int) = Bytes(bytes.copyOf().also { copy -> repeat(1 + random.nextInt(4)) { copy[random.nextInt(until)] = random.nextInt(256).toByte() } })
+        repeat(3_000) {
+            assertTrue(neroChapters(changed(m4b, m4b.size)).size <= 6)
+            assertTrue(EmbeddedLyrics.id3Chapters(changed(mp3, 303)).size <= 6)
+        }
+    }
+
+    @Test
+    fun `an unsynchronised ID3 chapter with a large picture is read in either version`() = runTest {
+        for (version in listOf(3, 4)) {
+            val chapter = chap("a", 0, 4_000, frame("APIC", Random(4).nextBytes(600_000), version), title("Lantern One", UTF16, version))
+            // 2.3 unsynchronises the whole tag, 2.4 a frame.
+            val tag = if (version == 3) {
+                TagFixtures.id3v2(unsynced(frame("CHAP", chapter, version)), version).also { it[5] = 0x80.toByte() }
+            } else {
+                TagFixtures.id3v2(frame("CHAP", unsynced(chapter), flags = 0x02), version)
+            }
+            assertEquals(listOf(Chapter(0, 4_000, "Lantern One")), read(TagFixtures.mp3(tag)), "2.$version")
+        }
     }
 
     @Test
