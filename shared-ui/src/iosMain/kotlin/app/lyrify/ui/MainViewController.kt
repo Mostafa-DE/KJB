@@ -128,7 +128,8 @@ internal fun IosApp(dock: List<DockItemSetting>) {
             val settings = rememberSettings()
             val own = rememberOwnNow()
             val bar = nowBarShows(own.now, other = null, otherPlaying = false)
-            val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
+            // Huddle opens on Tools, whose pages have no bar on Android; with no Tools here it is one of Library's, bar and all.
+            val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())
             val barOnScreen = slot == BottomSlot.BAR_AND_DOCK && bar != NowBarShows.Hidden
             val chromeStill = rememberChromeStill(slot != BottomSlot.NONE, nav.state.views, barOnScreen, reduced)
             LaunchedEffect(items, reachable) { nav.dock(items, reachable) }
