@@ -487,7 +487,7 @@ class IosHuddleGraph(
         }
         scope.launch {
             // Each change, not only a new answer: the last part may end before this has seen KJB leave the front.
-            combine(front, playing, underWay) { _, _, _ -> }.collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
+            combine(front, playing, underWay) { front, playing, parts -> !front && !playing && parts > 0 }.distinctUntilChanged().collect { dispatch_async(dispatch_get_main_queue()) { finishParts() } }
         }
         var last: nw_path_t = null
         networks = paths { path ->
