@@ -331,16 +331,20 @@ class SlotCampTest {
                 kit.others = true
             }
             kit.camp.control(CampAction.PAUSE)
+            assertFalse(kit.states.campPlay(), "after a Pause")
             wait(1_000)
             assertTrue(wren.changeRules(CampSettings()))
             wait(1_000)
             kit.next()
+            assertFalse(kit.states.campPlay(), "after a Next of its own")
             kit.camp.control(CampAction.NEXT)
+            assertFalse(kit.states.campPlay(), "after a Next the Camp refused")
             assertFalse(kit.camp.pick(kit.camp.view.value.state!!.next.first().hash, 0))
+            assertFalse(kit.states.campPlay(), "after a queue row the Camp refused")
             assertFalse(kit.camp.pick(1))
-            kit.camp.answerSkip(false)
+            assertFalse(kit.states.campPlay(), "after a host's queue row")
             wait(5_000)
-            assertTrue(kit.others, "tap $at")
+            assertTrue(kit.others, "the other app plays on")
             assertFalse(kit.engine.isHeard)
             assertTrue(wren.changeRules(CampSettings(CampControl.EVERYONE)))
             wait(1_000)
@@ -349,6 +353,26 @@ class SlotCampTest {
             assertTrue(kit.engine.isHeard, "tap $at")
             kit.assertInStep()
         }
+    }
+
+    @Test
+    fun `a host's Keep and Pause do not ask for KJB's sound`() = runTest {
+        val kit = hostRanOut()
+        goesOnWithout(kit, kit.camp) {
+            kit.leftAndBack()
+            kit.others = true
+        }
+        assertTrue(kit.camp.changeRules(CampSettings()))
+        wait(1_000)
+        assertTrue(kit.sim["wren"].camp.askSkip())
+        wait(1_000)
+        assertTrue(kit.camp.view.value.skipAsks.isNotEmpty())
+        kit.camp.answerSkip(false)
+        assertTrue(kit.camp.view.value.skipAsks.isEmpty())
+        assertFalse(kit.states.campPlay(), "after Keep")
+        kit.camp.control(CampAction.PAUSE)
+        assertFalse(kit.states.campPlay(), "after a Pause")
+        assertTrue(kit.others)
     }
 
     @Test
@@ -366,14 +390,18 @@ class SlotCampTest {
     }
 
     @Test
-    fun `a book has no Next and no Previous here`() = runTest {
+    fun `a book has no Next and no Previous here but a seek`() = runTest {
         val kit = IPhone(this, sim())
         kit.core.change { it.play(refs, 1, QueueSource(SourceKind.BOOK, "book", ""), kit.core.now()).book }
         runCurrent()
         kit.next()
+        wait(1_000)
+        assertEquals(refs[1].path, kit.playing, "after Next")
         kit.previous()
         wait(1_000)
-        assertEquals(refs[1].path, kit.playing)
+        assertEquals(refs[1].path, kit.playing, "after Previous")
+        kit.seekTo(60_000)
+        assertEquals(60_000, kit.engine.positionMs)
     }
 
     @Test

@@ -1419,7 +1419,8 @@ interface CampPlayer {
     /**
      * The person joined this Camp, tapped Rejoin, or moved its songs (Next, Previous, a seek, a pick): they ask for its sound
      * (the iPhone's session, SlotCamp), before anything of it is sent or plays. One who starts a Camp plays already, or is
-     * played ([control]). Android's player takes the sound with each start.
+     * played ([control]). Android's player takes the sound with each start. Never waits for the Camp: [Camp.join] asks under
+     * its lock.
      */
     suspend fun asked() = Unit
 
