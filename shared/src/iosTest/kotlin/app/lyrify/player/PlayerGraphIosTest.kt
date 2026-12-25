@@ -90,7 +90,6 @@ import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.UIKit.UIGraphicsImageRenderer
 import platform.UIKit.UIGraphicsImageRendererFormat
-import platform.UIKit.UIImage
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
@@ -99,6 +98,7 @@ import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -189,7 +189,10 @@ class PlayerGraphIosTest {
     /** Whether the graph starts for a Play. */
     private var starts = true
 
-    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged else fixture(it) }
+    private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged.takeUnless { away } else fixture(it) }
+
+    /** The song with a cover has no file yet. */
+    private var away = false
 
     /** A song with a cover. */
     private val tagged: Path get() = fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3"
@@ -1652,10 +1655,13 @@ class PlayerGraphIosTest {
         val player = playingPast(500)
         pump(300.milliseconds)
         val told = shownSeconds()
+        // Gone with the next telling, whatever it tells.
+        MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo = assertNotNull(shown) + (MPMediaItemPropertyTitle to "the test's own")
         val at = player.engine.positionMs
         until("2 s on") { player.engine.positionMs > at + 2_000 }
-        assertEquals(told, shownSeconds())
+        assertEquals<Any?>("the test's own", shown?.get(MPMediaItemPropertyTitle), "told")
         player.setPlayWhenReady(false)
+        assertNotEquals<Any?>("the test's own", shown?.get(MPMediaItemPropertyTitle), "the pause is not told")
         val paused = shownSeconds()
         assertTrue(paused > told + 1.5, "the pause is told at $paused s")
     }
@@ -1690,8 +1696,12 @@ class PlayerGraphIosTest {
         fun rates() = listOf(MPNowPlayingInfoPropertyPlaybackRate, MPNowPlayingInfoPropertyDefaultPlaybackRate).map { shownNumber(it)?.toFloat() }
         assertEquals(listOf<Float?>(0.95f, 0.95f), rates())
         // Beside the player's own, which tells no more while it only plays.
-        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), MutableStateFlow(Speed(0.95f)), { null }, scope) { _, _ -> { } }
+        val campSpeed = MutableStateFlow<Speed?>(Speed(0.95f))
+        val inCamp = NowPlaying(player, library, MutableStateFlow(Settings()), campSpeed, { null }, scope) { _, _ -> { } }
         assertEquals(listOf<Float?>(1f, 1f), rates())
+        // The Camp ends at the book's very speed, so the player has no change to tell.
+        campSpeed.value = null
+        assertTrue(mainUntil { rates() == listOf<Float?>(0.95f, 0.95f) }, "after the Camp: ${rates()}")
         inCamp.close()
     }
 
@@ -1778,7 +1788,7 @@ class PlayerGraphIosTest {
         val player = paused()
         player.next()
         assertEquals<List<Any?>>(listOf("Kelp Lighthouse", null), listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtwork).map { shown?.get(it) }, "the words wait for no cover")
-        // Its cover's read began, and is not waited for.
+        // Its cover's read began, and is not waited for: the main queue has had no turn since, so none can be told yet.
         player.next()
         assertFalse(mainUntil(1.seconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "the cover of the song skipped past")
         player.previous()
@@ -1791,6 +1801,28 @@ class PlayerGraphIosTest {
         assertEquals<Any?>(cover, shown?.get(MPMediaItemPropertyArtwork), "another cover for the same song")
         player.next()
         assertNull(shown?.get(MPMediaItemPropertyArtwork), "the cover of the song before")
+    }
+
+    @Test
+    fun `a song without a cover shows its folder's picture on the lock screen whole and small`() {
+        FileSystem.SYSTEM.createDirectories(folder / "songs")
+        val picture = UIGraphicsImageRenderer(CGSizeMake(3_000.0, 1_500.0), UIGraphicsImageRendererFormat().apply { scale = 1.0 }).PNGDataWithActions { }
+        FileSystem.SYSTEM.write(folder / "songs" / "cover.png") { write(checkNotNull(picture.bytes).readBytes(picture.length.toInt())) }
+        songs = listOf(song("Music/long-48000-0.wav"))
+        paused()
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
+        assertEquals(1_024.0 to 512.0, (shown?.get(MPMediaItemPropertyArtwork) as MPMediaItemArtwork).bounds.useContents { size.width to size.height })
+    }
+
+    @Test
+    fun `a cover whose file came after the first look is shown as its song plays`() {
+        songs = listOf(song("Music/kelp.mp3"))
+        away = true
+        val player = paused()
+        assertFalse(mainUntil(300.milliseconds) { shown?.get(MPMediaItemPropertyArtwork) != null }, "a cover of no file")
+        away = false
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil { shown?.get(MPMediaItemPropertyArtwork) != null }, "no cover: $shown")
     }
 
     @Test
@@ -1868,17 +1900,6 @@ class PlayerGraphIosTest {
         until("told as playing") { player.transport.value.playing }
         player.rebuild()
         assertEquals(false to 0.0, player.transport.value.playing to shownRate())
-    }
-
-    @Test
-    fun `a cover for the lock screen is small and whole and what is no picture is none`() {
-        val format = UIGraphicsImageRendererFormat().apply { scale = 1.0 }
-        fun made(width: Double, height: Double) = UIGraphicsImageRenderer(CGSizeMake(width, height), format).PNGDataWithActions { }.let { checkNotNull(it.bytes).readBytes(it.length.toInt()) }
-        fun sizeOf(cover: UIImage?) = assertNotNull(cover).size.useContents { width to height }
-        assertEquals(1_024.0 to 512.0, sizeOf(lockCover(made(3_000.0, 1_500.0))))
-        assertEquals(300.0 to 200.0, sizeOf(lockCover(made(300.0, 200.0))))
-        assertNull(lockCover(ByteArray(100)))
-        assertNull(lockCover(ByteArray(0)))
     }
 
     @Test

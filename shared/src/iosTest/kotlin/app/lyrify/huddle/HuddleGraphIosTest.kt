@@ -1221,14 +1221,23 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `the lock screen shows a song only the Camp brought by its name and with its cover`() = runBlocking {
+    fun `the lock screen has the name and the cover of a song only the Camp brought from when Huddle came to after the Camp took it back`() = runBlocking {
         val (made, song) = brought(fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3")
         val output = OfflineOutput()
-        val player = player(made, emptyList(), output)
+        val player = player(made, emptyList(), output, attached = false)
         player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
         fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo
+        assertFalse(mainUntil(300.milliseconds) { shown() != null }, "shown with no Huddle: ${shown()}")
+        player.attach(made, flowOf(emptyList()))
         assertTrue(mainUntil { shown()?.get(MPMediaItemPropertyArtwork) != null }, "no cover: ${shown()}")
-        assertEquals("Paper Lantern" to "Rook", shown()?.let { it[MPMediaItemPropertyTitle] to it[MPMediaItemPropertyArtist] })
+        val told = listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork).map { shown()?.get(it) }
+        assertEquals(listOf<Any?>("Paper Lantern", "Rook"), told.take(2))
+        player.setPlayWhenReady(true)
+        assertTrue(mainUntil(each = { output.render() }) { player.engine.isPlaying }, "not heard: ${player.engine.loaded}")
+        made.files.ended()
+        assertTrue(mainUntil(20.seconds) { made.files.arriving.value.isEmpty() && made.files.file(song.path) == null }, "the Camp's copy goes: ${made.files.arriving.value}")
+        player.setPlayWhenReady(false)
+        assertEquals(told, listOf(MPMediaItemPropertyTitle, MPMediaItemPropertyArtist, MPMediaItemPropertyArtwork).map { shown()?.get(it) })
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
@@ -1272,6 +1281,7 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
         assertTrue(fastest in 0.8f..1.2f, "at $fastest in the Camp")
         assertEquals(setOf<Double?>(1.0), shown, "the lock screen's speed in the Camp, at $fastest")
+        assertTrue(mainUntil { (MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.get(MPNowPlayingInfoPropertyDefaultPlaybackRate) as? NSNumber)?.doubleValue == 1.5 }, "the lock screen's speed after the Camp")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
