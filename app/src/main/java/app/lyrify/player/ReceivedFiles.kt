@@ -21,7 +21,7 @@ import java.io.IOException
 
 /**
  * A song file a friend sent that is still arriving (spec 3.5), as the player reads it: `kjbfile://<fileId>`, from the
- * records here ([RecordSource], huddle/SongFiles.kt). A record not here yet is asked for first and waited for on the
+ * records here ([RecordSource], huddle/SongFilesCore.kt). A record not here yet is asked for first and waited for on the
  * loader's thread, then an IOException, and Media3 tries again. Decrypted as the records arrive, never in Media3: its
  * AesCipherDataSource cannot read a file with gaps (rt1).
  */

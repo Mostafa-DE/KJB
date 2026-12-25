@@ -77,11 +77,11 @@ data class Imported(val songs: List<SongRef>, val alreadyThere: List<SongRef>, v
  * relative to [root], because iOS moves the app's container on reinstall and on updates, with its names in NFC, as a copy or
  * a restore may write them in another form; [fileOf] finds the file again, as an iPhone's files answer to every form.
  * [stamp] moves when a file is added, removed or rewritten. Dot files and folders are skipped, and so is an Application
- * Support folder at the top; the walk never enters them. A song's tags are read once, and again when its path, size or date
- * changes (the date to the millisecond, as Okio gives it). Tags that can't be read are tried [TRIES] times while KJB runs,
- * the second at the next look, and [stamp] is null until then. A song has
- * [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't hold the library back
- * for minutes; one that only had the short time isn't given up, as it may be slow and no more.
+ * Support folder at the top; the walk never enters them. A file with nothing in it is no song: it may still be on its way
+ * here. A song's tags are read once, and again when its path, size or date changes (the date to the millisecond, as Okio
+ * gives it). Tags that can't be read are tried [TRIES] times while KJB runs, the second at the next look, and [stamp] is null
+ * until then. A song has [SONG_MS], or [SHORT_MS] once [MANY_HUNG] have hung in the same scan, so many files that hang don't
+ * hold the library back for minutes; one that only had the short time isn't given up, as it may be slow and no more.
  */
 class FolderSource(
     private val files: FileSystem,
@@ -329,7 +329,7 @@ class FolderSource(
                 when {
                     file == null -> emptyList()
                     file.isDirectory -> walk(path)
-                    file.isRegularFile && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
+                    file.isRegularFile && file.size != 0L && (path.type in PLAYABLE || path.type in NOT_PLAYABLE) -> listOf(path to file)
                     else -> emptyList()
                 }
             }
@@ -353,9 +353,15 @@ class FolderSource(
 
     private val Path.type: String get() = name.substringAfterLast('.', "").lowercase()
 
-    internal companion object {
+    companion object {
         /** The time a song has to give its tags: on CI's simulator the first of a run took 302 ms, the others 1 to 13 ms. */
-        const val SONG_MS: Long = 2_000
+        internal const val SONG_MS: Long = 2_000
+
+        /**
+         * Whether [path], a song a friend's phone sent, is in [DOCUMENTS] with an ending that is not [PLAYABLE], or none, so
+         * [read] never lists it. Any other file there (a picture, an .lrc) says true too.
+         */
+        fun notPlayable(path: String): Boolean = path.startsWith(DOCUMENTS) && path.substringAfterLast('.', "").lowercase() !in PLAYABLE
 
         /** What AVAudioFile plays (A-12), by extension, with its MIME type as dupes/DuplicateGrouping.kt lists it. */
         private val PLAYABLE: Map<String, String> = mapOf(
@@ -369,7 +375,8 @@ class FolderSource(
             "aiff" to "audio/aiff",
         )
 
-        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "opus")
+        /** The other song endings, which S-7 lists: those of backup/ImportFormats.kt's AUDIO that are not [PLAYABLE]. */
+        private val NOT_PLAYABLE: Set<String> = setOf("ogg", "oga", "opus", "wma", "ape", "mka", "wv", "mpc", "dsf", "alac", "mp4", "3gp", "amr", "mid", "midi")
 
         private const val LYRICS: String = "lrc"
 
@@ -387,6 +394,6 @@ class FolderSource(
         const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
-        private const val DOCUMENTS: String = "kjb-docs:/"
+        internal const val DOCUMENTS: String = "kjb-docs:/"
     }
 }

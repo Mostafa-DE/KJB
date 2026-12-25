@@ -885,7 +885,7 @@ class UpdatesTest {
     @Test
     fun `the privacy line says KJB asks github_com every hour, and Settings has Check for updates and no switch`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings.xml").readText()
-        val privacy = Regex("""<string name="setup_privacy">(.*?)</string>""").find(strings)!!.groupValues[1]
+        val privacy = Regex("""<string name="setup_privacy_updates">(.*?)</string>""").find(strings)!!.groupValues[1]
         assertTrue(privacy, "github.com every hour" in privacy)
         assertFalse(privacy, "turn that off" in privacy)
         val system = File("src/main/res/values/strings_system.xml").readText()

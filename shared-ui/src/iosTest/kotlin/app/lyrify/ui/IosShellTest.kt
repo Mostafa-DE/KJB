@@ -64,6 +64,7 @@ import app.lyrify.huddle.SocketLink
 import app.lyrify.huddle.SocketPort
 import app.lyrify.huddle.StepOut
 import app.lyrify.library.FolderSource
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -898,7 +899,7 @@ internal class OfflineGraph(
     private val made = run {
         state?.let { keepHuddle(folder, it) }
         if (locked) allow(0u)
-        IosHuddleGraph(folder, "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
+        IosHuddleGraph(folder, folder / "Documents", IosLibraryGraph.graph { folder / "Documents" }, flowOf(Settings()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets)
     }
 
     override val huddle get() = made.huddle
@@ -932,6 +933,7 @@ internal class OfflineGraph(
 
     fun close() = runBlocking {
         made.close()
+        IosLibraryGraph.close()
         FileSystem.SYSTEM.deleteRecursively(folder)
         assertNull(sockets.stray, "a socket was asked for an address that is not the stand-in's")
     }

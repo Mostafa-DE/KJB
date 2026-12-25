@@ -147,19 +147,14 @@ class AccessTest {
     }
 
     @Test
-    fun `the iPhone's Welcome says what leaves it, Huddle too and no update check, and Ready where its music goes`() {
-        // U1g (u-plan.md U2b carry): design.md S-4 on Ready; Welcome's privacy line without github.com. Changed on purpose
-        // (U2h-c council r2): with Android's Huddle sentence, as Huddle and its photos are on there; (r3) without Covers &
-        // tags, which is off there.
+    fun `the iPhone's Ready says where its music goes, and Android's what it is doing`() {
+        // U1g (u-plan.md U2b carry): design.md S-4 on Ready. What Welcome says leaves the phone has its own test, below.
         var grants by mutableStateOf(false)
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides ToastState()) {
                 key(grants) { OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = grants, appName = "KJB", {}, {}, {}, onLeave = {}, {}) }
             }
         }
-        val privacy = compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
-        for (part in listOf("LRCLIB", "MusicBrainz", "ListenBrainz", "Huddle sends what you share with friends through its server, sealed so only their phones can read it.")) assertTrue("$part: $privacy", part in privacy)
-        for (part in listOf("github.com", "Covers & tags", "Cover Art Archive")) assertFalse("$part: $privacy", part in privacy)
         compose.onNodeWithText("Get started").performClick()
         val folder = "Put your music in KJB's folder: open the Files app, tap Browse, pick your phone under Locations, then KJB. Or add songs from Files or your Music app."
         val scanning = "KJB is scanning your music now. Take a short tour, or start listening."
@@ -174,13 +169,47 @@ class AccessTest {
         // Android's own stay as they were.
         grants = true
         compose.waitForIdle()
-        compose.onNode(hasText("github.com every hour", substring = true)).assertExists()
         for (button in listOf("Get started", "Continue", "Not now")) {
             compose.onNodeWithText(button).performClick()
             compose.waitForIdle()
         }
         for (text in listOf(scanning, more)) compose.onNodeWithText(text).assertExists()
         compose.onNodeWithText(folder).assertDoesNotExist()
+    }
+
+    @Test
+    fun `Welcome names only what leaves the phone by the features that are on, and with all of them Android's words as they were`() {
+        val app = uiGraph
+        var on by mutableStateOf(app.features)
+        compose.setContent {
+            val graph = object : UiGraph by app { override val features = on }
+            CompositionLocalProvider(LocalToasts provides ToastState(), LocalUiGraph provides graph) {
+                key(on) { OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = true, appName = "KJB", {}, {}, {}, onLeave = {}, {}) }
+            }
+        }
+        fun said(): String {
+            compose.waitForIdle()
+            return compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        }
+        val all = said()
+        assertEquals(
+            "Only names and lengths leave your phone. Lyrics lookups send the title, artist, album and length to LRCLIB. " +
+                "Covers & tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org. " +
+                "To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz. " +
+                "Huddle sends what you share with friends through its server, sealed so only their phones can read it. " +
+                "While you use KJB, it asks github.com every hour for a newer version.",
+            all,
+        )
+        for ((off, sentence) in listOf(
+            app.features.copy(lyricsLookup = false) to " Lyrics lookups send the title, artist, album and length to LRCLIB.",
+            app.features.copy(coversTags = false) to " Covers & tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org.",
+            app.features.copy(suggestions = false) to " To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz.",
+            app.features.copy(huddle = false) to " Huddle sends what you share with friends through its server, sealed so only their phones can read it.",
+            app.features.copy(updates = false) to " While you use KJB, it asks github.com every hour for a newer version.",
+        )) {
+            on = off
+            assertEquals(all.replace(sentence, ""), said())
+        }
     }
 
     @Test

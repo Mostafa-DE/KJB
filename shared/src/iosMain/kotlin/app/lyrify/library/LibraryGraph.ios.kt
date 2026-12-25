@@ -3,6 +3,7 @@
 package app.lyrify.library
 
 import app.lyrify.downloads.safeStem
+import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
@@ -161,8 +162,16 @@ class IosLibraryGraph internal constructor(val folder: Path, tags: TagReader, se
             }
         }
 
-        /** KJB's Documents folder, which the Files app and Finder show: songs, their .lrc files and [putHint]'s only (design 6.4). */
-        fun documents(): Path = checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
+        /**
+         * The songs, their .lrc files and [putHint]'s of the KJB in [home] (design 6.4): the app's Documents folder, which the
+         * Files app and Finder show, for the phone's own ([IosHuddleGraph.kjbFolder]); for a test's, one inside it, never the
+         * phone's.
+         */
+        fun documents(home: Path = IosHuddleGraph.launchFolder()): Path = if (home == IosHuddleGraph.kjbFolder()) {
+            checkNotNull(NSFileManager.defaultManager.URLForDirectory(NSDocumentDirectory, NSUserDomainMask, null, true, null)?.path).toPath()
+        } else {
+            (home / "Documents").also { FileSystem.SYSTEM.createDirectories(it) }
+        }
     }
 }
 
