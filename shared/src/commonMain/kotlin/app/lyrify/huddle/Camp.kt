@@ -1183,8 +1183,9 @@ sealed interface CampMoment {
  * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
  * making now ([adding]), so their rows read Requested from the tap. The host is [handing] its Camp over while Rule D waits
  * for the answer ([Camp.handOver], S-19): End, Leave and Hand the Camp to are off. An iPhone back from a freeze is
- * [thawing] till its gate opens, its Camp known to go on (F-26); one that ends before that stays so, as it may have ended
- * in the freeze.
+ * [thawing] till its gate opens, its Camp known to go on (F-26), but not a host no member can have taken over from yet; one
+ * that ends before that stays so, as it may have ended in the freeze. So does a host frozen while [handing]: its Camp went
+ * to the other phone then.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -3305,7 +3306,8 @@ class Camp(
      * alone (a doze) moves no timer. Then the socket from before the freeze is dropped, and the gate closed with its own
      * sync, again each [GATE_RETRY_MS] and at once on a network change till one answers. A freeze while a gate is still
      * closed replaces it, so only the newest gate's own sync opens it. A host's gate holds its sends only once its last send
-     * is [WAITING_MS] old; younger, no member can have taken over yet.
+     * is [WAITING_MS] old; younger, no member can have taken over yet. One that holds after a freeze sets [CampView.thawing].
+     * Also first as a message comes ([received]) and on an iPhone's Camp log's look ([watchCamp]).
      */
     internal suspend fun gapCheck(thawed: Boolean = false) {
         val gap = resumeGapMs ?: return
@@ -3331,7 +3333,7 @@ class Camp(
                 }
             }
             this.gate = gate
-            if (moved) _view.update { it.copy(thawing = true) }
+            if (moved && gate.holds) _view.update { it.copy(thawing = true) }
             handing?.let {
                 it.thawed = true
                 it.synced = false
@@ -3357,10 +3359,7 @@ class Camp(
                                 handing?.synced = true
                                 scope.launch { handed() }
                             }
-                            !gate.holds -> {
-                                this@Camp.gate = null
-                                _view.update { it.copy(thawing = false) }
-                            }
+                            !gate.holds -> this@Camp.gate = null
                             boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
                             else -> gate.until = boot + WAITING_MS
                         }
@@ -3497,6 +3496,8 @@ class Camp(
     }
 
     override suspend fun received(friend: Friend, message: Message) {
+        // Off the socket from before a freeze it is no news of now.
+        gapCheck()
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
@@ -3546,6 +3547,11 @@ class Camp(
             if (back) {
                 tookOver = false
                 dropHanding()
+                // Its sync answered, it only waited for a late invite, as a host ([tick]).
+                if (gate?.until != null) {
+                    gate = null
+                    _view.update { it.copy(thawing = false) }
+                }
                 // No longer writing this Camp: a car pick still reading loses its token, as stop() does.
                 picking?.cancel()
                 picks++
@@ -5260,8 +5266,6 @@ class Camp(
 
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
-        // Ended by what came before the first gap check since a freeze.
-        if (resumeGapMs?.let(::frozen) == true) _view.update { it.copy(thawing = true) }
         gate = null
         dropHanding()
         keptAsks.clear()
