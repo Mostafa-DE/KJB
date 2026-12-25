@@ -736,6 +736,27 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a place the person went to before the read stays theirs as the song starts anew by its new path`() = runTest {
+        var now = long
+        val (run, disk) = drivingUnread(halfWay.copy(ids = mapOf(long.path to 101L))) { now }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { run.extras.followLibrary(library) }
+        run.start(long)
+        run.port.positionMs = 300_000
+        run.driver.seeked(300_000)
+        run.pausedAt(300_000)
+        // The queue's song is replaced by the one at the new path, and taken back to where it was.
+        library.value = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+        now = long.copy(song = movedFile.ref)
+        run.start(now)
+        run.port.positionMs = 300_000
+        run.driver.seeked(300_000)
+        read(run, disk)
+        assertEquals(300_000L, run.port.positionMs)
+        assertEquals(mapOf(movedFile.path to 300_000L), disk.stored.places)
+    }
+
+    @Test
     fun `a song the library lacks keeps its place as others start`() = runTest {
         val (run, disk) = drivingUnread(SongState())
         backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
