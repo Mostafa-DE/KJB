@@ -114,6 +114,7 @@ import app.lyrify.sharedui.ob_ready_title
 import app.lyrify.sharedui.ob_skip_tour
 import app.lyrify.sharedui.ob_take_tour
 import app.lyrify.sharedui.ob_welcome_text
+import app.lyrify.sharedui.ob_welcome_text_no_lookup
 import app.lyrify.sharedui.open_app_info
 import app.lyrify.sharedui.setup_continue
 import app.lyrify.sharedui.setup_done
@@ -340,10 +341,10 @@ private fun Welcome(title: FocusRequester, appName: String) {
     val name = with(LocalDensity.current) { (NAME_SIZE * shrink).toSp() }
     Text(appName, style = NameText.copy(fontSize = name, lineHeight = name * 1.05f), modifier = Modifier.screenTitle(title).testTag(SETUP_WELCOME_TAG).padding(top = 4.dp))
     Text(stringResource(Res.string.setup_intro), style = SubText, color = colors.onSurfaceVariant, modifier = Modifier.offset(y = (-8).dp))
-    Text(stringResource(Res.string.ob_welcome_text), style = BodyText)
     val features = LocalUiGraph.current.features
+    Text(stringResource(if (features.lyricsLookup) Res.string.ob_welcome_text else Res.string.ob_welcome_text_no_lookup), style = BodyText)
     val leaves = listOfNotNull(
-        Res.string.setup_privacy,
+        Res.string.setup_privacy.takeIf { features.lyricsLookup },
         Res.string.setup_privacy_lyrics.takeIf { features.lyricsLookup },
         Res.string.setup_privacy_covers.takeIf { features.coversTags },
         Res.string.setup_privacy_similar.takeIf { features.suggestions },

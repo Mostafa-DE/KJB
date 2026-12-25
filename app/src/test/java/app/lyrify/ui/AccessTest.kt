@@ -189,7 +189,7 @@ class AccessTest {
         }
         fun said(): String {
             compose.waitForIdle()
-            return compose.onNode(hasText("Only names and lengths leave your phone.", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+            return compose.onNode(hasText("Only names and lengths leave your phone.", substring = true) or hasText("Covers & tags sends", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
         }
         val all = said()
         assertEquals(
@@ -201,7 +201,7 @@ class AccessTest {
             all,
         )
         for ((off, sentence) in listOf(
-            app.features.copy(lyricsLookup = false) to " Lyrics lookups send the title, artist, album and length to LRCLIB.",
+            app.features.copy(lyricsLookup = false) to "Only names and lengths leave your phone. Lyrics lookups send the title, artist, album and length to LRCLIB. ",
             app.features.copy(coversTags = false) to " Covers & tags sends album titles, artists, song titles, track counts and lengths to MusicBrainz, and gets covers from the Cover Art Archive and archive.org.",
             app.features.copy(suggestions = false) to " To find similar artists, KJB sends the names of artists you play to MusicBrainz and their ids to ListenBrainz.",
             app.features.copy(huddle = false) to " Huddle sends what you share with friends through its server, sealed so only their phones can read it.",
@@ -210,6 +210,23 @@ class AccessTest {
             on = off
             assertEquals(all.replace(sentence, ""), said())
         }
+    }
+
+    @Test
+    fun `Welcome says KJB finds music and saves lyrics only where it looks lyrics up`() {
+        val app = uiGraph
+        var lookup by mutableStateOf(true)
+        compose.setContent {
+            val graph = object : UiGraph by app { override val features get() = app.features.copy(lyricsLookup = lookup) }
+            CompositionLocalProvider(LocalToasts provides ToastState(), LocalUiGraph provides graph) {
+                key(lookup) { OnboardingScreen(Access(notifications = false, allFiles = true), setupDone = false, grants = true, appName = "KJB", {}, {}, {}, onLeave = {}, {}) }
+            }
+        }
+        fun said() = compose.onNode(hasText("KJB plays your songs", substring = true)).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        assertEquals("KJB plays your songs and shows the lyrics as they are sung. It finds your music, saves lyrics next to each song, and keeps working in the background.", said())
+        lookup = false
+        compose.waitForIdle()
+        assertEquals("KJB plays your songs and shows their lyrics as they are sung. Add your music, make playlists, and listen with friends in Huddle.", said())
     }
 
     @Test
