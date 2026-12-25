@@ -52,6 +52,8 @@ import app.lyrify.sharedui.add_left_out
 import app.lyrify.sharedui.add_lyrics
 import app.lyrify.sharedui.add_more
 import app.lyrify.sharedui.add_no_room
+import app.lyrify.sharedui.add_no_room_message
+import app.lyrify.sharedui.add_no_room_rest
 import app.lyrify.sharedui.add_none
 import app.lyrify.sharedui.add_not_playable
 import app.lyrify.sharedui.add_open_settings
@@ -133,13 +135,18 @@ internal fun AddMusicSheet(
     LaunchedEffect(adding, unread) {
         if (adding !is Adding.Ended || shown) return@LaunchedEffect
         val left = adding.imported
-        val leftOut = left.noRoom + left.notPlayable.size + left.failed.size
+        val leftOut = left.noRoom?.let { it + left.notPlayable.size + left.failed.size }
         val came = when {
             left.songs.isNotEmpty() -> getPluralString(Res.plurals.add_added, left.songs.size, plainNumber(left.songs.size.toLong()))
             left.lyrics > 0 -> getPluralString(Res.plurals.add_lyrics, left.lyrics, plainNumber(left.lyrics.toLong()))
+            left.alreadyThere.isNotEmpty() -> getPluralString(Res.plurals.add_there, left.alreadyThere.size, plainNumber(left.alreadyThere.size.toLong()))
             else -> getString(Res.string.add_none)
         }
-        val text = if (leftOut == 0) came else getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
+        val text = when (leftOut) {
+            null -> getString(Res.string.add_no_room_message)
+            0 -> came
+            else -> getString(Res.string.add_left_out, came, plainNumber(leftOut.toLong()))
+        }
         if (toasts.show(Toast(text, glyph(Glyph.LIBRARY_MUSIC), action = getString(Res.string.add_details)))) {
             details = true
         } else if (!shown && leftOut == 0) {
@@ -307,7 +314,7 @@ private fun EndedSheet(ended: Adding.Ended, onDismiss: () -> Unit) {
         if (ended.stopped) Fact(glyph(Glyph.INFO), stringResource(Res.string.add_stopped))
         if (lyrics > 0) Fact(glyph(Glyph.LYRICS), pluralStringResource(Res.plurals.add_lyrics, lyrics, plainNumber(lyrics.toLong())))
         if (there.isNotEmpty()) Fact(glyph(Glyph.CHECK_CIRCLE), pluralStringResource(Res.plurals.add_there, there.size, plainNumber(there.size.toLong())))
-        if (noRoom > 0) Fact(glyph(Glyph.ERROR), pluralStringResource(Res.plurals.add_no_room, noRoom, plainNumber(noRoom.toLong())))
+        if (noRoom == null) Fact(glyph(Glyph.ERROR), stringResource(Res.string.add_no_room_rest)) else if (noRoom > 0) Fact(glyph(Glyph.ERROR), pluralStringResource(Res.plurals.add_no_room, noRoom, plainNumber(noRoom.toLong())))
         LeftOut(Res.plurals.add_not_playable, notPlayable)
         LeftOut(Res.plurals.add_failed, failed)
     }

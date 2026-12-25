@@ -43,6 +43,9 @@
         <item quantity="one">No room for %1$s more. Free up some space, then add it again.</item>
         <item quantity="other">No room for %1$s more. Free up some space, then add them again.</item>
     </plurals>
+    <!-- When nobody knows how many: a message, then the line in the sheet -->
+    <string name="add_no_room_message">No room for everything</string>
+    <string name="add_no_room_rest">No room for everything. Free up some space, then add the rest again.</string>
     <plurals name="add_not_playable">
         <item quantity="one">KJB can't play this kind of file:</item>
         <item quantity="other">KJB can't play these kinds of files:</item>

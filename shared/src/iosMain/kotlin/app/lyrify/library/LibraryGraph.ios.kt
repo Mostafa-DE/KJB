@@ -168,7 +168,7 @@ class IosLibraryGraph internal constructor(
                     writeUtf8("KJB plays the songs you put in this folder. Lyrics go next to their song, in a .lrc file with the same name.\n")
                 }
             } catch (_: IOException) {
-                // safe: the next start tries again, but on a full phone the file may stay, empty; its name says it all
+                // safe: the next start tries again, unless a full phone left the file empty: then it stays so, and its name says it all
             }
         }
 

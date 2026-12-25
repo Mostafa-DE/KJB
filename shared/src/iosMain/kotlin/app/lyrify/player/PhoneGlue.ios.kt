@@ -67,8 +67,8 @@ internal interface BackgroundTasks {
     val leftSeconds: Double
 }
 
-private object AppTasks : BackgroundTasks {
-    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName("player", expired)
+internal class AppTasks(private val name: String) : BackgroundTasks {
+    override fun begin(expired: () -> Unit): ULong = UIApplication.sharedApplication.beginBackgroundTaskWithName(name, expired)
 
     override fun end(task: ULong) = UIApplication.sharedApplication.endBackgroundTask(task)
 
@@ -78,7 +78,7 @@ private object AppTasks : BackgroundTasks {
 /** [Phone] over AVAudioSession and [tasks]; [expired] is called as iOS ends the task early. Main thread only. */
 internal class IosPhone(
     private val expired: () -> Unit,
-    private val tasks: BackgroundTasks = AppTasks,
+    private val tasks: BackgroundTasks = AppTasks("player"),
     private val nowMs: () -> Long = { sinceBootNanos() / 1_000_000 },
 ) : Phone {
     private val session = AVAudioSession.sharedInstance()

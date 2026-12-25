@@ -2,6 +2,7 @@
 
 package app.lyrify.library
 
+import app.lyrify.player.BackgroundTasks
 import app.lyrify.player.fixture
 import app.lyrify.player.wav
 import app.lyrify.settings.Settings
@@ -340,17 +341,20 @@ class MusicImportIosTest {
 
     @Test
     fun `an export that fails just as it is stopped is not tried another way`() = runBlocking {
-        val tried = mutableListOf<String>()
-        val running = launch {
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") { session ->
-                tried += session.presetName
-                currentCoroutineContext().cancel()
-                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+        // One that iOS cut off would run once more the same way.
+        for (code in listOf(AVErrorUnknown, AVErrorOperationInterrupted)) {
+            val tried = mutableListOf<String>()
+            val running = launch {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") { session ->
+                    tried += session.presetName
+                    currentCoroutineContext().cancel()
+                    NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
+                }
             }
-        }
-        withTimeout(10.seconds) { running.join() }
+            withTimeout(10.seconds) { running.join() }
 
-        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+            assertEquals(listOf(AVAssetExportPresetPassthrough), tried, "$code")
+        }
     }
 
     @Test
@@ -453,11 +457,51 @@ class MusicImportIosTest {
         listed(1)
     }
 
+    @Test
+    fun `no room for a folder that was picked is told without a number`() = runBlocking<Unit> {
+        listOf("Wren/01.mp3", "Wren/02.mp3").forEach { write("files/$it") }
+        val (kite, lantern) = listOf("Kite.mp3", "Paper Lantern.mp3").map { write("files/$it") }
+        val wren = NSURL.fileURLWithPath("$temporary/files/Wren")
+        // The folder has no room itself, or comes after a song that had none.
+        for ((full, urls) in listOf("Wren" to listOf(kite, wren, lantern), "Paper Lantern.mp3" to listOf(kite, lantern, wren))) {
+            val import = MusicImport(graph, fetch = { if (it.lastPathComponent == full) throw NoRoomException() }) { {} }
+            val imported = import.files(urls)
+
+            assertNull(imported.noRoom, full)
+            assertEquals(listOf(SongRef("kjb-docs:/Kite.mp3")), imported.songs + imported.alreadyThere, full)
+            assertEquals(emptyList(), imported.failed + imported.notPlayable, full)
+        }
+    }
+
+    @Test
+    fun `time that iOS ends before it is kept is given back too and only once`() {
+        for (early in listOf(true, false)) {
+            val ended = mutableListOf<ULong>()
+            val giveBack = backgroundTime(object : BackgroundTasks {
+                override fun begin(expired: () -> Unit): ULong {
+                    if (early) expired()
+                    return 7uL
+                }
+
+                override fun end(task: ULong) {
+                    ended += task
+                }
+
+                override val leftSeconds = 0.0
+            })
+            assertEquals(if (early) listOf(7uL) else emptyList(), ended)
+            giveBack()
+            assertEquals(listOf(7uL), ended)
+        }
+    }
+
     /** What a picker gives: it can be read only while [opens] is over 0. */
     private class Pick(path: String) : NSURL(fileURLWithPath = path) {
         var opens = 0
+        var opened = 0
 
         override fun startAccessingSecurityScopedResource(): Boolean {
+            opened++
             opens++
             return true
         }
@@ -479,6 +523,7 @@ class MusicImportIosTest {
         import.addFiles(listOf(second))
         assertEquals(1, openAtStart.first())
         assertEquals(1 to 0, first.opens to second.opens)
+        assertEquals(1, second.opened, "closed as it was never opened")
         go.complete(Unit)
 
         assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())

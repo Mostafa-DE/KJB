@@ -166,6 +166,32 @@ class AddMusicIosTest {
     }
 
     @Test
+    fun `songs that were all here already are told of in the message`() = runComposeUiTest {
+        open = false
+        show()
+        adding = Adding.Ended(nothing.copy(alreadyThere = List(5) { SongRef("kjb-docs:/$it.mp3") }), stopped = false)
+        await("5 songs were here already")
+        mainClock.advanceTimeBy(10_000)
+        waitForIdle()
+        assertEquals(listOf("seen"), told)
+
+        adding = Adding.Ended(nothing.copy(alreadyThere = listOf(SongRef("kjb-docs:/Kite.mp3")), failed = listOf("Rook.mp3")), stopped = false)
+        await("1 song was here already, 1 left out")
+    }
+
+    @Test
+    fun `no room for songs nobody could count is told without a number`() = runComposeUiTest {
+        open = false
+        show()
+        adding = Adding.Ended(nothing.copy(songs = listOf(SongRef("kjb-docs:/Kite.mp3")), failed = listOf("Rook.mp3"), noRoom = null), stopped = false)
+        await("No room for everything")
+        onNodeWithText("Details").performClick()
+        await("No room for everything. Free up some space, then add the rest again.")
+        onNodeWithText("Added 1 song").assertExists()
+        assertEquals(emptyList(), told)
+    }
+
+    @Test
     fun `a stopped import keeps its count while its step fades out`() = runComposeUiTest {
         adding = Adding.Running(12, 40)
         show()
