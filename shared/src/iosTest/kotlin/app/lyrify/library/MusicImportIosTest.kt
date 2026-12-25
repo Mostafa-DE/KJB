@@ -12,7 +12,9 @@ import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.get
 import kotlinx.cinterop.objcPtr
+import kotlinx.cinterop.pointed
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
@@ -29,6 +31,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileSystem
 import okio.IOException
 import okio.Path
+import platform.AVFAudio.AVAudioFile
+import platform.AVFAudio.AVAudioPCMBuffer
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
 import platform.AVFoundation.AVAssetExportSession
@@ -40,6 +44,8 @@ import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
 import platform.AVFoundation.AVErrorUnknown
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVURLAsset
+import platform.AVFoundation.metadata
+import platform.CoreAudioTypes.kAudioFormatLinearPCM
 import platform.Foundation.NSCocoaErrorDomain
 import platform.Foundation.NSDate
 import platform.Foundation.NSError
@@ -289,6 +295,74 @@ class MusicImportIosTest {
         assertEquals("Tide Bell, Wren, Tides, null, 3, 1, 1999, Rock", song.run { "$title, $artist, $album, $albumArtist, $track, $disc, $year, $genre" })
     }
 
+    @Test
+    fun `a WAV and an AIFF are passed on whole with their tags and picture and lyrics`() = runBlocking<Unit> {
+        val comet = tagged / "paper-comet-v23.mp3"
+        val tag = FileSystem.SYSTEM.read(comet) { readByteArray(995) }
+        val frames = 88_211
+        val made = listOf(16, 24).flatMap { bits ->
+            val audio = Random(bits).nextBytes(frames * bits / 4)
+            listOf("$bits.wav" to TagFixtures.wav(audio = audio, bits = bits, id3 = tag), "$bits.aiff" to TagFixtures.aiff(audio = audio, bits = bits, id3 = tag))
+        }.onEach { (name, bytes) -> FileSystem.SYSTEM.write(temporary / name) { write(bytes) } }.map { it.first }
+
+        val import = import()
+        import.addSongs(made.mapIndexed { id, name -> MusicAppSong(id.toULong(), name, "Wren", 2_000, NSURL.fileURLWithPath("$temporary/$name")) })
+        assertEquals(Adding.Ended(Imported(made.map { SongRef("kjb-docs:/Wren - $it.m4a") }, emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+        val listed = listed(made.size).associateBy { it.path }
+
+        for (name in made) {
+            val file = temporary / "library/Wren - $name.m4a"
+            val song = (AvTagReader().read(file, listed.getValue("kjb-docs:/Wren - $name.m4a"), 10_000) as TagsRead.Read).song
+            assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions, Mira Solen, 1, 2021", song.run { "$title, $artist, $album, $albumArtist, $track, $year" }, name)
+            assertContentEquals(assertNotNull(AvTagReader().artwork(comet)), AvTagReader().artwork(file), name)
+            assertEquals(assertNotNull(EmbeddedLyrics.read(comet)), EmbeddedLyrics.read(file), name)
+
+            val (format, samples) = heard(file)
+            assertEquals(kAudioFormatLinearPCM, format, name)
+            assertEquals(frames, samples.size, name)
+            assertContentEquals(heard(temporary / name).second, samples, name)
+
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren")
+            assertEquals(assertNotNull(PayloadHash.of(file)), PayloadHash.of(temporary / "$name.m4a"), name)
+        }
+    }
+
+    /** The format of the file at [path] and its left channel to the end, opened as the player opens it. */
+    private fun heard(path: Path): Pair<UInt?, FloatArray> {
+        val file = AVAudioFile(forReading = NSURL.fileURLWithPath(path.toString()), error = null)
+        val buffer = AVAudioPCMBuffer(pCMFormat = file.processingFormat, frameCapacity = 8_192u)
+        var samples = floatArrayOf()
+        while (file.framePosition < file.length && file.readIntoBuffer(buffer, null) && buffer.frameLength > 0u) {
+            val left = assertNotNull(buffer.floatChannelData?.get(0))
+            samples += FloatArray(buffer.frameLength.toInt()) { left[it] }
+        }
+        return file.fileFormat.streamDescription?.pointed?.mFormatID to samples
+    }
+
+    @Test
+    fun `a WAV without tags gets the Music app's title and artist`() = runBlocking<Unit> {
+        val import = import()
+        import.addSongs(listOf(MusicAppSong(7u, "Tide Bell", "Wren", 2_000, NSURL.fileURLWithPath(fixture("first-48-mono.wav").toString()))))
+
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Wren - Tide Bell.m4a")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+        val song = (AvTagReader().read(temporary / "library/Wren - Tide Bell.m4a", listed(1).single(), 10_000) as TagsRead.Read).song
+        assertEquals("Tide Bell, Wren, null, null, null, null", song.run { "$title, $artist, $album, $albumArtist, $track, $year" })
+    }
+
+    @Test
+    fun `an M4A that iOS passes on is given no tags and its own aren't read`() = runBlocking<Unit> {
+        var read = false
+        val given = mutableListOf<Pair<String, List<*>?>>()
+        MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a", "Tide Bell", "Wren", reader = { opened -> read = true; AvTagReader { opened } }) { session ->
+            given += session.presetName to session.metadata
+            null
+        }
+
+        assertEquals(listOf(AVAssetExportPresetPassthrough), given.map { it.first })
+        assertTrue(given.single().second.isNullOrEmpty(), "${given.single().second}")
+        assertFalse(read)
+    }
+
     /** The comet's audio, from between its ID3v2 and its ID3v1 tag, in a file with [frames] for its tag. */
     private fun cometWith(name: String, frames: ByteArray): Path = (temporary / name).also { path ->
         val audio = FileSystem.SYSTEM.read(tagged / "paper-comet-v23.mp3") { readByteArray() }.let { it.copyOfRange(995, it.size - 128) }
@@ -378,31 +452,37 @@ class MusicImportIosTest {
     @Test
     fun `an export stopped just as the first way fails doesn't read the tags`() = runBlocking {
         var read = false
+        val tried = mutableListOf<String>()
         val running = launch {
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> read = true; AvTagReader { opened } }) {
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> read = true; AvTagReader { opened } }) { session ->
+                tried += session.presetName
                 currentCoroutineContext().cancel()
                 NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
             }
         }
-        withTimeout(10.seconds) { running.join() }
+        withTimeout(30.seconds) { running.join() }
 
         assertTrue(running.isCancelled)
+        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
         assertFalse(read)
     }
 
     @Test
     fun `an export stopped while the tags are read is not begun`() = runBlocking {
-        val tried = mutableListOf<String>()
-        val running = launch {
-            val stopped = currentCoroutineContext()
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "paper-comet-v23.mp3").toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> AvTagReader({ _, told -> stopped.cancel(); told() }) { opened } }) { session ->
-                tried += session.presetName
-                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+        // A WAV's are read before it is passed on.
+        for ((from, begun) in mapOf(tagged / "paper-comet-v23.mp3" to listOf(AVAssetExportPresetPassthrough), fixture("first-48-mono.wav") to emptyList())) {
+            val tried = mutableListOf<String>()
+            val running = launch {
+                val stopped = currentCoroutineContext()
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath(from.toString()), options = null), temporary / "Tide Bell.m4a", reader = { opened -> AvTagReader({ _, told -> stopped.cancel(); told() }) { opened } }) { session ->
+                    tried += session.presetName
+                    NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorOperationNotSupportedForAsset, null)
+                }
             }
-        }
-        withTimeout(10.seconds) { running.join() }
+            withTimeout(10.seconds) { running.join() }
 
-        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+            assertEquals(begun, tried, from.name)
+        }
     }
 
     @Test
