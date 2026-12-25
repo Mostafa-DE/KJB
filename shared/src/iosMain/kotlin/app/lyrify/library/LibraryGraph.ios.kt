@@ -98,6 +98,7 @@ class IosLibraryGraph internal constructor(
         move = ::moveWithoutReplacing,
         originOf = ::originOf,
         keepOrigin = ::keepOrigin,
+        log = phoneLog,
     )
 
     val repository = LibraryRepository(
@@ -152,7 +153,7 @@ class IosLibraryGraph internal constructor(
         val gone = deleted?.songs.orEmpty().map { it.path }.toSet()
         if (gone.isNotEmpty()) {
             withContext(Dispatchers.Main) { player.trashed(gone) }
-            playlists.forget(gone)
+            if (!playlists.forget(gone)) phoneLog("delete: the playlists aren't saved")
         }
         repository.refresh()
         deleted

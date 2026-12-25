@@ -204,22 +204,23 @@ class PlayerExtrasUi internal constructor(
     /**
      * P2's routes of the player's "⋯" and the sleep chip, Share's, and Move to trash (the song sheet's own dialogs, then
      * the phone's: the song playing gives way to the next once it is in the trash); false for a route it does not fill.
-     * [names]: "Show file names"; [lyrics]: what the song's lyrics can be shared as.
+     * [names]: "Show file names"; [lyrics]: what the song's lyrics can be shared as; [about]: whose song the rows that take
+     * one mean, the one the "⋯" was opened on though the next plays by now ([ui]).
      */
-    fun route(route: PlayerRoute, ui: PlayerUi, names: LibrarySettings, lyrics: LyricsShare?): Boolean {
-        val song = ui.song?.ref ?: ui.item.song
+    fun route(route: PlayerRoute, ui: PlayerUi, names: LibrarySettings, lyrics: LyricsShare?, about: PlayerUi = ui): Boolean {
+        val song = about.ref()
         when (route) {
-            PlayerRoute.ADD_TO -> songSheets.show(OpenSheet.AddTo(listOf(song), null, ui.song?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/')))
+            PlayerRoute.ADD_TO -> songSheets.show(OpenSheet.AddTo(listOf(song), null, about.song?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/')))
             PlayerRoute.SONG_INFO -> {
                 graph.songOpened(song.path)
                 songSheets.show(OpenSheet.Info(song))
             }
             PlayerRoute.MAKE_TONE -> songSheets.show(OpenSheet.MakeTone(song))
             PlayerRoute.CUT -> songSheets.show(OpenSheet.Cut(song))
-            PlayerRoute.SHARE -> scope.launch { toasts.say(graph.shareSheet.shareSongs(listOfNotNull(ui.song)) { displayTitle(it, names) }) }
+            PlayerRoute.SHARE -> scope.launch { toasts.say(graph.shareSheet.shareSongs(listOfNotNull(about.song)) { displayTitle(it, names) }) }
             PlayerRoute.SHARE_LYRICS -> lyrics?.let { songSheets.show(OpenSheet.ShareLyrics(song, it == LyricsShare.SYNCED)) }
             PlayerRoute.SEND -> songSheets.show(OpenSheet.SendTo(listOf(song), CardKind.SONG))
-            PlayerRoute.MOVE_TO_TRASH -> ui.song?.let { songSheets.show(OpenSheet.Trash(listOf(it.ref))) }
+            PlayerRoute.MOVE_TO_TRASH -> about.song?.let { songSheets.show(OpenSheet.Trash(listOf(it.ref))) }
             PlayerRoute.SPEED -> open = ExtrasSheet.SPEED
             PlayerRoute.SLEEP -> open = ExtrasSheet.SLEEP
             PlayerRoute.REPEAT_PART -> togglePart(ui)

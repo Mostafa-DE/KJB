@@ -449,7 +449,7 @@ sealed interface OpenSheet {
     @Serializable @SerialName("newPlaylist")
     data class NewPlaylist(val songs: List<SongRef>) : OpenSheet
 
-    /** KJB's "Move to trash?"; the phone's own dialog follows. */
+    /** KJB's "Move to trash?"; the phone's own dialog follows, where it has a trash. */
     @Serializable @SerialName("trash")
     data class Trash(val songs: List<SongRef>) : OpenSheet
 
