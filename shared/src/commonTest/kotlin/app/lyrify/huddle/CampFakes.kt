@@ -496,13 +496,18 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         scope.runCurrent()
     }
 
-    /** [name]'s sends post their cards as Huddle.send does: each held [Huddle.UNDO_MS], then posted on its own. */
+    /**
+     * [name]'s sends post their cards as Huddle.send does: each held [Huddle.UNDO_MS], then posted on its own, its file named
+     * by the song's hash as SongFiles names it.
+     */
     fun cards(name: String) {
         val phone = phones.getValue(name)
         phone.files.cards = { friendId, card ->
             scope.backgroundScope.launch {
                 delay(Huddle.UNDO_MS)
-                phone.link.post(friendId) { id, at -> Message.Share(id, at, card) }
+                val file = card.file!!
+                val hash = phone.player.mine.entries.first { it.value.path == file.hash }.key
+                phone.link.post(friendId) { id, at -> Message.Share(id, at, card.copy(file = file.copy(hash = hash))) }
             }
         }
     }

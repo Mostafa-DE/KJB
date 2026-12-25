@@ -3985,7 +3985,7 @@ class CampTest {
             val sent = { net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() } }
             assertEquals(listOf("f-kit", "f-auk"), sent())
             wait(Huddle.UNDO_MS)
-            assertEquals(1, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the first card taken")
+            assertEquals(1, kit.files.fetched.count { it.first.hash == "h-lantern" }, "the first card taken")
             kit.files.here["h-lantern"] = SongRef("$SONG_FILE_SCHEME://file-lantern")
 
             kit.link.online = heard
@@ -4001,7 +4001,7 @@ class CampTest {
             assertEquals(2, net.signals(CampSignalType.NEED, to = "wren").count { it.from == "kit" }, "asked anew")
             assertEquals(listOf("f-kit", "f-auk", "f-kit"), sent(), "the leave heard: $heard")
             wait(Huddle.UNDO_MS)
-            assertEquals(2, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the second card taken, the leave heard: $heard")
+            assertEquals(2, kit.files.fetched.count { it.first.hash == "h-lantern" }, "the second card taken, the leave heard: $heard")
             net["wren"].camp.end()
             runCurrent()
         }
@@ -4012,7 +4012,7 @@ class CampTest {
         val net = camped(members = listOf("kit", "auk")) { it.cards("wren") }
         val kit = net["kit"]
         wait(Huddle.UNDO_MS)
-        assertEquals(1, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the first card taken")
+        assertEquals(1, kit.files.fetched.count { it.first.hash == "h-lantern" }, "the first card taken")
         kit.link.online = false
         assertTrue(kit.camp.leave())
         wait(1_000)
@@ -4029,7 +4029,7 @@ class CampTest {
         assertEquals(1, net.signals(CampSignalType.JOIN, to = "wren").count { it.from == "kit" }, "the host heard their first JOIN alone")
         assertEquals(listOf("f-kit", "f-auk", "f-kit"), net["wren"].files.sent.filter { it.first == lanternCopy }.map { it.second.single() }, "asked for again and sent again")
         wait(Huddle.UNDO_MS)
-        assertEquals(2, kit.files.fetched.count { it.first.hash == lanternCopy.path }, "the second card taken")
+        assertEquals(2, kit.files.fetched.count { it.first.hash == "h-lantern" }, "the second card taken")
     }
 
     @Test
@@ -4264,6 +4264,26 @@ class CampTest {
         net["kit"].camp.received(friendOf("auk"), Message.Share("card-auk", 1, Card(CardKind.SONG, listOf(lantern))))
         wait(Camp.NEED_AGAIN_MS)
         assertEquals(2, asked(net))
+    }
+
+    @Test
+    fun `a member back from a freeze reads what came meanwhile before it asks for a song again`() = runTest {
+        for (lost in listOf(0, 1)) {
+            val net = camped(members = listOf("kit"), iphones = setOf("kit")) {
+                it.cards("wren")
+                it["wren"].files.sendsLost = lost
+            }
+            assertEquals(1, asked(net))
+            net.freeze("kit")
+            wait(2 * Camp.NEED_AGAIN_MS)
+            net.thaw("kit")
+            wait(3_000)
+            assertEquals(1 + lost, asked(net), "$lost cards lost")
+            wait(Huddle.UNDO_MS)
+            assertEquals(listOf("h-lantern"), net["kit"].files.fetched.map { it.first.hash }, "$lost cards lost")
+            wait(5 * Camp.NEED_AGAIN_MS)
+            assertEquals(1 + lost, asked(net), "$lost cards lost")
+        }
     }
 
     @Test
