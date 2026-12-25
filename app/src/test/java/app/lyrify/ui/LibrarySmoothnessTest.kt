@@ -1650,14 +1650,15 @@ class LibrarySmoothnessTest {
     @Test
     fun foldersIndexGoesByItsFoldersUnlessItHasMoreSongsInNone() {
         val foldered = ('A'..'Z').flatMap { letter -> (1..4).map { n -> songs.first().copy(ref = SongRef("/storage/emulated/0/$letter $n/Tide.mp3"), folder = "$letter $n/") } }
-        foldersTab(foldered + loose(songs.last()))
+        // Thirty songs under the folders: a strip that counted them as folders would land seven letters past M.
+        foldersTab(foldered + (1..30).map { loose(made("Kit made-up song $it")) })
         // The strip's stops are # and A to Z: the 13th is M's.
         val strip = onScreen and hasContentDescription(sharedWords("index_strip"))
         compose.waitUntil(10_000) { compose.onAllNodes(strip).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(13f) }
         compose.waitUntil("M's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("M 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(26f) }
-        compose.waitUntil("the song in no folder is under Z's", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Kit made-up song 5,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil("the songs in no folder are under Z's", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Kit made-up song 1,", substring = true)).fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
