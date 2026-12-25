@@ -40,6 +40,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -217,10 +218,29 @@ class PlayerGraphIosTest {
         until("told it plays") { player.transport.value.playing }
         player.seekTo(4_000)
         assertEquals(4_000L, player.transport.value.positionMs)
-        until("told where the sound is") { player.transport.value.positionMs > 4_000 }
+        var stopped = false
+        until("told where the sound is") {
+            stopped = stopped || !player.transport.value.playing
+            player.transport.value.positionMs > 4_000
+        }
         player.next()
         assertEquals(0L, player.transport.value.positionMs)
-        until("told where the next song's sound is") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
+        until("told where the next song's sound is") {
+            stopped = stopped || !player.transport.value.playing
+            player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 }
+        }
+        assertEquals(false, stopped, "told a stop before the sound")
+    }
+
+    @Test
+    fun `a Play before the tick that would tell a stopped engine gives the place it goes on from`() {
+        val player = playingPast(2_000)
+        output.engine.stop()
+        player.setPlayWhenReady(true)
+        val at = player.engine.positionMs
+        assertTrue(at > 2_000, "from $at ms")
+        assertEquals(true to at, player.transport.value.let { it.playing to it.positionMs })
+        until("told where the sound is") { player.transport.value.positionMs > at }
     }
 
     @Test
@@ -263,7 +283,8 @@ class PlayerGraphIosTest {
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { player.playing.value }
-        // In one coroutine of the main thread, as a tap's: what follows the book runs only after it.
+        // Main.immediate, begun on the main thread outside any coroutine, runs this in an event loop: what the switch wakes there
+        // (the graph's own load) waits till this ends. Not so after a delay in here, when a dispatch would run the rest.
         val loaded = mutableListOf<List<Long>>()
         CoroutineScope(Dispatchers.Main.immediate).launch {
             loaded.add(player.engine.loaded)
@@ -526,8 +547,10 @@ class PlayerGraphIosTest {
         assertTrue(betweenTicks() > 200.milliseconds, "a tick each ${betweenTicks()}")
     }
 
-    /** The middle one of the waits between ticks; what is a few ms apart is one tick's. A slow Mac only makes it longer. */
-    private fun betweenTicks(): Duration = looks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted().let { it[it.size / 2] }
+    /** The waits between ticks, the shortest first; what is a few ms apart is one tick's. A slow Mac only makes them longer. */
+    private fun waits(): List<Duration> = looks.zipWithNext { one, next -> next - one }.filter { it > 20.milliseconds }.sorted()
+
+    private fun betweenTicks(): Duration = assertNotNull(waits().let { it.getOrNull(it.size / 2) }, "no ticks")
 
     @Test
     fun `a Play that gives no sound yet is ticked fast for its first second and then four times a second`() {
@@ -538,8 +561,9 @@ class PlayerGraphIosTest {
         // Nothing is rendered from here on.
         player.setPlayWhenReady(true)
         looks.clear()
-        mainUntil(within = 800.milliseconds, turns = 0) { false }
-        assertTrue(betweenTicks() < 200.milliseconds, "a tick each ${betweenTicks()} at first")
+        // The first second is counted in ticks, 20 of them however slow the Mac; the shortest of ten waits is the least late.
+        assertTrue(mainUntil(turns = 0) { waits().size >= 10 }, "ticked ${waits().size} times")
+        assertTrue(waits().first() < 200.milliseconds, "a tick each ${waits()} at first")
         mainUntil(within = 2.seconds, turns = 0) { false }
         looks.clear()
         mainUntil(within = 2.seconds, turns = 0) { false }

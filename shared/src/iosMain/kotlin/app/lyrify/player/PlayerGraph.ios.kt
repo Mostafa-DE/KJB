@@ -159,7 +159,7 @@ class IosPlayerGraph internal constructor(
         _transport.value = Transport(connected = true, playing = playing.value, uid = engine.loaded.getOrNull(engine.index), positionMs = engine.positionMs, at = sinceBootNanos() / 1_000_000)
     }
 
-    /** [say], once more when the sound has come to the place told. */
+    /** [say] now; [drive] tells it once more when the sound has passed the place told. */
     private fun sayAhead() {
         say()
         ahead = _transport.value.positionMs
@@ -167,9 +167,12 @@ class IosPlayerGraph internal constructor(
 
     /** Play or pause; while it plays, the engine is ticked, and once its last sound is out it rests. */
     private fun drive(play: Boolean) {
+        val stopped = !engine.running
         engine.setPlayWhenReady(play)
         // A pause before the first tick is no change of [playing].
         if (!play) return savePlace()
+        // It goes on from the place last heard, which the screens have counted past, and no tick may have told the stop.
+        if (stopped) sayAhead()
         ticks?.cancel()
         ticks = scope.launch {
             var ticked = 0L
