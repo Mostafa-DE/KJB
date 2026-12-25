@@ -23,8 +23,10 @@ import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -54,18 +56,27 @@ import app.lyrify.stats.InteractionsPort
 import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import app.lyrify.stats.PlaysQuery
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.useContents
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
+import okio.Path
 import org.jetbrains.compose.resources.stringResource
+import platform.CoreGraphics.CGRectMake
+import platform.Foundation.NSURL
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIApplication
 import platform.UIKit.UIPasteboard
 import platform.UIKit.UIViewController
 import platform.UIKit.UIWindowScene
+import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
 import platform.UserNotifications.UNUserNotificationCenter
@@ -227,10 +238,6 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = Unit
 
-    /** None till U4c. */
-    @Composable
-    override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) = Unit
-
     /** Never asked till U4i: Insights is off on the iPhone, so no month's recap is due. */
     @Composable
     override fun RecapCard(month: YearMonth, modifier: Modifier) = Unit
@@ -238,6 +245,13 @@ internal object IosUiGraph : UiGraph {
     /** Never asked: Edit tags is not on the iPhone. */
     @Composable
     override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = Unit
+
+    /** Never asked: Edit tags is not on the iPhone. */
+    @Composable
+    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("No Edit tags on the iPhone: ask only while UiFeatures.tagEditing is on.")
+
+    /** Never asked: Covers & tags is not on the iPhone. */
+    override fun openAlbumCoversTags(song: Song, nav: Navigator) = Unit
 
     /** Never asked: another app's song shows only in Android's Companion mode. */
     @Composable
@@ -268,9 +282,17 @@ internal object IosUiGraph : UiGraph {
     @Composable
     override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = Unit
 
+    /** Never asked till U3d: no books on the iPhone's screens. */
+    @Composable
+    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Unit
+
     /** Never asked till U4k: no playlist files on the iPhone. */
     @Composable
     override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = {}
+
+    /** Never asked: [UiFeatures.backupFiles] is off. */
+    @Composable
+    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { _, _ -> }
 
     /** No way out to offer: KJB's own folder needs no access the user gives. */
     @Composable
@@ -286,7 +308,11 @@ internal object IosUiGraph : UiGraph {
 
     /** UIActivityViewController over the key window's top screen; false without a window, and Share link says so. */
     override val shareSheet: ShareSheet = object : ShareSheet {
-        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), text)
+        override fun shareText(text: String): Boolean = shareFrom(keyRoot(), listOf(text))
+
+        /** The files KJB's library reads, under their own names: iOS names no song by [title]. */
+        override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared =
+            shareSongFiles(songs, IosLibraryGraph.graph().source::fileOf) { shareFrom(keyRoot(), it) }
     }
 
     /** The iPhone says nothing as it copies, so the screen says Link copied: UIPasteboard's setter reports no failure. */
@@ -300,12 +326,23 @@ internal object IosUiGraph : UiGraph {
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
 
 /**
- * iOS's share sheet for [text] over the top controller from [root]; false where iOS would show nothing: no window, a
- * controller out of one, one on its way in or out, or a share sheet already up.
+ * [open]s the share sheet with [songs]' files, each found again now ([fileOf]): as on Android, one gone meanwhile stops
+ * them all, and so do more than one share carries ([fitsOneShare]).
  */
-internal fun shareFrom(root: UIViewController?, text: String): Boolean {
+internal suspend fun shareSongFiles(songs: List<Song>, fileOf: (SongRef) -> Path?, open: (List<NSURL>) -> Boolean): Shared {
+    if (!fitsOneShare(songs.size)) return if (songs.isEmpty()) Shared.Failed(0) else Shared.TooMany
+    val files = withContext(Dispatchers.IO) { songs.mapNotNull { fileOf(it.ref) } }
+    if (files.size < songs.size) return Shared.NotFound(songs.size - files.size)
+    return if (open(files.map { NSURL.fileURLWithPath(it.toString()) })) Shared.Opened else Shared.Failed(songs.size)
+}
+
+/**
+ * iOS's share sheet for [items] (a text, or files' URLs) over the top controller from [root]; false where iOS would show
+ * nothing: no window, a controller out of one, one on its way in or out, or a share sheet already up.
+ */
+internal fun shareFrom(root: UIViewController?, items: List<Any>): Boolean {
     val top = topController(root)?.takeIf { it !is UIActivityViewController } ?: return false
-    top.presentViewController(UIActivityViewController(listOf(text), null), animated = true, completion = null)
+    top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
     return true
 }
 
@@ -317,6 +354,19 @@ internal fun topController(root: UIViewController?): UIViewController? {
     var top = root ?: return null
     while (true) top = top.presentedViewController ?: break
     return top.takeIf { it.viewIfLoaded?.window != null && !it.beingPresented && !it.beingDismissed }
+}
+
+/**
+ * The share sheet for [items], to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
+ * [top]'s screen: iOS stops an app that names no place for one.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun shareSheetOn(top: UIViewController, items: List<Any>): UIActivityViewController = UIActivityViewController(items, null).also { sheet ->
+    sheet.popoverPresentationController?.let { popover ->
+        popover.sourceView = top.view
+        popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
+        popover.permittedArrowDirections = 0u
+    }
 }
 
 /** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */

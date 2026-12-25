@@ -135,9 +135,10 @@ class SongRowsTest {
         // The Songs tab and every page sort off the main thread, and only once the plays they need are read.
         val custom = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CustomOrder.kt").readText()
         assertTrue(custom.contains("withContext(Dispatchers.Default) { inOrderOnce("))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        assertTrue("rememberInOrder(" in collections)
-        assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
+        listOf(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText(), File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()).forEach { collections ->
+            assertTrue("rememberInOrder(" in collections)
+            assertFalse(Regex("""(?<![A-Za-z])inOrder\(""").containsMatchIn(collections))
+        }
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(library.substringAfter("private fun SongsTab(").substringBefore("\n}\n").contains("val known = plays ?: return@produceState"))
     }
@@ -146,7 +147,7 @@ class SongRowsTest {
     fun `an artist's page opens in its album order, the newest album first, which its sheet offers first`() {
         assertEquals(ListSort.OWN, SongList.ARTIST.default)
         assertTrue(SongList.ARTIST.own)
-        val strings = File("src/main/res/values/strings_library_extras.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_sort_album_order">Album order</string>""" in strings)
     }
 
@@ -164,7 +165,7 @@ class SongRowsTest {
         assertEquals(listOf(water, lantern), inOrder(entries, ListSort(SortSongs.PLAY_COUNT), LibrarySettings(), plays) { it.second }.map { it.second }.take(2))
         assertEquals(listOf(true, false, false), listOf(ListSort.OWN, ListSort(SortSongs.TITLE), ListSort(SortSongs.TITLE, reversed = true)).map { it.reorders })
         // The words: labels of three words or fewer.
-        val strings = File("src/main/res/values/strings_library.xml").readText()
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_library_extras.xml").readText()
         assertTrue("""<string name="lib_sort_custom">Custom order</string>""" in strings)
         val shared = File("../shared-ui/src/commonMain/composeResources/values/strings_library.xml").readText()
         assertTrue("""<string name="lib_move_up">Move up</string>""" in shared)

@@ -99,8 +99,6 @@
     <!-- TalkBack name of a status segment or chip: its label and the formatted count. -->
     <string name="filter_count">%1$s, %2$s songs</string>
     <string name="check_no_artist">No artist</string>
-    <string name="songs_empty_title">No songs yet</string>
-    <string name="songs_no_match">No matches</string>
     <!-- Album and length, "Harbour Lights · 3:52". -->
     <string name="song_album_length">%1$s · %2$s</string>
     <string name="song_updated">Updated %1$s</string>

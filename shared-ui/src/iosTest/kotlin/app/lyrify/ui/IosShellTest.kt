@@ -424,6 +424,8 @@ class IosShellTest {
         val shared = mutableListOf<String>()
         val graph = OfflineGraph(server, shareSheet = object : ShareSheet {
             override fun shareText(text: String) = shared.add(text)
+
+            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String) = error("Share link shares no song")
         })
         try {
             assertTrue(runBlocking { graph.huddle.setName("Auk") })
@@ -498,8 +500,8 @@ class IosShellTest {
     @Test
     fun shareLinkSaysNoWhereIosWouldShowNothing() {
         // U2h-a council r1 K: the test binary has no window, so only the refusals can be shown here.
-        assertFalse(shareFrom(null, "https://kjb-huddle.test/i#code"), "no window")
-        assertFalse(shareFrom(UIViewController(), "https://kjb-huddle.test/i#code"), "a controller in no window")
+        assertFalse(shareFrom(null, listOf("https://kjb-huddle.test/i#code")), "no window")
+        assertFalse(shareFrom(UIViewController(), listOf("https://kjb-huddle.test/i#code")), "a controller in no window")
     }
 }
 

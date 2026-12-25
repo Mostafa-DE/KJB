@@ -12,15 +12,24 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.v2.runComposeUiTest
 import app.lyrify.data.LedgerState
+import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.runBlocking
+import okio.FileSystem
+import platform.Foundation.NSURL
+import platform.UIKit.UIViewController
+import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 /** A song's, an album's and a selection's sheets on the iPhone (U4c): their words, icons and rows, and what each hands back. */
 @OptIn(ExperimentalTestApi::class)
@@ -130,5 +139,45 @@ class SongSheetsIosTest {
         onNodeWithText("Move to trash").performClick()
         waitForIdle()
         assertEquals(listOf("GO_TO_ARTIST", "hide", "trash"), done)
+    }
+
+    @Test
+    fun sharedSongsGoAsTheirFilesAndOneGoneMeanwhileStopsThemAll() = runBlocking {
+        val own = OwnSettings()
+        val songs = own.folder / "Documents"
+        own.start()
+        try {
+            IosLibraryGraph.close()
+            val source = IosLibraryGraph.graph { songs }.source
+            val names = listOf("Harbour Glass/01 Paper Lantern.m4a", "Low Water #2 50%?.mp3")
+            names.forEach { name ->
+                val file = songs / name
+                FileSystem.SYSTEM.createDirectories(checkNotNull(file.parent))
+                FileSystem.SYSTEM.write(file) { writeUtf8("made-up song") }
+            }
+            val both = names.map { lantern.copy(ref = SongRef("kjb-docs:/$it")) }
+            val opened = mutableListOf<List<NSURL>>()
+            assertEquals(Shared.Opened, shareSongFiles(both, source::fileOf) { opened.add(it) })
+            assertEquals(names.map { FileSystem.SYSTEM.canonicalize(songs / it).toString() }, opened.single().map { it.path })
+            assertTrue(opened.single().all { it.fileURL })
+            assertEquals(Shared.Failed(2), shareSongFiles(both, source::fileOf) { false })
+            // From here on through the graph's own share sheet, which must refuse before it asks for the window a test binary has none of.
+            val sheet = IosUiGraph.shareSheet
+            FileSystem.SYSTEM.delete(songs / names[0])
+            assertEquals(Shared.NotFound(1), sheet.shareSongs(both, Song::title))
+            assertEquals(Shared.Failed(0), sheet.shareSongs(emptyList(), Song::title))
+            assertEquals(Shared.TooMany, sheet.shareSongs(List(SHARE_SONGS_MAX + 1) { both[1] }, Song::title))
+        } finally {
+            IosLibraryGraph.close()
+            own.close()
+        }
+    }
+
+    @Test
+    fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
+        val top = UIViewController()
+        val popover = assertNotNull(shareSheetOn(top, listOf("made-up words")).popoverPresentationController)
+        assertSame(top.view, popover.sourceView)
+        assertEquals(0uL, popover.permittedArrowDirections)
     }
 }

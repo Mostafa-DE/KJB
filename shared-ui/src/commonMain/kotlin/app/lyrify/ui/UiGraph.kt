@@ -18,8 +18,10 @@ import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -116,10 +118,6 @@ interface UiGraph {
     @Composable
     fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit)
 
-    /** What a page's selection does (Back, its bar of verbs): a slot till U4c, Android's `SelectionHost`. */
-    @Composable
-    fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit)
-
     /** The card of [month]'s recap, first on the tab Library opens on ([recapCard]): a slot till U4i, Android's `RecapStartCard`. */
     @Composable
     fun RecapCard(month: YearMonth, modifier: Modifier)
@@ -130,6 +128,16 @@ interface UiGraph {
      */
     @Composable
     fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier)
+
+    /**
+     * Rename artist and Merge with… for artist [name]'s page, placed once on it: asked only while [UiFeatures.tagEditing] is
+     * on, Android's NameEdits.kt as [SameNamesLine].
+     */
+    @Composable
+    fun rememberArtistEdits(library: Library, name: String): ArtistEdits
+
+    /** Covers & tags at the review of the album [song] is in: asked only while [UiFeatures.coversTags] is on. */
+    fun openAlbumCoversTags(song: Song, nav: Navigator)
 
     /**
      * The icon of the app [packageName] at [size], for its song on the Now bar; null until it is drawn, and when the phone
@@ -177,11 +185,22 @@ interface UiGraph {
     fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?)
 
     /**
+     * Mark as book or Not a book for [folder]'s own files, a row of its page's "⋯"; [close] shuts the menu. Asked only while
+     * [UiFeatures.books] is on; a slot till U3d.
+     */
+    @Composable
+    fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit)
+
+    /**
      * Export all and Import, the rows of Playlists' "⋯", each closing the menu: placed on the page, not in the menu, so the
      * phone's dialogs find it once the menu has closed. Asked only while [UiFeatures.backupFiles] is on; a slot till U4k.
      */
     @Composable
     fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit
+
+    /** Export, a row of a playlist's "⋯", closing the menu: placed and asked as [rememberPlaylistFileRows], a slot till U4k. */
+    @Composable
+    fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit
 
     /** While the songs are read, nothing; when they cannot be, why, and what this phone's user can do about it. */
     @Composable
@@ -224,6 +243,12 @@ data class RecapDue(val month: YearMonth?)
 interface ShareSheet {
     /** Opens the sheet with [text] for any chat app; false when it could not open. */
     fun shareText(text: String): Boolean
+
+    /**
+     * Opens the sheet with [songs]' files, each found again now; [title]: a song's name, where the phone's sheet shows one
+     * beside the file's. How it went is the caller's to say ([say]).
+     */
+    suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared
 }
 
 /** The trash sheets [UiGraph.rememberTrashSheets] placed: [open] while one shows; [show] asks to move [songs] to the trash. */
@@ -232,6 +257,14 @@ interface TrashSheets {
     val open: Boolean
 
     fun show(songs: List<SongRef>)
+}
+
+/** What [UiGraph.rememberArtistEdits] placed: [rename] opens the dialog, [merge] the sheet. */
+@HiddenFromObjC
+interface ArtistEdits {
+    fun rename()
+
+    fun merge()
 }
 
 /** The sheet [UiGraph.rememberWhyThis] placed: [open] opens it, only while the song is known; [lost]: "Not feeling it?", after early skips. */

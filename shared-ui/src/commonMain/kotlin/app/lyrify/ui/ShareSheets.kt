@@ -21,20 +21,79 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LyricsStatus
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.insights_share_failed
 import app.lyrify.sharedui.share_as_text
 import app.lyrify.sharedui.share_as_text_line
+import app.lyrify.sharedui.share_failed
 import app.lyrify.sharedui.share_lyrics
 import app.lyrify.sharedui.share_lyrics_file
 import app.lyrify.sharedui.share_lyrics_file_line
+import app.lyrify.sharedui.share_no_lyrics
+import app.lyrify.sharedui.share_not_found
 import app.lyrify.sharedui.share_pick_lyrics
 import app.lyrify.sharedui.share_pick_song
 import app.lyrify.sharedui.share_song
+import app.lyrify.sharedui.share_too_many
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 
-// Share, on both phones: what of a song's lyrics can be shared, its words as text, and the menu and sheet that ask. How a
-// share reaches the phone's share sheet is each phone's own (Android's ui/Share.kt).
+// Share, on both phones: how many songs go at once and how a share went, what of a song's lyrics can be shared, its words
+// as text, and the menu and sheet that ask. How a share reaches the phone's share sheet is each phone's own (Android's
+// ui/Share.kt, the iPhone's UiGraph.ios.kt).
+
+// Songs
+
+/**
+ * The most songs one share carries: each costs about 0.3 KB in Android's intent and its ClipData, so 500 stay well inside
+ * the 1 MB Binder buffer the share passes through; the iPhone keeps to the same. A larger selection is refused with the
+ * limit in a toast, never cut short.
+ */
+@HiddenFromObjC
+const val SHARE_SONGS_MAX: Int = 500
+
+/** Whether [count] songs go in one share: one to [SHARE_SONGS_MAX]. */
+@HiddenFromObjC
+fun fitsOneShare(count: Int): Boolean = count in 1..SHARE_SONGS_MAX
+
+/** How a share went; all but [Opened] say so in a toast. */
+@HiddenFromObjC
+sealed interface Shared {
+    data object Opened : Shared
+
+    /** More than [SHARE_SONGS_MAX] songs, or more than one share can carry. */
+    data object TooMany : Shared
+
+    /** [songs] of them are no longer on the phone (Android: in MediaStore): nothing was shared. */
+    data class NotFound(val songs: Int) : Shared
+
+    /** The lyrics could not be read (the `.lrc` changed, or LRCLIB could not be asked). */
+    data object NoLyrics : Shared
+
+    /** The share of [songs] songs (1 for lyrics) could not start: MediaStore gave no answer, or nothing opens a share sheet. */
+    data class Failed(val songs: Int) : Shared
+
+    /** A recap's picture could not be made or kept for the share (Insights, KJB 3.2). */
+    data object NoPicture : Shared
+}
+
+/** Says what stopped a share; nothing for one that opened. */
+@HiddenFromObjC
+suspend fun ToastState.say(shared: Shared) {
+    val text = when (shared) {
+        Shared.Opened -> return
+        Shared.TooMany -> getPluralString(Res.plurals.share_too_many, SHARE_SONGS_MAX, plainNumber(SHARE_SONGS_MAX.toLong()))
+        is Shared.NotFound -> getPluralString(Res.plurals.share_not_found, shared.songs, plainNumber(shared.songs.toLong()))
+        Shared.NoLyrics -> getString(Res.string.share_no_lyrics)
+        is Shared.Failed -> getPluralString(Res.plurals.share_failed, shared.songs)
+        Shared.NoPicture -> getString(Res.string.insights_share_failed)
+    }
+    show(Toast(text, glyph(Glyph.ERROR), Tone.ERROR))
+}
+
+// Lyrics
 
 /** What a song's lyrics can be shared as: plain ones as text, synced ones as text or as their `.lrc`. */
 @HiddenFromObjC

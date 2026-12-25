@@ -69,16 +69,19 @@ import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.Messages
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Folder
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
+import app.lyrify.library.albumKey
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
@@ -550,6 +553,179 @@ class LibrarySmoothnessTest {
         assertEquals(ListSort(SortSongs.FILE_NAME, reversed = true), stored.value.library.listSorts[SongList.FOLDER])
     }
 
+    @Test(timeout = 60_000)
+    fun anAlbumsAnArtistsAndAFoldersPageOfferOnlyWhatThisPhoneHasAndTheirRowsGoToItsGraph() {
+        val app = uiGraph
+        val asked = mutableListOf<String>()
+        var has by mutableStateOf(app.features)
+        var page by mutableStateOf<Page.CollectionPages>(Page.Album(albumKey(songs.first())!!))
+        compose.setContent {
+            val graph = remember(has) {
+                object : UiGraph by app {
+                    override val features = has
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+
+                    @Composable
+                    override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = remember(name) {
+                        object : ArtistEdits {
+                            override fun rename() { asked += "rename $name" }
+
+                            override fun merge() { asked += "merge $name" }
+                        }
+                    }
+
+                    override fun openAlbumCoversTags(song: Song, nav: Navigator) { asked += "covers ${song.title}" }
+
+                    @Composable
+                    override fun BookFolderRow(folder: Folder, library: Library, close: () -> Unit) = Text("book ${folder.name}")
+                }
+            }
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(page, has) { CollectionPage(page) } } }
+        }
+        fun shown(vararg words: String) = words.filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
+        fun open(menu: String, row: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(menu)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords(menu)).performClick()
+            compose.waitUntil(10_000) { shown(row).isNotEmpty() }
+        }
+        val album = arrayOf("lib_play_next", "lib_add_to", "huddle_send", "player_menu_artist", "tools_covers", "lib_edit_album")
+        val artist = arrayOf("lib_play_next", "lib_add_to", "edit_rename_artist", "edit_merge_with")
+        val less = app.features.copy(songSheets = false, sendSongs = false, coversTags = false, tagEditing = false, suggestions = false, books = false)
+
+        open("lib_more_album", "lib_play_next")
+        compose.onNodeWithText("5 songs · 16 min").assertExists()
+        assertEquals(album.toList() + "suggest_more_like", shown(*album, "suggest_more_like"))
+        compose.onNodeWithText(sharedWords("tools_covers")).performClick()
+        compose.runOnIdle { page = Page.Artist("Made-up artist") }
+        open("lib_more_artist", "lib_play_next")
+        assertEquals(artist.toList() + "suggest_more_like", shown(*artist, "suggest_more_like"))
+        compose.onNodeWithText(sharedWords("edit_rename_artist")).performClick()
+        open("lib_more_artist", "edit_merge_with")
+        compose.onNodeWithText(sharedWords("edit_merge_with")).performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("covers Kit made-up song 1", "rename Made-up artist", "merge Made-up artist"), asked)
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        open("lib_more_folder", "lib_hide_folder")
+        compose.onNodeWithText("book Made up").assertExists()
+
+        compose.runOnIdle { has = less; page = Page.Album(albumKey(songs.first())!!) }
+        open("lib_more_album", "lib_play_next")
+        assertEquals(listOf("lib_play_next", "player_menu_artist"), shown(*album, "suggest_more_like"))
+        compose.runOnIdle { page = Page.Artist("Made-up artist") }
+        open("lib_more_artist", "lib_play_next")
+        assertEquals(listOf("lib_play_next"), shown(*artist, "suggest_more_like"))
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        open("lib_more_folder", "lib_hide_folder")
+        assertEquals(0, compose.onAllNodesWithText("book Made up").fetchSemanticsNodes().size)
+    }
+
+    @Test(timeout = 60_000)
+    fun aPlaylistsMenuAndMostPlayedOfferOnlyWhatThisPhoneHasAndReadItsGraph() {
+        val app = uiGraph
+        val exported = mutableListOf<String>()
+        val written = MutableStateFlow(0)
+        var counts = listOf(3, 2)
+        var has by mutableStateOf(app.features)
+        var page by mutableStateOf<Page.CollectionPages>(Page.Playlist("p-road"))
+        compose.setContent {
+            val graph = remember(has) {
+                object : UiGraph by app {
+                    override val features = has
+                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(songs, Settings())))
+                    override val playlists = object : PlaylistStore by app.playlists {
+                        override val state = flowOf(PlaylistsState(playlists = listOf(Playlist("p-road", "Made-up road trip", songs.map { it.ref }, createdAt = 1))))
+                    }
+                    override val plays = object : PlaysQuery by app.plays {
+                        override suspend fun mostPlayed(limit: Int, since: Long?) = songs.zip(counts) { song, count -> SongPlays(song.ref, count, lastPlayedAt = 1, heardMs = 0) }.sortedByDescending { it.count }
+                    }
+                    override val playsWritten = written
+
+                    @Composable
+                    override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = { playlist, close ->
+                        MenuRow("Made-up export", null, onClick = {
+                            close()
+                            exported += playlist.name
+                        })
+                    }
+                }
+            }
+            Shell(remember { mutableStateOf(LedgerState()) }) { CompositionLocalProvider(LocalUiGraph provides graph) { key(page, has) { CollectionPage(page) } } }
+        }
+        fun menu(): List<String> {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords("lib_more_playlist")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords("lib_more_playlist")).performClick()
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(sharedWords("lib_delete_playlist")).fetchSemanticsNodes().isNotEmpty() }
+            return listOf(sharedWords("lib_rename"), "Made-up export", sharedWords("huddle_send"), sharedWords("lib_delete_playlist")).filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        }
+        fun insights() = compose.onAllNodesWithContentDescription(sharedWords("insights_open")).fetchSemanticsNodes().isNotEmpty()
+
+        assertEquals(listOf(sharedWords("lib_rename"), "Made-up export", sharedWords("huddle_send"), sharedWords("lib_delete_playlist")), menu())
+        compose.onNodeWithText("Made-up export").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("Made-up road trip"), exported)
+        compose.runOnIdle { page = Page.BuiltIn(BuiltInList.MOST_PLAYED) }
+        compose.waitUntil(10_000) { rows() == listOf("Kit made-up song 1", "Kit made-up song 2") }
+        assertTrue(insights())
+        compose.runOnIdle {
+            counts = listOf(3, 4)
+            written.value++
+        }
+        compose.waitUntil(10_000) { rows() == listOf("Kit made-up song 2", "Kit made-up song 1") }
+        assertEquals(1, compose.onAllNodesWithContentDescription("4 plays", substring = true).fetchSemanticsNodes().size)
+
+        compose.runOnIdle { has = app.features.copy(sendSongs = false, backupFiles = false, insights = false) }
+        compose.waitUntil(10_000) { rows().size == 2 }
+        assertFalse(insights())
+        compose.runOnIdle { page = Page.Playlist("p-road") }
+        assertEquals(listOf(sharedWords("lib_rename"), sharedWords("lib_delete_playlist")), menu())
+    }
+
+    /** With the app's own graph, so its rows reach Android's rename, merge, Covers & tags and Mark as book. */
+    @Test(timeout = 60_000)
+    fun theCollectionMenusOpenTheAppsOwnRenameMergeCoversAndBooks() {
+        useLibrary(songs)
+        lateinit var nav: Navigator
+        var page by mutableStateOf<Page.CollectionPages>(Page.Artist("Made-up artist"))
+        compose.setContent {
+            Shell(remember { mutableStateOf(LedgerState()) }) {
+                nav = LocalNavigator.current
+                key(page) { CollectionPage(page) }
+            }
+        }
+        fun shows(text: String) {
+            runCatching { compose.waitUntil(10_000) { compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() } }
+            assertTrue(text, compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty())
+        }
+        fun menu(words: String) {
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(sharedWords(words)).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords(words)).performClick()
+        }
+        fun tap(row: String) {
+            shows(sharedWords(row))
+            compose.onNodeWithText(sharedWords(row)).performClick()
+        }
+        try {
+            menu("lib_more_artist")
+            tap("edit_merge_with")
+            shows(compose.activity.getString(R.string.edit_merge_artists))
+            // An artist no page shows: the sheet goes, and none is left for another test.
+            compose.runOnIdle { openRename("") }
+            menu("lib_more_artist")
+            tap("edit_rename_artist")
+            shows(compose.activity.getString(R.string.edit_next))
+        } finally {
+            compose.runOnIdle { openRename("") }
+        }
+        compose.runOnIdle { page = Page.Album(albumKey(songs.first())!!) }
+        menu("lib_more_album")
+        tap("tools_covers")
+        compose.waitForIdle()
+        assertEquals(Page.CoversTags, nav.state.pages.lastOrNull())
+        compose.runOnIdle { page = Page.Folder("Music/KJB test/Made up") }
+        menu("lib_more_folder")
+        shows(sharedWords("book_mark"))
+    }
+
     /** Taps the sort chip that says [chip], the one on the screen: a header measures its chip twice, and a pager places its neighbour's. */
     private fun openSortSheet(chip: String) {
         val shown = hasContentDescription(chip) and SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
@@ -664,7 +840,7 @@ class LibrarySmoothnessTest {
             }
             val newest = listOf(ash, cedar, birch).map { it.title }
             compose.waitUntil(5_000) { rows() == listOf(cedar, birch, ash).map { it.title } }
-            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_custom))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", sharedWords("lib_sort_custom"))).onFirst().performClick()
             compose.onAllNodesWithText(sharedWords("lib_sort_date_added")).onFirst().performClick()
             compose.waitUntil(5_000) { rows() == newest }
             compose.onAllNodesWithText(sharedWords("lib_way_oldest")).onFirst().performClick()
@@ -972,7 +1148,7 @@ class LibrarySmoothnessTest {
             runBlocking { assertTrue(Lyrify.settings(activity).update { it.copy(library = it.library.copy(songFilter = LyricsFilter.ALL, songSort = SortSongs.TITLE)) }) }
             compose.setContent { Shell(written, lyricsOnce = true) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
-            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", sharedWords("lib_sort_title"))).onFirst().performClick()
             val plain = sharedWords("lib_filter_plain")
             compose.waitUntil(5_000) { compose.onAllNodesWithText(plain, substring = true).fetchSemanticsNodes().isNotEmpty() }
             compose.runOnUiThread { written.value = LedgerState(entries = Counted(written.value.entries + (songs[1].path to synced(songs[1]))) { reads += Thread.currentThread() }) }
@@ -1255,7 +1431,7 @@ class LibrarySmoothnessTest {
             compose.setContent { Shell(remember { mutableStateOf(LedgerState()) }) { LibraryPage() } }
             compose.waitUntil(10_000) { rows().size == 5 }
             compose.mainClock.autoAdvance = false
-            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", activity.getString(R.string.lib_sort_title))).onFirst().performClick()
+            compose.onAllNodesWithContentDescription(sharedWords("lib_sort_by", sharedWords("lib_sort_title"))).onFirst().performClick()
             val plain = sharedWords("lib_filter_plain")
             run {
                 repeat(500) {

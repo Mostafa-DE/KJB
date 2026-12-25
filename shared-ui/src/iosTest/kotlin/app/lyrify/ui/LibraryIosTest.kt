@@ -28,10 +28,12 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -42,6 +44,8 @@ import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Playlist
+import app.lyrify.library.PlaylistStore
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
@@ -68,6 +72,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Clock
 
 /** The Library's shared screens on the iPhone (U4b). */
 @OptIn(ExperimentalTestApi::class)
@@ -411,6 +416,52 @@ class LibraryIosTest {
             assertEquals(0, onAllNodesWithText("Play count").fetchSemanticsNodes().size)
             assertEquals(0, onAllNodesWithText("Last played").fetchSemanticsNodes().size)
         }
+    }
+
+    @Test
+    fun everyCollectionsPageShowsItsSongsAndOnlyTheRowsTheIPhoneHas() = runComposeUiTest {
+        val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", Clock.System.now().toEpochMilliseconds(), null, 4_000_000, "audio/mpeg")
+        val made = Library.of(listOf(song), Settings())
+        val graph = object : UiGraph by IosUiGraph {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(made))
+            override val playlists = object : PlaylistStore by IosUiGraph.playlists {
+                override val state = MutableStateFlow(PlaylistsState(playlists = listOf(Playlist("p1", "Low Road", listOf(song.ref), createdAt = 1)), favouriteSongs = listOf(song.ref)))
+            }
+        }
+        var page by mutableStateOf<Page.CollectionPages>(Page.Album(made.albums.single().key))
+        coverPort = IosCovers
+        setContent {
+            val ledger = remember { mutableStateOf(LedgerState()) }
+            CompositionLocalProvider(
+                LocalToasts provides rememberToastState(null),
+                LocalUiGraph provides graph,
+                LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
+                LocalLedger provides ledger,
+            ) {
+                LyrifyTheme { CollectionPage(page) }
+            }
+        }
+        val rows = listOf("Play next", "Add to…", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
+        listOf(
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Go to artist")),
+            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next")),
+            Triple(Page.Folder("Music"), "More for this folder", listOf("Hide folder")),
+            Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
+        ).forEach { (shown, more, has) ->
+            page = shown
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription(more).fetchSemanticsNodes().isNotEmpty() }
+            // The page's list, its first scrollable: an artist's row of albums is another, inside it.
+            onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Made-up Tide, Wren", substring = true))
+            onNodeWithContentDescription(more).performClick()
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(has.first()).fetchSemanticsNodes().isNotEmpty() }
+            assertEquals(has, rows.filter { onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }, more)
+        }
+        listOf(BuiltInList.FAVOURITES to "Favourites", BuiltInList.RECENTLY_ADDED to "Recently added").forEach { (list, title) ->
+            page = Page.BuiltIn(list)
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty() && onAllNodesWithContentDescription("Made-up Tide, Wren", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
+        page = Page.Genre("Gone")
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("It was moved, renamed or deleted.").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
