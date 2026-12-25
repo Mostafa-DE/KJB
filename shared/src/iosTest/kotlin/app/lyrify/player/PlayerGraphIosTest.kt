@@ -57,7 +57,6 @@ import platform.UIKit.UIApplicationWillEnterForegroundNotification
 import platform.UIKit.UIApplicationWillResignActiveNotification
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
-import platform.darwin.dispatch_get_main_queue
 import platform.posix.QOS_CLASS_UTILITY
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -295,19 +294,16 @@ class PlayerGraphIosTest {
     }
 
     @Test
-    fun `a stop is told to Huddle's song files before the main queue's next turn`() {
-        // There Huddle looks whether KJB may still be stopped (finishParts, Share.begin).
+    fun `a stop is told to Huddle's song files before the pause returns`() {
+        // Huddle may look in what the main queue runs next whether KJB may be stopped (finishParts, Share.begin).
         songs = listOf(song("Music/long-48000-0.wav"))
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
         until("told it plays") { told.value.lastOrNull() == true }
         held.value = true
-        var next: Boolean? = null
         player.setPlayWhenReady(false)
-        dispatch_async(dispatch_get_main_queue()) { next = told.value.last() }
-        until("the next turn") { next != null }
-        assertEquals(false to false, toldElsewhere.value to next, "told off the main thread, playing at the next turn")
+        assertEquals(false to false, toldElsewhere.value to told.value.last(), "told off the main thread, playing as the pause returns")
     }
 
     /** Two songs of 8 s playing, 2 s into the first. */

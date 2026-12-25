@@ -27,6 +27,7 @@ import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
@@ -354,16 +356,21 @@ class HuddleGraphIosTest {
         val making = work.launch {
             IosHuddleGraph.graph({ folder.also { underWay.value = true; runBlocking { made.first { it } } } }, plist::get, { offline }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(emptyList()) }, paths = { {} }) { false }
         }
-        try {
+        val told = runCatching {
             assertTrue(mainUntil { underWay.value }, "not being made")
             val telling = work.launch { IosHuddleGraph.sounding.value = false }
             assertTrue(mainUntil { telling.isCompleted }, "it waits for the graph")
-        } finally {
             made.value = true
+            assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
+            IosHuddleGraph.sounding.value = true
+            assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
         }
-        assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
-        IosHuddleGraph.sounding.value = true
-        assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
+        made.value = true
+        work.cancel()
+        // The main queue goes on meanwhile: a graph half made may still need it.
+        val ended = mainUntil(20.seconds) { work.coroutineContext.job.isCompleted }
+        told.getOrThrow()
+        assertTrue(ended, "the graph's making goes on after its cancel")
     }
 
     @Test

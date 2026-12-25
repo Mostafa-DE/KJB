@@ -306,6 +306,24 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun theNowBarStaysOnHuddlesPages() = runComposeUiTest {
+        val wren = IosShellTest.wren
+        show(graph(HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, Clock.System.now().toEpochMilliseconds(), IosShellTest.tide)))))
+        tap(hasContentDescription("Tide Line, Kit Calloway", substring = true) and onScreen)
+        val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
+        waitFor(bar)
+        // Library's Huddle row, which only Library has.
+        val face = hasContentDescription("Wren, played", substring = true) and onScreen
+        waitFor(face)
+        for ((page, says) in listOf(Page.Huddle() to "Listening now", Page.HuddleThread(wren.id) to "You and Wren")) {
+            runOnUiThread { nav().open(page) }
+            waitFor(hasText(says) and onScreen) { "on $page" }
+            settle()
+            assertEquals(0 to 1, onAllNodes(face).fetchSemanticsNodes().size to onAllNodes(bar).fetchSemanticsNodes().size, "Library's row and the Now bar on $page")
+        }
+    }
+
+    @Test
     fun aListsPlayItsShuffleAndASongOfItEachPlayThatList() = runComposeUiTest {
         // Not in the walk: a player that does nothing has all three to tap too.
         show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))
@@ -398,7 +416,7 @@ class PlayerShellIosTest {
         show(graph())
         // A folder is the only list with a book's file in it.
         runOnUiThread { nav().open(Page.Folder("Stories")) }
-        tap(hasContentDescription("Quiet Orchard", substring = true) and hasClickAction() and onScreen)
+        tap(hasContentDescription("Quiet Orchard, Auk Tern", substring = true) and hasClickAction() and onScreen)
         tap(hasContentDescription("Open the player, Quiet Orchard", substring = true) and onScreen)
         waitFor(hasContentDescription("Close the player") and onScreen)
         assertEquals(bookSource(book), player.book.value.current?.source)
