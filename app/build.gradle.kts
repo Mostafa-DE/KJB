@@ -52,7 +52,8 @@ val dlAddonBytes = findProperty("dlAddonBytes")?.toString() ?: "55932694" // the
  * that fails the check takes App Links from every host.
  *
  * Only the release build names the two. Every other build's Huddle reaches no server, KJB dev's on a real phone too, unless
- * -PhuddleHost=<host> gives it one; no test or workflow may, and no test runs on such a build.
+ * -PhuddleHost=<host> gives it one of your own: the live two are refused there. No workflow may, and :app's unit and
+ * device tests don't run on such a build.
  */
 val liveHuddleHost = "kjb-huddle.up.railway.app"
 val liveHuddleDomain = "huddle.kjb.mostafade.com"
@@ -356,7 +357,10 @@ abstract class CheckWriteFence : DefaultTask() {
     }
 }
 
-/** Fails unless a variant's Huddle hosts, [named] in its BuildConfig, are [expected]: the live ones in release alone. [report] keeps them. */
+/**
+ * Fails unless a variant's Huddle hosts, [named] in its BuildConfig (two) and its manifest's link filter (one), are
+ * [expected]: the live ones in release alone. [report] keeps them.
+ */
 abstract class CheckHuddleHost : DefaultTask() {
     @get:Input
     abstract val named: ListProperty<String>
@@ -369,7 +373,7 @@ abstract class CheckHuddleHost : DefaultTask() {
 
     @TaskAction
     fun check() {
-        if (named.get() != expected.get()) throw GradleException("huddle hosts: BuildConfig names ${named.get()} for $name, must be ${expected.get()}")
+        if (named.get() != expected.get()) throw GradleException("huddle hosts: ${named.get()} for $name, must be ${expected.get()}")
         report.get().asFile.writeText(named.get().joinToString("\n", postfix = "\n"))
     }
 }
@@ -485,7 +489,9 @@ androidComponents {
             for (field in listOf("HUDDLE_HOST", "HUDDLE_DOMAIN")) {
                 named.add(variant.buildConfigFields?.getting(field)?.map { it.value.toString().trim('"') }?.orElse("missing") ?: provider { "missing" })
             }
-            expected.set(if (variant.buildType == "release") listOf(liveHuddleHost, liveHuddleDomain) else listOf(huddleHost, noHuddleHost))
+            named.add(variant.manifestPlaceholders.getting("huddleHost").orElse("missing"))
+            val own = if (listOf(liveHuddleHost, liveHuddleDomain).any { it in huddleHost.lowercase() }) noHuddleHost else huddleHost
+            expected.set(if (variant.buildType == "release") listOf(liveHuddleHost, liveHuddleDomain, liveHuddleHost) else listOf(own, noHuddleHost, own))
             report.set(layout.buildDirectory.file("reports/huddle-host-${variant.name}.txt"))
         }
         tasks.matching { it.name == "generate${name}BuildConfig" }.configureEach { dependsOn(check, huddle) }

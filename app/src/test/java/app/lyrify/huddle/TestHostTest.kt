@@ -19,7 +19,7 @@ class TestHostTest {
     fun `the build under test has no Huddle server`() = assertEquals(none, listOf(BuildConfig.HUDDLE_HOST, BuildConfig.HUDDLE_DOMAIN))
 
     @Test
-    fun `the release build has the live ones`() = assertEquals(live, File("build/reports/huddle-host-release.txt").readLines())
+    fun `the release build has the live ones`() = assertEquals("the last opens invite links", live + live.first(), File("build/reports/huddle-host-release.txt").readLines())
 
     @Test
     fun `the iPhone build its launch tests start has none either`() {
@@ -27,15 +27,30 @@ class TestHostTest {
         assertEquals(none, hosts(settings.substringBefore("\n      configs:\n")))
         assertEquals("Debug names no other", emptyList<String>(), hosts(configs.substringBefore("        Release:\n")))
         assertFalse("the scheme tests Debug", "config: Release" in project)
+        assertEquals(listOf("KJBDebug.entitlements"), entitlements(configs.substringBefore("        Release:\n")))
         assertFalse("no link file asked for", live.any { it in File("../iosApp/KJBDebug.entitlements").readText() })
+    }
+
+    @Test
+    fun `the iPhone build stops on any other pair`() {
+        val phase = project.substringBefore("\n    settings:\n").substringAfter("    preBuildScripts:\n      - name: Huddle's server\n", "").substringBefore("\n      - name:")
+        assertTrue("reads the build's", "case \"\$CONFIGURATION \$KJB_HUDDLE_HOST \$KJB_HUDDLE_DOMAIN\" in\n" in phase)
+        assertEquals(listOf("Release ${live.joinToString(" ")}", "Debug ${none.joinToString(" ")}"), Regex("\"([^\"]*)\"[|)]").findAll(phase).map { it.groupValues[1] }.toList())
+        assertTrue("the rest stop", Regex("\n +\\*\\) echo .*; exit 1 ;;\n").containsMatchIn(phase))
     }
 
     @Test
     fun `the iPhone build that ships has the live ones`() {
         assertEquals(live, hosts(configs.substringAfter("        Release:\n", "")))
+        assertEquals(listOf("KJB.entitlements"), entitlements(settings.substringBefore("\n      configs:\n")))
+        assertEquals("Release names no other", emptyList<String>(), entitlements(configs.substringAfter("        Release:\n", "")))
         val archive = File("../.github/workflows/ios.yml").readText().substringAfter("xcodebuild archive ").substringBefore("-archivePath")
         assertTrue("ios.yml archives Release", " -configuration Release " in archive)
     }
 
-    private fun hosts(settings: String) = Regex("KJB_HUDDLE_(?:HOST|DOMAIN): (.*)").findAll(settings).map { it.groupValues[1] }.toList()
+    private fun hosts(settings: String) = values("KJB_HUDDLE_(?:HOST|DOMAIN)", settings)
+
+    private fun entitlements(settings: String) = values("CODE_SIGN_ENTITLEMENTS", settings)
+
+    private fun values(key: String, settings: String) = Regex("$key: (.*)").findAll(settings).map { it.groupValues[1] }.toList()
 }
