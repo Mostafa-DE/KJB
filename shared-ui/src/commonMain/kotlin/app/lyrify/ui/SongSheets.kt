@@ -387,8 +387,8 @@ private fun FavouriteRow(on: Boolean, onToggle: () -> Unit) {
 /**
  * Song info: its tags, length, file, format, plays and last play ([plays], KJB's own player's, as Your listening says
  * them; null leaves them out), when it was added, and its lyrics where KJB looks them up ([UiFeatures.lyricsLookup]);
- * Edit tags pinned at its foot ([onEditTags], none without tag editing), so the
- * player's "Song info and tags" is one row (user feedback 2026-11-25, item 86).
+ * Edit tags pinned at its foot ([onEditTags], none without tag editing), so the player's "Song info and tags" is one row
+ * (user feedback 2026-11-25, item 86).
  */
 @Composable
 fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: (() -> Unit)?, onDismiss: () -> Unit) {
@@ -418,7 +418,7 @@ fun SongInfoSheet(song: Song, ui: LibraryUi, plays: PlaysInfo?, onEditTags: (() 
             InfoRow(glyph(Glyph.HISTORY), Res.string.lib_info_last_played, it.lastPlayed)
         }
         song.addedAt?.let { InfoRow(glyph(Glyph.DOWNLOAD), Res.string.lib_info_added, dateText(it)) }
-        if (LocalUiGraph.current.features.lyricsLookup) InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
+        InfoRow(glyph(Glyph.LYRICS), Res.string.lib_lyrics, ui.status(song)?.let { stringResource(it.style.label) } ?: stringResource(Res.string.lib_not_looked_up))
     }
 }
 

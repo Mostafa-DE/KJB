@@ -97,7 +97,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
             return
         }
         val (queue, index) = inQueue
-        lasting.launch { tools?.hold(toasts, song, never, if (index == queue.index) null else connection.remove(queue.id, queue.items[index].uid)) }
+        lasting.launch { tools?.hold(toasts, song, never, null.also { connection.remove(queue.id, queue.items[index].uid) }) }
     }
     // The sheets lead to one another in one window; the dialogs, the Tone editor and the cutter open over it once it has gone.
     SheetFlow(open.takeIf { it.inSheet }, onDismiss = sheets::close) { step ->
@@ -123,7 +123,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                     onDismiss = sheets::close,
                     ui = ui,
                     bookmarks = { SongBookmarks(song.ref, sheets::close) },
-                    hasChapters = { false },
+                    hasChapters = { graph.chapterReader.read(it.path, it.durationMs)?.isNotEmpty() == true },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))
@@ -287,7 +287,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
         }
         is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
             sheets.close()
-            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
+            moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }) {}
         }
         is OpenSheet.MakeTone -> {
             val song = songOf(open.song) ?: return Gone(sheets)

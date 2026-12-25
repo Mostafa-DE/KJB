@@ -37,6 +37,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSDate
@@ -132,7 +133,8 @@ class SongSheetsIosTest {
         onNodeWithText("1 · Disc 2").assertExists()
         onNodeWithText("Harbour Glass · 2026").assertExists()
         onNodeWithText("M4A · 160 kbps", substring = true).assertExists()
-        onNodeWithText("Not looked up yet").assertExists()
+        // The iPhone looks no lyrics up.
+        onNodeWithText("Not looked up yet").assertDoesNotExist()
         onNodeWithText("Plays").assertDoesNotExist()
         onNodeWithText("Last played").assertDoesNotExist()
         plays.value = PlaysInfo("Played 23 times", "Yesterday")
@@ -249,7 +251,9 @@ class SongSheetsIosTest {
                 waitFor("Create")
                 onNodeWithText("Create").performClick()
                 waitUntil(timeoutMillis = 10_000) { sheets.open == null }
-                assertEquals(listOf(listOf(lantern.ref)), runBlocking { graph.playlists.state.first { it.playlists.isNotEmpty() } }.playlists.map { it.songs })
+                // The sheet closes first; the write starts only as the screen's own work runs, which runBlocking would hold up.
+                waitForIdle()
+                assertEquals(listOf(listOf(lantern.ref)), runBlocking { withTimeout(10.seconds) { graph.playlists.state.first { it.playlists.isNotEmpty() } } }.playlists.map { it.songs })
             }
         } finally {
             offline.close()

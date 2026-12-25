@@ -8,6 +8,8 @@
     <string name="add_app_line">Songs downloaded to your phone</string>
     <string name="add_app_empty">There are no songs in your Music app.</string>
     <string name="add_app_refused">KJB isn't allowed to see the songs in your Music app. Turn that on in your phone's settings, then come back here.</string>
+    <!-- The permission can't be given on this phone: Screen Time or a company holds the switch -->
+    <string name="add_app_restricted">Your phone's restrictions keep KJB from seeing the songs in your Music app. You can still add songs from Files.</string>
     <string name="add_open_settings">Open settings</string>
     <string name="add_search">Search songs or artists</string>
     <!-- Under a song that can't be picked -->
@@ -18,7 +20,7 @@
     </plurals>
     <string name="add_running">Adding music</string>
     <string name="add_fetching">Getting the files ready</string>
-    <string name="add_running_line">You can close this and keep using KJB. If you leave KJB for long, the rest waits until you're back.</string>
+    <string name="add_running_line">You can close this and do other things in KJB. Keep KJB open until it's done.</string>
     <string name="add_stop">Stop</string>
     <!-- How it ended: the title, then a line for each thing that was left out -->
     <plurals name="add_added">

@@ -24,6 +24,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.click
@@ -296,8 +299,8 @@ class SongMenuSheetTest {
                 compose.runOnIdle { sheets.show(sheet) }
                 fun shown() = (featured + always).filter { compose.onAllNodesWithText(sharedWords(it)).fetchSemanticsNodes().isNotEmpty() }
                 // Song info's plays are read off the main thread.
-                runCatching { compose.waitUntil(5_000) { shown() == if (has) featured + always else always } }
-                assertEquals("$sheet, features $has", if (has) featured + always else always, shown())
+                val due = if (has) featured + always else always
+                waitFor("$sheet, features $has, has $due", 5_000, ::shown) { shown() == due }
             }
         }
     }
@@ -391,7 +394,8 @@ class SongMenuSheetTest {
                         @Composable
                         override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = { songs, onActed ->
                             asked += "trash ${songs?.map { it.title }}"
-                            onActed()
+                            // As the app's own: a song that is gone ends no selection.
+                            if (songs != null) onActed()
                         }
                     }
                 }
@@ -412,11 +416,11 @@ class SongMenuSheetTest {
         row("tools_covers")
         assertEquals(listOf("covers Tide Bell") to null, asked to sheets.open)
         row("player_menu_tone")
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a tone of Tide Bell" }
+        compose.waitUntil("the tone kept is said", 5_000) { toasts.current?.toast?.text == "a tone of Tide Bell" }
         assertNull(sheets.open)
         compose.runOnIdle { toasts.current?.dismiss() }
         row("cut_row")
-        compose.waitUntil(5_000) { toasts.current?.toast?.text == "a cut of Tide Bell" }
+        compose.waitUntil("the cut kept is said", 5_000) { toasts.current?.toast?.text == "a cut of Tide Bell" }
         assertNull(sheets.open)
         asked.clear()
         // Asked for nothing till KJB's own dialog said yes, and a song gone meanwhile stops them all.
@@ -428,7 +432,7 @@ class SongMenuSheetTest {
             assertNull(sheets.open)
         }
         assertEquals(listOf("trash [Paper Lantern, Tide Bell]", "trash null"), asked)
-        assertEquals(2, acted)
+        assertEquals(1, acted)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -609,13 +613,16 @@ class SongMenuSheetTest {
             compose.onNodeWithText(sharedWords("share")).performClick()
             compose.waitForIdle()
         }
-        repeat(2) { tap() }
+        fun begun(shares: Int) = compose.waitUntil("share $shares begins", 5_000) { compose.waitForIdle(); asked == shares }
+        tap()
+        begun(1)
+        tap()
         assertEquals(1, asked)
         answers.trySend(Shared.TooMany)
         compose.waitUntil(5_000) { toasts.current != null }
         // Answered: the next tap shares again, the message still up.
         tap()
-        assertEquals(2, asked)
+        begun(2)
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -670,10 +677,11 @@ class SongMenuSheetTest {
             compose.setContent {
                 Shell { CompositionLocalProvider(LocalContext provides watched) { CompositionLocalProvider(LocalUiGraph provides rememberAndroidUiGraph(LocalToasts.current)) { SongSheetsHost(sheets, books) } } }
             }
-            compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
+            fun words() = compose.onAllNodes(hasText("", substring = true)).fetchSemanticsNodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }.map { it.text }
+            waitFor("the first song looks like a book", TIMEOUT_MS / 4, ::words) { sharedWords("book_looks_like") in words() }
             assertFalse("Media3 asked for the first song", media3Asked.get())
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
-            compose.waitUntil(TIMEOUT_MS / 4) { compose.waitForIdle(); media3Asked.get() }
+            waitFor("Media3 is asked for the second song", TIMEOUT_MS / 4, ::words) { compose.waitForIdle(); media3Asked.get() }
             // That read is on Dispatchers.IO now: filesRead returns only once it is over.
             filesRead()
             compose.onNodeWithText(sharedWords("book_mark")).assertExists()
@@ -757,6 +765,13 @@ class SongMenuSheetTest {
     }
 
     private fun book(): Queue = PlayerGraph.core(compose.activity).book.value.queue("made-up queue")!!
+
+    /** Waits till [done]; a wait that ran out says what was [shown]. */
+    private fun waitFor(what: String, millis: Long, shown: () -> List<String>, done: () -> Boolean) = try {
+        compose.waitUntil(what, millis, done)
+    } catch (e: ComposeTimeoutException) {
+        throw AssertionError("$what: not after $millis ms, shown was ${shown()}", e)
+    }
 
     private fun settle() {
         compose.waitForIdleAnyTime()

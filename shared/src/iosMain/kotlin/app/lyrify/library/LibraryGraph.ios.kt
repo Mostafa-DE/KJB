@@ -92,6 +92,8 @@ class IosLibraryGraph internal constructor(
             awaitClose { NSNotificationCenter.defaultCenter.removeObserver(observer) }
         },
         move = ::moveWithoutReplacing,
+        originOf = ::originOf,
+        keepOrigin = ::keepOrigin,
     )
 
     val repository = LibraryRepository(

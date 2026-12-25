@@ -5122,7 +5122,7 @@ class CampPlayerLayoutTest {
             compose.onNodeWithText(sharedWords("camp_delete_mine")).performClick()
             compose.waitUntil(5_000) { compose.onAllNodes(hasText(sharedPlural("dupes_trash_title", 1, "1"))).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText(sharedWords("dupes_trash_confirm")).performClick()
-            compose.waitUntil(5_000) { toasts.current != null }
+            compose.waitUntil("the app says the song wasn't moved", 5_000) { toasts.current != null }
             assertEquals(compose.activity.getString(R.string.dupes_trash_failed), toasts.current?.toast?.text)
             assertEquals(setOf("h-lantern", "h-bell"), HuddleGraph.camp(compose.activity).view.value.duplicates.keys)
         }
