@@ -43,6 +43,7 @@ import app.lyrify.sharedui.add_app
 import app.lyrify.sharedui.add_app_empty
 import app.lyrify.sharedui.add_app_line
 import app.lyrify.sharedui.add_app_refused
+import app.lyrify.sharedui.add_app_restricted
 import app.lyrify.sharedui.add_button
 import app.lyrify.sharedui.add_details
 import app.lyrify.sharedui.add_failed
@@ -105,7 +106,7 @@ internal fun AddMusic(open: Boolean, onDismiss: () -> Unit) {
 
 private enum class AddStep { CHOOSE, MUSIC_APP, RUNNING, ENDED }
 
-/** [AddMusic] over what its import says ([adding]); [musicApp] gives the Music app's songs, null without permission. */
+/** [AddMusic] over what its import says ([adding]); [musicApp] gives the Music app's songs, null without permission, which the person can't give when it is [restricted]. */
 @Composable
 internal fun AddMusicSheet(
     open: Boolean,
@@ -180,7 +181,7 @@ internal fun AddMusicSheet(
                 ActionRow(glyph(Glyph.LIBRARY_MUSIC), stringResource(Res.string.add_app), supporting = stringResource(Res.string.add_app_line), chevron = true) { listing = true }
             }
             AddStep.MUSIC_APP -> MusicAppSheet(
-                musicApp,
+                musicApp, restricted,
                 onSongs = {
                     listing = false
                     onSongs(it)
@@ -200,7 +201,7 @@ internal fun AddMusicSheet(
 
 /** The Music app's songs to pick from; one it won't give stays unticked and says why. */
 @Composable
-private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: (List<MusicAppSong>) -> Unit, onDismiss: () -> Unit) {
+private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, restricted: () -> Boolean, onSongs: (List<MusicAppSong>) -> Unit, onDismiss: () -> Unit) {
     var asked by remember { mutableStateOf(false) }
     var songs by remember { mutableStateOf<List<MusicAppSong>?>(null) }
     LaunchedEffect(Unit) {
@@ -214,6 +215,7 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
             Text(title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
             SungBar(null, Modifier.fillMaxWidth())
         }
+        all == null && restricted() -> HelpSheet(title, stringResource(Res.string.add_app_restricted), onDismiss = onDismiss)
         all == null -> HelpSheet(title, stringResource(Res.string.add_app_refused), action = stringResource(Res.string.add_open_settings), onAction = ::openSettings, onDismiss = onDismiss)
         all.isEmpty() -> HelpSheet(title, stringResource(Res.string.add_app_empty), onDismiss = onDismiss)
         else -> {
@@ -285,9 +287,21 @@ private fun MusicAppSheet(musicApp: suspend () -> List<MusicAppSong>?, onSongs: 
 
 @Composable
 private fun RunningSheet(running: Adding.Running, onStop: () -> Unit, onDismiss: () -> Unit) {
+    var stopping by remember { mutableStateOf(false) }
     LyrifySheet(
         onDismiss,
-        footer = { LyrifyButton(stringResource(Res.string.add_stop), onStop, Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
+        footer = {
+            LyrifyButton(
+                stringResource(Res.string.add_stop),
+                onClick = {
+                    stopping = true
+                    onStop()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                kind = ButtonKind.SECONDARY,
+                enabled = !stopping,
+            )
+        },
         spacing = 12.dp,
         room = false,
     ) {

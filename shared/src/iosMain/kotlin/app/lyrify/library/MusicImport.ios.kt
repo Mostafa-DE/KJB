@@ -2,15 +2,26 @@
 
 package app.lyrify.library
 
+import app.lyrify.phoneLog
 import app.lyrify.player.AppTasks
 import app.lyrify.player.BackgroundTasks
 import kotlinx.atomicfu.atomic
 import kotlinx.cinterop.BetaInteropApi
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CFunction
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCObjectVar
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.invoke
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.readBytes
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -70,6 +81,10 @@ import platform.UniformTypeIdentifiers.UTTypeSourceCode
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.UniformTypeIdentifiers.conformsToType
 import platform.posix.ENOSPC
+import platform.posix.RTLD_DEFAULT
+import platform.posix.dlsym
+import platform.posix.errno
+import platform.posix.strerror
 import kotlin.coroutines.resume
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
@@ -186,9 +201,13 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
     /** Whether the person can't give that permission themselves: Screen Time or a company holds the switch. */
     fun restricted(): Boolean = MPMediaLibrary.authorizationStatus() == MPMediaLibraryAuthorizationStatusRestricted
 
-    /** Named "Artist - Title" as received songs are. */
+    /**
+     * Named "Artist - Title" as received songs are. Told from others by its id and its length: iOS keeps the id only while the
+     * song's sync stays on, and a file put in another's place in the Music app keeps the old one's. A song that comes in
+     * twice is better than one wrongly taken for another.
+     */
     private suspend fun songs(songs: List<MusicAppSong>, onSong: (Int, Int, Imported) -> Unit): Imported = add(songs.map { song ->
-        Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a") { path ->
+        Picked(song.id.toString(), "${listOfNotNull(song.artist, song.title).joinToString(" - ")}.m4a", origin = "${song.id} ${song.lengthMs}") { path ->
             export(AVURLAsset(uRL = song.audio ?: throw IOException("protected or not on this iPhone"), options = null), path)
         }
     }, onSong)
@@ -268,9 +287,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         /**
          * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
          * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS left
-         * out an MP3's tags given to it as they are, and should translate the song's own into an M4A's (not yet seen on a Mac).
-         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and
-         * a full phone are no reason to encode.
+         * out an MP3's tags given to it as they are. [run] runs an export and gives its error. One that iOS cut off, as it may
+         * once KJB is left, runs once more; that and a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
@@ -307,10 +325,26 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 }
 
 /** The [Picked.origin] kept with the file at [path]. */
-internal fun originOf(path: Path): String? = null
+internal fun originOf(path: Path): String? = memScoped {
+    val bytes = allocArray<ByteVar>(ORIGIN_BYTES)
+    val length = attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Long>("getxattr")(path.toString().cstr.ptr, ORIGIN.cstr.ptr, bytes, ORIGIN_BYTES.toULong(), 0u, 0)
+    if (length > 0) bytes.readBytes(length.toInt()).decodeToString() else null
+}
 
-/** Keeps [origin] with the file at [path]. */
-internal fun keepOrigin(path: Path, origin: String) = Unit
+/** Keeps [origin] with the file at [path] as an extended attribute, which a move, a new name and a copy take along. */
+internal fun keepOrigin(path: Path, origin: String) = memScoped {
+    val failed = attribute<(CPointer<ByteVar>?, CPointer<ByteVar>?, COpaquePointer?, ULong, UInt, Int) -> Int>("setxattr")(path.toString().cstr.ptr, ORIGIN.cstr.ptr, origin.cstr.ptr, origin.length.toULong(), 0u, 0) != 0
+    // Its next import looks at its audio, as for a song without one.
+    if (failed) phoneLog("import: where a song came from isn't kept with it: ${strerror(errno)?.toKString()}")
+}
+
+/** sys/xattr.h's function [name], which Kotlin's own libraries leave out. */
+private fun <T : Function<*>> attribute(name: String): CPointer<CFunction<T>> = checkNotNull(dlsym(RTLD_DEFAULT, name)).reinterpret()
+
+private const val ORIGIN = "app.lyrify.origin"
+
+/** Two numbers of 20 digits at most, and the space between. */
+private const val ORIGIN_BYTES = 64
 
 /** This error, then each one under it: the first often says no more than "Operation Stopped". */
 private fun NSError.chain(): Sequence<NSError> = generateSequence(this) { it.userInfo[NSUnderlyingErrorKey] as? NSError }

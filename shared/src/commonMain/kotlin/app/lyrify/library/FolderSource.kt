@@ -195,8 +195,9 @@ class FolderSource(
     /**
      * Copies [picked] into [root], songs and their .lrc files, in the folders they were in, with names both phones can have
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
-     * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
-     * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
+     * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; one whose
+     * [Picked.origin] a file here has is there already under any name, and isn't copied at all. A .lrc picked by itself
+     * keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
      * a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at the end, how
      * many are done, of how many, and what came of them: all there is to tell once it's cancelled.
      */
@@ -215,12 +216,28 @@ class FolderSource(
             val types = files.groupBy { it.type }.values
             List(types.maxOf { it.size }) { at -> song to types.mapNotNull { it.getOrNull(at) } }
         }
+        fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/") { normalize(it, NormalForm.NFC) })
+        val origins = if (wanted.all { it.origin == null }) {
+            emptyMap()
+        } else {
+            try {
+                scan().mapNotNull { (path) -> originOf(path)?.let { it to path } }.toMap()
+            } catch (_: IOException) {
+                emptyMap() // safe: each song is looked for by its audio then
+            }
+        }
         groups.forEachIndexed { done, (song, group) ->
-            if (noRoom > 0) {
+            val kept = group.firstNotNullOfOrNull { it.origin }?.let(origins::get)?.takeIf(files::exists)
+            if (kept == null && noRoom > 0) {
                 noRoom++
                 return@forEachIndexed
             }
             onSong(done, groups.size, soFar())
+            if (kept != null) {
+                currentCoroutineContext().ensureActive()
+                there += ref(kept)
+                return@forEachIndexed
+            }
             val folder = song.second.fold(root) { at, name -> safeStem(name, "Music").let { at / if (at == root && it.equals(APP_DATA, ignoreCase = true)) "$it (2)" else it } }
             val base = safeStem(song.third, "Song")
             // Whole before it's in [root], so a copy cut short is never listed.
@@ -234,6 +251,8 @@ class FolderSource(
                         file.copyTo(parts.getValue(file))
                         // With nothing in it, it's no song.
                         if (file.type != LYRICS && files.metadata(parts.getValue(file)).size == 0L) throw IOException("${file.name} is empty")
+                        // Before it's in [root], so no file is there without it.
+                        file.origin?.let { keepOrigin(parts.getValue(file), it) }
                     } catch (e: IOException) {
                         if (e is NoRoomException) throw e
                         failed += file.name
@@ -243,7 +262,6 @@ class FolderSource(
                     }
                 }
                 val (words, music) = left.partition { it.type == LYRICS }
-                fun ref(at: Path) = SongRef(DOCUMENTS + at.relativeTo(root).segments.joinToString("/"))
                 fun at(name: String, file: Picked): Path = folder / "$name.${file.type}"
                 /** What has [name] and [file]'s type here. */
                 fun here(name: String, file: Picked): List<Path> = spellings(file.type).map { folder / "$name.$it" }.filter(files::exists)
