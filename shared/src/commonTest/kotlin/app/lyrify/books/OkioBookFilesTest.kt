@@ -3,13 +3,18 @@ package app.lyrify.books
 import app.lyrify.syncFile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -17,6 +22,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
 
 /** The iPhone's `books.json` ([OkioBookFiles]), held to what BookFiles and BookStateSerializer do on Android. Made-up names only. */
 class OkioBookFilesTest {
@@ -65,6 +71,26 @@ class OkioBookFilesTest {
         write(newer)
         assertFailsWith<IOException> { store().load() }
         assertEquals(newer, files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun booksThatCannotBeReadYetAreReadByTheirStoreOnceTheyCanAndAreNotWrittenOver() = runBlocking {
+        write(BooksJson.encode(kept))
+        val locked = MutableStateFlow(true)
+        val phone = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (locked.value) throw IOException("not permitted") else super.source(file)
+        }
+        val owner = CoroutineScope(coroutineContext + Job())
+        val books = BookStore(store(fileSystem = phone), owner)
+        books.ready.first { it }
+        assertFalse(books.readable)
+        // Played from its start, its place not known.
+        books.change { it.copy(books = it.books + ("wren" to kept.books.getValue("wren").copy(place = BookPlace(0, 15_000), lastPlayedAt = 9))) }
+        assertEquals(BooksJson.encode(kept), files.read(file) { readUtf8() })
+        locked.value = false
+        withTimeout(30.seconds) { books.state.first { it.books["wren"]?.place == BookPlace(0, 420_000) } }
+        assertTrue(books.readable)
+        owner.cancel()
     }
 
     @Test

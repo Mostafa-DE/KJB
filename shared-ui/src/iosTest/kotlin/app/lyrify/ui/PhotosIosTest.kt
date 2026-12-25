@@ -437,8 +437,8 @@ private class SlowPhoto : NSItemProvider() {
     }
 }
 
-/** The main queue, where a picked photo is given, run until [done]; false when 5 seconds passed first. */
-private fun mainUntil(done: () -> Boolean): Boolean {
+/** The main queue, where a picked photo is given and the books are kept, run until [done]; false when 5 seconds passed first. */
+internal fun mainUntil(done: () -> Boolean): Boolean {
     val end = TimeSource.Monotonic.markNow() + 5.seconds
     while (!done()) {
         if (end.hasPassedNow()) return false

@@ -16,6 +16,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -378,6 +379,9 @@ class ReceivedCardTest {
             // The chip and the friend's song button both say it.
             runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().isNotEmpty() } }
             assertEquals(2, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
+            // Nothing over the button takes a tap, so the sheet keeps no room there for a message.
+            val (chip, button) = compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).let { said -> List(2) { said[it].getUnclippedBoundsInRoot() } }.sortedBy { it.top }
+            assertTrue("the chip to ${chip.bottom}, the button from ${button.top}", button.top - chip.bottom < TOAST_HEIGHT)
             onWiFi.value = true
             compose.waitForIdle()
             assertEquals(0, compose.onAllNodes(hasText("Waiting for Wi-Fi to get the song file")).fetchSemanticsNodes().size)
