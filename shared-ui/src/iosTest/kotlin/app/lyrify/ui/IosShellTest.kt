@@ -940,7 +940,7 @@ class IosShellTest {
             onNodeWithText("empty wake-up", substring = true).assertDoesNotExist()
             onNodeWithText("Share what I play is on for each friend", substring = true).assertExists()
             onNodeWithText("Camp", substring = true).assertDoesNotExist()
-            onNodeWithText("A song file you send", substring = true).assertDoesNotExist()
+            onNodeWithText("its file goes too", substring = true).assertDoesNotExist()
             onNodeWithText("in Settings", substring = true).assertDoesNotExist()
         } finally {
             graph.close()

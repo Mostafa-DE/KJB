@@ -539,9 +539,10 @@ class HuddleScreenTest {
         assertTrue(plays, "They see each song you play, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped." in plays)
         for ((text, rows) in mapOf(
             "huddle_privacy_plays" to listOf("huddle_share_plays"),
+            "huddle_privacy_files" to listOf("huddle_file_send"),
             "huddle_privacy_copy" to listOf("set_huddle_ask", "set_huddle_ask_auto"),
             "huddle_privacy_camp_files" to listOf("camp_auto_send"),
-        )) for (row in rows) assertTrue("$text names $row", words.getValue(row) in words.getValue(text))
+        )) for (row in rows) assertTrue("$text names $row", words.getValue(row).substringBefore(" (") in words.getValue(text))
     }
 
     @Test
