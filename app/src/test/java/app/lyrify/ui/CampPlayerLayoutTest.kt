@@ -5422,9 +5422,9 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun aHostWhoseOnlySongIsDeletedFromThePhoneIsOnTheirOwnThePlayerClosesAndRejoinIsThere() {
-        // The Camp plays on from its own timeline, and its queue's page takes songs out of that: only a song gone from the
-        // phone empties the host's own, and that takes them out of the Camp.
+    fun aHostWhoseOnlySongIsDeletedFromThePhoneKeepsTheCampsQueueAndThePlayer() {
+        // A host who started the Camp never has nothing loaded: the phone's copy of the Camp's queue is the Camp's to change
+        // alone, so a song moved to the phone's trash never leaves that one (PlayerCore).
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val part = object : CampPlayer by NotedPlayer() {
             override suspend fun playing(): CampNow {
@@ -5435,35 +5435,32 @@ class CampPlayerLayoutTest {
         inACampWithKit(songsPlaying, part) { camp ->
             runBlocking { assertTrue("the Camp starts", withTimeout(30.seconds) { camp.start(listOf(campKit.id), CampSettings(autoSend = false)) }) }
             val core = PlayerGraph.core(compose.activity)
-            val turns = turns(camp)
+            val connection = PlayerGraph.connection(compose.activity)
+            val source = QueueSource(SourceKind.CAMP, camp.view.value.campId!!, "Wren")
+            fun all() = "queues ${core.book.value.queues.map { queue -> "${queue.source.kind} ${queue.items.map { it.song.path.substringAfterLast('/') }}" }}, " +
+                "playing ${core.book.value.current?.source?.kind}, shown ${connection.ui.value?.queue?.source?.kind}, library ${connection.library.value?.all?.size}, away ${camp.view.value.away}, open ${nav.state.views}"
             // As the follower puts the Camp's song on.
-            queues(QueueBook().play(songs.take(1), 0, QueueSource(SourceKind.CAMP, camp.view.value.campId!!, "Wren"), now = 1).book)
-            compose.runOnUiThread { nav.show(FullScreen.Player) }
+            compose.runOnUiThread {
+                core.campWrite { it.play(songs.take(1), 0, source, now = 2) }
+                nav.show(FullScreen.Player)
+            }
             compose.setContent {
                 Shell(1f) {
-                    CompositionLocalProvider(LocalNavigator provides nav) {
-                        if (FullScreen.Player in nav.state.views) PlayerView(Settings()) else CampBars()
-                    }
+                    CompositionLocalProvider(LocalNavigator provides nav) { if (FullScreen.Player in nav.state.views) PlayerView(Settings()) }
                 }
             }
+            val turns = turns(camp)
             follows(camp, turns)
-            assertNull(camp.view.value.away)
-            shows(hasText(TITLE) and inPlayer)
-            // As a song moved to the phone's trash leaves the queues (SongTrash).
+            runCatching { shows(hasText(TITLE) and inPlayer) }
+            assertEquals(all(), source, connection.ui.value?.queue?.source)
+            compose.runOnUiThread { core.trashed(setOf(songs[1].path)) }
+            assertEquals("a song of another queue goes: ${all()}", listOf(listOf(songs[0], songs[2])), core.book.value.queues.filter { it.source != source }.map { queue -> queue.items.map { it.song } })
             compose.runOnUiThread { core.trashed(setOf(songs[0].path)) }
-            compose.waitUntil("the queue is gone with its only song", 10_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                core.book.value.current == null
-            }
             follows(camp, turns)
-            assertEquals(StepOut.OWN, camp.view.value.away)
-            closes(nav, "nothing loaded, on their own")
-            shows(hasText(sharedWords("camp_rejoin_yours")), unmerged = true)
-            compose.onNodeWithText(sharedWords("camp_rejoin"), useUnmergedTree = true).performClick()
-            compose.waitUntil("the host is back in the Camp", 10_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                camp.view.value.away == null
-            }
+            assertEquals(all(), listOf(songs[0]), core.book.value.current?.takeIf { it.source == source }?.items?.map { it.song })
+            assertNull(all(), camp.view.value.away)
+            assertEquals(all(), listOf<FullScreen>(FullScreen.Player), nav.state.views)
+            button(sharedWords("camp_end")).assertIsEnabled()
         }
     }
 
