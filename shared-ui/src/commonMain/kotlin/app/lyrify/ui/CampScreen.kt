@@ -177,6 +177,7 @@ import app.lyrify.sharedui.camp_dedication_note
 import app.lyrify.sharedui.camp_drink_said
 import app.lyrify.sharedui.camp_end
 import app.lyrify.sharedui.camp_ended_by
+import app.lyrify.sharedui.camp_ended_by_silent
 import app.lyrify.sharedui.camp_ended_card
 import app.lyrify.sharedui.camp_ended_empty
 import app.lyrify.sharedui.camp_ended_recap
@@ -294,6 +295,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.insights_plus
 import app.lyrify.sharedui.lib_add
 import app.lyrify.sharedui.player_more
+import app.lyrify.sharedui.player_not_on_phone
 import app.lyrify.sharedui.player_queue
 import app.lyrify.sharedui.player_undo
 import app.lyrify.sharedui.recap_see_insights
@@ -376,8 +378,8 @@ internal fun campCount(view: CampView, huddle: HuddleState): CampSync.Live {
  * on a phone almost full ([SongFilesPort.streaming]), so nothing is downloaded to wait for; or it plays as a [temporary] copy
  * (fx14). While other music plays on for the Camp's song, [getting] it ([campGetting]), else the member's own music. A move
  * whose start is still ahead at [serverNow], or a member's own control shown before the host's answer: starting (ss1). A
- * host's Camp that [ranOut] of songs by the clock now (5.7, tl3). With nothing [loaded] no music of the member's plays
- * either: it waits for the host's next song.
+ * host's Camp that [ranOut] of songs by the clock now (5.7, tl3). With nothing [loaded] on a member's phone nothing plays
+ * there: it gets the Camp's song while that can come, and waits for the host otherwise, never in sync.
  */
 @HiddenFromObjC
 fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, serverNow: Long? = null, ranOut: Boolean = false, loaded: Boolean = true): CampSync = when {
@@ -387,7 +389,8 @@ fun campSync(view: CampView, huddle: HuddleState, missing: Boolean, streams: Boo
     view.real != null || serverNow != null && view.state?.startMs?.let { it > serverNow } == true -> CampSync.Starting
     view.phase == CampPhase.HOSTING -> if (ranOut) CampSync.RanOut else campCount(view, huddle)
     view.waiting -> CampSync.Waiting
-    view.filling -> if (getting) CampSync.Getting else if (loaded) CampSync.Filling else CampSync.Waiting
+    !loaded -> if (getting || missing && !view.filling && view.state?.autoSend == true) CampSync.Getting else CampSync.Waiting
+    view.filling -> if (getting) CampSync.Getting else CampSync.Filling
     missing && !streams -> CampSync.Getting
     view.weak -> CampSync.Weak
     streams -> CampSync.Streaming
@@ -405,18 +408,25 @@ data class CampGetting(val song: CardSong, val from: String, val progress: Float
 
 /**
  * What [view]'s member gets while other music plays on for the Camp's [song] of [hash] (the timeline's now): coming when the
- * host sends songs or its download is under way ([incoming] by file id, the Camp's own before a friend's card, [streaming]);
- * null in step, and when nothing comes (the host sends none, or its file failed, expired or found no room): the member's own
- * music then ("Playing your music").
+ * host sends songs or its download is under way ([incoming] by file id, [campFile]; [streaming]); null in step, and when
+ * nothing comes (the host sends none, or its file failed, expired or found no room): the member's own music then ("Playing
+ * your music"), or with nothing loaded why not ([CampBars]).
  */
 @HiddenFromObjC
 fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampGetting? {
     if (!view.filling || view.phase !in setOf(CampPhase.LISTENING, CampPhase.STEPPED_OUT) || song == null || hash == null) return null
-    val entry = incoming.values.filter { it.file.hash == hash }.minByOrNull { it.friendId != null }
+    val entry = campFile(incoming, hash)
     if (entry != null && entry.stage in NOT_COMING) return null
     if (entry == null && hash !in streaming.values && view.state?.autoSend != true) return null
     return CampGetting(song, view.hostName.orEmpty(), entry?.let { it.got.toFloat() / FileSeal.records(it.file.size).coerceAtLeast(1) })
 }
+
+/**
+ * The Camp's own file of its song of [hash] among [incoming], else a friend's card of the same song still coming: one that
+ * ended says nothing of the Camp's.
+ */
+private fun campFile(incoming: Map<String, IncomingFile>, hash: String?): IncomingFile? =
+    incoming.values.filter { it.file.hash == hash && (it.friendId == null || it.stage !in NOT_COMING) }.minByOrNull { it.friendId != null }
 
 /** A download that ended without its song. */
 private val NOT_COMING = setOf(FileStage.FAILED, FileStage.EXPIRED, FileStage.NO_ROOM)
@@ -614,10 +624,11 @@ fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef?
 /**
  * Where the player's Next, Previous and seeks go in a Camp ([campTap]): null while they are the player's own; else to the
  * Camp's timeline (a seek on [ui]'s bar or buttons from the Camp's place, [campSeek]), or, for a member while only the
- * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls.
+ * host controls, Next opens [onAsk] (Ask to skip, Listen on my own) and the others say who controls. With nothing loaded (no
+ * [ui]) only the Camp's timeline is left to act on.
  */
 @Composable
-fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
+fun rememberCampSteer(view: CampView, ui: PlayerUi?, onAsk: () -> Unit): ((CampAction, Long?) -> Unit)? {
     val camp = rememberCamp()
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
@@ -626,13 +637,13 @@ fun rememberCampSteer(view: CampView, ui: PlayerUi, onAsk: () -> Unit): ((CampAc
         CampTap.PLAYER -> null
         CampTap.CAMP -> { action, at ->
             val state = view.state
-            if (action != CampAction.SEEK || at == null || state == null) {
+            if (action != CampAction.SEEK || at == null || state == null || ui == null) {
                 scope.launch { camp.control(action, at) }
             } else {
                 campSeek(state, camp.serverNow() ?: Clock.System.now().toEpochMilliseconds(), ui.positionAt(sinceBootNanos() / 1_000_000), at)?.let { scope.launch { camp.control(action, it) } }
             }
         }
-        CampTap.ASK -> { action, _ ->
+        CampTap.ASK -> if (ui == null) null else { action, _ ->
             if (action == CampAction.NEXT) onAsk() else scope.launch { toasts.show(Toast(getString(Res.string.camp_host_controls, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))) }
         }
     }
@@ -904,7 +915,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
     val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
     val streaming by remember(graph) { graph.songFiles.streaming }.collectAsStateWithLifecycle()
     val song = ui?.item?.song ?: SongRef("")
-    val own = campOwnSong(song, incoming)
+    val own = campOwnSong(song, incoming).takeIf { ui != null }
     val reason = campWaitWords(song, incoming, streaming, view)
     val wait = campWaitText(reason)
     val (favourite, heart) = rememberHeart(own ?: song)
@@ -923,7 +934,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
             // On the activity's scope: leaving takes this row away before the host is told (Camp.leave).
             RoundButton(glyph(Glyph.LOGOUT), stringResource(Res.string.camp_leave)) {
                 if (campSocial(view, huddle)) onEnd() else lifecycle.launch {
-                    if (camp.leave()) toasts.show(Toast(getString(Res.string.camp_left), glyph(Glyph.LOGOUT)))
+                    if (camp.leave()) toasts.show(Toast(getString(if (ui != null) Res.string.camp_left else Res.string.camp_left_card), glyph(Glyph.LOGOUT)))
                 }
             }
         }
@@ -931,7 +942,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         RoundButton(
             if (favourite) glyph(Glyph.FAVORITE_FILL) else glyph(Glyph.FAVORITE),
             if (own != null) stringResource(heartLabel(favourite)) else wait,
-            tint = (if (favourite) LocalBrandColors.current.highlight else MaterialTheme.colorScheme.onSurface).copy(alpha = if (own != null) 1f else 0.38f),
+            tint = (if (favourite) LocalBrandColors.current.highlight else MaterialTheme.colorScheme.onSurface).copy(alpha = if (own != null || ui == null) 1f else 0.38f),
             enabled = ui != null,
         ) {
             when {
@@ -949,7 +960,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
             },
             onClick = onLibrary,
         )
-        RoundButton(glyph(Glyph.MORE_HORIZ), if (own != null) stringResource(Res.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null) 1f else 0.38f), enabled = ui != null) {
+        RoundButton(glyph(Glyph.MORE_HORIZ), if (own != null) stringResource(Res.string.player_more) else wait, tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null || ui == null) 1f else 0.38f), enabled = ui != null) {
             when {
                 own != null -> onMore(own)
                 reason == CampWait.SAVE_ASK -> saving = onMore
@@ -1671,11 +1682,12 @@ fun CampBars() {
         val getting = campGetting(view, place?.song, place?.hash, incoming, streaming)
         if (getting == null) {
             val ui by remember(graph) { graph.player }.ui.collectAsStateWithLifecycle()
-            val ended = incoming.values.firstOrNull { it.file.hash == place?.hash && it.stage in NOT_COMING }
+            val ended = campFile(incoming, place?.hash)?.takeIf { it.stage in NOT_COMING }
             when {
                 ui != null -> stringResource(Res.string.camp_filling)
                 ended != null -> campWaitText(campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view))
-                view.phase != CampPhase.HOSTING && view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
+                view.phase == CampPhase.HOSTING -> place?.let { "${it.song.title} · ${stringResource(Res.string.player_not_on_phone)}" }
+                view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
                 else -> null
             }?.let { CampBar(it, action = null, onClick = null) }
         } else {
@@ -1825,7 +1837,8 @@ fun CampCardHost(modifier: Modifier, start: Boolean = false) {
         is CampCard.In -> CampCardRow(stringResource(Res.string.camp_with, card.hostName), card.song, stringResource(Res.string.camp_open), modifier, onClick = player)
         null -> if (start) {
             Column(modifier, verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, onInsights = { nav.open(Page.CampRecaps) }.takeIf { graph.features.insights }) { nav.show(FullScreen.CampRecap(campId)) } }
+                val ui by remember(graph) { graph.player }.ui.collectAsStateWithLifecycle()
+                recap?.let { campId -> CampEndedCard(view.phase == CampPhase.LEFT, view.micTo.takeIf { view.phase == CampPhase.LEFT }, Modifier, loaded = ui != null, onInsights = { nav.open(Page.CampRecaps) }.takeIf { graph.features.insights }) { nav.show(FullScreen.CampRecap(campId)) } }
                 CampBandCard(stringResource(Res.string.camp_new), stringResource(Res.string.camp_start), stringResource(Res.string.camp_card_text), Modifier) {
                     LyrifyButton(stringResource(Res.string.camp_start), onClick = { sheet = CampSheet.Start() }, modifier = Modifier.weight(1f), icon = glyph(Glyph.LOCAL_FIRE_DEPARTMENT), compact = true)
                 }
@@ -1877,7 +1890,7 @@ fun CampCardRow(label: String, song: CardSong?, action: String, modifier: Modifi
  * the next under the first where they do not fit side by side.
  */
 @Composable
-fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier, actions: @Composable FlowRowScope.() -> Unit) {
+fun CampBandCard(kicker: String, title: String?, line: String, modifier: Modifier, actions: @Composable FlowRowScope.() -> Unit) {
     val coral = LocalBrandColors.current.highlight
     DarkGround {
         Column(
@@ -1896,7 +1909,7 @@ fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier
                 Icon(painterOf(glyph(Glyph.LOCAL_FIRE_DEPARTMENT)), contentDescription = null, tint = HuddleGold, modifier = Modifier.size(16.dp))
                 Text(kicker.uppercase(), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), color = CampEmberInk)
             }
-            Text(title, style = CampCardTitle, color = BrandLilac, modifier = Modifier.semantics { heading() })
+            title?.let { Text(it, style = CampCardTitle, color = BrandLilac, modifier = Modifier.semantics { heading() }) }
             Text(line, style = MaterialTheme.typography.bodyMedium, color = BrandLilac.copy(alpha = 0.88f))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp), content = actions)
         }
@@ -1905,12 +1918,13 @@ fun CampBandCard(kicker: String, title: String, line: String, modifier: Modifier
 
 /**
  * The Huddle page's card once the Camp ended or you [left] it, while its recap is here (4.5, design 3.8): the song plays
- * on, or who has the mic you passed as you left ([micTo]); the recap is ready and the rest is deleted; See the recap
- * ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights], none on a phone without Insights).
+ * on (not said with none [loaded]), or who has the mic you passed as you left ([micTo]); the recap is ready and the rest
+ * is deleted; See the recap ([onRecap]) and, beside it, Insights' Camp recaps ([onInsights], none on a phone without
+ * Insights).
  */
 @Composable
-fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, onInsights: (() -> Unit)?, onRecap: () -> Unit) {
-    CampBandCard(stringResource(if (left) Res.string.camp_left_card else Res.string.camp_ended_card), micTo?.let { stringResource(Res.string.camp_mic_has, it) } ?: stringResource(Res.string.camp_plays_on), stringResource(Res.string.camp_recap_ready), modifier) {
+fun CampEndedCard(left: Boolean, micTo: String?, modifier: Modifier, loaded: Boolean = true, onInsights: (() -> Unit)?, onRecap: () -> Unit) {
+    CampBandCard(stringResource(if (left) Res.string.camp_left_card else Res.string.camp_ended_card), micTo?.let { stringResource(Res.string.camp_mic_has, it) } ?: if (loaded) stringResource(Res.string.camp_plays_on) else null, stringResource(Res.string.camp_recap_ready), modifier) {
         LyrifyButton(stringResource(Res.string.camp_see_recap), onClick = onRecap, compact = true)
         onInsights?.let { LyrifyButton(stringResource(Res.string.recap_see_insights), onClick = it, kind = ButtonKind.SECONDARY, compact = true) }
     }
@@ -1963,7 +1977,7 @@ fun CampHost() {
             words?.let { launch { toasts.show(Toast(it, glyph(Glyph.LOCAL_FIRE_DEPARTMENT))) } }
         }
     }
-    // A member's Camp ended by its host, or gone quiet for good: the song plays on, just for them. As a Camp ends for this
+    // A member's Camp ended by its host, or gone quiet for good: a song loaded plays on, just for them. As a Camp ends for this
     // phone, its recap while it is here (4.5, design 3.8): over the player once the closing line has had its time, else
     // See the recap on a member's toast (a host's End and a Leave say so on their own).
     var was by remember { mutableStateOf(view.phase) }
@@ -1987,7 +2001,7 @@ fun CampHost() {
         val player = FullScreen.Player in nav.state.views
         val campId = pending ?: view.campId
         pending = campId
-        val ended = Toast(getString(Res.string.camp_ended_by, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
+        val ended = Toast(getString(if (graph.player.ui.value != null) Res.string.camp_ended_by else Res.string.camp_ended_by_silent, view.hostName.orEmpty()), glyph(Glyph.LOCAL_FIRE_DEPARTMENT))
         if (fresh && member && player) launch { toasts.show(ended) }
         // The closing line's time from the end: a late look has already had it.
         val rain = launch { delay((RAIN_MS + RAIN_FADE_MS).toLong()) }

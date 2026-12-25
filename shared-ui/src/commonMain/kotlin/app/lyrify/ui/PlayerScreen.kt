@@ -72,6 +72,7 @@ import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
+import app.lyrify.huddle.CampView
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -162,8 +163,8 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
 
 /**
  * The player, over everything; it closes itself when nothing is loaded, once the queues are read, but in a Camp stays,
- * with its people, what it waits for and Leave. The shell's [settings],
- * already read: its first frame is the player, never a blank page while they are read again (u2fix).
+ * with its people, what it waits for and Leave. The shell's [settings], already read: its first frame is the player, never
+ * a blank page while they are read again (u2fix).
  */
 @Composable
 @HiddenFromObjC
@@ -174,7 +175,8 @@ fun PlayerView(settings: Settings) {
     val store = rememberSettingsStore()
     val ui = connection.ui.collectAsStateWithLifecycle().value
     val camp = rememberCamp()
-    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
+    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads;
+    // never while a Camp plays here, which may have begun during that wait.
     LaunchedEffect(connection, camp) {
         do {
             camp.view.first { !campPlayer(it) }
@@ -195,16 +197,20 @@ fun PlayerView(settings: Settings) {
     var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // Here, so a sheet stays open as the Camp's first song loads under it.
     CampSheetsHost(campSheet) { campSheet = it }
+    // The last Camp here, still shown while the player slides away from it.
+    val lastCamp = remember { Kept<CampView?>(null) }
+    if (inCamp) lastCamp.value = campView else if (ui != null) lastCamp.value = null
     if (ui == null) {
-        if (inCamp) {
+        val shown = lastCamp.value
+        if (shown != null) {
             PlayerFrame(onClose = close) {
-                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).statusBarsPadding().navigationBarsPadding()) {
-                    CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members })
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                    CampHeader(shown, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members })
                     CampBars()
                     Spacer(Modifier.weight(1f))
                     Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
-                        MainRow(ui = null, settings, connection)
-                        CampRow(campView, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (campView.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
+                        MainRow(ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) {})
+                        CampRow(shown, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (shown.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
                     }
                 }
                 ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
