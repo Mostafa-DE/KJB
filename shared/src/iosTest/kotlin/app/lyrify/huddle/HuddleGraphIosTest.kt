@@ -1326,7 +1326,7 @@ class HuddleGraphIosTest {
         val saving = CoroutineScope(Dispatchers.Default).async { made.files.keep(FILE) }
         heard(96_000, "not saved") { saving.isCompleted }
         assertEquals(KeepAnswer.SAVED, saving.await())
-        assertEquals(kept, made.fileOf(song.path))
+        assertEquals(FileSystem.SYSTEM.canonicalize(kept), made.fileOf(song.path))
         assertFalse(FileSystem.SYSTEM.exists(checkNotNull(before)), "the Camp's copy goes from under the player")
         assertContentEquals(FileSystem.SYSTEM.read(file) { readByteArray() }, FileSystem.SYSTEM.read(kept) { readByteArray() })
 
@@ -1418,7 +1418,7 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(each = ::plays) { player.engine.isPlaying }, "not heard after a pause")
         assertTrue(begun().size > last.size, "opened anew")
         val path = checkNotNull(player.core.book.value.current?.current).song.path
-        assertEquals(kept, fileOf(path), path)
+        assertEquals(FileSystem.SYSTEM.canonicalize(kept), fileOf(path), path)
         assertContentEquals(bytes, FileSystem.SYSTEM.read(kept) { readByteArray() })
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
