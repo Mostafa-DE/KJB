@@ -265,7 +265,7 @@ data class UiFeatures(
     val camp: Boolean,
     /** Send a friend a song picked from the library: off on the iPhone until its picker (U4b) and transfer (I2d). */
     val sendSongs: Boolean,
-    /** Song files friends send download here and their asks for one are answered, with Settings' rows for both: on in the commit that gives the iPhone its real [UiGraph.songFiles]. */
+    /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
     val songFiles: Boolean,
     /** Play a friend's song or card, and the player it opens: off on the iPhone until its player (U3h). */
     val player: Boolean,

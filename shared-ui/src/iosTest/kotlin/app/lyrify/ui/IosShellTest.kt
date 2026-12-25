@@ -37,6 +37,7 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Invites
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Messages
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -99,6 +100,11 @@ class IosShellTest {
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b), song picker (U4b) and photos (U2h-c) are not yet.
         assertEquals(listOf("huddle"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
+
+    /** The day the iPhone's song files are real, its Settings has their rows. */
+    @Test
+    fun settingsHasTheRowsForSongFilesExactlyWhereTheIphoneHasSongFiles() =
+        assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
     fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
