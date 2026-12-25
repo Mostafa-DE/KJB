@@ -125,7 +125,6 @@ import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration
-import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -1981,7 +1980,7 @@ class HuddleGraphIosTest {
         /** The player gave its own background time back. */
         const val PLAYER_DONE = "the player's given back"
 
-        /** As many as Dispatchers.IO runs at once. */
+        /** As many as Dispatchers.IO runs at once (coroutines 1.11.0, nativeMain/Dispatchers.kt). */
         const val IO_THREADS = 64
 
         val SENT = HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
