@@ -52,11 +52,16 @@ jobs:
           # No cache in build: a clean runner and a cold build (design.md 10.3).
           cache-disabled: true
       - name: Gradle heap (design.md 10.3)
-        # The release link runs inside Gradle's daemon and has outgrown 4 GB (Java heap space, run 51739622849). The runner
-        # has 7 GB and swaps past that. Set here so the repo's gradle.properties never changes CI.
+        # The release link needs nearly 6 GB, so Kotlin/Native's compiler runs in a process of its own and has them alone;
+        # Gradle's own used 0.7 GB at most (run 51765495460). The runner has 7 GB and swaps past that. Set here so the repo's
+        # gradle.properties never changes CI.
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo "org.gradle.jvmargs=-Xmx6g -Dfile.encoding=UTF-8 -Xlog:gc:file=$RUNNER_TEMP/gc-%p.log" >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          {
+            echo "org.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.native.jvmArgs=-Xmx6g -Xlog:gc:file=$RUNNER_TEMP/gc-%p.log"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
