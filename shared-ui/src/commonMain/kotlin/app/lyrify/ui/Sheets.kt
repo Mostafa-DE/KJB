@@ -42,6 +42,7 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -108,17 +109,28 @@ fun ActionRow(
 
 /**
  * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
- * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
+ * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words. With a
+ * [button] of the system's ([UiGraph.outputButton]), that is the whole tile, takes the tap in [onClick]'s place and says
+ * its name; KJB's icon and words are only drawn on it.
  */
 @Composable
-fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
+fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null, button: (@Composable (Modifier, Color) -> Unit)? = null) {
+    val shape = RoundedCornerShape(14.dp)
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    if (button != null) {
+        Box(Modifier.weight(1f).fillMaxHeight().clip(shape)) {
+            button(Modifier.matchParentSize(), color)
+            ActionRow(icon, text, Modifier.fillMaxHeight().clearAndSetSemantics {}, onClick = null)
+        }
+        return
+    }
     ActionRow(
         icon,
         text,
         Modifier
             .weight(1f)
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .background(color, shape)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         supporting = supporting,
         onClick = onClick,

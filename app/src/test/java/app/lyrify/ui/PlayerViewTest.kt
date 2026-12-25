@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,10 +33,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
@@ -846,7 +850,7 @@ class PlayerViewTest {
     @Test(timeout = TIMEOUT_MS)
     fun playOnIsTheSystemsOwnButtonWhereOnlyThatOpensThePickerAndATapElsewhere() {
         // The iPhone's picker opens from Apple's button alone.
-        val button: @Composable (Modifier) -> Unit = { BasicText("AirPlay", it) }
+        val button: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
         var own by mutableStateOf(true)
         var asked = 0
         over({ app ->
@@ -859,12 +863,23 @@ class PlayerViewTest {
         compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
         compose.waitForIdle()
         // One thing to TalkBack and VoiceOver, the system's button, which is as large as the tile it stands for.
-        val whole = compose.onNodeWithText("AirPlay").performScrollTo().getBoundsInRoot()
+        val airPlay = compose.onNodeWithContentDescription("AirPlay").performScrollTo()
+        val whole = airPlay.getBoundsInRoot()
+        val drawn = airPlay.captureToImage().toPixelMap()
         compose.onNodeWithText(sharedWords("player_menu_play_on")).assertDoesNotExist()
         own = false
         compose.waitForIdle()
-        compose.onNodeWithText("AirPlay").assertDoesNotExist()
-        assertEquals(whole, compose.onNodeWithText(sharedWords("player_menu_play_on")).getBoundsInRoot())
+        airPlay.assertDoesNotExist()
+        val tile = compose.onNodeWithText(sharedWords("player_menu_play_on"))
+        assertEquals(whole, tile.getBoundsInRoot())
+        // KJB's icon and words in KJB's tile on both; but for the curve of the corners, which a clip and a shape draw a hair apart.
+        val plain = tile.captureToImage().toPixelMap()
+        assertEquals(plain.width to plain.height, drawn.width to drawn.height)
+        val corner = with(compose.density) { 14.dp.roundToPx() }
+        fun edge(at: Int, size: Int) = at < corner || at >= size - corner
+        val apart = (0 until plain.height).sumOf { y -> (0 until plain.width).count { x -> !(edge(x, plain.width) && edge(y, plain.height)) && plain[x, y] != drawn[x, y] } }
+        assertEquals("pixels drawn otherwise", 0, apart)
+        assertEquals("the round corner", plain[0, 0], drawn[0, 0])
         compose.onNodeWithText(sharedWords("player_menu_play_on")).performClick()
         compose.waitForIdle()
         assertEquals(1, asked)

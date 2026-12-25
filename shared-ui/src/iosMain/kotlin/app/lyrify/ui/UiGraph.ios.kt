@@ -15,10 +15,12 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.viewinterop.UIKitInteropInteractionMode
 import androidx.compose.ui.viewinterop.UIKitInteropProperties
 import androidx.compose.ui.viewinterop.UIKitView
 import app.lyrify.audio.OutputKey
@@ -346,8 +348,7 @@ internal object IosUiGraph : UiGraph {
     override fun playOn(): Boolean = false
 
     /** [routeButton] on the tile's colour, as Compose cuts a hole for a UIView and draws the tile's words over it. */
-    override val outputButton: @Composable (Modifier) -> Unit = { modifier ->
-        val tile = MaterialTheme.colorScheme.surfaceContainerHigh
+    override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->
         val name = stringResource(Res.string.player_menu_play_on)
         UIKitView(
             factory = ::routeButton,
@@ -356,7 +357,8 @@ internal object IosUiGraph : UiGraph {
                 it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())
                 it.accessibilityLabel = name
             },
-            properties = UIKitInteropProperties(isInteractive = true, isNativeAccessibilityEnabled = true),
+            // Half a second, not the 150 ms it starts with: a slow drag from here scrolls the menu, and a tap is given over as the finger lifts.
+            properties = UIKitInteropProperties(UIKitInteropInteractionMode.Cooperative(delayMillis = 500), isNativeAccessibilityEnabled = true),
         )
     }
 

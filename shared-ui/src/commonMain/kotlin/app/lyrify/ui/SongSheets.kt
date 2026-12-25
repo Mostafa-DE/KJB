@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
@@ -33,7 +32,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -228,18 +226,7 @@ fun SongMenuSheet(
                                         SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) })
                                         SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) })
                                         SheetRow.BOOKMARKS -> MenuTile(glyph(Glyph.BOOKMARK), stringResource(Res.string.bookmarks_title), onClick = { onRow(row) })
-                                        SheetRow.PLAY_ON -> {
-                                            val button = LocalUiGraph.current.outputButton
-                                            if (button == null) {
-                                                MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) })
-                                            } else {
-                                                // The system's button is the whole tile, and says its name; KJB's icon and words are only drawn on it.
-                                                Box(Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(14.dp))) {
-                                                    button(Modifier.matchParentSize())
-                                                    ActionRow(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), Modifier.fillMaxHeight().clearAndSetSemantics {}, onClick = null)
-                                                }
-                                            }
-                                        }
+                                        SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, button = LocalUiGraph.current.outputButton)
                                         // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
                                         SheetRow.EQUALIZER -> MenuTile(glyph(Glyph.EQUALIZER), stringResource(Res.string.player_menu_equalizer), onClick = { onRow(row) })
                                         // The lyrics' status under the word, as the row's pill said it.

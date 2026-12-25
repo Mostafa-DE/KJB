@@ -8,6 +8,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalWithComputedDefaultOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
@@ -283,9 +284,9 @@ interface UiGraph {
 
     /**
      * The system's own button that opens its output picker, on a phone where nothing else opens it (the iPhone): the whole
-     * "Play on" tile, with the tile's colour and name. Null where a tap on KJB's tile opens it ([playOn]).
+     * "Play on" tile, in the tile's colour and with its name. Null where a tap on KJB's tile opens it ([playOn]).
      */
-    val outputButton: (@Composable (Modifier) -> Unit)?
+    val outputButton: (@Composable (Modifier, Color) -> Unit)?
 
     /** "Is this the song?" answered for a friend's [song] and the copy at [path] here: kept for good (item 142). */
     fun answerDownload(song: CardSong, path: String, yes: Boolean)

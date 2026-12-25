@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
@@ -105,7 +106,7 @@ class SongSheetsIosTest {
     fun playOnIsTheSystemsOwnButtonAndNothingBesideIt() = runComposeUiTest {
         // Compose's tests have no place for a UIView, so words stand for Apple's button in the menu.
         val graph = object : UiGraph by IosUiGraph {
-            override val outputButton: @Composable (Modifier) -> Unit = { Text("AirPlay", it) }
+            override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, _ -> Text("AirPlay", modifier) }
         }
         show(graph) {
             SongMenuSheet(lantern, "Paper Lantern", emptyList(), listOf(SheetRow.PLAY_ON).filter(graph.features::offers), onArtist = {}, onAlbum = null, onShareLyrics = null, onDismiss = {}) {}
