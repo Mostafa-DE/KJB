@@ -3,6 +3,7 @@
 package app.lyrify.player
 
 import app.lyrify.backup.SongMatcher
+import app.lyrify.books.inBook
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampCopy
@@ -40,6 +41,20 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+
+/**
+ * The person's Next, Previous or seek ([toMs]) on this phone's player: the Camp's when it takes it ([campTap], [SlotCamp.tap]).
+ * No Next or Previous in a book, as Android's session (sessionCommands). Whether the player itself moved.
+ */
+internal fun personMove(action: CampAction, toMs: Long?, core: PlayerCore, engine: SlotEngine, campTap: (CampAction, Long?) -> Boolean): Boolean {
+    if (toMs == null && inBook(core.book.value.current) || campTap(action, toMs)) return false
+    when {
+        toMs != null -> engine.seek(engine.index, toMs)
+        action == CampAction.NEXT -> engine.toNext()
+        else -> engine.toPrevious(core.repeat.value)
+    }
+    return true
+}
 
 /** What the iPhone's player screen asks of a live Camp beside its view ([Camp.view]). */
 @HiddenFromObjC
@@ -178,8 +193,12 @@ class SlotCamp(
         front = on
         driver?.front(on)
         if (!on) return
-        // With nothing running in the background iOS may have suspended KJB.
-        if (engine.running) engine.rest() else if (!engine.sounds) scope.launch { camp.resumed() }
+        when {
+            // With nothing running in the background iOS may have suspended KJB.
+            !engine.running -> if (!engine.sounds) scope.launch { camp.resumed() }
+            // Else a pause's last sound may still be going out, and the ticking rests the graph once it is.
+            !engine.ticking -> engine.rest()
+        }
     }
 
     override fun rerouted() = follower.rerouted()
@@ -196,9 +215,7 @@ class SlotCamp(
 
     // CampPlayer
 
-    override fun asked() {
-        scope.launch { phone().askedForCamp() }
-    }
+    override suspend fun asked() = withContext(scope.coroutineContext[ContinuationInterceptor]!!) { phone().askedForCamp() }
 
     override suspend fun playing(): CampNow? {
         val lib = library.value ?: return null

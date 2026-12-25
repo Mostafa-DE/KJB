@@ -7,6 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
@@ -441,37 +442,55 @@ class SlotEngine(
     val restInMs: Long
         get() = (graph.pathDelayUs + END_MARGIN_US) / 1000 + if (pauseAtEnd && atItemEnd) CampFollower.STEP_MS else 0
 
-    private var awake = false
+    private val awake = MutableStateFlow(false)
+
+    /** How many [keepTicking] go on: one, or for a moment the one before a Play's too. */
+    private var tickers = 0
+
+    /** [keepTicking] goes on, and rests the graph itself. */
+    val ticking: Boolean get() = tickers > 0
 
     /**
      * The graph kept running with nothing to sound, for a live Camp's hold in the background: iOS then keeps KJB going, and
      * [rest] is refused. False when it did not start.
      */
     fun stayAwake(on: Boolean): Boolean = entry {
-        awake = on && (graph.running || graph.start())
-        awake
+        awake.value = on && (graph.running || graph.start())
+        awake.value
     }
 
-    /** The graph rests till the next play; false, and it does not, while it is asked to play or a live Camp holds or waits at a song's end. */
-    fun rest(): Boolean = entry {
-        if (playWhenReady || awake || campWaits && atItemEnd) return@entry false
+    /**
+     * The graph rests till the next play; false, and it does not, while it is asked to play, kept awake ([stayAwake]), or a
+     * live Camp waits at a song's end, unless [anyway]: the session goes.
+     */
+    fun rest(anyway: Boolean = false): Boolean = entry {
+        if (playWhenReady || awake.value || !anyway && campWaits && atItemEnd) return@entry false
         if (graph.running) graph.rest()
         true
     }
 
-    /** Ticked while it is asked to play, [each] after every tick, then rested once its last sound is out and [rest] is not refused. */
+    /**
+     * Ticked while it is asked to play, [each] after every tick, then rested once its last sound is out and [rest] is not
+     * refused. It sleeps while the graph is kept awake ([stayAwake]).
+     */
     suspend fun keepTicking(each: () -> Unit = {}) {
-        do {
-            var ticked = 0L
-            while (playWhenReady) {
-                tick()
-                each()
-                val wait = if (sounded || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
-                delay(wait)
-                ticked += wait
-            }
-            delay(restInMs)
-        } while (!rest())
+        tickers++
+        try {
+            do {
+                var ticked = 0L
+                while (playWhenReady) {
+                    tick()
+                    each()
+                    val wait = if (sounded || ticked >= FIRST_TICKS_FOR_MS) TICK_MS else FIRST_TICK_MS
+                    delay(wait)
+                    ticked += wait
+                }
+                awake.first { !it }
+                delay(restInMs)
+            } while (!rest())
+        } finally {
+            tickers--
+        }
     }
 
     /** On to a new [graph], the old one released (a media services reset): paused, at the place and speed it had. */

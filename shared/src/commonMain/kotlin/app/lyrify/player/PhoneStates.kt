@@ -191,7 +191,7 @@ class PhoneStates(
         return true
     }
 
-    /** The person joined, started or came back into a Camp: they ask for its sound, also over another app's. */
+    /** The person joined or came back into a Camp, or moved its songs ([app.lyrify.huddle.CampPlayer.asked]): they ask for its sound, also over another app's. */
     fun askedForCamp() {
         yields = false
         untilPerson = false
@@ -223,7 +223,7 @@ class PhoneStates(
         if (!tasked) return
         // The Camp's silence is off: it ends the task as it starts (hold), and is stopped before one begins.
         stopWaiting()
-        if (engine.playWhenReady && !engine.running) {
+        if (engine.playWhenReady && !(engine.sounds && engine.running)) {
             pausedFor = PausedBy.PHONE
             player(false)
         }
@@ -243,8 +243,8 @@ class PhoneStates(
         yields = true
         resumes = engine.playWhenReady
         camp?.stop()
-        // Nothing calls the engine in a call on the Camp's silence, and iOS may tell before it stops the graph.
-        engine.rest()
+        // iOS may tell before it stops the graph, and then nothing here tells that KJB is not kept going.
+        engine.rest(anyway = true)
         limit = scope.launch {
             delay(FollowPort.SUPPRESS_LIMIT_MS)
             if (engine.playWhenReady) pause(PausedBy.PHONE)
@@ -443,7 +443,7 @@ class PhoneStates(
     }
 
     private fun giveBack() {
-        engine.rest()
+        engine.rest(anyway = true)
         phone.deactivate()
     }
 

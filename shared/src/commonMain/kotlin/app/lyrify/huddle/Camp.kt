@@ -1417,10 +1417,11 @@ fun campLink(huddle: Huddle): CampLink = object : CampLink {
  */
 interface CampPlayer {
     /**
-     * The person joined this Camp or tapped Rejoin: they ask for its sound (the iPhone's session, SlotCamp). One who starts a
-     * Camp plays already, or is played ([control]).
+     * The person joined this Camp, tapped Rejoin, or moved its songs (Next, Previous, a seek, a pick): they ask for its sound
+     * (the iPhone's session, SlotCamp), before anything of it is sent or plays. One who starts a Camp plays already, or is
+     * played ([control]). Android's player takes the sound with each start.
      */
-    fun asked() = Unit
+    suspend fun asked() = Unit
 
     /** What plays now; null for no song (a book, a podcast, nothing). */
     suspend fun playing(): CampNow?
@@ -2223,6 +2224,8 @@ class Camp(
             val v = _view.value
             val invite = v.invites.firstOrNull { it.campId == campId } ?: return false
             if (v.phase in LIVE || !campJoins(invite, huddle)) return false
+            // Before the Camp is live here: its first Play may come at once.
+            player?.asked()
             leftIds -= campId
             reset()
             clock.clear()
@@ -2236,7 +2239,6 @@ class Camp(
             goLive()
             invite
         }
-        player?.asked()
         return link.post(invite.hostId) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) } != null
     }
 
@@ -2913,7 +2915,9 @@ class Camp(
             skipping = emptyList()
             if (v.skipAsks.isEmpty()) asked else skipFrom
         }
-        if (skip) apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
+        if (!skip) return
+        player?.asked()
+        apply(CampAction.NEXT, null) { line, now -> from?.let { hostTap(line, now).let { (by, a) -> Timeline.Command.Skip(by, a, it) } } }
     }
 
     /**
@@ -2956,6 +2960,7 @@ class Camp(
             picking?.cancel()
             ++picks
         }
+        player.asked()
         val self = link.huddle().self
         // A pick that lost its token (camp-timeline/car-pick-design.md) acts nowhere: true, the car leaves the player as it is.
         // An unreadable first song of the latest pick plays here.
@@ -3071,6 +3076,7 @@ class Camp(
         val v = _view.value
         if (!campQueueTaps(v, link.huddle())) return false
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        player?.asked()
         // The song's entry for a Timeline host (tl2a); its hash and copy for a host on its own queue.
         val entry = v.state?.next?.entry(hash, nth)
         val done = if (v.phase == CampPhase.HOSTING) picked(hash, nth) { line, now -> entry?.let { id -> hostTap(line, now).let { (by, a) -> Timeline.Command.Pick(by, a, id) } } } else ask(v, { now -> now.next.nth(hash, nth)?.let { now.playingNext(it) } }) { id, at, t, a -> Message.CampSignal(id, at, v.campId, CampSignalType.PICK, hash = hash, nth = nth, t = t, a = a, entry = entry) }
@@ -3086,6 +3092,7 @@ class Camp(
      */
     suspend fun pick(entryId: Long): Boolean {
         val last = lock.withLock { pickedAt.takeIf { nowMs() - it >= PICK_GAP_MS }?.also { pickedAt = nowMs() } } ?: return false
+        if (_view.value.phase == CampPhase.HOSTING) player?.asked()
         val done = fold { line, serverNow -> hostTap(line, serverNow).let { (by, a) -> if (line.shows(entryId, now = false, serverNow)) Timeline.Command.Pick(by, a, entryId) else stale(by) } }
         if (!done) lock.withLock { pickedAt = last }
         return done
@@ -3118,6 +3125,7 @@ class Camp(
         val place = serverNow?.let { now -> shown?.let { campPlace(it, now) } }
         val face = serverNow?.let { shown?.face(it) }
         val p = positionMs.takeIf { action == CampAction.SEEK } ?: place?.positionMs ?: shown?.let { (listOfNotNull(it.song) + it.next.map(CampSong::song)).lastOrNull()?.durationMs }
+        if (action != CampAction.PAUSE) player?.asked()
         if (hosting) return apply(action, positionMs) { line, now -> hostTap(line, now).let { (by, a) -> Timeline.Command.Tap(by, a, action, shown?.seq ?: 0, face, p ?: 0) } }
         // A Previous within a song's first [PREVIOUS_RESTARTS_MS] goes to a song this phone does not know: none to show.
         ask(v, { now ->

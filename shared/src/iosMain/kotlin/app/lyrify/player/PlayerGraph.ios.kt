@@ -2,7 +2,6 @@
 
 package app.lyrify.player
 
-import app.lyrify.books.inBook
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.library.IosLibraryGraph
@@ -138,21 +137,17 @@ class IosPlayerGraph internal constructor(
     }
 
     /** The person's Next. */
-    fun next() = skip(CampAction.NEXT) { engine.toNext() }
-
-    /** The person's Previous. */
-    fun previous() = skip(CampAction.PREVIOUS) { engine.toPrevious(core.repeat.value) }
-
-    fun seekTo(positionMs: Long) {
-        val toMs = positionMs.coerceAtLeast(0)
-        if (campTap(CampAction.SEEK, toMs)) return
-        engine.seek(engine.index, toMs)
-        savePlace()
+    fun next() {
+        personMove(CampAction.NEXT, null, core, engine, campTap)
     }
 
-    /** Not in a book, as Android's session (sessionCommands). */
-    private fun skip(action: CampAction, to: () -> Unit) {
-        if (!inBook(core.book.value.current) && !campTap(action, null)) to()
+    /** The person's Previous. */
+    fun previous() {
+        personMove(CampAction.PREVIOUS, null, core, engine, campTap)
+    }
+
+    fun seekTo(positionMs: Long) {
+        if (personMove(CampAction.SEEK, positionMs.coerceAtLeast(0), core, engine, campTap)) savePlace()
     }
 
     private fun say() {
