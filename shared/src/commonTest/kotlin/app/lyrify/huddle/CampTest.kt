@@ -4147,7 +4147,7 @@ class CampTest {
         assertTrue(kit.camp.askSkip())
         runCurrent()
         assertEquals("Captain", wren.view.asking?.name)
-        assertTrue(CampSaid.AsksToSkip("Captain") in wren.said)
+        assertTrue(CampSaid.AsksToSkip("Captain") in wren.said, "${wren.said}")
         kit.camp.bring(listOf("f-rook"))
         runCurrent()
         assertEquals(listOf(CampBring("f-kit", "Captain", "f-rook", "Cook")), wren.view.brings)
@@ -4156,12 +4156,12 @@ class CampTest {
         assertEquals("Captain", wren.view.suggestions.single().name)
         wren.camp.answerSuggestion(add = true)
         runCurrent()
-        assertTrue(CampSaid.Added("Captain", ferry) in wren.said)
+        assertTrue(CampSaid.Added("Captain", ferry) in wren.said, "${wren.said}")
         assertTrue(wren.camp.changeRules(CampSettings(membersAdd = true)))
         wait(1_000)
         assertTrue(kit.camp.add(listOf(copperMoon)), "the rule has come to Kit")
         wait(1_000)
-        assertTrue(CampSaid.Added("Captain", bell) in wren.said)
+        assertTrue(CampSaid.Added("Captain", bell) in wren.said, "${wren.said}")
         assertEquals(emptyList(), net.sent.filter { sent -> listOf("Captain", "Cook").any { it in sent.message.toString() } })
     }
 
