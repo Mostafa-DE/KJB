@@ -8,7 +8,9 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
@@ -23,6 +25,9 @@ import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -41,6 +46,11 @@ class QueueScreensIosTest {
 
         override fun delete(queueId: String): Undo? {
             asked += "delete $queueId"
+            return null
+        }
+
+        override fun deleteAll(ids: Collection<String>): Undo? {
+            asked += "delete all $ids"
             return null
         }
     }
@@ -88,6 +98,12 @@ class QueueScreensIosTest {
     }
 
     @Test
+    fun queuesWhoseWordsCannotBeReadAreListedByTheirSourcesNames() {
+        val words = CompletableDeferred<QueueWords>().apply { completeExceptionally(IllegalStateException("no words")) }
+        assertEquals(mapOf("q1" to "Harbour Glass", "q2" to "Harbour Glass 2", "q3" to "Night Ferry"), runBlocking { runCatching { words.names(book) }.getOrNull() })
+    }
+
+    @Test
     fun theButtonsAndTheOtherQueuesEachHaveTheirTap() = runComposeUiTest {
         show {
             QueueButtons(playing = false, on = false, onResume = { asked += "resume" }, onFromStart = { asked += "start" })
@@ -100,6 +116,30 @@ class QueueScreensIosTest {
         onNodeWithText("Other queues").assertExists()
         onNodeWithText("Night Ferry").performClick()
         assertEquals(listOf("resume", "start", "save", "open q3"), asked)
+    }
+
+    @Test
+    fun theQueuesPageShowsTheGraphsQueuesAndClearAllAsksFirst() = runComposeUiTest {
+        coverPort = IosCovers
+        val graph = object : UiGraph by IosUiGraph {
+            override val player = object : PlayerUiPort by this@QueueScreensIosTest.player {
+                override val book = MutableStateFlow(this@QueueScreensIosTest.book)
+            }
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        show { CompositionLocalProvider(LocalUiGraph provides graph, LocalNavigator provides nav) { QueuePage(Page.Queues) } }
+        onNodeWithText("Playing now").assertExists()
+        onNodeWithText("2 of 12").assertExists()
+        onNodeWithText("2 songs · Song 2 of 2 · 1:42").assertExists()
+        onNodeWithText("Clear all").performClick()
+        onNodeWithText("2 queues go. The queue playing and pinned queues stay. Your songs stay on your phone.").assertExists()
+        assertEquals(emptyList<String>(), asked)
+        onAllNodesWithText("Clear all").onLast().performClick()
+        waitForIdle()
+        assertEquals(listOf("delete all [q2, q3]"), asked)
+        onNodeWithText("Night Ferry").performClick()
+        waitForIdle()
+        assertEquals(Page.Queue("q3"), nav.state.stacks[DockTab.LIBRARY]?.lastOrNull()?.page)
     }
 
     @Test

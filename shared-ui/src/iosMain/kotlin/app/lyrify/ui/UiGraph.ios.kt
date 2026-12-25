@@ -12,13 +12,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookNow
@@ -33,6 +38,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
+import app.lyrify.library.FolderSource
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
 import app.lyrify.library.Library
@@ -45,6 +51,7 @@ import app.lyrify.library.search.IosSearch
 import app.lyrify.library.search.LyricsSearch
 import app.lyrify.library.search.NoLyricsSearch
 import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.CampPicked
 import app.lyrify.player.NoPlayback
@@ -316,7 +323,7 @@ internal object IosUiGraph : UiGraph {
 
     @Composable
     override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? =
-        error("No player on the iPhone's screens yet: IosUiGraph reads a song's fileLyrics at U3h (u-plan.md D4).")
+        rememberFileLyrics(IosLibraryGraph.graph().source, path, book)
 
     /** None yet: the iPhone's Share is the song's file alone. */
     @Composable
@@ -392,6 +399,23 @@ internal object IosUiGraph : UiGraph {
         UIPasteboard.generalPasteboard.string = text
         return false
     }
+}
+
+/**
+ * [fileLyrics] of the song at [path], from [files]: null till they are read, never the song's before. Read again each time
+ * KJB comes to the front, as the Files app may have changed them and a locked phone reads none.
+ */
+@Composable
+internal fun rememberFileLyrics(files: FolderSource, path: String, book: Boolean?): PanelLyrics? {
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val read by produceState<Pair<String, PanelLyrics?>?>(null, files, path, book, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            value = path to withContext(Dispatchers.IO) {
+                fileLyrics(path, book, lrc = { files.readLrc(SongRef(it)) }, tags = { files.fileOf(SongRef(it))?.let(EmbeddedLyrics::read) })
+            }
+        }
+    }
+    return read?.takeIf { it.first == path }?.second
 }
 
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */

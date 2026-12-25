@@ -204,7 +204,7 @@ class VectorIconsTest {
         assertEquals(app.lyrify.sharedui.R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
         // The player's Queue button, the Queue sheet and every queue page.
         assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("PlayerControls.kt")))
-        assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt") + ui.getValue("QueuesPage.kt"))
+        assertFalse(Regex("ic_queue_music|QUEUE_MUSIC").containsMatchIn(ui.getValue("QueueScreens.kt") + ui.getValue("QueuesPage.kt")))
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
         assertTrue(Regex("""Res\.string\.lib_queues\), [^\n]*Tile\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
         assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("AddToSheet.kt")))
