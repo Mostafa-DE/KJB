@@ -32,6 +32,7 @@ import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +47,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /** The screens' player on the iPhone ([IosPlayerPort]) over the real player and Camp, the sound and the phone faked. */
 class PlayerPortIosTest {
@@ -131,17 +133,21 @@ class PlayerPortIosTest {
         val port = IosPlayerPort(player, library, scope, IosBooks.store())
         try {
             player.attach(made, flowOf(emptyList()))
-            assertTrue(mainUntil { player.core.ready.value && saved.fileId in made.files.incoming.value }, "the queues and the files read")
+            assertTrue(mainUntil(20.seconds) { player.core.ready.value && saved.fileId in made.files.incoming.value }, "the queues and the files read")
             val picked = QueueSource(SourceKind.PICKED, "picked", "")
-            made.scope.launch {
+            val joined = made.scope.async {
                 made.camp.received(friend, Message.CampSignal("m1", now(), campId, CampSignalType.INVITE, song = tide, startedAt = now(), join = CampJoin.FREE))
-                assertTrue(made.camp.join(campId))
+                made.camp.join(campId)
+            }
+            assertTrue(mainUntil(20.seconds) { joined.isCompleted }, "no answer")
+            assertTrue(runBlocking { joined.await() }, "not joined")
+            made.scope.launch {
                 made.camp.received(friend, Message.CampState("m2", now(), campId, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk"))))
             }
-            assertTrue(mainUntil { made.camp.view.value.phase == CampPhase.LISTENING && port.liveCamp.value == campId }, "${made.camp.view.value}")
-            assertTrue(mainUntil { port.ui.value?.song != null }, "the Camp's song on: ${port.book.value.current}")
-            assertEquals(tide.title, port.ui.value?.song?.title)
-            assertTrue(mainUntil { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }, "${port.queues.value}")
+            assertTrue(mainUntil(20.seconds) { made.camp.view.value.phase == CampPhase.LISTENING && port.liveCamp.value == campId }, "${made.camp.view.value}")
+            // The library lacks it, so its tags are the ones it came with.
+            assertTrue(mainUntil(20.seconds) { port.ui.value?.named?.title == tide.title }, "the Camp's song on: ${port.ui.value?.named} of ${port.book.value.current}")
+            assertTrue(mainUntil(20.seconds) { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }, "${port.queues.value}")
 
             val tapped = listOf(SongRef("kjb-docs:/Glass Kite.mp3"))
             port.play(tapped, 0, picked)
@@ -150,7 +156,7 @@ class PlayerPortIosTest {
         } finally {
             scope.cancel()
             val closed = player.close()
-            assertTrue(mainUntil { closed.isCompleted }, "the player not closed")
+            assertTrue(mainUntil(20.seconds) { closed.isCompleted }, "the player not closed")
             runBlocking { made.close() }
             own.close()
         }

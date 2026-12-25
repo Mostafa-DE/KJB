@@ -1540,7 +1540,7 @@ class PhoneStatesTest {
     }
 
     @Test
-    fun `the output is known as it changes while KJB is paused as at a Play once KJB is opened and when nobody chose it`() {
+    fun `the output is known and the Camp's follower told once as it changes while KJB is paused as at a Play once KJB is opened and when nobody chose it`() {
         val wired = OutputKey(OutputKind.WIRED)
         val buds = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
         engine.load(items, 0, 0)
@@ -1557,6 +1557,11 @@ class PhoneStatesTest {
             happens()
             assertEquals(now, states.route.value, what)
         }
+        // Opened, played and told of no reason again on the same output: no news to the follower.
+        states.inFront(true)
+        states.play()
+        states.routed()
+        assertEquals(changes.map { it.second }, camp.reroutes)
     }
 
     @Test
@@ -1585,14 +1590,18 @@ class PhoneStatesTest {
             assertTrue(engine.playWhenReady)
         }
 
-        phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
-        playing()
-        phone.output = OutputKey.SPEAKER
-        states.routed()
-        configurationChanges()
-        after(1_000)
-        assertPaused(PausedBy.USER)
-        assertEquals(emptyList(), starts)
+        // With no reason told, then with no notice of it at all.
+        for (told in listOf(true, false)) {
+            phone.output = OutputKey(OutputKind.BLUETOOTH, "Harbour Buds")
+            playing()
+            phone.output = OutputKey.SPEAKER
+            if (told) states.routed()
+            configurationChanges()
+            after(1_000)
+            assertPaused(PausedBy.USER)
+            assertEquals(emptyList(), starts)
+            assertEquals(OutputKey.SPEAKER, states.route.value)
+        }
 
         // On the speaker all along: plays on.
         playing()

@@ -280,7 +280,7 @@ class IosHuddleGraph(
         order = { files.sendOrder(camp.view.value.state) }
         openCamp = { camp.openCampId() }
         huddle.plug(camp)
-        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, ::now)
+        watchCamp(camp.view, camp.reactions, huddle.state, history, scope, RESUME_GAP_MS, ::now)
     }
 
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
