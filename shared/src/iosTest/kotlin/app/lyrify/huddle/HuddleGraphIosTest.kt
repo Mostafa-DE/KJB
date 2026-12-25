@@ -765,15 +765,20 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, opened.reduce(ByteArray::plus))
     }
 
-    /** A server with [bytes], their audio [hash], as Rook's song [title], its card in the first read's inbox. */
-    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): SongServer {
+    /** [bytes], their audio [hash], as a friend's song file, and as the server has it. */
+    private fun friendsFile(bytes: ByteArray, ending: String = "mp3", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): Pair<SongFile, ByteArray> {
         val size = bytes.size.toLong()
         val fileKey = ByteArray(32) { 9 }
         val sealed = sealPart({ offset, into -> bytes.copyInto(into, 0, offset.toInt(), offset.toInt() + into.size) }, fileKey, size, 0).second
-        val file = SongFile(hash, "mp3", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 }))
+        return SongFile(hash, ending, FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000, HuddleCrypto.encode(fileKey), HuddleCrypto.encode(ByteArray(32) { 5 })) to sealed
+    }
+
+    /** A server with [bytes], their audio [hash], as Rook's song [title], its card in the first read's inbox. */
+    private fun friendsSong(bytes: ByteArray, title: String = "Paper Lantern", ending: String = "mp3", hash: String = "bytes:${bytes.size}:${bytes.toByteString().sha256().hex()}"): SongServer {
+        val (file, sealed) = friendsFile(bytes, ending, hash)
         val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(CardSong(title, "Rook", null, 200_000)), file = file))
         val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(card), "in-kit".encodeToByteArray(), SecureRandom()))
-        return SongServer(size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
+        return SongServer(file.size, listOf(sealed), """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"1","sentAt":1800000000000,"data":"$data"}]}]}""")
     }
 
     @Test
@@ -804,6 +809,38 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
         assertTrue(mainUntil { FileSystem.SYSTEM.list(folder / "huddle" / "received").isEmpty() }, "its part goes")
         assertEquals(listOf("Rook - Paper Lantern.mp3"), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+    }
+
+    @Test
+    fun `a friend's song the iPhone can't play stays on the server with Download songs on`() = runBlocking {
+        befriend()
+        val made = launch(started = true, http = friendsSong(audio(300_000), ending = "opus"))
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+
+        assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
+        assertEquals(FileStage.HELD, made.files.incoming.value.getValue(FILE).stage)
+        assertFalse(mainUntil(2.seconds) { "files/download" in calls.value }, "no byte asked for")
+    }
+
+    @Test
+    fun `a song Kit adds to the iPhone's Camp goes in when the iPhone plays it and one it can't is never fetched`() = runBlocking {
+        val (file, sealed) = friendsFile(audio(300_000))
+        val player = FakePlayer({ sinceBootNanos() / 1_000_000 })
+        val made = camped(player, CampSettings(membersAdd = true)) { graph(http = SongServer(file.size, listOf(sealed)), sockets = null) }
+        val campId = checkNotNull(made.camp.view.value.campId)
+        val member = made.huddle.state.first().friends.first { it.id == "f-kit" }
+        for (added in listOf(file.copy(hash = "h-opus", ext = "opus", fileId = "song-file-copper-moon"), file)) {
+            val song = CardSong("Copper Moon ${added.ext}", "Rook", null, 200_000)
+            made.camp.received(member, Message.CampSignal("add-${added.ext}", 0, campId, CampSignalType.ADD, song = song, hash = added.hash))
+            val card = Message.Share("share-${added.ext}", 0, Card(CardKind.SONG, listOf(song), file = added.copy(campId = campId)))
+            made.files.received(member, card)
+            made.camp.received(member, card)
+        }
+        assertTrue(mainUntil(20.seconds) { player.playedNext.isNotEmpty() }, "${made.files.incoming.value}")
+        assertEquals(listOf(SongRef("kjb-docs:/Rook - Copper Moon mp3.mp3")), player.playedNext.toList())
+        assertEquals(FileStage.FAILED, made.files.incoming.value.getValue("song-file-copper-moon").stage)
+        assertEquals(1, calls.value.count { it == "files/download" }, "asked for once, for the one it plays")
     }
 
     @Test
@@ -1111,7 +1148,8 @@ class HuddleGraphIosTest {
         for (song in songs.drop(6)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
 
         val sent = Json.parseToJsonElement(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).jsonObject.getValue("sent").jsonArray
-        val last = sent.single { it.jsonObject.getValue("fileId").jsonPrimitive.content == ids[7] }.jsonObject.getValue("hash").jsonPrimitive.content
+        assertEquals(ids, sent.map { it.jsonObject.getValue("fileId").jsonPrimitive.content }, "the book")
+        val last = sent.last().jsonObject.getValue("hash").jsonPrimitive.content
         val boot = { sinceBootNanos() / 1_000_000 }
         made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), last, 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-auk"), CampSettings()))
@@ -1126,14 +1164,13 @@ class HuddleGraphIosTest {
         assertEquals(listOf(ids[7], ids[6]), server.sent.value.takeLast(2), "the song playing, then the one sent before it")
     }
 
-    /** Wren hosting a Camp of Kit and Auk, on the [graph]; the music is a [FakePlayer]'s. */
-    private suspend fun camped(graph: () -> IosHuddleGraph): IosHuddleGraph {
+    /** Wren hosting a Camp of Kit and Auk with [settings], on the [graph]; the music is [player]'s. */
+    private suspend fun camped(player: FakePlayer = FakePlayer({ sinceBootNanos() / 1_000_000 }), settings: CampSettings = CampSettings(), graph: () -> IosHuddleGraph): IosHuddleGraph {
         val friends = listOf("kit", "auk").map { kit.copy(id = "f-$it", name = it, outBox = "out-$it", inBox = "in-$it", joinId = "join-$it", self = "s-$it", level = Messages.LEVEL) }
         befriend(friends = friends)
         val made = graph()
-        val boot = { sinceBootNanos() / 1_000_000 }
-        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), "h-lantern", 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
-        assertTrue(made.camp.start(friends.map { it.id }, CampSettings()))
+        made.camp.attach(player.apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), "h-lantern", 0, true, emptyList(), readMs = sinceBootNanos() / 1_000_000, queue = emptyList()) })
+        assertTrue(made.camp.start(friends.map { it.id }, settings))
         val campId = checkNotNull(made.camp.view.value.campId)
         friends.forEach { made.camp.received(it, Message.CampSignal("join-${it.name}", 0, campId, CampSignalType.JOIN)) }
         assertNotNull(withTimeoutOrNull(5_000) { made.camp.view.first { it.state?.members?.size == 2 } })
