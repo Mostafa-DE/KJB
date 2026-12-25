@@ -1870,8 +1870,11 @@ class Camp(
     private val seekLeadMs: Long? get() = (deliveryMs ?: clock.rttMs?.let { 2 * it })?.plus(seekPreparesMs)
     private var rejoinedAt = Long.MIN_VALUE / 2
 
-    /** Hashes looked for (and asked for when missing), by a member. */
-    private val looked = HashSet<String>()
+    /** Hashes looked for by a member, each with its asks of the host when missing ([Asked]). Under [lock]. */
+    private val looked = HashMap<String, Asked>()
+
+    /** How often a song was asked for (NEED; not yet, or not at all: 0), and when last ([nowMs]); [NEEDS_MAX] once its card came. */
+    private class Asked(val times: Int = 0, val at: Long = 0)
 
     /**
      * A host's files on their way to members ([sendFile]): the End's stamp and [stop] stop those not started; one started runs
@@ -3457,6 +3460,7 @@ class Camp(
     }
 
     override suspend fun received(friend: Friend, message: Message) {
+        if (message is Message.Share) answered(friend, message.card)
         when (message) {
             is Message.CampState -> heard(friend, message)
             is Message.CampSignal -> signal(friend, message)
@@ -4512,7 +4516,8 @@ class Camp(
     /**
      * The song playing on the timeline now and the next one, looked for on this phone once each: the same audio is this
      * phone's copy; one it has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host
-     * (NEED), or the user told the host sends none.
+     * (NEED), or the user told the host sends none. An ask or the host's send can be lost: asked again each [NEED_AGAIN_MS]
+     * while it is one of the two and no card of it came ([answered]), [NEEDS_MAX] times in all.
      */
     private suspend fun resolve() {
         val player = player ?: return
@@ -4521,26 +4526,49 @@ class Camp(
         if (v.phase !in MEMBER && !(v.phase == CampPhase.HOSTING && !v.ownQueue)) return
         val wanted = listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }, state.next.firstOrNull())
         for (song in wanted) {
-            if (song.hash in _view.value.copies || !lock.withLock { looked.add(song.hash) }) continue
-            val copy = player.copy(song.song, song.hash)
-            // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
-            if (copy == null) {
-                lock.withLock { looked.remove(song.hash) }
+            if (song.hash in _view.value.copies) continue
+            val before = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = Asked() } }
+            if (before == null) {
+                val copy = player.copy(song.song, song.hash)
+                // The library not read yet: no answer, found or not; looked for again at the next look (each second, [tick]).
+                if (copy == null) {
+                    lock.withLock { looked.remove(song.hash) }
+                    continue
+                }
+                if (copy.same != null) {
+                    _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
+                    continue
+                }
+                _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
+            } else if (!again(before)) {
                 continue
             }
-            if (copy.same != null) {
-                _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
-                continue
-            }
-            _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
             if (files.playableNow(song.hash) != null) continue
             val host = v.hostId ?: continue
-            if (state.autoSend) {
-                link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash) }
-            } else {
-                _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
+            if (!state.autoSend) {
+                if (before == null) _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
+                continue
             }
+            // Its card come meanwhile, asked by another look, or this phone out of the Camp: not asked.
+            lock.withLock { looked[song.hash]?.takeIf { it.times == 0 || again(it) }?.also { looked[song.hash] = Asked(it.times + 1, nowMs()) } } ?: continue
+            link.post(host) { id, at -> Message.CampSignal(id, at, v.campId, CampSignalType.NEED, hash = song.hash) }
         }
+    }
+
+    private fun again(asked: Asked) = asked.times in 1 until NEEDS_MAX && nowMs() - asked.at >= NEED_AGAIN_MS
+
+    /**
+     * A card from the host for a song this member asked for: no more asks, its file comes from here on ([CampFiles.fetch]).
+     * One without a file too: a song whose ending KJB doesn't send comes as its card alone, each time it is asked for.
+     */
+    private suspend fun answered(friend: Friend, card: Card) {
+        val v = _view.value
+        if (friend.id != v.hostId) return
+        val state = v.state ?: return
+        val file = card.file
+        val hashes = if (file != null) listOf(file.hash).filter { file.campId == v.campId }
+        else (listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }) + state.next).filter { it.song == card.songs.singleOrNull() }.map { it.hash }
+        lock.withLock { hashes.forEach { if (it in looked) looked[it] = Asked(NEEDS_MAX) } }
     }
 
     /**
@@ -5415,6 +5443,7 @@ class Camp(
 
         /** A member asks the host for a missing song again after this long while no card of it came, [NEEDS_MAX] times in all. */
         const val NEED_AGAIN_MS: Long = 10_000
+        private const val NEEDS_MAX = 3
 
         /** A join without a state in this time goes back to its invite; it asks again this often meanwhile (rt1). */
         const val JOIN_WAIT_MS: Long = 15_000
