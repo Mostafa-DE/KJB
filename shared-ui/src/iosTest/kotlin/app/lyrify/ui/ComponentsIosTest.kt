@@ -6,6 +6,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -68,6 +71,35 @@ class ComponentsIosTest {
         waitForIdle()
         assertFalse(open)
         onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
+    }
+
+    @Test
+    fun `a sheet still asked for takes one dismissal and comes back and stays while it works`() = runComposeUiTest {
+        var away = 0
+        var busy by mutableStateOf(false)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
+            }
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        // Material's scrim still takes the tap.
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(200)
+        assertEquals(1, away)
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+
+        busy = true
+        mainClock.advanceTimeBy(100)
+        onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
     }
 
     @Test

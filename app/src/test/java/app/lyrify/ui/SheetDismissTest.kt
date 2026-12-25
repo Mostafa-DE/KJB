@@ -19,6 +19,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -74,6 +75,11 @@ internal fun ComposeTestRule.sheetShows(text: String): Boolean = runCatching { o
 
 /** The sheet that says [text] put away [way] ([SHEET_WAYS]), as far as it has that way, and the screen left to settle. */
 internal fun ComposeTestRule.putSheetAway(way: String, text: String) {
+    dismissSheet(way, text)
+    settle()
+}
+
+private fun ComposeTestRule.dismissSheet(way: String, text: String) {
     fun SemanticsNodeInteraction.dragAway() = performTouchInput { swipeDown(startY = centerY, endY = centerY + 1_500f, durationMillis = 150) }
     val handle = onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true)
     val scrim = onNode(hasContentDescription("Close sheet"))
@@ -84,7 +90,6 @@ internal fun ComposeTestRule.putSheetAway(way: String, text: String) {
         "back" -> (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
         else -> error("no such way: $way")
     }
-    settle()
 }
 
 /** Well short of the second after which a sheet still asked for comes back. */
@@ -204,6 +209,81 @@ class SheetDismissTest {
         }
 
         assertEquals(SHEET_WAYS.associateWith { listOf(AiAsk.BATTERY) to true }, next)
+    }
+
+    @Test
+    fun aSecondTapOrBackOnASheetJustPutAwayDoesNotAnswerTheNextAskNobodySaw() {
+        val battery = text(R.string.setup_battery_title)
+        var asks by mutableStateOf(emptyList<AiAsk>())
+        show { AiAskSheets(asks.firstOrNull(), onAllow = {}, onOpenAppInfo = {}, onAllowAddon = {}, onNotNow = { asks = asks.drop(1) }) }
+        // As a double tap, while the sheet still slides away, and once it is away.
+        val again = listOf("scrim", "back").flatMap { way -> listOf(0L, 50L, 100L, 300L, 900L).map { way to it } }
+        val next = again.associateWith { (way, later) ->
+            asks = listOf(AiAsk.BATTERY, AiAsk.ADDON)
+            compose.settle()
+            compose.mainClock.autoAdvance = false
+            compose.dismissSheet("scrim", battery)
+            compose.mainClock.advanceTimeBy(later)
+            compose.dismissSheet(way, battery)
+            compose.mainClock.advanceTimeBy(50)
+            compose.mainClock.autoAdvance = true
+            compose.sheetTimeToComeBack()
+            (asks to compose.sheetShows(text(R.string.addon_locked_title))).also {
+                asks = emptyList()
+                compose.settle()
+            }
+        }
+
+        assertEquals(again.associateWith { listOf(AiAsk.ADDON) to true }, next)
+    }
+
+    @Test
+    fun aSheetPutAwayWhileItComesBackIsAnsweredAndComesBackAgain() {
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }) { Text("Wren asks to join") } }
+        compose.settle()
+        compose.putSheetAway("scrim", "Wren asks to join")
+        compose.mainClock.autoAdvance = false
+        fun top() = compose.onNodeWithText("Wren asks to join").getUnclippedBoundsInRoot().top
+        val unseen = top()
+        var frames = 0
+        while (top() == unseen && frames++ < 200) compose.mainClock.advanceTimeByFrame()
+        assertTrue("it comes back", top() < unseen)
+        compose.dismissSheet("scrim", "Wren asks to join")
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals("put away twice", 2 to false, away to compose.sheetShows("Wren asks to join"))
+        compose.mainClock.autoAdvance = true
+        compose.sheetTimeToComeBack()
+        assertTrue("back again", compose.sheetShows("Wren asks to join"))
+    }
+
+    @Test
+    fun aSheetWhoseWorkBeginsAsItSlidesAwayComesUpAgainUnanswered() {
+        var busy by mutableStateOf(false)
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text("Bring back the playlists") } }
+        compose.settle()
+        fun top() = compose.onNodeWithText("Bring back the playlists").getUnclippedBoundsInRoot().top
+        val rest = top()
+        val bottom = compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom
+        // Material takes a sheet for hidden from half of its way down.
+        for (part in listOf(0.1f, 0.7f)) {
+            compose.mainClock.autoAdvance = false
+            compose.dismissSheet("scrim", "Bring back the playlists")
+            var frames = 0
+            while (top() < rest + (bottom - rest) * part && frames++ < 200) compose.mainClock.advanceTimeByFrame()
+            assertTrue("$part of its way", top() > rest && away == 0)
+            busy = true
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.autoAdvance = true
+            compose.settle()
+            assertEquals("while it works, from $part", Triple(0, true, rest), Triple(away, compose.sheetShows("Bring back the playlists"), top()))
+            busy = false
+            compose.settle()
+        }
+
+        compose.putSheetAway("scrim", "Bring back the playlists")
+        assertEquals("once it is done", 1 to false, away to compose.sheetShows("Bring back the playlists"))
     }
 
     @Test
