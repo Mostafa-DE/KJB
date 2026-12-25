@@ -598,11 +598,45 @@ class ExtrasDriverTest {
     @Test
     fun `a song started at its old path before the library found it moved goes on from the kept place too`() = runTest { movedUnread(long) }
 
+    /**
+     * [kept] under [long]'s old path is read late, the library after it; the service hears of the library first, and its queue
+     * starts the song by the new path at [atMs].
+     */
+    private fun TestScope.startedAsTheLibraryIsRead(kept: SongState, atMs: Long): Pair<Run, FailingRead> {
+        val moved = long.copy(song = movedFile.ref)
+        val (run, disk) = drivingUnread(kept.copy(ids = mapOf(long.path to 101L))) { moved }
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { run.extras.followLibrary(library) }
+        read(run, disk)
+        library.value = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+        run.start(moved, atMs)
+        runCurrent()
+        return run to disk
+    }
+
+    @Test
+    fun `a moved song started as the library is read goes on from the place kept under its old path`() = runTest {
+        val (run, disk) = startedAsTheLibraryIsRead(halfWay, atMs = 0)
+        assertEquals(listOf(0 to 1_390_000L), run.port.seeks)
+        run.pausedAt(1_400_000)
+        runCurrent()
+        assertEquals(mapOf(movedFile.path to 1_400_000L), disk.stored.places)
+    }
+
+    @Test
+    fun `a moved song loaded as the library is read keeps the part kept under its old path`() = runTest {
+        val part = AbPart(long.path, 60_000, 90_000)
+        val (run, disk) = startedAsTheLibraryIsRead(SongState(part = part), atMs = 70_000)
+        assertEquals(part.copy(path = movedFile.path), run.extras.state.value.part)
+        assertEquals(part.copy(path = movedFile.path), disk.stored.part)
+        assertEquals(emptyList<Pair<Int, Long>>(), run.port.seeks)
+    }
+
     @Test
     fun `a part read late stays with its moved song loaded paused by either path, and is let go beside another song or once it played`() = runTest {
         val moved = long.copy(song = movedFile.ref)
         val part = AbPart(long.path, 60_000, 90_000)
-        listOf(moved to false, long to false, short to false, moved to true).forEach { (loaded, plays) ->
+        listOf(moved to false, long to false, short to false, moved to true, long to true).forEach { (loaded, plays) ->
             val (run, disk) = drivingUnread(SongState(part = part, ids = mapOf(long.path to 101L))) { loaded }
             backgroundScope.launch { run.extras.followLibrary(MutableStateFlow(LibraryState.Ready(Library.of(listOf(movedFile), Settings())))) }
             runCurrent()

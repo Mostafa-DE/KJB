@@ -58,6 +58,7 @@ import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
@@ -628,7 +629,7 @@ class PlayerExtrasRowTest {
     // What the player's sheets set before their file is read
 
     /** [check] with [owner]'s [field] holding [made] in place of the app's own, on a scope of its own. */
-    private fun inPlaceOf(owner: Any, field: String, made: (CoroutineScope) -> Any, check: () -> Unit) {
+    private fun inPlaceOf(owner: Any, field: String, made: (CoroutineScope) -> Any?, check: () -> Unit) {
         val held = owner.javaClass.getDeclaredField(field).apply { isAccessible = true }
         val before = held.get(owner)
         val main = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -666,6 +667,39 @@ class PlayerExtrasRowTest {
     }) {
         player(Suggested.AUTOPLAY)
         check(PlayerGraph.extras(compose.activity))
+    }
+
+    @Test
+    fun theAppsOwnExtrasFollowASongTheLibraryFindsMoved() {
+        val here = song("Music/Made up/Copper Sky.mp3", id = 7)
+        val source = FakeLibrarySource(SongsRead.Songs(listOf(here)))
+        val moved = song("Music/Archive/Copper Sky.mp3", id = 7)
+        // Read before a second one is made on the same file, which the file's store refuses.
+        val own = PlayerGraph.extras(compose.activity)
+        compose.waitUntil(30_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            own.ready.value
+        }
+        val songs = LibraryRepository(source, flowOf(Settings()), scope)
+        val library = LibraryGraph.putRepository(songs)
+        putBack = { LibraryGraph.putRepository(library) }
+        inPlaceOf(PlayerGraph, "extras", { null }) {
+            val extras = PlayerGraph.extras(compose.activity)
+            compose.waitUntil(30_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                extras.ready.value && songs.state.value is LibraryState.Ready
+            }
+            compose.runOnUiThread { extras.change { it.withPlace(here.ref, 60_000) } }
+            source.result = SongsRead.Songs(listOf(moved))
+            songs.refresh()
+            val follows = runCatching {
+                compose.waitUntil(10_000) {
+                    shadowOf(Looper.getMainLooper()).idle()
+                    moved.path in extras.state.value.places
+                }
+            }
+            assertEquals("$follows", mapOf(moved.path to 60_000L), extras.state.value.places)
+        }
     }
 
     /** The player's "⋯", then its row [name]. */
