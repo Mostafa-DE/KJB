@@ -237,9 +237,9 @@ internal class AvTagReader(
     fun picture(path: Path, bytesMax: Int = EmbeddedLyrics.MAX_PICTURE_BYTES): CoverFound<ByteArray>? = autoreleasepool {
         val asset = open(path)
         val failure = failure(asset, FolderSource.SONG_MS)
-        val bytes = asset.takeIf { failure == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.takeIf { it.length in 1uL..bytesMax.toULong() }?.let { it.bytes?.readBytes(it.length.toInt()) } }
+        val bytes = asset.takeIf { failure == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.takeIf { it.length >= 1uL }?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
-        bytes?.let { CoverFound.Own(it) } ?: CoverFound.NoArt.takeIf { failure == null }
+        bytes?.let { CoverFound.Own(it) } ?: CoverFound.NoArt.takeIf { failure != TagsRead.Hung }
     }
 
     /** Loads [asset]'s tags and length; null once it has them. */

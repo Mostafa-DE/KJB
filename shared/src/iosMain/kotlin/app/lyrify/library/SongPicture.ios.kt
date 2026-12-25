@@ -33,7 +33,7 @@ data class SongPicture(val file: Path, val size: Long?, val modifiedMs: Long?, v
         return try {
             // Of equals the first by name, where Android takes the first its storage lists.
             FileSystem.SYSTEM.list(folder).filter { !it.name.startsWith('.') && rank(it.name) >= 0 }.sorted().sortedByDescending { rank(it.name) }
-                .firstOrNull { picture -> FileSystem.SYSTEM.metadata(picture).let { it.isRegularFile && (it.size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES } && opens(picture) }
+                .firstOrNull()?.takeIf { picture -> FileSystem.SYSTEM.metadata(picture).let { it.isRegularFile && (it.size ?: 0) in 1..EmbeddedLyrics.MAX_PICTURE_BYTES } && opens(picture) }
                 ?.let { CoverFound.Own(FileSystem.SYSTEM.read(it) { readByteArray() }) } ?: CoverFound.NoArt
         } catch (_: IOException) {
             null

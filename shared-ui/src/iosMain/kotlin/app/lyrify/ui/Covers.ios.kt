@@ -102,7 +102,7 @@ internal open class FileCovers(
         val path = (model as? SongArt)?.path ?: return
         // The player's cover grows out of the bar's, so it isn't read at each size it passes. The glow is blurred: the smallest does for it at any size.
         var step by remember(at) { mutableIntStateOf(if (at == CoverAt.PLAYER) STEPS.last() else if (at == CoverAt.BACKDROP) STEPS.first() else 0) }
-        Box(modifier.onSizeChanged { size -> if (at != CoverAt.BACKDROP) step = max(step, STEPS.firstOrNull { it >= max(size.width, size.height) } ?: STEPS.last()) }) {
+        Box(modifier.onSizeChanged { size -> step = max(step, STEPS.firstOrNull { it >= max(size.width, size.height) } ?: STEPS.last()) }) {
             key(path) {
                 var cover by remember { mutableStateOf(inMemory(path, if (step == 0) STEPS.last() else step)?.cover) }
                 val atOnce = remember { cover != null }
@@ -137,21 +137,20 @@ internal open class FileCovers(
      * that goes gives its turn back at once while it waits for its turn, its read or the scaling, and once done while its cover
      * is scaled.
      */
-    private suspend fun load(path: String, step: Int): Kept? = turns.withPermit {
+    private suspend fun load(path: String, step: Int): Kept? = run {
         val picture = withContext(Dispatchers.IO) { find(path) } ?: return null
         fun ready() = inMemory(path, step)?.takeIf { it.picture == picture && it.fills(step) }
         ready()?.let { return it }
-        val reading = readings.getOrPut(picture) { Reading(scope.async { read(picture) }) }
+        val reading = Reading(scope.async { read(picture) }).also { readings[picture] = it }
         reading.waiting++
         try {
-            val found = reading.found.await() ?: return null
+            val found = turns.withPermit { reading.found.await() } ?: return null
             return scaling.withLock {
                 ready() ?: keep(path, Kept(picture, step, (found as? CoverFound.Own)?.let { withContext(Dispatchers.IO) { songCover(it.cover, step) } }))
             }
         } finally {
             if (--reading.waiting == 0) {
                 readings.remove(picture)
-                reading.found.cancel()
             }
         }
     }
@@ -161,7 +160,6 @@ internal open class FileCovers(
         STEPS.map { path to it }.forEach { if (it.second == new.step || kept[it]?.picture != new.picture) letGo(it) }
         kept[path to new.step] = new
         bytes += new.bytes
-        while (bytes > bytesMax) letGo(kept.keys.first())
         return new
     }
 
