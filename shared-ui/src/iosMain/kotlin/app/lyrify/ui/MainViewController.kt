@@ -58,8 +58,8 @@ fun MainViewController(): UIViewController {
 
 /**
  * Onboarding, then the shell: the bottom bar holding the tabs [dock] switches on that the graph's features offer, over
- * their pages as Android's shell draws them. Library and Playlists (U4b) and Huddle (U2h-a) have their screens; every
- * other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
+ * their pages as Android's shell draws them. Library and Playlists (U4b), Search (U4d) and Huddle (U2h-a) have their
+ * screens; every other tab shows its header until its screens come (u-plan.md U2b), Huddle at its end.
  */
 @Composable
 internal fun IosApp(dock: List<DockItemSetting>) {
@@ -109,12 +109,15 @@ internal fun IosApp(dock: List<DockItemSetting>) {
                                                 LibraryPage(onAddMusic = { addMusic = true })
                                             }
                                             DockTab.PLAYLISTS -> PlaylistsPage()
+                                            DockTab.SEARCH -> SearchPage()
                                             DockTab.HUDDLE -> HuddlePage(onBack = null)
                                             else -> MainTopBar(shown.tab, under = false, backdrop = null)
                                         }
+                                        is Page.CollectionPages -> CollectionPage(page)
+                                        is Page.SearchAll -> SearchAllPage(page)
                                         is Page.Huddle -> HuddlePage { nav.back() }
                                         is Page.HuddlePages -> HuddleHistoryPage(page)
-                                        // Till U4c brings the pages Library's and Playlists' rows open: an empty one with Back.
+                                        // The pages the iPhone lacks yet: no row it shows opens one (IosShellTest).
                                         else -> PageFrame(topBar = { under, backdrop -> BackTopBar("", under, backdrop) { nav.back() } }) {}
                                     }
                                 }
