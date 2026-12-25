@@ -74,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import app.lyrify.R
 import app.lyrify.library.Song
+import app.lyrify.settings.Settings
 import app.lyrify.stats.InsightsCards
 import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.ListeningPeriod
@@ -258,10 +259,7 @@ private fun SlideClock(content: @Composable () -> Unit) {
     CompositionLocalProvider(LocalArrival provides Arrival(came, null), LocalArrivalClock provides ArrivalClock { clock.value }, content = content)
 }
 
-/**
- * Your story as a full screen view: [view]'s month, else the period it names, read as Insights read it. Its slides are
- * the ones the period has enough for ([storySlides]); with nothing to show it closes.
- */
+/** Your story as a full screen view: [view]'s month, else the period it names, read as Insights read it ([StoryOf]). */
 @Composable
 fun StoryView(view: FullScreen.Story) {
     val nav = LocalNavigator.current
@@ -270,8 +268,12 @@ fun StoryView(view: FullScreen.Story) {
         val stats = StatsGraph.stats(context)
         if (month != null) stats.page(month, System.currentTimeMillis(), phoneCalendar()) else stats.page(view.period ?: ListeningPeriod.MONTH, System.currentTimeMillis(), phoneCalendar())
     }
-    val settings = rememberSettings()
-    val close = { nav.close(view) }
+    StoryOf(page, rememberSettings(), onClose = { nav.close(view) })
+}
+
+/** [page]'s story, null while it is read. Its slides are the ones the period has enough for ([storySlides]); with nothing to show it closes. */
+@Composable
+internal fun StoryOf(page: InsightsPage?, settings: Settings, onClose: () -> Unit) {
     // The story as it opened: plays written meanwhile change neither its slides nor its numbers, so a slide never loses
     // what it shows while it plays.
     var opened by remember { mutableStateOf<InsightsPage?>(null) }
@@ -285,10 +287,10 @@ fun StoryView(view: FullScreen.Story) {
         val shown = state ?: return@Box
         // Nothing heard in it: there is no story, so it closes.
         if (shown.slides.isEmpty()) {
-            LaunchedEffect(Unit) { close() }
+            LaunchedEffect(Unit) { onClose() }
             return@Box
         }
-        StoryFrame(storyName(story.period), shown, close) { slide -> Slide(slide, story, settings, shown) }
+        StoryFrame(storyName(story.period), shown, onClose) { slide -> Slide(slide, story, settings, shown) }
     }
 }
 
