@@ -64,7 +64,6 @@ import kotlinx.coroutines.CompletableDeferred
 import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
-import java.util.concurrent.atomic.AtomicInteger
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
@@ -196,6 +195,7 @@ import app.lyrify.player.playerUi
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -5119,12 +5119,6 @@ class CampPlayerLayoutTest {
                 }
 
                 override suspend fun sync(): Boolean = false
-
-                // Camp.control reads it before anything else, and it is on the stack as it does; others read it at any time.
-                override suspend fun huddle(): HuddleState {
-                    if (Throwable().stackTrace.any { it.className == Camp::class.java.name && it.methodName == "control" }) controls.incrementAndGet()
-                    return real.huddle()
-                }
             })
             camp.attach(player)
             try {
@@ -5158,9 +5152,6 @@ class CampPlayerLayoutTest {
     }
 
     private fun turns(camp: Camp) = CampTurns(CampFollower { System.nanoTime() }, camp.files, { _, _, _, _ -> null }, wanted = true)
-
-    /** The controls the app's Camp began for a member in [inACampWithKit], sent or not. */
-    private val controls = AtomicInteger()
 
     /** What the player was asked in [joinedWithNothingLoaded]. */
     private val asked = CopyOnWriteArrayList<String>()
@@ -5485,9 +5476,13 @@ class CampPlayerLayoutTest {
             button(activity.getString(R.string.player_play)).assertIsNotEnabled()
         }
         camps("a member who may control")
-        // A seek moves nobody: there is no song's place to seek from. Started before the taps on Previous, it would be a
-        // third control begun, however long it takes to go.
-        compose.runOnIdle { checkNotNull(steer)(CampAction.SEEK, 60_000) }
+        // A seek moves nobody: there is no song's place to seek from. A control would be a child of the steer's scope at once.
+        compose.runOnIdle {
+            val seek = checkNotNull(steer)
+            val scope = seek.javaClass.declaredFields.single { it.type == CoroutineScope::class.java }.apply { isAccessible = true }.get(seek) as CoroutineScope
+            seek(CampAction.SEEK, 60_000)
+            assertEquals("a seek with no song", 0, scope.coroutineContext.job.children.count())
+        }
         fun asks() = sentTo(campKit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.CONTROL }.map { it.action }
         for (taps in 1..2) {
             button(activity.getString(R.string.player_previous)).performClick()
@@ -5496,7 +5491,6 @@ class CampPlayerLayoutTest {
                 asks().count { it == CampAction.PREVIOUS } == taps
             }
         }
-        assertEquals("a seek with no song", 2, controls.get())
         assertEquals("what Kit is asked", listOf<CampAction?>(CampAction.PREVIOUS, CampAction.PREVIOUS), asks())
         compose.waitForIdle()
         // Kit leaves, and passes the mic.
