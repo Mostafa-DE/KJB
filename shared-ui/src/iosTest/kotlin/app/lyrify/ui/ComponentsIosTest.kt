@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -19,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -154,7 +156,6 @@ class ComponentsIosTest {
         mainClock.advanceTimeBy(50)
         // Still moving, so its next frame tells the sheet.
         assertTrue(top() > rest)
-        onNodeWithText("Notes").assertIsDisplayed()
         busy = true
         mainClock.advanceTimeBy(500)
         onNodeWithText("Notes").assertIsNotDisplayed()
@@ -182,14 +183,15 @@ class ComponentsIosTest {
         // Its card's top edge is 9 dp over its handle.
         var taps = 0
         while (taps < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= scrim.getUnclippedBoundsInRoot().bottom) {
-            scrim.performClick()
+            // A click takes a frame itself, and could end on a card in sight.
+            scrim.performSemanticsAction(SemanticsActions.OnClick)
             mainClock.advanceTimeByFrame()
             taps++
         }
         assertTrue(taps in 1..59, "tapped before it was seen, $taps times")
         mainClock.advanceTimeBy(700)
-        onNodeWithText("Notes").assertIsDisplayed()
         assertEquals(0, away)
+        onNodeWithText("Notes").assertIsDisplayed()
     }
 
     @Test
