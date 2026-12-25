@@ -230,6 +230,7 @@ class AppShellTest {
         assertFalse(graph.features.toString(), "=false" in graph.features.toString())
         // The song files every other reader of HuddleGraph has, so KeptPostcard and they never disagree.
         assertSame(HuddleGraph.files(compose.activity), graph.songFiles)
+        assertEquals("Settings' rows for song files, and the song files", graph.songFiles !== NoSongFiles, graph.features.songFiles)
         // The Camp's sheets play and read "My speaker is late" through the app's own player and output (U2g).
         assertSame(PlayerGraph.connection(compose.activity), graph.player)
         assertSame(LiveEq.of(compose.activity).output, graph.output)

@@ -265,8 +265,10 @@ data class UiFeatures(
     val photos: Boolean,
     /** A Camp to start: off on the iPhone until its Camp plays (U2h-b), so nothing offers one that cannot start. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library, and Settings' rows for friends' song files: off on the iPhone until its picker (U4b) and transfer (I2d). */
+    /** Send a friend a song picked from the library: off on the iPhone until its picker (U4b) and transfer (I2d). */
     val sendSongs: Boolean,
+    /** Shows Settings' Wi-Fi only, Download songs and Song requests, nothing else: on exactly where [UiGraph.songFiles] is not `NoSongFiles`, so both change in one commit. */
+    val songFiles: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row: off on the iPhone until its player (U3h) and the Queues page (U3e). */
     val player: Boolean,
     /** KJB keeps each song's plays: the sorts by Play count and Last played, and Playlists' Most played, Recently played and Not played. */
