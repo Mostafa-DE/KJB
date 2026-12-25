@@ -77,8 +77,18 @@ class ComponentsIosTest {
         onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
     }
 
-    @Test
-    fun `a sheet pulled by its content goes by the finger's way and speed as on Android`() = runComposeUiTest {
+    // In dp. Past 56 dp Material closes at any speed over 0, a rounding remainder too: only the flicks, 60 and 47 less the
+    // slop (10 on an iPhone), need a true one.
+    private val pulls = listOf(
+        Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
+        Triple("a quick flick of 60 dp", List(6) { 10 }, true),
+        Triple("a flick that starts gently", GENTLE_FLICK, true),
+        Triple("a slow pull of 50 dp", List(50) { 1 }, false),
+        Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
+    )
+
+    /** A sheet pulled by its [grip] closes at those of [pulls] that should close it, and at no other. */
+    private fun ComposeUiTest.closesByThePulls(grip: () -> SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset) {
         var open by mutableStateOf(true)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
@@ -87,21 +97,23 @@ class ComponentsIosTest {
                 }
             }
         }
-        // In dp. Past 56 dp Material closes at any speed over 0, a rounding remainder too: only the flick, 60 less the
-        // slop (10 on an iPhone), needs a true one.
-        val pulls = listOf(
-            Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
-            Triple("a quick flick of 60 dp", List(6) { 10 }, true),
-            Triple("a slow pull of 50 dp", List(50) { 1 }, false),
-            Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
-        )
         val closed = pulls.associate { (pull, moves) ->
             open = true
             waitForIdle()
-            pullBy(onNodeWithText("Notes"), { topCenter + Offset(0f, 20.dp.toPx()) }, moves.map { it * density.density })
+            pullBy(grip(), from, moves.map { it * density.density })
             pull to !open
         }
         assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
+    }
+
+    @Test
+    fun `a sheet pulled by its content goes by the finger's way and speed as on Android`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithText("Notes") }) { topCenter + Offset(0f, 20.dp.toPx()) }
+    }
+
+    @Test
+    fun `a sheet pulled by its handle goes by them too`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }) { center }
     }
 
     @Test
@@ -120,16 +132,19 @@ class ComponentsIosTest {
     }
 }
 
+/** A flick's moves in dp, 47 in all: over 40 ms short of the touch slop, over 100 till the lift and quick at the end. */
+internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
+
 /**
- * A finger down on [node] at [from], moved down by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
+ * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
  * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first.
  */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>) {
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f)) {
     mainClock.autoAdvance = false
     node.performTouchInput { down(from()) }
     moves.forEach { move ->
-        node.performTouchInput { moveBy(Offset(0f, move)) }
+        node.performTouchInput { moveBy(way * move) }
         waitForIdle()
     }
     node.performTouchInput { up() }
