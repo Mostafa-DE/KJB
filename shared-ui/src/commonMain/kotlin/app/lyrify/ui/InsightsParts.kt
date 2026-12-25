@@ -40,11 +40,21 @@ import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.insights_under_a_minute
 import app.lyrify.sharedui.insights_unit_h
 import app.lyrify.sharedui.insights_unit_min
+import app.lyrify.sharedui.stats_days_ago
 import app.lyrify.sharedui.stats_hours
 import app.lyrify.sharedui.stats_minutes
+import app.lyrify.sharedui.stats_never
+import app.lyrify.sharedui.stats_plays
+import app.lyrify.sharedui.stats_today
+import app.lyrify.sharedui.stats_yesterday
+import app.lyrify.stats.WhenPlayed
+import app.lyrify.stats.whenPlayed
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.roundToLong
 import kotlin.native.HiddenFromObjC
+import kotlin.time.Clock
+import kotlinx.datetime.TimeZone
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // The parts Insights' cards are drawn with (8.1 A4), which a Camp's recap draws its cards with too: the card, its head,
@@ -174,6 +184,20 @@ fun listenedText(ms: Long): String {
     } else {
         stringResource(Res.string.stats_hours, formatCount(time.hours), formatCount(time.minutes))
     }
+}
+
+/** "12 plays": Most played's note on a row. */
+@Composable
+fun playsNote(count: Int): String = pluralStringResource(Res.plurals.stats_plays, count, formatCount(count))
+
+/** When a song was last played: "Today 14:05", "Yesterday", "3 days ago", its date, or "Never" (Song info, Recently played). */
+@Composable
+fun lastPlayedText(at: Long?): String = when (val played = whenPlayed(at, Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())) {
+    WhenPlayed.Never -> stringResource(Res.string.stats_never)
+    is WhenPlayed.Today -> stringResource(Res.string.stats_today, clockTime(played.at))
+    WhenPlayed.Yesterday -> stringResource(Res.string.stats_yesterday)
+    is WhenPlayed.DaysAgo -> pluralStringResource(Res.plurals.stats_days_ago, played.days, plainNumber(played.days.toLong()))
+    is WhenPlayed.OnDate -> dateText(played.at)
 }
 
 /** Listening time in whole hours and minutes. */

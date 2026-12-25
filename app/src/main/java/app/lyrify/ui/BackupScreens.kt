@@ -330,6 +330,7 @@ private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (Restore
     when (sheet) {
         is RestoreSheet.Done -> LyrifySheet(
             onDismiss = onClose,
+            room = false,
             footer = { LyrifyButton(stringResource(R.string.restore_close), onClick = onClose, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         ) {
             val result = sheet.result

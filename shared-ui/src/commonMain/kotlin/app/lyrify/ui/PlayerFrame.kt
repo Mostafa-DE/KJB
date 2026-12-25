@@ -92,7 +92,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 // The player's frame, which a drag down closes, and the queue's panel over it, which a swipe up from the player's foot
-// brings. PlayerView (PlayerScreen.kt in :app) lays them out; the drags' rules are PlayerRules.kt's and Transitions.kt's.
+// brings. PlayerView (PlayerScreen.kt) lays them out; the drags' rules are PlayerRules.kt's and Transitions.kt's.
 
 /**
  * The player's frame, around all of it: dragged down from anywhere on it, it follows the finger, shrinking and rounding

@@ -51,6 +51,12 @@ class LikenessTest {
     }
 
     @Test
+    fun `digits after an ID3v1 number that make no number are part of the name, and the other genres are read`() {
+        assertEquals(setOf("rock", "(255)99999999999", "pop"), genreNames("Rock/(255)99999999999/Pop"))
+        assertEquals(setOf("99999999999"), genreNames("(17)99999999999"))
+    }
+
+    @Test
     fun `a genre belongs to its parent family`() {
         assertEquals("folk", genreFamily("indie folk"))
         assertEquals("electronic", genreFamily("techno"))

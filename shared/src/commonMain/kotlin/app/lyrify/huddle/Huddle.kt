@@ -92,9 +92,11 @@ class Huddle(
     /** The open Camp this phone is in ([Camp.openCampId]), read for each now (cj1); none: no Camp. */
     private val openCamp: () -> String? = { null },
     /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
-    private val photos: HuddlePhotos,
+    val photos: HuddlePhotos,
     /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
     private val opens: (NowCover) -> Boolean,
+    /** The message an opened box holds; one it throws an [IllegalArgumentException] on counts as one that does not open. */
+    private val decode: (ByteArray) -> Message? = Messages::decode,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -415,6 +417,12 @@ class Huddle(
     suspend fun unsend(messageId: String): Boolean = one.withLock {
         if (now().outbox.none { it.id == messageId }) return@withLock false
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
+    }
+
+    /** The card [messageId] goes now, its Undo over (the iPhone's KJB leaving the front); false when the server did not answer. */
+    suspend fun sendNow(messageId: String): Boolean = one.withLock {
+        if (now().outbox.none { it.id == messageId }) return@withLock true
+        storage.change { state -> state.copy(outbox = state.outbox.map { if (it.id == messageId) it.copy(notBefore = it.at) else it }) } && flushNow()
     }
 
     /** Posts what waits to go and is due; false when the server did not answer. */
@@ -1290,7 +1298,13 @@ class Huddle(
                     // Their newest profile not seen before, with its seq.
                     var profile: Pair<Long, Message.Profile>? = null
                     for (one in box) {
-                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
+                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let { plain ->
+                            try {
+                                decode(plain)
+                            } catch (_: IllegalArgumentException) {
+                                null
+                            }
+                        }
                         // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {

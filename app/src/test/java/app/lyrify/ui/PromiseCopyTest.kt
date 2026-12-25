@@ -27,7 +27,7 @@ class PromiseCopyTest {
 
     @Test
     fun `the privacy line says what goes to MusicBrainz and where covers come from`() {
-        val privacy = string("setup_privacy", setup)
+        val privacy = string("setup_privacy_covers", setup)
         for (part in listOf("MusicBrainz", "album titles", "artists", "song titles", "track counts", "lengths", "Cover Art Archive", "archive.org")) {
             assertTrue("$part: $privacy", part in privacy)
         }

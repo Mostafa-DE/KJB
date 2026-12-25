@@ -333,6 +333,7 @@ private fun CrashOne(entry: CrashEntry, read: suspend (String) -> String?, onBac
     }
     LyrifySheet(
         onDismiss = onDismiss,
+        room = false,
         footer = {
             LyrifyButton(stringResource(R.string.crashes_share), onClick = { text?.let(share) }, enabled = text != null, modifier = Modifier.fillMaxWidth())
             LyrifyButton(stringResource(R.string.crashes_back), onClick = onBack, kind = ButtonKind.GHOST, modifier = Modifier.fillMaxWidth())

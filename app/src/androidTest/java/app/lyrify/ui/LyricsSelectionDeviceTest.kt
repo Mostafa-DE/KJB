@@ -33,8 +33,9 @@ import org.junit.runner.RunWith
 
 /**
  * The lyrics' own text menu (user feedback 2026-11-25, items 94 and 123), on the phone: a tap on a synced line still goes
- * there; a hold on one turns the lines into text with the held word selected, and never seeks; the lock screen's lines
- * (no song to quote) are never selected; plain lyrics are text to select. Made-up names and lines only.
+ * there; a hold on one turns the lines into text with the held word selected, and never seeks; a hold on the lock
+ * screen's lines (no song to quote) is a tap, and selects nothing; plain lyrics are text to select. Made-up names and
+ * lines only.
  */
 @RunWith(AndroidJUnit4::class)
 class LyricsSelectionDeviceTest {
@@ -114,7 +115,8 @@ class LyricsSelectionDeviceTest {
     fun theLockScreensSyncedLinesAreNeverSelected() {
         synced(null)
         holdFirstLine()
-        compose.runOnIdle { assertEquals(0, taps) }
+        // With no words to select, a hold is a tap as the finger lifts.
+        compose.runOnIdle { assertEquals(1, taps) }
         assertNull(selectable())
     }
 

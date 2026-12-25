@@ -171,6 +171,7 @@ internal fun AskSheet(@DrawableRes icon: Int, @StringRes title: Int, @StringRes 
     LyrifySheet(
         onDismiss = onNotNow,
         spacing = 12.dp,
+        room = false,
         footer = {
             LyrifyButton(stringResource(action), onClick = onAction, modifier = Modifier.fillMaxWidth())
             LyrifyButton(stringResource(R.string.setup_not_now), onClick = onNotNow, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.GHOST, contentColor = colors.onSurface)

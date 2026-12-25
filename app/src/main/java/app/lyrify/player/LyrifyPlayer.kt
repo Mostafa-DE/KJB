@@ -178,8 +178,8 @@ class LyrifyPlayer(
     private val core: PlayerCore,
     private val skips: () -> SkipAmounts,
     private val sync: () -> Unit,
-    /** Before a controller moves the player (Next, Previous, a seek): the play counter hears where it was. */
-    private val beforeSeek: () -> Unit = {},
+    /** Before a controller moves the player (Next, Previous, a seek), [to] another song or inside this one (null): the play counter hears where it was. */
+    private val beforeSeek: (to: Long?) -> Unit = {},
     /** A controller's move as its Camp's tap ([campIntents], 5.3): true when the Camp took it, the engine left as it is. */
     private val campTap: (CampAction, Long?) -> Boolean = { _, _ -> false },
     /**
@@ -323,9 +323,10 @@ class LyrifyPlayer(
         val seek = sessionSeek(mediaItemIndex, seekCommand, current)
         // Next from the last song (to the first, or the same song again in a queue of one): a jump Media3 did not plan.
         if (seek.tell) discontinuity = Player.DISCONTINUITY_REASON_SEEK
-        beforeSeek()
+        val other = if (seek.index != current) engine.loaded.getOrNull(seek.index) else null
+        beforeSeek(other)
         // A move to another song: the play counter hears how the song before ended (Next, Previous, a pick).
-        if (seek.index != current) moveOf(seekCommand)?.let { move -> engine.loaded.getOrNull(seek.index)?.let { core.moved(it, move) } }
+        if (other != null) moveOf(seekCommand)?.let { core.moved(other, it) }
         seeking = true
         try {
             engine.seek(seek.index, if (positionMs == C.TIME_UNSET) 0 else positionMs)
@@ -406,9 +407,4 @@ class LyrifyPlayer(
      * when the library has no length for it ([decodedAt], null when it has one).
      */
     private class KeptTimeline(val items: List<MediaItem>, val decodedAt: Pair<Int, Long>?, val timeline: Timeline)
-
-    private companion object {
-        /** Previous restarts the song once it has played this long, as the player's own Previous does. */
-        const val MAX_SEEK_TO_PREVIOUS_MS: Long = 3_000
-    }
 }

@@ -132,13 +132,13 @@ class CampScreenDeviceTest {
                             LyrifyButton(sharedWords("camp_join"), onClick = { joined++ }, modifier = Modifier.weight(1f), compact = true)
                             LyrifyButton(context.getString(R.string.camp_not_now), onClick = {}, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true)
                         }
-                        Box(Modifier.testTag(REJOIN)) { CampBar(rejoin, context.getString(R.string.camp_rejoin)) { rejoined++ } }
+                        Box(Modifier.testTag(REJOIN)) { CampBar(rejoin, sharedWords("camp_rejoin")) { rejoined++ } }
                         CampBar(filling, action = null, onClick = null)
                     }
                 }
             }
         }
-        for (words in listOf(card, song, rejoin, filling, sharedWords("camp_join"), context.getString(R.string.camp_not_now), context.getString(R.string.camp_rejoin))) assertWhole(words, words)
+        for (words in listOf(card, song, rejoin, filling, sharedWords("camp_join"), context.getString(R.string.camp_not_now), sharedWords("camp_rejoin"))) assertWhole(words, words)
         compose.onNodeWithText(sharedWords("camp_join")).performClick()
         compose.onNodeWithTag(REJOIN).performClick()
         compose.runOnIdle {

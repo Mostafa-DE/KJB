@@ -76,9 +76,10 @@ async function accessToken(config: string, account: z.output<typeof serviceAccou
 
 /**
  * Wakes the phone behind `token` for a `kind` message just sent into `mailbox`, with an empty high-priority FCM
- * message: the phone syncs and shows what came itself. `skipped`: the mailbox's phone is reading it now (a socket or a
- * held read), or FCM_SERVICE_ACCOUNT is not set; `gone`: Firebase says the token is no phone's any more; `failed`:
- * past the wake-up limits, or Google failed. The message is sent whatever this answers.
+ * message: an Android phone syncs and shows what came itself, an iPhone shows one alert that never says what. Firebase
+ * gives each phone its own system's part, so the server need not know which it is. `skipped`: the mailbox's phone is
+ * reading it now (a socket or a held read), or FCM_SERVICE_ACCOUNT is not set; `gone`: Firebase says the token is no
+ * phone's any more; `failed`: past the wake-up limits, or Google failed. The message is sent whatever this answers.
  */
 export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtlMs, mailbox: string, ip: string) {
   const config = process.env.FCM_SERVICE_ACCOUNT?.trim()
@@ -110,12 +111,27 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
       {
         method: "POST",
         headers: { Authorization: `Bearer ${bearer}`, "Content-Type": "application/json" },
-        // Data only, so the phone shows its own notification; one collapse key, so a phone that was off gets one.
+        // Data only on Android, so the phone shows its own notification; one collapse key, so a phone that was off gets one.
         body: JSON.stringify({
           message: {
             token,
             data: { w: "1" },
             android: { priority: "HIGH", ttl: `${LIMITS.pushTtlMs[kind] / 1000}s`, collapseKey: "kjb" },
+            // An iPhone shows this itself, as iOS does not run KJB for a wake-up: the same words whatever came.
+            apns: {
+              headers: {
+                "apns-priority": "10",
+                "apns-expiration": String(Math.floor((Date.now() + LIMITS.pushTtlMs[kind]) / 1000)),
+                "apns-collapse-id": "kjb",
+              },
+              payload: {
+                aps: {
+                  alert: { title: "KJB", body: "Your friends sent something. Open KJB to see it." },
+                  sound: "default",
+                  "mutable-content": 1,
+                },
+              },
+            },
           },
         }),
         signal: AbortSignal.timeout(LIMITS.pushWaitMs),
@@ -123,11 +139,12 @@ export async function wakePhone(token: string, kind: keyof typeof LIMITS.pushTtl
     )
     const answer = await response.json().catch(() => undefined)
     if (response.ok) return "sent"
-    const causes = fcmErrorSchema.safeParse(answer).data?.error.details ?? []
-    if (response.status === 404 && causes.some((cause) => cause.errorCode === "UNREGISTERED")) return "gone"
-    // Google no longer takes this access token: the next wake-up fetches a new one (unless one came meanwhile).
-    if (response.status === 401 && access?.token === bearer) access = undefined
-    console.error("huddle: wake-up failed: FCM", response.status)
+    const causes = (fcmErrorSchema.safeParse(answer).data?.error.details ?? []).flatMap((detail) => detail.errorCode ?? [])
+    if (response.status === 404 && causes.includes("UNREGISTERED")) return "gone"
+    // Google no longer takes this access token: the next wake-up fetches a new one (unless one came meanwhile). With
+    // THIRD_PARTY_AUTH_ERROR it is Apple's key in Firebase that is missing or refused, and the token is still good.
+    if (response.status === 401 && !causes.includes("THIRD_PARTY_AUTH_ERROR") && access?.token === bearer) access = undefined
+    console.error("huddle: wake-up failed: FCM", response.status, ...causes)
     return "failed"
   } catch (error) {
     console.error("huddle: wake-up failed:", describeError(error))
