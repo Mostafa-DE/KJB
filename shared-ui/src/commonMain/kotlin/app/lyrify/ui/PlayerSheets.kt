@@ -469,7 +469,7 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
     val state = store.state.collectAsStateWithLifecycle().value
     val path = ui.path()
     val usualAtOpen = remember { store.state.value.usual }
-    // A book plays at its own speed, kept with the book (BooksScreen.kt).
+    // A book plays at its own speed, kept with the book (PlayerChips.kt).
     val book = rememberBookSpeed(ui)
     val speed = book?.speed ?: state.speedOf(path)
     val own = path in state.speeds

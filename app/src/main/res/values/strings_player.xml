@@ -154,8 +154,6 @@
         <item quantity="other">%d queues deleted</item>
     </plurals>
 
-    <!-- Repeat a part (A-B) -->
-
     <!-- Bookmarks -->
     <string name="bookmarks_title">Bookmarks</string>
     <!-- Tools > Bookmarks: its line in Tools, and the page with none yet. -->
