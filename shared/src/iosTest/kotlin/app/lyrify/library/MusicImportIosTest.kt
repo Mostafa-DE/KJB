@@ -150,8 +150,8 @@ class MusicImportIosTest {
         write("files/Wren/Locked/01.mp3")
         // A song still in iCloud, as iOS may list it.
         write("files/Wren/.Paper Lantern.mp3.icloud")
-        // Folders still in iCloud, S.O.S named as source code is, and a cover and notes, which nobody asked for.
-        listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "cover.jpg", "notes.txt").forEach { write("files/Wren/.$it.icloud") }
+        // Folders still in iCloud, S.O.S named as source code is, and a cover, notes and a hidden file, which nobody asked for.
+        listOf("Glass Harbour", "Night Ferry Vol. 2", "S.O.S", "cover.jpg", "notes.txt", "._Kite.mp3").forEach { write("files/Wren/.$it.icloud") }
         // Folders named as a song and as a text are, which iOS says are folders.
         listOf("Tin Roof.mp3", "Live.txt").forEach { write("files/Wren/.$it.icloud"); write("files/Wren/$it/cover.jpg") }
 
@@ -159,6 +159,13 @@ class MusicImportIosTest {
             val imported = import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren")))
             assertEquals(Imported(listOf(SongRef("kjb-docs:/Wren/Tide Bell.mp3")), emptyList(), emptyList(), listOf("Glass Harbour", "Live.txt", "Night Ferry Vol. 2", "S.O.S", "Tin Roof.mp3", "Locked", "Paper Lantern.mp3")), imported)
         }
+    }
+
+    @Test
+    fun `a folder still in iCloud whose name ends as source code's does is told of`() = runBlocking {
+        listOf("R.E.M", "S.O.S", "cover.jpg").forEach { write("files/Wren/.$it.icloud") }
+
+        assertEquals(Imported(emptyList(), emptyList(), emptyList(), listOf("R.E.M", "S.O.S")), import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren"))))
     }
 
     /** Keeps whoever asks iOS for [url] waiting, as a file still on its way from iCloud does. */

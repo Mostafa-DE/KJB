@@ -198,11 +198,19 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             NSFileTypeDirectory -> manager.contentsOfDirectoryAtPath(path, null)?.map { it as String }?.sorted()?.flatMap { child ->
                 when {
                     // A file still in iCloud may be listed so; iOS brings it here when it's asked for by its own name.
-                    child.startsWith('.') && child.endsWith(".icloud") -> file(path, child.removeSurrounding(".", ".icloud"), folders + name).let { file ->
-                        // The songs of a folder can't be seen from here. Where iOS doesn't say, what isn't plainly a picture or a text may be one: R.E.M has source code's type.
-                        val folder = (NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber)?.boolValue
-                            ?: (file.type !in FolderSource.READ && UTType.typeWithFilenameExtension(file.type)?.run { conformsToType(UTTypeImage) || conformsToType(UTTypeText) && !conformsToType(UTTypeSourceCode) } != true)
-                        if (folder) emptyList<Picked>().also { unread += file.name } else listOf(file)
+                    child.startsWith('.') && child.endsWith(".icloud") -> {
+                        val file = file(path, child.removeSurrounding(".", ".icloud"), folders + name)
+                        val said = NSURL.fileURLWithPath("$path/${file.name}").promisedItemResourceValuesForKeys(listOf(NSURLIsDirectoryKey), null)?.get(NSURLIsDirectoryKey) as? NSNumber
+                        val type = UTType.typeWithFilenameExtension(file.type)
+                        // R.E.M has source code's type, and may be a folder.
+                        val text = type != null && type.conformsToType(UTTypeText) && !type.conformsToType(UTTypeSourceCode)
+                        val named = file.type in FolderSource.READ || text || type?.conformsToType(UTTypeImage) == true
+                        when {
+                            file.name.startsWith('.') -> emptyList()
+                            // A folder, as iOS says or its name lets it be: its songs can't be seen from here.
+                            said?.boolValue ?: !named -> emptyList<Picked>().also { unread += file.name }
+                            else -> listOf(file)
+                        }
                     }
                     child.startsWith('.') -> emptyList()
                     else -> list("$path/$child", folders + name, unread)
