@@ -375,8 +375,8 @@ class PlayerGraphIosTest {
         player.extras.sleep.value = sleepAfter(1)
         player.playAll()
         until("fading") { player.playing.value && player.engine.volume < 0.2f }
-        player.setPlayWhenReady(false)
         val faded = player.engine.volume
+        player.setPlayWhenReady(false)
         pump()
         val held = player.engine.volume
         assertTrue(held > 0f && held <= faded, "paused at $faded, now $held")

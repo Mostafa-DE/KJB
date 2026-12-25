@@ -363,6 +363,22 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aBooksPartRepeatingThatPlaysToItsEndKeepsTheBookInItNotInThePartAfterIt() = runTest {
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        for (gone in listOf(false, true)) {
+            val rig = Rig(this, parts, SongState(part = AbPart(parts[0].path, 589_000, 599_000)))
+            val book = rig.library.books.single()
+            if (gone) rig.graph.formats -= parts[1].path
+            rig.play(bookSource(book))
+            rig.rendered(595_000)
+            // Its end comes before the loop looks again.
+            rig.toTheEnd()
+            assertEquals(0 to 589_000L, rig.engine.index to rig.engine.positionMs, "the part after it gone: $gone")
+            assertEquals(BookPlace(0, 589_000), rig.books.state.value.placeOf(book), "the part after it gone: $gone")
+        }
+    }
+
+    @Test
     fun aSongStartedBeforeItsPlaceCouldBeReadGoesThereOnceItCan() = runTest {
         val rig = Rig(this, songs, SongState(places = mapOf(songs[0].path to 60_000L)))
         rig.locked = true

@@ -929,6 +929,10 @@ class SlotEngineTest {
         // As a restore into an empty app brings queues with uids of their own.
         engine.load(listOf(Projected(3, songs[3])), 0, 0)
         assertEquals(0L, engine.durationMs, "another song by the same uid")
+        graph.formats[songs[3].path] = SongFormat(48_000, frames(210))
+        engine.setPlayWhenReady(true)
+        engine.setPlayWhenReady(false)
+        assertEquals(210_000L, engine.durationMs, "that song paused after its Play")
     }
 
     @Test
