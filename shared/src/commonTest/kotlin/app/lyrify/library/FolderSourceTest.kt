@@ -651,6 +651,54 @@ class FolderSourceTest {
     }
 
     @Test
+    fun `a song another app cut in its place is no longer the one given again`() = runTest {
+        val bell = listOf(exported("Wren - Tide Bell.m4a", "1 201000"))
+        marked.importFiles(bell)
+        files.write(root / "Wren - Tide Bell.m4a") { writeUtf8("cut") }
+
+        val whole = listOf(SongRef("kjb-docs:/Wren - Tide Bell (2).m4a"))
+        assertEquals(Imported(whole, emptyList(), emptyList(), emptyList()), marked.importFiles(bell))
+        assertEquals(Imported(emptyList(), whole, emptyList(), emptyList()), marked.importFiles(bell))
+    }
+
+    @Test
+    fun `a song given again is told of by the name the library lists whichever Unicode form its file has`() = runTest {
+        val kite = listOf(exported("Auk - Kite.m4a", "2 90000"))
+        marked.importFiles(kite)
+        val moved = root / normalize("Été.m4a", NormalForm.NFD)
+        files.atomicMove(root / "Auk - Kite.m4a", moved)
+        origins[moved] = origins.getValue(root / "Auk - Kite.m4a").also { origins -= root / "Auk - Kite.m4a" }
+
+        assertEquals(listOf(SongRef("kjb-docs:/" + normalize("Été.m4a", NormalForm.NFC))), marked.importFiles(kite).alreadyThere)
+    }
+
+    @Test
+    fun `a song deleted while an import runs is not told of as already there`() = runTest {
+        val bell = exported("Wren - Tide Bell.m4a", "1 201000")
+        marked.importFiles(listOf(bell))
+        val kite = Picked("2", "Auk - Kite.m4a", origin = "2 90000") { path ->
+            files.delete(root / "Wren - Tide Bell.m4a")
+            files.write(path) { writeUtf8("kite") }
+        }
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Auk - Kite.m4a"), SongRef("kjb-docs:/Wren - Tide Bell.m4a")), emptyList(), emptyList(), emptyList()), marked.importFiles(listOf(kite, bell)))
+    }
+
+    @Test
+    fun `an import stopped while it looks where the songs here came from looks no further`() = runTest {
+        write("Auk - Kite.m4a")
+        write("Wren - Tide Bell.m4a")
+        val stop = Job()
+        val asked = mutableListOf<String>()
+        val stopped = FolderSource(files, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, originOf = { path -> asked += path.name; stop.cancel(); null })
+
+        launch(stop + Dispatchers.Unconfined, CoroutineStart.UNDISPATCHED) { stopped.importFiles(listOf(exported("Kit - Tin Roof.m4a", "3 90000"))) }.join()
+
+        assertEquals(listOf("Auk - Kite.m4a"), asked)
+        assertEquals(0, exports)
+    }
+
+    @Test
     fun `songs already here are told of as that also once the phone is full`() = runTest {
         val bell = exported("Wren - Tide Bell.m4a", "1 201000")
         marked.importFiles(listOf(bell))
