@@ -331,8 +331,10 @@ class PlayerShellIosTest {
         // Changed on purpose (U4e): the shell reads the bar's tabs from the settings.
         start(DisplaySettings(dock = DockTab.entries.map { DockItemSetting(it, shown = it in setOf(DockTab.LIBRARY, DockTab.BOOKS)) }))
         show(graph())
-        onNode(hasContentDescription("Books") and isSelectable()).performClick()
+        val books = hasContentDescription("Books") and isSelectable()
+        onNode(books).performClick()
         waitFor(hasContentDescription("Quiet Orchard, Auk Tern, Not started", substring = true) and hasClickAction() and onScreen)
+        onNode(books).assertIsSelected()
     }
 
     @Test
