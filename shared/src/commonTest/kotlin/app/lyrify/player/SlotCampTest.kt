@@ -76,7 +76,10 @@ class SlotCampTest {
 
             override fun onPlayingChanged(playing: Boolean) = slot.stir()
 
-            override fun onEnded() = slot.stir()
+            override fun onEnded() {
+                if (!slot.following) if (engine.loaded.isEmpty()) states.emptied() else states.pause()
+                slot.stir()
+            }
         }) { slot.following }
 
         val slot = SlotCamp(
@@ -97,6 +100,8 @@ class SlotCampTest {
         /** Another app's sound plays: a session made KJB's stops it. */
         var others = false
 
+        private var inCall = false
+
         /** How often the session went back. */
         var given = 0
         var tasked = false
@@ -109,8 +114,8 @@ class SlotCampTest {
                 override val taskLeftMs = PhoneStates.TASK_SPARE_MS
 
                 override fun activate(): Boolean {
-                    others = false
-                    return true
+                    if (!inCall) others = false
+                    return !inCall
                 }
 
                 override fun deactivate() {
@@ -140,10 +145,11 @@ class SlotCampTest {
             camp = slot,
         )
 
+        private val bridge = QueueBridge(engine) { putOn -> if (!putOn || !slot.following) states.pause() }
+
         init {
             slot.connect()
-            val bridge = QueueBridge(engine) { if (!slot.following) states.pause() }
-            own.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect { book -> bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } } } }
+            own.launch { combine(core.ready.filter { it }, core.book) { _, book -> book }.collect(::sync) }
             scope.backgroundScope.launch {
                 while (true) {
                     delay(10)
@@ -152,6 +158,8 @@ class SlotCampTest {
             }
             scope.runCurrent()
         }
+
+        fun sync(book: QueueBook) = bridge.sync(book) { ref -> songs.firstOrNull { it.ref == ref } }
 
         val playing: String? get() = core.book.value.current?.items?.firstOrNull { it.uid == engine.loaded.getOrNull(engine.index) }?.song?.path
         private val place: CampPlace? get() = camp.serverNow()?.let { now -> camp.view.value.timeline?.let { campPlace(it, now) } }
@@ -179,11 +187,21 @@ class SlotCampTest {
             states.inFront(true)
         }
 
-        /** A call that ends with no leave to resume: nothing sounds by itself then. */
-        fun called() {
+        fun callBegins() {
+            inCall = true
             graph.stopItself()
             states.interruptionBegan(outputLost = false)
-            states.interruptionEnded(mayResume = false)
+        }
+
+        fun callEnds(mayResume: Boolean) {
+            inCall = false
+            states.interruptionEnded(mayResume)
+        }
+
+        /** A call that ends with no leave to resume: nothing sounds by itself then. */
+        fun called() {
+            callBegins()
+            callEnds(mayResume = false)
         }
 
         fun assertInStep() {
@@ -344,26 +362,114 @@ class SlotCampTest {
     }
 
     @Test
-    fun `the last song taken out just as the person's Leave or End ends the Camp here stops the player`() = runTest {
-        for (immediate in listOf(false, true)) {
-            for (hosts in listOf(true, false)) {
-                val what = "hosts $hosts, immediate $immediate"
+    fun `the last song of a member's own queue that plays on for a Camp's song not here stops the player as it is taken out`() = runTest {
+        val kit = invited(has = listOf(2, 3))
+        kit.core.change { it.play(refs.drop(2), 1, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        runCurrent()
+        kit.states.play()
+        wait(5_000)
+        kit.joins()
+        wait(10_000)
+        assertTrue(kit.camp.view.value.filling)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(refs[3].path, kit.playing)
+        kit.removesPlaying()
+        wait(10_000)
+        assertEquals(refs[2].path, kit.playing)
+        assertFalse(kit.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a song added in a call to a Camp that ran out is heard once the call is over and with no leave to resume once KJB is opened`() = runTest {
+        for (mayResume in listOf(true, false)) {
+            val kit = listening()
+            runsOut(kit)
+            assertTrue(kit.sim["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE)))
+            wait(1_000)
+            kit.callBegins()
+            wait(5_000)
+            assertTrue(kit.camp.add(listOf(refs[0])), "leave $mayResume")
+            wait(10_000)
+            assertFalse(kit.engine.isHeard, "leave $mayResume, in the call")
+            kit.callEnds(mayResume)
+            wait(10_000)
+            if (!mayResume) {
+                assertFalse(kit.engine.isHeard, "by itself")
+                kit.leftAndBack()
+                wait(10_000)
+            }
+            kit.assertInStep()
+        }
+    }
+
+    @Test
+    fun `a member who empties the queue in a call hears nothing at its end nor of the queue put on after it`() = runTest {
+        val kit = listening()
+        kit.callBegins()
+        wait(5_000)
+        kit.core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+        wait(5_000)
+        assertEquals(StepOut.OWN, kit.camp.view.value.away)
+        kit.core.change { book -> book.playNext(listOf(refs[2]), pickedSource(""), kit.core.now())!!.book }
+        wait(5_000)
+        kit.callEnds(mayResume = true)
+        wait(10_000)
+        assertEquals(refs[2].path, kit.playing)
+        assertFalse(kit.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a Leave in a call lets the queue left play on once the call is over`() = runTest {
+        val kit = listening()
+        kit.callBegins()
+        wait(5_000)
+        assertTrue(kit.camp.leave())
+        wait(5_000)
+        assertFalse(kit.engine.isHeard)
+        kit.callEnds(mayResume = true)
+        wait(5_000)
+        assertTrue(kit.engine.isHeard)
+        assertEquals(refs[0].path, kit.playing)
+        assertEquals(1f, kit.engine.campGain)
+    }
+
+    @Test
+    fun `the last song taken out or a song put on that cannot be read just as the Camp ends here stops the player`() = runTest {
+        val ends = listOf<Pair<String, suspend (IPhone) -> Unit>>(
+            "End" to { it.camp.end() },
+            "Leave" to { it.camp.leave() },
+            "the host's End" to { it.sim["wren"].camp.end() },
+        )
+        val moments = listOf<Pair<String, (IPhone) -> Unit>>(
+            "taken out" to { it.removesPlaying() },
+            "not to be read" to { kit ->
+                kit.graph.formats.remove(refs[3].path)
+                kit.core.change { it.play(listOf(refs[3]), 0, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+            },
+        )
+        val goesOn = ArrayList<String>()
+        for ((moment, does) in moments) for (immediate in listOf(false, true)) {
+            for ((end, over) in ends) {
+                val hosts = end == "End"
                 val kit = if (hosts) hosting(immediate) else listening(immediate)
                 repeat(if (hosts) 3 else 1) {
                     (if (hosts) kit.camp else kit.sim["wren"].camp).control(CampAction.NEXT)
                     wait(5_000)
                 }
                 kit.assertInStep()
+                // The Camp ends on a thread of its own: the edit is through on the main one before the loop hears of the end.
                 backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
                     kit.camp.view.first { it.phase !in Camp.LIVE }
-                    kit.removesPlaying()
+                    does(kit)
+                    kit.sync(kit.core.book.value)
                 }
-                if (hosts) kit.camp.end() else kit.camp.leave()
+                over(kit)
                 wait(5_000)
-                assertFalse(kit.slot.following, what)
-                assertFalse(kit.engine.playWhenReady, what)
+                assertFalse(kit.slot.following)
+                if (kit.engine.playWhenReady) goesOn += "$moment, $end, immediate $immediate"
             }
         }
+        assertEquals(emptyList<String>(), goesOn)
     }
 
     @Test
