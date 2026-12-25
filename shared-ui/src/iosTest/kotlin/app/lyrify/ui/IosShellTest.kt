@@ -1,5 +1,7 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -9,7 +11,11 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.ComposeTimeoutException
@@ -1210,6 +1216,9 @@ internal class OfflineGraph(
         override suspend fun load() = BookState()
         override suspend fun save(state: BookState) = true
     }, CoroutineScope(Dispatchers.Unconfined))
+
+    /** Compose's tests have no place for a UIView, so a box stands for Apple's button. */
+    override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile -> Box(modifier.background(tile).semantics { contentDescription = "AirPlay" }) }
 
     override val huddle get() = made.huddle
 

@@ -19,6 +19,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
@@ -432,6 +433,24 @@ class PlayerShellIosTest {
         runOnUiThread { features = { it } }
         settle()
         onNode(row and !hasClickAction() and !hasContentDescription("Get Wren's copy", substring = true)).assertExists()
+    }
+
+    @Test
+    fun playOnInThePlayersMenuIsTheSystemsButtonAndATapOnItIsNotKjbs() = runComposeUiTest {
+        show(graph())
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        tap(hasContentDescription("More options") and inPlayer)
+        settle()
+        val asked = player.asked.toList()
+        onNode(hasContentDescription("AirPlay")).performScrollTo().performClick()
+        settle()
+        // The menu stays, and KJB neither asks for a picker of its own nor says that none opened.
+        onNode(hasContentDescription("AirPlay")).assertExists()
+        assertEquals(emptyList(), words().filter { "output picker" in it || it == "Play on" })
+        assertEquals(asked, player.asked.toList())
     }
 
     @Test
