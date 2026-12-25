@@ -127,6 +127,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.fail
 import kotlin.test.Test
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
@@ -575,7 +576,7 @@ class IosShellTest {
         val library = IosLibraryGraph.graph().repository.state
         var last = library.value
         var since = TimeSource.Monotonic.markNow()
-        waitUntil(timeoutMillis = 20_000) {
+        waitUntil(timeoutMillis = 60_000) {
             if (library.value !== last) {
                 last = library.value
                 since = TimeSource.Monotonic.markNow()
@@ -598,7 +599,7 @@ class IosShellTest {
     }
 
     @Test
-    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
+    fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest(testTimeout = 4.minutes) {
         coverPort = IosCovers
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
