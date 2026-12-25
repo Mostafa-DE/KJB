@@ -91,6 +91,11 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
 import platform.Foundation.create
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import platform.MediaPlayer.MPMediaItemPropertyArtist
+import platform.MediaPlayer.MPMediaItemPropertyArtwork
+import platform.MediaPlayer.MPMediaItemPropertyTitle
+import platform.MediaPlayer.MPNowPlayingInfoCenter
+import platform.MediaPlayer.MPNowPlayingInfoPropertyDefaultPlaybackRate
 import platform.Network.nw_interface_type_cellular
 import platform.Network.nw_path_get_status
 import platform.Network.nw_path_monitor_cancel
@@ -1157,9 +1162,8 @@ class HuddleGraphIosTest {
     }
 
     /** A graph that a Camp brought a song this phone's library lacks, and that song. */
-    private suspend fun brought(): Pair<IosHuddleGraph, SongRef> {
+    private suspend fun brought(file: Path = fixture("first-44-mono.mp3")): Pair<IosHuddleGraph, SongRef> {
         befriend()
-        val file = fixture("first-44-mono.mp3")
         val hash = checkNotNull(PayloadHash.of(file)).let { ContentKeys().audio(it.format, it.sha256) }
         val made = launch(started = true, http = friendsSong(FileSystem.SYSTEM.read(file) { readByteArray() }, hash = hash))
         assertTrue(mainUntil(20.seconds) { FILE in made.files.incoming.value })
@@ -1213,6 +1217,20 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `the lock screen shows a song only the Camp brought by its name and with its cover`() = runBlocking {
+        val (made, song) = brought(fixture("first-44-mono.mp3").parent!! / "../../../../../app/src/androidTest/assets/tags/kelp-lighthouse-v24-ape.mp3")
+        val output = OfflineOutput()
+        val player = player(made, emptyList(), output)
+        player.core.campWrite { it.play(listOf(song), 0, QueueSource(SourceKind.CAMP, "camp-1", "Rook"), 1) }
+        fun shown() = MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo
+        assertTrue(mainUntil { shown()?.get(MPMediaItemPropertyArtwork) != null }, "no cover: ${shown()}")
+        assertEquals("Paper Lantern" to "Rook", shown()?.let { it[MPMediaItemPropertyTitle] to it[MPMediaItemPropertyArtist] })
+        val closed = player.close()
+        assertTrue(mainUntil { closed.isCompleted })
+        output.engine.stop()
+    }
+
+    @Test
     fun `a Camp of this phone's own queue tells its song and the player's Next moves it on for everyone`() = runBlocking {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val library = library()
@@ -1235,8 +1253,11 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(each = { output.render() }) { player.extras.ready.value }, "the extras read")
         player.extras.change { it.copy(speeds = mapOf(songs[1].path to Speed(1.5f))) }
         var fastest = 0f
+        val shown = mutableSetOf<Double?>()
         fun look() {
-            if (made.camp.view.value.phase == CampPhase.HOSTING) fastest = maxOf(fastest, player.engine.speed)
+            if (made.camp.view.value.phase != CampPhase.HOSTING) return
+            fastest = maxOf(fastest, player.engine.speed)
+            shown += (MPNowPlayingInfoCenter.defaultCenter().nowPlayingInfo?.get(MPNowPlayingInfoPropertyDefaultPlaybackRate) as? NSNumber)?.doubleValue
         }
         player.next()
         assertTrue(mainUntil(5.seconds, turns = 0, each = { output.render(); look() }) { made.camp.view.value.state?.hash == hashes[1] }, "${made.camp.view.value.state}")
@@ -1246,6 +1267,7 @@ class HuddleGraphIosTest {
         val over = CoroutineScope(Dispatchers.Default).launch { made.camp.end() }
         assertTrue(mainUntil(10.seconds, each = ::look) { over.isCompleted && player.engine.speed == 1.5f }, "not at the song's own speed after the Camp")
         assertTrue(fastest in 0.8f..1.2f, "at $fastest in the Camp")
+        assertEquals(setOf<Double?>(1.0), shown, "the lock screen's speed in the Camp, at $fastest")
         val closed = player.close()
         assertTrue(mainUntil { closed.isCompleted })
         output.engine.stop()
