@@ -70,6 +70,7 @@ for class in "${classes[@]}"; do
   echo "   passed $passed, failed $broke, skipped $skipped (raw output: $log)"
   if [ "$passed" -eq 0 ]; then
     echo "   nothing passed: are the books on the phone, and the test APK installed?" >&2
+    grep '^INSTRUMENTATION_RESULT: longMsg=' "$log" >&2 || true
     failed=1
   fi
   if [ "$broke" -gt 0 ] || ! grep -q '^INSTRUMENTATION_CODE: -1$' "$log"; then

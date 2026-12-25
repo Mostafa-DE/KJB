@@ -22,6 +22,13 @@ class TestHostTest {
     fun `the release build has the live ones`() = assertEquals("the last opens invite links", live + live.first(), File("build/reports/huddle-host-release.txt").readLines())
 
     @Test
+    fun `the device tests' runner reads the installed app, not its own copy`() {
+        val runner = File("src/androidTest/java/app/lyrify/TestRunner.kt").readText()
+        assertTrue("both, by reflection", "listOf(\"HUDDLE_HOST\", \"HUDDLE_DOMAIN\").map { BuildConfig::class.java.getField(it).get(null) }" in runner)
+        assertFalse("a constant is copied into the test APK", "BuildConfig.HUDDLE_" in runner)
+    }
+
+    @Test
     fun `the iPhone build its launch tests start has none either`() {
         for (key in listOf("Host", "Domain")) assertTrue("Info.plist takes the build's $key", "\n        KJBHuddle$key: \$(KJB_HUDDLE_${key.uppercase()})\n" in project)
         assertEquals(none, hosts(settings.substringBefore("\n      configs:\n")))
@@ -34,15 +41,18 @@ class TestHostTest {
     @Test
     fun `the iPhone build stops on any other pair`() {
         val phase = project.substringBefore("\n    settings:\n").substringAfter("    preBuildScripts:\n      - name: Huddle's server\n", "").substringBefore("\n      - name:")
-        assertTrue("reads the build's", "case \"\$CONFIGURATION \$KJB_HUDDLE_HOST \$KJB_HUDDLE_DOMAIN\" in\n" in phase)
-        assertEquals(listOf("Release ${live.joinToString(" ")}", "Debug ${none.joinToString(" ")}"), Regex("\"([^\"]*)\"[|)]").findAll(phase).map { it.groupValues[1] }.toList())
-        assertTrue("the rest stop", Regex("\n +\\*\\) echo .*; exit 1 ;;\n").containsMatchIn(phase))
+        assertTrue("runs in every build", phase.startsWith("        basedOnDependencyAnalysis: false\n"))
+        val script = phase.substringAfter("        script: |\n").lines().map(String::trim).filterNot { it.startsWith("#") }
+        val pairs = "\"Release ${live.joinToString(" ")}\"|\"Debug ${none.joinToString(" ")}\") ;;"
+        assertEquals(listOf("case \"\$CONFIGURATION \$KJB_HUDDLE_HOST \$KJB_HUDDLE_DOMAIN\" in", pairs, "esac"), script.filterNot { it.startsWith("*) ") })
+        assertTrue("the rest stop", Regex("\\*\\) echo \"[^\"]*\"; exit 1 ;;").matches(script[2]))
     }
 
     @Test
     fun `the iPhone build that ships has the live ones`() {
         assertEquals(live, hosts(configs.substringAfter("        Release:\n", "")))
         assertEquals(listOf("KJB.entitlements"), entitlements(settings.substringBefore("\n      configs:\n")))
+        assertEquals(live.map { "applinks:$it" }, Regex("<string>(applinks:.*)</string>").findAll(File("../iosApp/KJB.entitlements").readText()).map { it.groupValues[1] }.toList())
         assertEquals("Release names no other", emptyList<String>(), entitlements(configs.substringAfter("        Release:\n", "")))
         val archive = File("../.github/workflows/ios.yml").readText().substringAfter("xcodebuild archive ").substringBefore("-archivePath")
         assertTrue("ios.yml archives Release", " -configuration Release " in archive)
