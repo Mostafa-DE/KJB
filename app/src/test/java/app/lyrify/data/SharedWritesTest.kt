@@ -449,7 +449,7 @@ class SharedWritesTest {
             "dupes/DuplicatesStore.kt",
             // The iPhone's alone: songs picked there, copied into KJB's own Documents folder. Android never makes one.
             "library/FolderSource.kt",
-            "library/search/RecentSearches.kt",
+            "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",
             "overnight/AiWorker.kt",
