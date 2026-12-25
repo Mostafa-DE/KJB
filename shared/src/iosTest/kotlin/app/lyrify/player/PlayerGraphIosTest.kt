@@ -20,7 +20,10 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -112,8 +115,14 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
-    /** What Huddle's song files were told of the player's sound. */
-    private val told = mutableListOf<Boolean>()
+    /** What Huddle's song files were told of the player's sound, on a thread of its own. */
+    private val told = MutableStateFlow(emptyList<Boolean>())
+
+    /** They were told on the main thread. */
+    private val toldOnMain = MutableStateFlow(false)
+
+    /** Huddle's graph is still being made: a telling waits for it. */
+    private val making = MutableStateFlow(false)
 
     /** Each start asked of the graph. */
     private val plays = mutableListOf<Pair<Int, Long?>>()
@@ -192,7 +201,11 @@ class PlayerGraphIosTest {
                 FakePhone()
             },
             front = front,
-            tellPlaying = { told += it },
+            tellPlaying = { plays ->
+                // Never held on the main thread: the test would hang, not fail.
+                if (NSThread.isMainThread) toldOnMain.value = true else runBlocking { making.first { !it } }
+                told.update { it + plays }
+            },
         ).also { player = it }
     }
 
@@ -217,6 +230,7 @@ class PlayerGraphIosTest {
 
     @AfterTest
     fun close() {
+        making.value = false
         closed()
         scope.cancel()
         FileSystem.SYSTEM.deleteRecursively(folder)
@@ -263,11 +277,30 @@ class PlayerGraphIosTest {
         val player = player()
         until("the queues read") { player.core.ready.value }
         player.playAll()
-        until("told it plays") { player.playing.value }
+        until("told it plays") { told.value.lastOrNull() == true }
         player.next()
         until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
         player.setPlayWhenReady(false)
-        assertEquals(listOf(false, true, false), told)
+        until("told it stopped") { told.value.lastOrNull() == false }
+        assertEquals(listOf(false, true, false), told.value)
+    }
+
+    @Test
+    fun `a Play never waits for Huddle's graph which is told off the main thread and only the last once it is made`() {
+        making.value = true
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("playing") { player.playing.value }
+        assertEquals(false to emptyList<Boolean>(), toldOnMain.value to told.value, "told on the main thread, told")
+        player.setPlayWhenReady(false)
+        until("paused") { !player.playing.value }
+        player.setPlayWhenReady(true)
+        until("playing again") { player.playing.value }
+        making.value = false
+        until("told it plays") { told.value.lastOrNull() == true }
+        assertEquals(false to listOf(false, true), toldOnMain.value to told.value, "told on the main thread, told")
     }
 
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
