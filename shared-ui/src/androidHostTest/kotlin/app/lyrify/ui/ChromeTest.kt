@@ -366,6 +366,24 @@ class ChromeTest {
     }
 
     @Test
+    fun `a message whose refusal goes while it still fades has its whole time again and then goes`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        val hint = callers.async { toasts.show("Your last queue is in Recent") }
+        compose.mainClock.advanceTimeBy(2_950)
+        callers.launch { toasts.show(refusal) }
+        // Past the hint's first time, within its fade.
+        compose.mainClock.advanceTimeBy(112)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        compose.mainClock.advanceTimeBy(2_800)
+        assertTrue(hint.isActive)
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(hint.isActive)
+        assertNull(toasts.current)
+    }
+
+    @Test
     fun `a message sent away as it fades behind a refusal still comes back, and its action tapped there acts`() {
         val toasts = ToastState()
         val callers = slot(toasts)
