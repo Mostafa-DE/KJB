@@ -227,11 +227,11 @@ class LicencesTest {
         val kotlin = Regex("""(?m)^kotlin = "([^"]+)"""").find(File("../gradle/libs.versions.toml").readText())?.groupValues?.get(1)
         assertTrue("Kotlin's row", KOTLIN_SHIPPED.single { it.name == "Kotlin" }.parts.endsWith("kotlin-stdlib $kotlin"))
         val native = File(IPHONE_LIST).readText().substringAfter("\"Kotlin/Native\",").substringBefore("Shipped(")
-        listOf("\"Kotlin $kotlin's native library and runtime", "utfcpp", "Unicode's data", "\"old-unicode-kotlin.txt\"").forEach { assertTrue("Kotlin/Native's row: $it", it in native) }
+        listOf("\"Kotlin $kotlin's native library and runtime", "utfcpp", "Unicode's data", "Unicode's Terms of Use\"", "Unicode, Inc.", "Nemanja Trifunovic", "\"old-unicode-kotlin.txt\"").forEach { assertTrue("Kotlin/Native's row: $it", it in native) }
         val notice = paragraphs(File(IPHONE_TEXTS, "NOTICE.txt").readText()).joinToString(" ")
         listOf(
             "The Kotlin standard library $kotlin,", "Kotlin/Native $kotlin's library and runtime",
-            "utfcpp (Copyright 2006 Nemanja Trifunovic)", "Unicode's data (Copyright 1991-2005 Unicode, Inc.)",
+            "utfcpp (Copyright 2006 Nemanja Trifunovic)", "Unicode's data (Copyright 1991-2005 Unicode, Inc.), under Unicode's Terms of Use.",
         ).forEach { assertTrue(it, it in notice) }
     }
 
@@ -240,7 +240,7 @@ class LicencesTest {
         val notice = paragraphs(File(IPHONE_TEXTS, "NOTICE.txt").readText()).joinToString(" ")
         listOf(
             "Skiko This project contains code adapted from \"The Android Open Source Project\"", "https://android.googlesource.com/platform/frameworks/base",
-            "Copyright (c) 1998 Hewlett-Packard Company", "Copyright (c) Eastman Kodak Company, 1999, all rights reserved.",
+            "sRGB IEC61966-2.1, Copyright (c) 1998 Hewlett-Packard Company", "ProPhoto RGB, Copyright (c) Eastman Kodak Company, 1999, all rights reserved.",
         ).forEach { assertTrue(it, it in notice) }
     }
 
