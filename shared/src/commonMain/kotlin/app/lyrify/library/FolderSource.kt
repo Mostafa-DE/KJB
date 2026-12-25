@@ -200,6 +200,6 @@ class FolderSource(
         private const val APP_DATA: String = "Application Support"
 
         /** Can't be an Android path, which always starts with "/". */
-        private const val DOCUMENTS: String = "kjb-docs:/"
+        internal const val DOCUMENTS: String = "kjb-docs:/"
     }
 }
