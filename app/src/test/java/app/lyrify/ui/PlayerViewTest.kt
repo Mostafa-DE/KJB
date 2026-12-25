@@ -76,6 +76,7 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleState
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -891,6 +892,52 @@ class PlayerViewTest {
         compose.onNode(onMenu and hasText(sharedWords("share"))).performClick()
         compose.waitUntil("the song is shared at once", 5_000) { shared.isNotEmpty() }
         assertEquals(listOf(listOf("Amber Lantern")), shared)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theMenuStaysTheSongsItWasOpenedOnWhenTheNextBeginsUnderIt() {
+        // Its last row deletes the song, on a phone without a trash for good.
+        val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
+        val both = Library.of(listOf(lantern, birch), Settings())
+        fun plays(at: Int) = playerUi(QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), both, now = 0)
+        var forGood by mutableStateOf(true)
+        val done = mutableListOf<String>()
+        over({ app ->
+            object : UiGraph by app {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+                override val deleteSongs: (suspend (List<Song>) -> Deleted?)? get() = if (!forGood) null else { songs -> Deleted(songs.map { it.ref }, left = 0).also { done += "delete ${songs.map { it.title }}" } }
+                override val songTools = object : SongTools by app.songTools!! {
+                    @Composable
+                    override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = { songs, _ -> if (!forGood) done += "trash ${songs?.map { it.title }}" }
+                }
+                override val shareSheet = object : ShareSheet {
+                    override fun shareText(text: String): Boolean = error("a song's file is no text")
+
+                    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = Shared.Opened.also { done += "share ${songs.map(title)}" }
+                }
+            }
+        }) { PlayerView(Settings()) }
+        fun openedThenNext() {
+            loaded.value = plays(0)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+            compose.waitForIdle()
+            loaded.value = plays(1)
+            compose.waitForIdle()
+        }
+        for (words in listOf(listOf("lib_song_delete", "Delete “Amber Lantern”?", "lib_song_delete"), listOf("lib_move_to_trash", sharedPlural("dupes_trash_title", 1, "1"), "dupes_trash_confirm"))) {
+            openedThenNext()
+            compose.onNodeWithText(sharedWords(words[0])).performScrollTo().performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(words[1]).assertExists()
+            compose.onNodeWithText(sharedWords(words[2])).performClick()
+            compose.waitForIdle()
+            forGood = false
+        }
+        openedThenNext()
+        compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
+        compose.waitUntil("the song is shared", 5_000) { done.size == 3 }
+        assertEquals(listOf("delete [Amber Lantern]", "trash [Amber Lantern]", "share [Amber Lantern]"), done)
     }
 
     @Test(timeout = TIMEOUT_MS)

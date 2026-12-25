@@ -28,11 +28,11 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
@@ -183,14 +183,14 @@ class LibraryGraphIosTest {
 
     /** [song] deleted while the main queue runs, where the queues change. */
     private fun delete(song: Song): Deleted? {
-        var deleted: Deleted? = null
-        val work = graph.scope.launch { deleted = graph.delete(listOf(song), core, IosPlaylists.store { folder / ".KJB" }) }
+        val work = graph.scope.async { graph.delete(listOf(song), core, IosPlaylists.store { folder / ".KJB" }) }
         assertTrue(mainUntil { work.isCompleted }, "the delete never ended")
-        return deleted
+        // One that failed throws here: null is a song that changed.
+        return runBlocking { work.await() }
     }
 
     @Test
-    fun `a song that changed since it was listed is read again at once so the next try deletes it or its row is gone`() {
+    fun `a song that changed since it was listed is read again at once so the next try deletes it and one gone already is deleted`() {
         nextLook = Duration.INFINITE
         write("Tide Bell.mp3", ByteArray(10))
         fun listed() = (graph.repository.state.value as? LibraryState.Ready)?.library?.all
@@ -206,7 +206,7 @@ class LibraryGraphIosTest {
             graph.repository.look()
             val gone = runBlocking { titles(1); listed()!!.single() }
             FileSystem.SYSTEM.delete(folder / "Paper Lantern.mp3")
-            assertNull(delete(gone))
+            assertEquals(Deleted(listOf(gone.ref), left = 0), delete(gone))
             assertTrue(mainUntil { listed()?.isEmpty() == true }, "its row stays: ${listed()}")
         } finally {
             runBlocking { IosPlaylists.close() }
@@ -214,13 +214,14 @@ class LibraryGraphIosTest {
     }
 
     @Test
-    fun `a deleted song leaves the library at once and the queues and the playlists with it`() {
+    fun `a deleted song leaves the library at once and the playlists and the queue where the next song plays`() {
         // Without the graph's own looks, so only the delete can have the folder read again.
         nextLook = Duration.INFINITE
         write("Tide Bell.mp3")
         write("Paper Lantern.mp3")
-        val (lantern, bell) = runBlocking { titles(2); (graph.repository.state.value as LibraryState.Ready).library.all.sortedBy(Song::title) }
-        core.change { QueueBook(listOf(Queue("q", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, bell.ref), QueueItem(2, lantern.ref)))), currentId = "q") }
+        write("Auk - Kite.mp3")
+        val (kite, lantern, bell) = runBlocking { titles(3); (graph.repository.state.value as LibraryState.Ready).library.all.sortedBy(Song::title) }
+        core.change { QueueBook(listOf(Queue("q", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(kite, bell, lantern).mapIndexed { at, song -> QueueItem(at + 1L, song.ref) }, index = 1, positionMs = 9_000)), currentId = "q") }
         try {
             runBlocking {
                 IosPlaylists.store { folder / ".KJB" }
@@ -230,10 +231,13 @@ class LibraryGraphIosTest {
 
             assertEquals(Deleted(listOf(bell.ref), left = 0), delete(bell))
             assertFalse(FileSystem.SYSTEM.exists(folder / "Tide Bell.mp3"))
-            assertEquals(listOf(lantern.ref), core.book.value.queues.single().items.map { it.song })
+            val queue = core.book.value.queues.single()
+            assertEquals(listOf(kite.ref, lantern.ref), queue.items.map { it.song })
+            assertEquals(lantern.ref to 0L, queue.current?.song to queue.positionMs)
+            assertEquals(1, core.book.value.jumps, "the player is sent there")
             val kept = runBlocking { IosPlaylists.store().state.first { it.playlists.isNotEmpty() } }
             assertEquals(listOf(lantern.ref) to emptyList(), kept.playlists.single().songs to kept.favouriteSongs)
-            assertEquals(listOf("Paper Lantern"), runBlocking { titles(1) })
+            assertEquals(listOf("Auk - Kite", "Paper Lantern"), runBlocking { titles(2) })
         } finally {
             runBlocking { IosPlaylists.close() }
         }

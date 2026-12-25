@@ -482,10 +482,10 @@ class CampScreenTest {
         val justMe = sheets.substringAfter("} else if (chosen == CampPick.JUST_ME) {").substringBefore("\n                } else {").replace(Regex("\\s+"), " ")
         assertEquals(1, justMe.split("connection.ownCopy()").size - 1)
         assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) } } else { connection.ownCopy() } }"))
-        // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
+        // Delete mine settles its own song only, once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("fun CampAnswerSheets(")
-        assertTrue(answers.contains("SongSheetsHost(it) { trashing?.let(camp::settled) }"))
+        assertTrue(answers.contains("val hash = trashing\n        SongSheetsHost(it, onLeft = { later = later - hash.orEmpty() }) { hash?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
