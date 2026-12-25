@@ -2279,6 +2279,23 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a Play in the Camp's last jobs whose start fails is tried again once they are done`() {
+        camp.jobsMs = 4_000
+        playing()
+        states.inFront(false)
+        phone.taskLeftMs = PhoneStates.TASK_SPARE_MS
+        call()
+        after(3_900)
+        phone.free = true
+        graph.refuses = true
+        states.play()
+        graph.refuses = false
+        after(1_000)
+        assertEquals(listOf("task begins", "last jobs", "activate true", "last jobs done", "activate true", "task ends"), asked)
+        assertTrue(engine.playWhenReady && engine.running)
+    }
+
+    @Test
     fun `iOS's early end of the task is not held up by the Camp's last jobs`() {
         camp.jobsMs = 4_000
         playing()

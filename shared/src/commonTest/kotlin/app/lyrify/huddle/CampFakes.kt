@@ -5,8 +5,11 @@ import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -52,6 +55,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var sentMs = 0L
     var ids = 0
     val holds = mutableListOf<Job>()
+
+    /** What a hold let go waits for before it is done. */
+    var lettingGo: Job? = null
     val clockReads: Int get() = reads
     private var reads = 0
 
@@ -139,7 +145,13 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
         return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
     }
 
-    override fun hold(): Job = Job().also { holds += it }
+    override fun hold(): Job = CoroutineScope(Dispatchers.Unconfined).launch {
+        try {
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) { lettingGo?.join() }
+        }
+    }.also { holds += it }
 
     /** How often the Camp read its huddle: once a tick, and on most of its paths. */
     var huddleReads = 0
@@ -343,6 +355,9 @@ internal class FakeFiles : CampFiles {
     val played = mutableListOf<String>()
     var ended = 0
 
+    /** Run in [ended]: a Camp's end is under way, not told yet. */
+    var atEnd = {}
+
     /** How long a send takes to put its file in the book (its hash read, the server's file made), then to post its card. */
     var sendMs = 0L
     var postMs = 0L
@@ -387,6 +402,7 @@ internal class FakeFiles : CampFiles {
 
     override fun ended() {
         ended++
+        atEnd()
     }
 }
 
