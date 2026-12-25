@@ -1883,7 +1883,7 @@ class Camp(
     /** How often this host was asked for a song (NEED), when any host last was ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
     private class Asked(val times: Int = 0, val at: Long? = null, val settled: Boolean = false)
 
-    /** When this phone's stay in its Camp began ([nowMs]), as its NEEDs say it. */
+    /** When this phone's stay in its Camp began ([nowMs]), as its NEEDs say it: its hosts only look whether two are the same. A change of host keeps it. */
     private var stay = 0L
 
     /**
@@ -5355,7 +5355,8 @@ class Camp(
         askedFor = null
         tookOver = false
         looked.clear()
-        stay = nowMs()
+        // Never the one before, also when it comes at once after a leave.
+        stay = maxOf(nowMs(), stay + 1)
         sends.clear()
         went.clear()
         mine.clear()

@@ -4281,12 +4281,15 @@ class CampTest {
         }
     }
 
+    /** The stays Kit's asks say they are from, each once. */
+    private fun stays(net: Net) = net.signals(CampSignalType.NEED).filter { it.from == "kit" }.map { (it.message as Message.CampSignal).startedAt }.distinct()
+
     /** The songs Kit asked Auk for, as far as the asks reached Auk. */
     private fun askedAuk(net: Net) = net.signals(CampSignalType.NEED, to = "auk").filter { it.from == "kit" }.map { (it.message as Message.CampSignal).hash }
 
     @Test
     fun `a new host is asked for a song its dead host was asked for three times in vain`() = runTest {
-        val net = camped(members = listOf("auk", "kit"), now = playing.copy(positionMs = 180_000)) {
+        val net = camped(members = listOf("auk", "kit"), now = playing.copy(positionMs = 190_000)) {
             it["auk"].player.mine = it["wren"].player.mine
             it.cards("auk")
         }
@@ -4294,9 +4297,11 @@ class CampTest {
         net["wren"].link.online = false
         wait(Camp.HAND_OVER_MS - 5_000)
         assertEquals(3, asked(net, "h-ferry"), "asked of a phone that is off")
-        wait(15_000)
-        assertEquals(CampPhase.HOSTING, net["auk"].view.phase)
-        assertEquals(listOf<String?>("h-ferry"), askedAuk(net))
+        for (tenth in 1..200) if (net["kit"].view.hostId != "f-auk") wait(100)
+        assertEquals("f-auk", net["kit"].view.hostId)
+        wait(500)
+        assertEquals(listOf<String?>("h-ferry"), askedAuk(net), "asked at once")
+        assertEquals(1, stays(net).size, "one stay with both hosts")
         wait(Huddle.UNDO_MS)
         assertEquals(listOf("h-ferry"), net["kit"].files.fetched.map { it.first.hash })
         wait(4 * Camp.NEED_AGAIN_MS)
@@ -4318,6 +4323,7 @@ class CampTest {
         assertEquals(listOf("h-lantern"), net["kit"].files.fetched.map { it.first.hash })
         wait(4 * Camp.NEED_AGAIN_MS)
         assertTrue("h-lantern" !in askedAuk(net), "asked for ${askedAuk(net)}")
+        assertEquals(1, listOf("wren", "auk").sumOf { host -> net[host].files.sent.count { it.first == lanternCopy && it.second == listOf("f-kit") } }, "one upload for Kit")
     }
 
     @Test
@@ -4346,6 +4352,19 @@ class CampTest {
         assertTrue(net["kit"].camp.join(camp(net)))
         wait(2_000)
         assertEquals(2 to 1, files.sent.size to files.again.size, "another stay")
+        assertEquals(2, stays(net).filterNotNull().size, "each stay its own")
+    }
+
+    @Test
+    fun `a host serves each ask of KJB 4_6_0 anew as it names no stay and comes once in each`() = runTest {
+        val net = camped(members = listOf("kit"))
+        val files = net["wren"].files
+        val before = files.sent.size
+        repeat(2) {
+            net["wren"].camp.received(net.friend("wren", "kit"), Message.CampSignal("m-old$it", 0, camp(net), CampSignalType.NEED, hash = "h-lantern"))
+            runCurrent()
+        }
+        assertEquals(before + 2 to 0, files.sent.size to files.again.size)
     }
 
     @Test
