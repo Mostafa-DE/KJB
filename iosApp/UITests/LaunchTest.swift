@@ -32,6 +32,7 @@ final class LaunchTest: XCTestCase {
         let library = app.buttons["bar LIBRARY"]
         XCTAssertTrue(library.waitForExistence(timeout: 60))
         let selected = NSPredicate(format: "isSelected == true")
+        let hittable = NSPredicate(format: "isHittable == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: selected, object: library)], timeout: 30), .completed)
         let atShell = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atShell.name = "U2b shell"
@@ -46,6 +47,14 @@ final class LaunchTest: XCTestCase {
             if tag == "bar SEARCH" {
                 let key = app.keyboards.buttons["Search"]
                 XCTAssertTrue(key.waitForExistence(timeout: 30), "Search opens with the keyboard up")
+                // It exists while the keyboard still slides in, where a tap goes nowhere, and under iOS's tip on sliding from key
+                // to key, which lies over a new simulator's first keyboard until its Continue is tapped.
+                let tip = app.otherElements["UIContinuousPathIntroductionView"].buttons["Continue"]
+                let end = Date(timeIntervalSinceNow: 30)
+                while !key.isHittable && Date() < end {
+                    if tip.waitForExistence(timeout: 1) { tip.tap() }
+                }
+                XCTAssertTrue(key.isHittable, "the keyboard is all the way up with nothing over it\n\(app.debugDescription)")
                 key.tap()
                 XCTAssertTrue(tab.waitForExistence(timeout: 30), "the bar is back once the keyboard is away")
             }
@@ -70,7 +79,6 @@ final class LaunchTest: XCTestCase {
         let gone = NSPredicate(format: "exists == false")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: gone, object: library)], timeout: 30), .completed, "no bar over the keyboard")
         let save = app.buttons["Save"]
-        let hittable = NSPredicate(format: "isHittable == true")
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hittable, object: save)], timeout: 30), .completed, "Save can be tapped above the keyboard")
         let atName = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         atName.name = "U2h-a name step, keyboard up"
