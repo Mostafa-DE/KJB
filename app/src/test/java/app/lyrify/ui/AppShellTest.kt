@@ -51,6 +51,7 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
@@ -1181,9 +1182,10 @@ class AppShellTest {
     }
 
     @Test
-    fun aStorySaysThatItsPictureCouldNotBeShared() {
-        // Nothing on the phone takes the picture.
-        Shadows.shadowOf(compose.activity.application).checkActivities(true)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aStorySaysThatItsPictureCouldNotBeMade() {
+        // As on a full phone: the picture's copy for the share can't be written.
+        File(compose.activity.cacheDir, "share").writeText("")
         val toasts = ToastState()
         compose.setContent {
             CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
@@ -1199,10 +1201,11 @@ class AppShellTest {
                 }
             }
         }
+        // The slide is drawn, and with it the picture to share, which Robolectric does only when asked.
+        compose.onRoot().captureToImage()
         compose.onNodeWithText(compose.activity.getString(R.string.insights_share)).performClick()
-        compose.waitUntil("a message shows", 10_000) { toasts.current != null }
-        val told = hasText(checkNotNull(toasts.current).toast.text)
-        compose.waitUntil("it is drawn", 10_000) { compose.onAllNodes(told, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        val told = hasText("Couldn't make the picture")
+        compose.waitUntil("the message shows", 10_000) { compose.onAllNodes(told, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         assertTrue("the message is said", said(told))
     }
 
