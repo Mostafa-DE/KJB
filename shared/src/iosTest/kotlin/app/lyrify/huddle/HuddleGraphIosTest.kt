@@ -918,7 +918,7 @@ class HuddleGraphIosTest {
         assertEquals(96.0 to 96.0, picture.size.useContents { width to height })
         val pixels = ByteArray(96 * 96 * 4)
         pixels.usePinned {
-            val context = CGBitmapContextCreate(it.addressOf(0), 96u, 96u, 8u, 96u * 4u, CGColorSpaceCreateDeviceRGB(), CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value)
+            val context = CGBitmapContextCreate(it.addressOf(0), 96u, 96u, 8u, 384u, CGColorSpaceCreateDeviceRGB(), CGImageAlphaInfo.kCGImageAlphaPremultipliedLast.value)
             CGContextDrawImage(context, CGRectMake(0.0, 0.0, 96.0, 96.0), picture.CGImage)
             CGContextRelease(context)
         }
