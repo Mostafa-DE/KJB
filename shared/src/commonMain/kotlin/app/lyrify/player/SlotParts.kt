@@ -61,7 +61,7 @@ internal class SlotParts(
         core::now,
     )
 
-    /** The song told to [book] as started, which the engine may have passed already. */
+    /** The song told to [book] as started, once the engine has gone on past it: its file is gone. Else null, and the one playing counts. */
     private var started: Long? = null
 
     private fun songs(): Library? = (library.value as? LibraryState.Ready)?.library
@@ -79,8 +79,9 @@ internal class SlotParts(
 
     /**
      * A song whose file is gone is told once the engine is on the one after it: it ends the song before it and starts
-     * the book's part, as on Android, but takes no place and unparks nothing, which would be the next song's. After a
-     * part repeating the engine is back in the song before, and so is the book.
+     * the book's part, as on Android, but takes no place and unparks nothing, which would be the next song's. A part
+     * repeating takes the engine back before the starts still to be told: those songs are after it, and the book stays in
+     * the part repeating. A book never repeats, so the engine passes a song only forward.
      */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
         val at = playingUid()
@@ -88,7 +89,7 @@ internal class SlotParts(
         val parked = extras.parked
         driver.songStarted(uid, lap, natural)
         if (uid != at) extras.parked = parked
-        started = uid.takeIf { it != at && playingUid() == at }
+        started = uid.takeIf { engine.loaded.indexOf(it) in 0 until engine.index }
         book.songStarted(uid, lap, natural)
         started = null
     }

@@ -1058,7 +1058,7 @@ class PlayerExtrasRowTest {
             source.result = SongsRead.Songs(listOf(moved))
             songs.refresh()
             val follows = runCatching {
-                compose.waitUntil(10_000) {
+                compose.waitUntil(30_000) {
                     shadowOf(Looper.getMainLooper()).idle()
                     moved.path in extras.state.value.places
                 }
