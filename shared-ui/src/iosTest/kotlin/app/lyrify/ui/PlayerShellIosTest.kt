@@ -306,6 +306,21 @@ class PlayerShellIosTest {
     }
 
     @Test
+    fun theNowBarStaysOnHuddlesPages() = runComposeUiTest {
+        val wren = IosShellTest.wren
+        show(graph(HuddleState(name = "Auk", friends = listOf(wren), plays = listOf(FriendPlay(wren.id, Clock.System.now().toEpochMilliseconds(), IosShellTest.tide)))))
+        tap(hasContentDescription("Tide Line, Kit Calloway", substring = true) and onScreen)
+        val bar = hasContentDescription("Open the player, Tide Line", substring = true) and onScreen
+        waitFor(bar)
+        for ((page, says) in listOf(Page.Huddle() to hasContentDescription("Wren, played", substring = true), Page.HuddleThread(wren.id) to hasText("You and Wren"))) {
+            runOnUiThread { nav().open(page) }
+            waitFor(says and onScreen) { "on $page" }
+            settle()
+            assertEquals(1, onAllNodes(bar).fetchSemanticsNodes().size, "the Now bar on $page")
+        }
+    }
+
+    @Test
     fun aListsPlayItsShuffleAndASongOfItEachPlayThatList() = runComposeUiTest {
         // Not in the walk: a player that does nothing has all three to tap too.
         show(graph(lists = listOf(Playlist("p1", "Night drive", listOf(tide.ref, lantern.ref), createdAt = 1))))

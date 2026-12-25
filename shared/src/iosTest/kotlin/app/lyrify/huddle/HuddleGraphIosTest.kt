@@ -21,6 +21,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.advanceTimeBy
@@ -330,12 +332,16 @@ class HuddleGraphIosTest {
             assertTrue(mainUntil { underWay.value }, "not being made")
             val telling = work.launch { IosHuddleGraph.sounding.value = false }
             assertTrue(mainUntil { telling.isCompleted }, "it waits for the graph")
+            made.value = true
+            assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
+            IosHuddleGraph.sounding.value = true
+            assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
         } finally {
             made.value = true
+            work.cancel()
+            // The main queue goes on meanwhile: a graph half made may still need it.
+            mainUntil(20.seconds) { work.coroutineContext.job.isCompleted }
         }
-        assertTrue(mainUntil(20.seconds) { making.isCompleted }, "not made")
-        IosHuddleGraph.sounding.value = true
-        assertTrue(checkNotNull(IosHuddleGraph.made).playing.value, "the graph made hears it")
     }
 
     @Test
