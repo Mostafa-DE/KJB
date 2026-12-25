@@ -410,6 +410,9 @@ class IosHuddleGraph(
     /** Gives back the background time [finishParts] asked for; null while it has none. Main queue only. */
     private var finishing: (() -> Unit)? = null
 
+    /** [finishing] once iOS's time is up: no more is asked for till KJB is in front, all is done or music plays. */
+    private val usedUp: () -> Unit = {}
+
     /** Its work and its front rule stopped, then plays.db closed: for tests, as the process's graph lives as long as KJB. */
     suspend fun close() {
         // Queued after watch's block, so a front rule not yet installed is still taken down.
@@ -601,17 +604,17 @@ class IosHuddleGraph(
     /**
      * What is [underWay] is finished in the background (F-22), as KJB leaves the front, the music stops or a pause is told
      * ([shared]): iOS gives the time for it till the last is done, or till its time is up, once each time; music that starts
-     * meanwhile ends none of it. Main queue only.
+     * meanwhile ends none of it. Once music plays after a time that is up, the next pause asks anew. Main queue only.
      */
     private fun finishParts() {
-        if (front.value || underWay.value == 0) {
+        if (front.value || underWay.value == 0 || playing.value && finishing === usedUp) {
             finishing?.invoke()
             finishing = null
         } else if (finishing == null && !playing.value) {
             var end = {}
             end = awake {
                 end()
-                finishing = {}
+                finishing = usedUp.takeUnless { playing.value }
             }
             finishing = end
         }
