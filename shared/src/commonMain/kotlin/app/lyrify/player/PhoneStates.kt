@@ -61,9 +61,10 @@ interface CampHold {
 
     /**
      * A call outlives the background task: a host's Camp ends or goes to a member before KJB is suspended. Asked with no Camp
-     * too. Cancelled by all that ends KJB's wait in the call: its end, its limit ([FollowPort.SUPPRESS_LIMIT_MS]), another call,
-     * headphones out, a media services reset, the front, a Play, the person's Pause, iOS ending the task. Not by the Camp's own
-     * Pause or end. What must be sent all the same needs a scope and a task of its own.
+     * too. Cancelled by all that ends KJB's wait in the call: its end, its limit ([FollowPort.SUPPRESS_LIMIT_MS]) while the
+     * player is still asked to play, another call, headphones out, a media services reset, the front, a Play, the person's
+     * Pause, iOS ending the task. Not by the Camp's own Pause or end. What must be sent all the same needs a scope and a task
+     * of its own.
      */
     suspend fun callOutlived()
 }
@@ -136,7 +137,10 @@ class PhoneStates(
     /** When a start last made the engine run or wait for the Camp's next song, or the Camp's silence run. */
     private var startedMs = 0L
 
-    /** The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. A longer run counts anew. */
+    /**
+     * The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. Counted anew after a
+     * longer run, the person's Play, a call's end that plays on, and once KJB is opened.
+     */
     private var stops = 0
 
     fun play() {
@@ -173,9 +177,9 @@ class PhoneStates(
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
-     * app's sound the person did not ask KJB for ([yields]), and [stops] stays, or an engine iOS keeps stopping would go on
-     * for ever; the log then tells those stops also of an engine that never ran. An engine that starts in none of its tries
-     * ends paused for the phone.
+     * app's sound the person did not ask KJB for ([yields]), and [stops] stays, also through a new output while the Camp
+     * holds in front, till the person opens KJB: or an engine iOS keeps stopping would go on for ever. The log then tells
+     * those stops also of an engine that never ran. An engine that starts in none of its tries ends paused for the phone.
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
         if (untilPerson || yields && phone.othersSound || !phone.activate()) return false
@@ -274,8 +278,9 @@ class PhoneStates(
         if (held || engine.running || settling?.isActive == true || !holds && !engine.playWhenReady) return
         // The Camp's silence stopped with the engine.
         camp?.stop()
-        // Only the stop of a start KJB made counts: a hold in front makes none, a player waiting for the Camp's next song neither.
-        stops = if ((if (holds) !front else engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
+        // Only the stop of a start KJB made counts: the silence's in the background, or a player's with a song open. A hold in
+        // front makes none, and leaves the count as it is.
+        if (!holds || !front) stops = if ((holds || engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
@@ -332,6 +337,7 @@ class PhoneStates(
         camp?.stop()
         camp?.front(true)
         untilPerson = false
+        stops = 0
         // iOS promises no end to an app it suspended; one told later still plays on.
         if (held && !phone.othersSound) {
             held = false
