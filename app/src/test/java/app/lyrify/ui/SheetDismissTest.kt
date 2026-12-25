@@ -271,7 +271,7 @@ class SheetDismissTest {
     private fun holdPlaylists(): () -> Unit {
         val held = CountDownLatch(1)
         val release = CountDownLatch(1)
-        // Asked for here: from another thread compose.activity waits for this one, which waits for the store below.
+        // Asked for here: Robolectric refuses compose.activity on any other thread.
         val playlists = LibraryGraph.playlists(compose.activity)
         scope.launch {
             playlists.update {
