@@ -393,8 +393,8 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     ModalBottomSheet(
         onDismissRequest = {
             dismiss()
-            // Material leaves a sheet put away unseen for good, its window taking every tap: one still asked for comes
-            // back. Not at once, as an answer may be written before its sheet goes, nor on a screen being left.
+            // Material leaves a sheet put away unseen for good, its window taking every tap. A screen being left (Save to
+            // KJB) is drawn on for a while: no sheet comes back on it.
             scope.launch {
                 delay(SHEET_BACK_MS)
                 lifecycle.withResumed {}
@@ -845,7 +845,7 @@ private val EMPTY_RISE = 8.dp
 /** A sheet's distance from the screen's sides and bottom. */
 private val SHEET_GAP = 8.dp
 
-/** How long a sheet put away and still asked for stays away. */
+/** How long a sheet put away and still asked for stays away: an answer may be written before its sheet goes (a Camp's asks). */
 private const val SHEET_BACK_MS = 1_000L
 
 /** A sheet's handle, the sign it can be dragged away. */
