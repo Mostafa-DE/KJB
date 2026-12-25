@@ -79,11 +79,17 @@ import kotlin.time.Clock
 class LibraryIosTest {
     private val own = OwnSettings(library = true)
 
+    /** For what reads Huddle or the Camp (Library's friends row, a folder's menu): the iPhone's own takes its host from KJB's Info.plist. */
+    private val offline = OfflineGraph()
+
     @BeforeTest
     fun open() = own.start()
 
     @AfterTest
-    fun close() = own.close()
+    fun close() {
+        offline.close()
+        own.close()
+    }
 
     @Test
     fun splitArtistsShowsItsSeparatorsAndRemovesOne() = runComposeUiTest {
@@ -345,7 +351,7 @@ class LibraryIosTest {
     @Test
     fun libraryAndPlaylistsShowTheirSongsAndOnlyTheListsTheIPhoneKeeps() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", "Low Harbour", null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
-        val graph = object : UiGraph by IosUiGraph {
+        val graph = object : UiGraph by offline {
             override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(song), Settings())))
         }
         var playlists by mutableStateOf(false)
@@ -471,7 +477,7 @@ class LibraryIosTest {
         setContent {
             CompositionLocalProvider(
                 LocalToasts provides rememberToastState(null),
-                LocalUiGraph provides IosUiGraph,
+                LocalUiGraph provides offline,
                 LocalNavigator provides rememberNavigator(DockTab.LIBRARY) { NavState.start(DockTab.LIBRARY) },
                 LocalLedger provides remember { mutableStateOf(LedgerState()) },
             ) {
