@@ -254,10 +254,10 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
         /**
          * Writes [asset] to [to] as an M4A: its own audio when an M4A can hold it (AAC, Apple Lossless), else encoded again,
-         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS then
-         * translates the song's tags into an M4A's, and leaves out an MP3's given to it as they are. [run] runs an export and
-         * gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and a full phone are no
-         * reason to encode.
+         * also when iOS said it could pass the audio on and then failed. The session gets no metadata of its own: iOS left
+         * out an MP3's tags given to it as they are, and should translate the song's own into an M4A's (not yet seen on a Mac).
+         * [run] runs an export and gives its error. One that iOS cut off, as it may once KJB is left, runs once more; that and
+         * a full phone are no reason to encode.
          */
         suspend fun export(asset: AVURLAsset, to: Path, run: suspend (AVAssetExportSession) -> NSError? = { exported(it) }) {
             fun cut(error: NSError): Boolean = error.domain == AVFoundationErrorDomain && error.code == AVErrorOperationInterrupted
