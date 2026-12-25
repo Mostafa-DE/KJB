@@ -450,6 +450,18 @@ class PlayerGraphIosTest {
     }
 
     @Test
+    fun `a call's end told just before the front is heard before it`() {
+        val player = playingPast(1_000)
+        post(UIApplicationDidEnterBackgroundNotification)
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonDefault)
+        until("held") { player.states.suppressed }
+        post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionOptionKey to AVAudioSessionInterruptionOptionShouldResume)
+        post(UIApplicationWillEnterForegroundNotification)
+        // With nothing run in between: the front alone would have paused it.
+        assertEquals(false to true, player.states.suppressed to player.engine.playWhenReady)
+    }
+
+    @Test
     fun `a notice that iOS took the session while KJB was suspended holds nothing`() {
         val player = playingPast(1_000)
         post(AVAudioSessionInterruptionNotification, AVAudioSessionInterruptionTypeKey to AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonKey to AVAudioSessionInterruptionReasonAppWasSuspended)
