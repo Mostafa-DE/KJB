@@ -124,6 +124,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsStore
 import app.lyrify.settings.ThemeChoice
+import app.lyrify.sinceBootNanos
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1425,15 +1426,17 @@ class IosShellTest {
     @Test
     fun aCampsBarMessageAndRecapShowInTheShellAndBackClosesTheRecap() = runComposeUiTest {
         // The server a joined Camp needs: its clock, in ms with a fraction as Huddle's (samples in whole ms can contradict
-        // each other when an answer takes far less than one), and a yes to each message.
+        // each other when an answer takes far less than one), and a yes to each message. Its clock keeps pace with this
+        // phone's own: a date being corrected runs off it, and samples that short contradict each other then too.
+        val serverAhead = now() * 1_000_000 - sinceBootNanos()
         val clockAsked = MutableStateFlow(emptyList<Long>())
         val graph = OfflineGraph(
             { request ->
                 when {
                     request.url.endsWith("/clock") -> {
                         clockAsked.update { it + now() }
-                        val at = Clock.System.now()
-                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at.toEpochMilliseconds()}.${(at.nanosecondsOfSecond % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
+                        val at = serverAhead + sinceBootNanos()
+                        HttpAnswer.Answered(200, emptyMap(), "{\"now\":${at / 1_000_000}.${(at % 1_000_000).toString().padStart(6, '0')}}".encodeToByteArray())
                     }
                     request.url.endsWith("/messages/send") -> HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                     else -> HttpAnswer.Unsent
