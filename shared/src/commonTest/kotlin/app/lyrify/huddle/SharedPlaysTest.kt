@@ -3,8 +3,8 @@ package app.lyrify.huddle
 import app.lyrify.library.SongRef
 import app.lyrify.stats.PlayEnd
 import app.lyrify.stats.PlayEvent
-import org.junit.Assert.assertEquals
-import org.junit.Test
+import kotlin.test.Test
+import kotlin.test.assertEquals
 
 /**
  * Which of the player's plays Friends sharing passes on: one heard long enough (the time played, not where the song
@@ -35,7 +35,7 @@ class SharedPlaysTest {
         plays.onEvent(PlayEvent.Position(id, song, starts.getValue(id) + heardMs, positionMs, playing))
 
     @Test
-    fun `a play is shared once it has sounded ten seconds, and only once`() {
+    fun `a play is shared once it has sounded ten seconds and only once`() {
         started(1, at = 5_000)
         at(1, 0)
         at(1, 9_999)
@@ -55,7 +55,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `a paused play is not shared by where it stands, and a short song at half its length`() {
+    fun `a paused play is not shared by where it stands and a short song at half its length`() {
         started(1, at = 5_000)
         at(1, 12_000, playing = false)
         assertEquals(emptyList<Pair<String, Long>>(), shared)
@@ -98,7 +98,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `friends are told at once of a play, a pause, a resume, a skip and a stop`() {
+    fun `friends are told at once of a play a pause a resume a skip and a stop`() {
         started(1, at = 5_000)
         at(1, 0)
         at(1, 30_000, playing = false)
@@ -122,7 +122,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `a switch to a book, whose plays never come here, tells friends the song stopped`() {
+    fun `a switch to a book whose plays never come here tells friends the song stopped`() {
         started(1, at = 0)
         at(1, 0)
         plays.onEvent(PlayEvent.Ended(1, song, 30_000, 30_000, PlayEnd.JUMP))
@@ -130,7 +130,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `a song KJB opened with, paused, tells nothing until it plays, and after a skip while paused the next shows paused`() {
+    fun `a song KJB opened with paused tells nothing until it plays and after a skip while paused the next shows paused`() {
         started(1, at = 0)
         at(1, 50_000, playing = false, heardMs = 0)
         assertEquals(emptyList<Told>(), told)
@@ -151,7 +151,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `while it plays friends are told again every minute, never while paused, and a seek tells the new place`() {
+    fun `while it plays friends are told again every minute never while paused and a seek tells the new place`() {
         started(1, at = 0)
         at(1, 0)
         (1..24).forEach { tick -> at(1, tick * 5_000L) }
@@ -164,7 +164,7 @@ class SharedPlaysTest {
     }
 
     @Test
-    fun `the queue's end tells friends it stopped, and its first song waiting paused after it tells nothing`() {
+    fun `the queue's end tells friends it stopped and its first song waiting paused after it tells nothing`() {
         started(1, at = 0)
         at(1, 0)
         at(1, 5_000)

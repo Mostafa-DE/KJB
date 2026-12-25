@@ -2,10 +2,13 @@ package app.lyrify.player
 
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
+import app.lyrify.books.FileChapters
+import app.lyrify.books.bookFixtures
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.huddle.CampAction
@@ -18,6 +21,8 @@ import app.lyrify.library.song
 import app.lyrify.settings.PlaybackSettings
 import app.lyrify.settings.RememberPlace
 import app.lyrify.settings.Settings
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEvent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
@@ -119,6 +124,9 @@ class PlayerGraphIosTest {
     private var dones = true
     private var player: IosPlayerGraph? = null
 
+    /** What friends sharing heard of the player's plays. */
+    private val heard = mutableListOf<PlayEvent>()
+
     /** What Huddle's song files were told of the player's sound. */
     private val told = MutableStateFlow(emptyList<Boolean>())
 
@@ -210,6 +218,7 @@ class PlayerGraphIosTest {
             library,
             { file(it.path) },
             books,
+            BookChapters(books, FileChapters(fileOf = { bookFixtures() / "lantern-both.m4b" }), scope),
             settings,
             folder,
             object : ForwardingFileSystem(FileSystem.SYSTEM) {
@@ -233,6 +242,7 @@ class PlayerGraphIosTest {
                 FakePhone()
             },
             front = front,
+            shareablePlays = { heard += it },
             tellPlaying = { plays ->
                 if (!NSThread.isMainThread) {
                     toldElsewhere.value = true
@@ -336,6 +346,82 @@ class PlayerGraphIosTest {
         assertEquals(true to true, output.engine.running to told.value.last(), "told a stop before the last sound is out")
         until("resting") { !output.engine.running }
         assertEquals(false to false, toldElsewhere.value to told.value.last(), "told off the main thread, or not as it rests")
+    }
+
+    /** Two songs of 8 s playing, 2 s into the first. */
+    private fun twoSecondsIn(): IosPlayerGraph {
+        songs = listOf("long-48000-0.wav", "long-44100-1.wav").map { song("Music/$it") }
+        return player().also { player ->
+            until("the queues read") { player.core.ready.value }
+            player.playAll()
+            until("2 s in") { player.playing.value && player.engine.positionMs >= 2_000 }
+        }
+    }
+
+    @Test
+    fun `friends sharing hears a Next where the song was left and the next song at once as playing and then the pause`() {
+        val player = twoSecondsIn()
+        player.next()
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(songs.map { it.ref to it.durationMs }, started.map { it.song to it.durationMs })
+        val (first, second) = started
+        val left = heard.filterIsInstance<PlayEvent.Ended>().single()
+        assertTrue(left.playId == first.playId && left.positionMs >= 2_000 && left.how != PlayEnd.FINISHED, "$left")
+        until("in the next song") { player.transport.value.let { it.uid == player.uids()[1] && it.positionMs > 0 } }
+        assertEquals(emptyList(), heard.filter { it is PlayEvent.Position && it.playId == second.playId && !it.playing }, "a pause nobody made")
+        player.setPlayWhenReady(false)
+        until("told it stopped") { !player.playing.value }
+        assertEquals(false, (heard.last() as PlayEvent.Position).playing)
+    }
+
+    @Test
+    fun `friends sharing hears a seek and where the song was as another queue is played`() {
+        val player = twoSecondsIn()
+        player.seekTo(5_000)
+        assertEquals(5_000, (heard.lastOrNull() as? PlayEvent.Seeked)?.toMs, "the last heard is ${heard.lastOrNull()}")
+        until("6 s in") { player.engine.positionMs >= 6_000 }
+        player.core.switch(Move.START) { it.play(listOf(songs[1].ref), 0, QueueSource(SourceKind.PICKED, "other", ""), 2) }
+        until("the other queue") { player.engine.loaded.size == 1 }
+        val left = heard.filterIsInstance<PlayEvent.Ended>().single()
+        assertTrue(left.positionMs >= 6_000, "$left")
+    }
+
+    @Test
+    fun `friends sharing hears where the song is every few seconds while it plays`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.core.setRepeat(Repeat.ONE)
+        player.playAll()
+        // A lap says it plays once, at its start, and the first play once, as its sound begins.
+        until("told where it is") { heard.filter { it is PlayEvent.Position && it.playing }.groupBy { it.playId }.any { (_, plays) -> plays.size > 1 } }
+    }
+
+    @Test
+    fun `friends sharing hears the queue's end and its only song played again as a play of its own`() {
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("told it plays") { player.playing.value }
+        until("parked") { !player.engine.playWhenReady && !player.playing.value }
+        assertEquals(listOf(PlayEnd.FINISHED), heard.filterIsInstance<PlayEvent.Ended>().map { it.how })
+        player.setPlayWhenReady(true)
+        until("told it plays again") { player.playing.value }
+        val started = heard.filterIsInstance<PlayEvent.Started>()
+        assertEquals(2, started.map { it.playId }.distinct().size, "$started")
+        val again = started.last()
+        assertEquals(again.playId to true, (heard.last() as PlayEvent.Position).let { it.playId to it.playing })
+    }
+
+    @Test
+    fun `friends sharing never hears of a book`() {
+        songs = listOf(song("Stories/Quiet Orchard.m4b", durationMs = 300), song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("in the song after it") { player.engine.index == 1 && player.playing.value }
+        assertEquals(setOf(songs[1].ref), heard.map { it.song }.toSet())
     }
 
     private fun IosPlayerGraph.uids() = core.book.value.current!!.items.map { it.uid }
@@ -714,7 +800,7 @@ class PlayerGraphIosTest {
 
     @Test
     fun `an m4b tapped in a list sounds and goes on from its kept place after music`() {
-        // As the iPhone's screens start one ([IosPlayerPort]) while it has no Books tab: from Huddle, a playlist or a queue.
+        // As the iPhone's screens start one ([IosPlayerPort]) from a list: Huddle's, a playlist or a queue.
         val music = songs
         songs = music + song("Stories/Quiet Orchard.m4b", durationMs = 300)
         val player = player()
@@ -733,6 +819,9 @@ class PlayerGraphIosTest {
         player.seekTo(200)
         player.setPlayWhenReady(false)
         assertEquals(BookPlace(0, 200), books.state.value.placeOf(book))
+
+        // The file made up is 300 ms, within its first chapter.
+        until("its chapters read") { books.state.value.entryOf(book)?.chapters?.map { it.title } == listOf("Chapter One") }
 
         tap(0)
         assertEquals(0L, player.engine.positionMs)

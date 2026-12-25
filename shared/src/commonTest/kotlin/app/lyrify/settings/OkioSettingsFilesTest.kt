@@ -181,6 +181,22 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `what settings_json holds is there at once for the first frame and nothing where the store has to say`() {
+        val locked = Locked { IOException("not permitted") }
+        val store = store(fileSystem = locked)
+        assertEquals(null, store.now(), "it can't be read")
+        locked.refuses = null
+        assertEquals(null, store.now(), "there is none")
+        write(file, "not settings")
+        assertEquals(null, store.now(), "it is not settings")
+        // Only the store copies it aside and starts over.
+        assertEquals("not settings" to setOf("datastore"), read(file) to names())
+        write(file, ANDROID_SETTINGS)
+        assertEquals(SettingsJson.decode(ANDROID_SETTINGS), store.now())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
     fun `a change made as soon as settings_json can be read shows at once on a screen still waiting to read it`() = runTest {
         write(file, ANDROID_SETTINGS)
         val locked = Locked { IOException("not permitted") }

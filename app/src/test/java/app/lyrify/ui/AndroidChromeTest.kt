@@ -283,15 +283,35 @@ class AndroidChromeTest {
     }
 
     @Test
-    fun `the iPhone's bar leaves the keyboard to the screen and gives way to a full-screen view, by the shared bottomSlot`() {
+    fun `the iPhone's bar leaves the keyboard to the screen and gives way to a view and to Tools' pages but Huddle's, by the shared bottomSlot`() {
         // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
         // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it. A Camp's recap
         // covers the bar, as every view does (U2h-b slice 2).
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
         assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
-        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0, fullScreen = nav.state.views.isNotEmpty())" in shell)
+        assertTrue(shell, "val ime = WindowInsets.ime.getBottom(density) > 0\n" in shell)
+        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || top is Page.Huddle || top is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())" in shell)
         assertTrue(shell, "slot = slot," in shell)
         assertFalse(shell, "slot = BottomSlot." in shell)
+    }
+
+    @Test
+    fun `the iPhone's bar and Settings' page of it go by the same offers, its Books by the library`() {
+        // No iPhone unit test sees what the shell gives the page (LocalDockBar); PlayerShellIosTest has the bar itself.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "val offers = DockOffers(features.downloads, booksOffered(LocalUiGraph.current.library.collectAsState().value))" in shell)
+        assertTrue(shell, "dockItems(display.dock) { features.offers(it) && offers.offers(it) }" in shell)
+        assertTrue(shell, "LocalDockBar provides DockBar(items, offered = offers, " in shell)
+    }
+
+    @Test
+    fun `the iPhone's screen is light or dark as the stored theme says before its first frame, and its window with it`() {
+        // Dead button 7. No iPhone unit test can open kjbViewController, so what it is made with is read here.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "}.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }" in shell)
+        val changed = shell.substringAfter("private fun WindowTheme(").substringBefore("\n}\n")
+        // The controller too, or it would keep the theme KJB opened with.
+        assertTrue(changed, "controller.overrideUserInterfaceStyle = style\n        window.overrideUserInterfaceStyle = style" in changed)
     }
 
     @Test

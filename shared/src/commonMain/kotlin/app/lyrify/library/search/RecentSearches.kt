@@ -1,6 +1,6 @@
 package app.lyrify.library.search
 
-import app.lyrify.data.STARTED_OVER_SUFFIX
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeSynced
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -111,7 +111,7 @@ internal class OkioRecentSearches(private val fileSystem: FileSystem, at: () -> 
         }
         val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also {
             try {
-                writeSynced(fileSystem, checkNotNull(file.parent) / "${RecentSearchesFile.NOTE}$STARTED_OVER_SUFFIX", ByteArray(0))
+                StartedOver(fileSystem, checkNotNull(file.parent), RecentSearchesFile.NOTE).mark()
                 log("recent searches: stored file unreadable (${text.length} chars), starting over")
                 save(emptyList())
             } catch (e: IOException) {

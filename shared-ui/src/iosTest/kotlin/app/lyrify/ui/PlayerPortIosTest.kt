@@ -124,9 +124,9 @@ class PlayerPortIosTest {
                 else -> HttpAnswer.Unsent
             }
         }
-        val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets = null)
+        val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", http, sockets = null)
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(emptyList(), Settings())))
-        val player = IosPlayerGraph(library, { null }, IosBooks.store(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { Quiet }, tellPlaying = {})
+        val player = IosPlayerGraph(library, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { Quiet }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val port = IosPlayerPort(player, library, scope, IosBooks.store())
         try {

@@ -256,9 +256,7 @@ class SongSheetsIosTest {
             CoroutineScope(Dispatchers.Unconfined),
         )
         val sent = mutableListOf<String>()
-        // As the iPhone's own once its player plays.
         val graph = object : UiGraph by offline {
-            override val features = IosUiGraph.features.copy(songSheets = true, newPlaylists = true, books = true)
             override val extras = kept
             override val books = marks
             override val chapterReader = ChapterReader { path, durationMs -> listOf(Chapter(0, durationMs, null)).takeIf { path == lantern.path } }
@@ -290,7 +288,7 @@ class SongSheetsIosTest {
                 waitFor("Song info")
                 waitFor("Bridge")
                 // The song's head has its artist's and album's links; its bookmark is by its time.
-                assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "1:01"), rows())
+                assertEquals(setOf("Wren", "Harbour Glass", "Add to…", "Share", "Favourite", "Go to album", "Go to artist", "Play next", "Song info", "Mark as book", "Hide", "1:01"), rows())
                 onNodeWithText("Bookmarks").assertExists()
                 onNodeWithText("Share").performClick()
                 waitTill("the song is shared") { sent.isNotEmpty() }
@@ -302,7 +300,7 @@ class SongSheetsIosTest {
                 assertEquals(setOf("Title", "Artist", "Album", "Track", "Length", "File", "Format"), rows())
                 runOnIdle { sheets.show(OpenSheet.More(listOf(lantern.ref))) }
                 waitFor("1 selected")
-                assertEquals(setOf("Song info"), rows())
+                assertEquals(setOf("Song info", "Hide"), rows())
 
                 // Last of the song's own sheets, as its message shows over the next one.
                 runOnIdle { sheets.show(OpenSheet.Menu(lantern.ref)) }

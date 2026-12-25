@@ -115,11 +115,14 @@ import app.lyrify.sharedui.tour_next
 import app.lyrify.sharedui.tour_play_body
 import app.lyrify.sharedui.tour_play_title
 import app.lyrify.sharedui.tour_search_body
+import app.lyrify.sharedui.tour_search_body_names
 import app.lyrify.sharedui.tour_search_title
 import app.lyrify.sharedui.tour_skip
 import app.lyrify.sharedui.tour_tabs_body
+import app.lyrify.sharedui.tour_tabs_body_folder
 import app.lyrify.sharedui.tour_tabs_title
 import app.lyrify.sharedui.tour_tools_body
+import app.lyrify.sharedui.tour_tools_body_few
 import app.lyrify.sharedui.tour_tools_title
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.math.max
@@ -143,6 +146,14 @@ enum class TourStop(val step: Int, val title: StringResource, val body: StringRe
     LYRICS(3, Res.string.tour_lyrics_title, Res.string.tour_lyrics_body, grow = 4, corner = 32),
     SEARCH(4, Res.string.tour_search_title, Res.string.tour_search_body, grow = 4, corner = 22),
     TOOLS(5, Res.string.tour_tools_title, Res.string.tour_tools_body, grow = 4, corner = 22),
+}
+
+/** The stop's sentence on a phone whose KJB has these [features]: it names only what is there. */
+internal fun TourStop.words(features: UiFeatures): StringResource = when {
+    this == TourStop.TABS && !features.phoneAccess -> Res.string.tour_tabs_body_folder
+    this == TourStop.SEARCH && !features.lyricsSearch -> Res.string.tour_search_body_names
+    this == TourStop.TOOLS && !(features.coversTags && features.tones && features.ai) -> Res.string.tour_tools_body_few
+    else -> body
 }
 
 /** The tour's steps, when all of them apply. */
@@ -519,7 +530,8 @@ class TourTargets {
 /**
  * The shell ([content]) with the tour over it. While the tour shows, the shell takes no touch, TalkBack can't reach
  * anything under the dimmed layer (the card is always there to take the focus), and the shell's Back handlers stand down:
- * the phone's Back skips the tour.
+ * the phone's Back skips the tour. What opened beside the shell takes Back before it, whichever came first; what a page
+ * opened stands down with the shell.
  */
 @Composable
 fun TourHost(content: @Composable () -> Unit) {
@@ -527,6 +539,8 @@ fun TourHost(content: @Composable () -> Unit) {
     val state = tour?.state
     val nav = tour?.navigator
     val showing = state != null && nav != null
+    // Before all else, so whatever opens beside the shell comes after it.
+    BackHandler(enabled = showing) { tour?.skip() }
     val back = rememberNavigationEventDispatcherOwner(enabled = !showing)
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(if (showing) Modifier.clearAndSetSemantics {} else Modifier)) {
@@ -589,7 +603,6 @@ private fun TourLayer(tour: Tour, state: TourState, nav: Navigator) {
     val hole = remember { Animatable(Rect.Zero, Rect.VectorConverter) }
     var placed by remember { mutableStateOf(false) }
     val appear = remember { Animatable(0f) }
-    BackHandler { tour.skip() }
     LaunchedEffect(Unit) { appear.animateTo(1f, tween(if (reduced) Motion.REDUCED_MS else Motion.DIALOG_MS)) }
 
     LaunchedEffect(state.stop) {
@@ -910,7 +923,7 @@ private fun TourCard(tour: Tour, state: TourState, compact: Boolean) {
                     traversalIndex = -1f
                 },
             )
-            Text(stringResource(state.stop.body), style = body(15f, 22), color = colors.onSurfaceVariant, modifier = Modifier.semantics { traversalIndex = -1f })
+            Text(stringResource(state.stop.words(LocalUiGraph.current.features)), style = body(15f, 22), color = colors.onSurfaceVariant, modifier = Modifier.semantics { traversalIndex = -1f })
         }
         if (!compact) {
             FlowRow(

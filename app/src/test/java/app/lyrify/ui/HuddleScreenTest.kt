@@ -52,17 +52,18 @@ class HuddleScreenTest {
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = true))
+        assertEquals("the iPhone, before it sends songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList(), sendSongs = true))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList(), sendSongs = true))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox, sendSongs = true))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList(), sendSongs = true))
     }
 
     @Test
@@ -534,11 +535,15 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover, when you started and last stopped playing, and the open Camp you are in`() {
+    fun `What leaves your phone says all that goes with each song you play, and the open Camp you are in only where there are Camps`() {
+        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val camp = ", and which Camp you are in while friends can join it or ask to"
+        val plays = checkNotNull(Regex("""<string name="huddle_privacy_plays">([^<]*)</string>""").find(strings)).groupValues[1]
         assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately." in
-                File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText(),
+            plays,
+            "so each song you play goes to them too, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped$camp, unless you stop sharing with them or listen privately." in plays,
         )
+        assertTrue("""<string name="huddle_privacy_plays_no_camp">${plays.replace(camp, "")}</string>""" in strings)
     }
 
     @Test
@@ -809,8 +814,8 @@ class HuddleScreenTest {
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
-        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
+        val privacy = Regex("""<string name="huddle_privacy(?:_(?!title)\w+)?">([^<]*)</string>""").findAll(strings).joinToString(" ") { it.groupValues[1] }
+        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint", "name of an album or playlist", "whether you already have the song", "kind and size", "internet address", "version of KJB", "which app installed KJB", "An invite link holds", "dedicate with a note", "ask the host to invite")) {
             assertTrue(said, privacy.contains(said))
         }
         val api = File("../huddle-server/API.md").readText()

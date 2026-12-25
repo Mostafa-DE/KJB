@@ -2,6 +2,10 @@ package app.lyrify.ui
 
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.tour_search_body_names
+import app.lyrify.sharedui.tour_tabs_body_folder
+import app.lyrify.sharedui.tour_tools_body_few
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -12,7 +16,7 @@ class UiFeaturesTest {
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, wakesItself = true, tools = true,
     )
 
     private val playerRows = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
@@ -40,6 +44,19 @@ class UiFeaturesTest {
         assertEquals(DockTab.entries - DockTab.BOOKS, DockTab.entries.filter(off::offers))
         assertEquals(LibraryTab.entries - LibraryTab.BOOKS, LibraryTab.entries.filter(off::offers))
         assertEquals(LibraryTab.entries, LibraryTab.entries.filter(on::offers))
+    }
+
+    @Test
+    fun theToursStopsNameOnlyWhatThePhonesKjbHas() {
+        assertEquals(TourStop.entries.map { it.body }, TourStop.entries.map { it.words(on) })
+        val changed = mapOf(
+            on.copy(phoneAccess = false) to (TourStop.TABS to Res.string.tour_tabs_body_folder),
+            on.copy(lyricsSearch = false) to (TourStop.SEARCH to Res.string.tour_search_body_names),
+            on.copy(coversTags = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+            on.copy(tones = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+            on.copy(ai = false) to (TourStop.TOOLS to Res.string.tour_tools_body_few),
+        )
+        for ((has, own) in changed) assertEquals(listOf(own), TourStop.entries.filter { it.words(has) != it.body }.map { it to it.words(has) }, "$has")
     }
 
     @Test
@@ -82,13 +99,13 @@ class UiFeaturesTest {
     }
 
     @Test
-    fun theIphonesDockHasNoDownloadsInsightsBooksOrToolsAndNoOtherFeatureTakesATabOff() {
+    fun withNoFeatureTheBarHasNoDownloadsInsightsBooksOrToolsAndNoOtherFeatureTakesATabOff() {
         val none = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS - DockTab.TOOLS, DockTab.entries.filter(none::offers))
         assertEquals(playerRows, playerRows.filter(on::offers))

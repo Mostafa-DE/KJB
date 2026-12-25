@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookDriver
 import app.lyrify.books.BookStore
 import app.lyrify.books.bookSpeeds
@@ -10,14 +11,15 @@ import app.lyrify.library.LibraryState
 import app.lyrify.settings.RememberPlace
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 /**
  * What the sleep timer, the extras and book mode do in Android's service (SleepPart, ExtrasPart and BookPart), on the
- * iPhone's [engine], but for reading a one-file book's chapters, which nothing on the iPhone does yet. Its owner passes
- * the engine's calls on once it did its own work for them. [play] is the owner's Play or Pause, so the phone's states know
- * of the timer's pause; [speedChanged] tells that the place moves on at another speed. [ticks] is elapsed realtime in ms.
- * Main thread.
+ * iPhone's [engine]. Its owner passes the engine's calls on once it did its own work for them. [play] is the owner's Play
+ * or Pause, so the phone's states know of the timer's pause; [speedChanged] tells that the place moves on at another
+ * speed. [ticks] is elapsed realtime in ms. Main thread.
  */
 internal class SlotParts(
     private val engine: SlotEngine,
@@ -25,6 +27,7 @@ internal class SlotParts(
     private val library: StateFlow<LibraryState>,
     private val extras: PlayerExtras,
     books: BookStore,
+    private val chapters: BookChapters,
     /** A live Camp's speed, null outside one (CampPart.speed on Android). */
     campSpeed: StateFlow<Speed?>,
     mode: () -> RememberPlace,
@@ -73,6 +76,12 @@ internal class SlotParts(
         launch { sleep.run() }
         launch { driver.run() }
         launch { book.run() }
+        // The chapters of a single file playing, read once for the player and the sleep timer.
+        launch {
+            combine(core.book, library) { queues, state -> playingBook(queues.current, (state as? LibraryState.Ready)?.library)?.book }
+                .distinctUntilChanged()
+                .collect { it?.let(chapters::ensure) }
+        }
     }
 
     // In the order of the service's parts: the timer may stop a song that has just started.

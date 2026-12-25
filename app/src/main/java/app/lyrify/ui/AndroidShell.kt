@@ -55,7 +55,6 @@ import app.lyrify.media.NowPlaying
 import app.lyrify.overnight.AiHold
 import app.lyrify.overnight.AiQueue
 import app.lyrify.overnight.audioWithoutLyrics
-import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.StatsGraph
@@ -63,7 +62,6 @@ import app.lyrify.stats.TargetKind
 import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
 /**
@@ -176,11 +174,7 @@ fun AppShell(
     }.value
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
-    // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
-    val bookmarks by remember(context) {
-        PlayerGraph.extras(context).state.combine(PlayerGraph.extras(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
-    }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), rememberBookmarkCount(), huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })

@@ -22,6 +22,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -502,7 +504,9 @@ class QueuePlaceTest {
         runCurrent()
         assertEquals(emptyList(), kjb.player.loaded)
         read.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
-        kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS }
+        // The queues' songs are looked up on threads of their own: a wait in real time, with an end.
+        withContext(Dispatchers.Default) { withTimeoutOrNull(10_000) { kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS } } }
+        assertEquals(PLACE_EVERY_MS, kjb.book.current!!.positionMs, "the queue's place once the library is without its songs")
         kjb.phone.value = library
         runCurrent()
         assertEquals(PlayerAt(uid, PLACE_EVERY_MS), kjb.player.at)

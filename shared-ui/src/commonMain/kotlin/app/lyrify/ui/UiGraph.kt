@@ -383,16 +383,16 @@ data class UiFeatures(
     val playCounts: Boolean,
     /** Search finds songs by their lyrics; off, it asks [UiGraph.lyricsSearch] nothing: off on the iPhone till its lyrics index (I4f). */
     val lyricsSearch: Boolean,
-    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs: off on the iPhone till its player (U3h), whose bookmarks and queues they read. */
+    /** The song sheet, Add to (a header's Add all with it) and a selection's verbs. */
     val songSheets: Boolean,
     /** KJB hears what other music apps play; without it, its songs are the KJB folder's, and the song picker lists the library. */
     val otherPlayers: Boolean,
     val suggestions: Boolean,
-    /** The Books tab: off on the iPhone till its pages come. */
+    /** Books: Library's tab and the bar's, and Mark as book in a folder's menu. */
     val books: Boolean,
     /** New playlist, whose dialog is the song sheets' ([songSheets]): the two go on together. */
     val newPlaylists: Boolean,
-    /** Playlists written to files and read from them: off on the iPhone till U4k. */
+    /** Playlists written to files and read from them, and KJB's backups with the Huddle page's Backup passphrase: off on the iPhone till U4k. */
     val backupFiles: Boolean,
     /** What only Android's player does to the sound: Volume levelling, its boost and the Gapless playback switch. Off on the iPhone in release 1. */
     val playerSound: Boolean,
@@ -410,7 +410,9 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
+    val wakesItself: Boolean,
+    /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,
 ) {
     /** Whether the bottom bar may hold [tab] at all: Downloads, Insights, Books and Tools only where their features are. */

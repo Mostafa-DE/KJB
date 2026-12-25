@@ -168,7 +168,7 @@ internal actual fun readIfThere(path: Path): ByteArray? = try {
 actual fun sinceBootNanos(): Long = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()).toLong()
 
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
-// non-base characters M. It has no Tangut among its letters, so KJB's own table is asked too.
+// non-base characters M. It has no Tangut ideographs among its letters, so KJB's own table is asked too.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().isLetter()
 } else {
