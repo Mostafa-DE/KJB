@@ -89,7 +89,7 @@ sealed interface Adding {
 /**
  * Copies music from the Files app and the Music app into [library]'s folder (design 6.4), one import at a time and in the
  * library's own scope, so it goes on whatever screen is open. Nothing outside the folder is changed. With KJB left it goes
- * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] asks
+ * on for as long as iOS lets it ([moreTime], asked for at the start and with each song), then waits for KJB to be in front again. [fetch] asks
  * iOS for a file, whatever it is: one still in iCloud or with another app is brought here first.
  */
 @HiddenFromObjC
@@ -100,8 +100,11 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     val adding: StateFlow<Adding?> = state.asStateFlow()
 
-    /** Adds the files and folders a document picker gave. */
-    fun addFiles(urls: List<NSURL>) = start { files(urls, it) }
+    /** Adds the files and folders a document picker gave. Called while it gives them, and may read them from then until the import has ended. */
+    fun addFiles(urls: List<NSURL>) {
+        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
+        start({ opened.forEach { it.stopAccessingSecurityScopedResource() } }) { files(urls, it) }
+    }
 
     /** Adds [songs] of the Music app. */
     fun addSongs(songs: List<MusicAppSong>) = start { songs(songs, it) }
@@ -116,8 +119,9 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         state.value.let { if (it is Adding.Ended) state.compareAndSet(it, null) }
     }
 
-    internal fun start(import: suspend (onSong: (Int, Int, Imported) -> Unit) -> Imported) {
-        if (state.value is Adding.Running) return
+    /** [close] runs once [import] has ended, or at once if another is running. */
+    internal fun start(close: () -> Unit = {}, import: suspend (onSong: (Int, Int, Imported) -> Unit) -> Imported) {
+        if (state.value is Adding.Running) return close()
         state.value = Adding.Running(0, 0)
         var soFar = Imported(emptyList(), emptyList(), emptyList(), emptyList())
         var endTime = moreTime()
@@ -132,6 +136,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         }.also { running ->
             running.invokeOnCompletion { cause ->
                 endTime()
+                close()
                 state.value = Adding.Ended(soFar, stopped = cause is CancellationException)
             }
         }
@@ -139,29 +144,26 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
 
     /** What is already in KJB's folder stays as it is. */
     internal suspend fun files(urls: List<NSURL>, onSong: (Int, Int, Imported) -> Unit = { _, _, _ -> }): Imported {
-        val opened = urls.filter { it.startAccessingSecurityScopedResource() }
-        try {
-            val unread = mutableListOf<String>()
-            var full = 0
-            val picked = withContext(Dispatchers.IO) {
-                urls.flatMap { url ->
-                    try {
-                        fetch(url)
-                        list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
-                    } catch (_: NoRoomException) {
-                        full++
-                        emptyList()
-                    } catch (e: IOException) {
-                        unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
-                        emptyList()
-                    }
+        val unread = mutableListOf<String>()
+        var full = 0
+        val picked = withContext(Dispatchers.IO) {
+            urls.flatMap { url ->
+                try {
+                    // The first with no room ends the import, as in importFiles: what was picked after it isn't asked for.
+                    if (full > 0) throw NoRoomException()
+                    fetch(url)
+                    list(checkNotNull(url.URLByResolvingSymlinksInPath?.path), emptyList(), unread)
+                } catch (_: NoRoomException) {
+                    full++
+                    emptyList()
+                } catch (e: IOException) {
+                    unread += url.lastPathComponent.orEmpty() // told of by name in [Imported.failed]
+                    emptyList()
                 }
             }
-            fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
-            return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
-        } finally {
-            opened.forEach { it.stopAccessingSecurityScopedResource() }
         }
+        fun whole(added: Imported) = added.copy(failed = unread + added.failed, noRoom = full + added.noRoom)
+        return whole(add(picked) { done, of, soFar -> onSong(done, of, whole(soFar)) })
     }
 
     /** The Music app's songs by name, after asking for permission the first time; null without it. */

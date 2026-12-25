@@ -345,10 +345,57 @@ class MusicImportIosTest {
         assertEquals(listOf("Kite.mp3"), FileSystem.SYSTEM.list(graph.folder / "Rips").map { it.name })
     }
 
+    @Test
+    fun `the first picked song with no room to bring it here ends the import`() = runBlocking<Unit> {
+        val wanted = mutableListOf<String?>()
+        val import = MusicImport(graph, fetch = { url ->
+            wanted += url.lastPathComponent
+            if (url.lastPathComponent == "Paper Lantern.mp3") throw NoRoomException()
+        }) { {} }
+
+        val imported = import.files(listOf("Kite.mp3", "Paper Lantern.mp3", "Tide Bell.mp3").map { write("files/$it") })
+
+        assertEquals(Imported(listOf(SongRef("kjb-docs:/Kite.mp3")), emptyList(), emptyList(), emptyList(), noRoom = 2), imported)
+        assertFalse("Tide Bell.mp3" in wanted)
+        listed(1)
+    }
+
+    /** What a picker gives: it can be read only while [opens] is over 0. */
+    private class Pick(path: String) : NSURL(fileURLWithPath = path) {
+        var opens = 0
+
+        override fun startAccessingSecurityScopedResource(): Boolean {
+            opens++
+            return true
+        }
+
+        override fun stopAccessingSecurityScopedResource() {
+            opens--
+        }
+    }
+
+    @Test
+    fun `picked files are opened before the picker is let go and closed when their import ends or is not taken`() = runBlocking {
+        val first = Pick(checkNotNull(write("files/Tide Bell.mp3").path))
+        val second = Pick(checkNotNull(write("files/Late.mp3").path))
+        val openAtStart = mutableListOf<Int>()
+        val go = CompletableDeferred<Unit>()
+        val import = MusicImport(graph, fetch = { go.await() }) { openAtStart += first.opens; {} }
+
+        import.addFiles(listOf(first))
+        import.addFiles(listOf(second))
+        assertEquals(1, openAtStart.first())
+        assertEquals(1 to 0, first.opens to second.opens)
+        go.complete(Unit)
+
+        assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
+        assertEquals(0, first.opens)
+    }
+
     private var asked = 0
     private var held = 0
 
-    /** An import that asks nothing of iOS, as a test has no UIApplication. */
+    /** An import whose extra time is counted here and not asked of iOS: the test program runs no UIApplication. */
     private fun import(): MusicImport = MusicImport(graph) {
         fun giveBack() {
             held--
@@ -378,7 +425,9 @@ class MusicImportIosTest {
         }
 
         assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetPassthrough), runs(AVErrorOperationInterrupted).first)
-        assertFalse(runs(AVErrorUnknown).second is NoRoomException)
+        val (tried, unknown) = runs(AVErrorUnknown)
+        assertEquals(listOf(AVAssetExportPresetPassthrough, AVAssetExportPresetAppleM4A), tried)
+        assertFalse(unknown is NoRoomException)
         val (full, noRoom) = runs(AVErrorDiskFull)
         assertEquals(listOf(AVAssetExportPresetPassthrough), full)
         assertTrue(noRoom is NoRoomException)
