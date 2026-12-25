@@ -331,11 +331,11 @@ class PayloadHashTest {
 
     @Test
     fun `a WAV and an AIFF and an AAC are told by their sound whatever their tags and have no payload`() {
-        fun sound(name: String, bytes: ByteArray): String? = PayloadHash.sound(file(name, bytes))
+        fun sound(name: String, bytes: ByteArray): String? = file(name, bytes).let { path -> PayloadHash.sound(path.name, { PayloadHash.handle(path) }) }
         val other = Random(8).nextBytes(2_001)
         val songs = listOf(
             Triple("a.wav", wav(), listOf(wav("Tin Roof of Auk"), wav() + bigTag(9), wav() + ByteArray(9))) to listOf(wav(audio = other), wav(rate = 48_000)),
-            Triple("a.aif", aiff(), listOf(aiff("Tin Roof of Auk"))) to listOf(aiff(audio = other)),
+            Triple("a.aif", aiff(), listOf(aiff("Tin Roof of Auk"))) to listOf(aiff(audio = other), aiff(rate = 48_000)),
             Triple("a.AIFF", aiff(form = "AIFC"), listOf(aiff("Tin Roof of Auk", form = "AIFC"))) to listOf(aiff(audio = other, form = "AIFC")),
             Triple("a.aac", aac(), listOf(aac("Tin Roof of Auk"))) to listOf(aac(audio = other)),
         )
@@ -352,10 +352,10 @@ class PayloadHashTest {
     fun `a WAV or AIFF or AAC that is not whole and any other file has no sound of its own`() {
         val cut = wav().let { it.copyOf(it.size / 2) }
         val noSound = chunk("RIFF", "WAVE".encodeToByteArray() + chunk("LIST", ByteArray(40), true), true)
-        val files = listOf("cut.wav" to cut, "no sound.wav" to noSound, "aiff.wav" to aiff(), "wav.aiff" to wav(), "empty.wav" to ByteArray(0), "text.aac" to "not audio".encodeToByteArray(),
+        val files = listOf("cut.wav" to cut, "no sound.wav" to noSound, "unfinished.wav" to wav(audio = ByteArray(0)) + ByteArray(90), "unfinished.aiff" to aiff(audio = ByteArray(0)) + ByteArray(90), "aiff.wav" to aiff(), "wav.aiff" to wav(), "empty.wav" to ByteArray(0), "text.aac" to "not audio".encodeToByteArray(),
             "layer 3.aac" to mp3(), "a.mp3" to wav(), "a.lrc" to wav())
-        for ((name, bytes) in files) assertNull(PayloadHash.sound(file(name, bytes)), name)
-        assertNull(PayloadHash.sound(folder / "missing.wav"))
+        for ((name, bytes) in files) assertNull(file(name, bytes).let { path -> PayloadHash.sound(name, { PayloadHash.handle(path) }) }, name)
+        assertNull(PayloadHash.sound("missing.wav", { PayloadHash.handle(folder / "missing.wav") }))
     }
 
     // Frozen before the Okio port (T-A6b-2): a change to any byte layout or to the hex fails these.

@@ -187,8 +187,8 @@ class FolderSource(
      * (I4-D5). Never over a file: a song whose name another song has becomes "Name (2).mp3", and its .lrc goes with it. A
      * song that is there already under its name ([content]) stays as it is and only gets a .lrc it lacks; a .lrc picked by
      * itself keeps its name, so it finds its song. The first song there is no room for ends it. Songs are put in one import at
-     * a time, but none waits for another's copy or for what it reads. [onSong] hears before each song, and at the end, how many are done, of how
-     * many, and what came of them: all there is to tell once it's cancelled.
+     * a time, but none waits for another's copy or for the songs it reads. [onSong] hears before each song, and at the end, how
+     * many are done, of how many, and what came of them: all there is to tell once it's cancelled.
      */
     suspend fun importFiles(picked: List<Picked>, onSong: (done: Int, of: Int, soFar: Imported) -> Unit = { _, _, _ -> }): Imported = withContext(reads) {
         val (wanted, others) = picked.partition { it.type in PLAYABLE || it.type == LYRICS }
@@ -222,7 +222,7 @@ class FolderSource(
                     currentCoroutineContext().ensureActive()
                     try {
                         file.copyTo(parts.getValue(file))
-                        // The library lists no song with nothing in it.
+                        // With nothing in it, it's no song.
                         if (file.type != LYRICS && files.metadata(parts.getValue(file)).size == 0L) throw IOException("${file.name} is empty")
                     } catch (e: IOException) {
                         if (e is NoRoomException) throw e
@@ -244,7 +244,8 @@ class FolderSource(
                 fun held(name: String, file: Picked): Path? = here(name, file).firstOrNull { same(it, file) }
                 val names = generateSequence(1) { it + 1 }.map { if (it == 1) base else "$base ($it)" }
                 fun free(): String = names.first { name -> music.all { held(name, it) != null } || left.all { file -> here(name, file).all { same(it, file) } } }
-                // Reads what is here before its turn comes, so no other import waits for that; in its turn only what came since.
+                // Reads the songs here before its turn comes, so no other import waits for that; in its turn only what came
+                // since, and a .lrc, which is small.
                 free()
                 importing.withLock {
                     val free = free()
@@ -296,8 +297,8 @@ class FolderSource(
      * every byte. An m4b is an m4a by another name. [active] runs before each read, so a cancelled import can stop it there.
      */
     private fun content(path: Path, active: () -> Unit): String =
-        PayloadHash.of(if (path.type == "m4b") "song.m4a" else path.name, { PayloadHash.handle(path) }, active = active)?.let { "${it.format} ${it.sha256}" }
-            ?: PayloadHash.sound(path, active)
+        PayloadHash.of(if (path.type == "m4b") "song.m4a" else path.name, { PayloadHash.handle(path, files) }, active = active)?.let { "${it.format} ${it.sha256}" }
+            ?: PayloadHash.sound(path.name, { PayloadHash.handle(path, files) }, active)
             ?: HashingSource.sha256(files.source(path)).use { source ->
                 val bytes = Buffer()
                 do {

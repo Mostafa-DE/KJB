@@ -68,8 +68,8 @@ object TagFixtures {
     }
 
     /** A 16-bit stereo AIFF, or AIFC by its [form], with a [title] before its sound and one after it. */
-    fun aiff(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), form: String = "AIFF"): ByteArray {
-        val format = Buffer().writeShort(2).writeInt(audio.size / 4).writeShort(16).write(byteArrayOf(0x40, 0x0E, 0xAC.toByte(), 0x44, 0, 0, 0, 0, 0, 0)).readByteArray()
+    fun aiff(title: String = "Paper Lantern", audio: ByteArray = Random(7).nextBytes(2_001), form: String = "AIFF", rate: Int = 44_100): ByteArray {
+        val format = Buffer().writeShort(2).writeInt(audio.size / 4).writeShort(16).writeShort(0x400E).writeShort(rate).write(ByteArray(6)).readByteArray()
         return chunk("FORM", form.encodeToByteArray() + chunk("COMM", format, false) + chunk("NAME", title.encodeToByteArray(), false) +
             chunk("SSND", ByteArray(8) + audio, false) + chunk("ID3 ", id3v2(title.encodeToByteArray()), false), false)
     }
