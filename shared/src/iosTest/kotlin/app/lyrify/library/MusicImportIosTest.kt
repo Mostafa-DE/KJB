@@ -324,7 +324,6 @@ class MusicImportIosTest {
             val song = (AvTagReader().read(file, listed.getValue("kjb-docs:/Wren - $name.m4a"), 10_000) as TagsRead.Read).song
             assertEquals("Paper Comet, Mira Solen, Glass Harbour Sessions, Mira Solen, 1, 2021", song.run { "$title, $artist, $album, $albumArtist, $track, $year" }, name)
             assertContentEquals(assertNotNull(AvTagReader().artwork(comet)), AvTagReader().artwork(file), name)
-            assertEquals(assertNotNull(EmbeddedLyrics.read(comet)), EmbeddedLyrics.read(file), name)
 
             val (format, samples) = heard(file)
             assertEquals(kAudioFormatLinearPCM, format, name)
@@ -334,6 +333,8 @@ class MusicImportIosTest {
             MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/$name"), options = null), temporary / "$name.m4a", name, "Wren")
             assertEquals(assertNotNull(PayloadHash.of(file)), PayloadHash.of(temporary / "$name.m4a"), name)
         }
+        val lyrics = assertNotNull(EmbeddedLyrics.read(comet))
+        assertEquals(made.associateWith { lyrics }, made.associateWith { EmbeddedLyrics.read(temporary / "library/Wren - $it.m4a") })
     }
 
     /** The format of the file at [path] and its left channel to the end, opened as the player opens it. */

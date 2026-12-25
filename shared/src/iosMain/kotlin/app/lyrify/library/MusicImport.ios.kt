@@ -54,6 +54,7 @@ import platform.AVFoundation.AVFileTypeAppleM4A
 import platform.AVFoundation.AVFoundationErrorDomain
 import platform.AVFoundation.AVKeyValueStatusLoaded
 import platform.AVFoundation.AVMediaTypeAudio
+import platform.AVFoundation.AVMetadataIdentifierID3MetadataUnsynchronizedLyric
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbum
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataAlbumArtist
 import platform.AVFoundation.AVMetadataIdentifieriTunesMetadataArtist
@@ -70,6 +71,7 @@ import platform.AVFoundation.AVURLAsset
 import platform.AVFoundation.formatDescriptions
 import platform.AVFoundation.lyrics
 import platform.AVFoundation.metadata
+import platform.AVFoundation.stringValue
 import platform.AVFoundation.supportedFileTypes
 import platform.AVFoundation.tracksWithMediaType
 import platform.CoreAudioTypes.kAudioFormatLinearPCM
@@ -408,6 +410,10 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                     else -> null
                 }?.let { item(AVMetadataIdentifieriTunesMetadataCoverArt, data(bytes), it) }
             }
+            // An asset's lyrics leave out a WAV's.
+            val lyrics = read?.let {
+                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.identifier == AVMetadataIdentifierID3MetadataUnsynchronizedLyric }?.stringValue() }
+            }
             return listOfNotNull(
                 text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
                 text(AVMetadataIdentifieriTunesMetadataArtist, song.artist ?: artist),
@@ -418,7 +424,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 number(AVMetadataIdentifieriTunesMetadataTrackNumber, song.track, size = 8),
                 number(AVMetadataIdentifieriTunesMetadataDiscNumber, song.disc, size = 6),
                 cover,
-                text(AVMetadataIdentifieriTunesMetadataLyrics, read?.let { opened.lyrics }),
+                text(AVMetadataIdentifieriTunesMetadataLyrics, lyrics),
             )
         }
 
