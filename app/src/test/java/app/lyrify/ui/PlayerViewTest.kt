@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
@@ -971,8 +972,14 @@ class PlayerViewTest {
         compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
         // By what a screen reader says: the player behind has a "Lyrics" of its own.
         compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
-        compose.waitUntil("Share lyrics is open", 10_000) { compose.onAllNodesWithText(sharedWords("share_as_text")).fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText(sharedWords("share_as_text")).performClick()
+        val asText = "As text, The words, without times"
+        try {
+            compose.waitUntil("Share lyrics is open", 5_000) { compose.onAllNodesWithContentDescription(asText).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            val shown = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.ContentDescription) ?: it.config.getOrNull(SemanticsProperties.Text) }
+            throw AssertionError("no Share lyrics, but $shown", e)
+        }
+        compose.onNodeWithContentDescription(asText).performClick()
         compose.waitUntil("its lyrics are shared", 5_000) { done.size == 4 }
         assertEquals(listOf("trash [Amber Lantern]", "delete [Amber Lantern]", "share [Amber Lantern]", "lyrics of Amber Lantern"), done)
     }
