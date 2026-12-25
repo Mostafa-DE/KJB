@@ -981,7 +981,6 @@ class HuddleGraphIosTest {
         val answered = MutableStateFlow(false)
         val ends = MutableStateFlow(false)
         val taken = MutableStateFlow(0)
-        val full = MutableStateFlow(false)
         val free = MutableStateFlow(false)
         val made = sending(server) { request ->
             server.exchange(request).also {
@@ -998,17 +997,14 @@ class HuddleGraphIosTest {
             withTimeout(10.seconds) { made.underWay.first { it == 1 } }
             server.let.value = 3
             withTimeout(10.seconds) { answered.first { it } }
-            // Every other thread of Dispatchers.IO taken, till one more does not start: what watches the front runs only once
-            // the part is over, on its thread, after that one more, which lets it through.
-            while (!full.value) {
-                val before = taken.value
-                assertTrue(before < 1_000, "always one more thread")
+            // More in line than Dispatchers.IO has threads, each keeping its own till the part is over: what watches the front
+            // comes after them all, so it runs only then.
+            repeat(1_000) {
                 launch(Dispatchers.IO) {
-                    if (full.value) return@launch
+                    if (made.underWay.value == 0) return@launch
                     taken.update { it + 1 }
-                    while (!free.value) usleep(1_000u)
+                    while (made.underWay.value > 0 && !free.value) usleep(1_000u)
                 }
-                full.value = withTimeoutOrNull(1.seconds) { taken.first { it > before } } == null
             }
 
             post(UIApplicationDidEnterBackgroundNotification)
@@ -1016,6 +1012,7 @@ class HuddleGraphIosTest {
             ends.value = true
             assertTrue(mainUntil(20.seconds) { tasks.size == 2 }, "$tasks")
             assertEquals(listOf("asked", "given back"), tasks)
+            assertTrue(taken.value < 1_000, "a thread for each, so the watch may have run while the part was under way")
         } finally {
             ends.value = true
             free.value = true
@@ -1252,6 +1249,8 @@ class HuddleGraphIosTest {
         val store = BookStore(books, made.scope)
         // No book plays here, so no file is read for chapters.
         return IosPlayerGraph(library = library, fileOf = libraries.single().source::fileOf, books = store, chapters = BookChapters(store, { _, _ -> null }, made.scope), settings = flowOf(settings), folder = folder, newNodes = { AvNodeGraph(it, output.engine, output::render1) }, newPhone = { PlayersPhone(route) }).also {
+            // Closed after the test, also a failed one: its plays go to the next test's graph else.
+            player = it
             if (attached) it.attach(made, flowOf(emptyList()))
             assertTrue(mainUntil(5.seconds) { it.core.ready.value }, "the queues read")
         }
@@ -1609,7 +1608,7 @@ class HuddleGraphIosTest {
 
     /**
      * Wren in Kit's Camp on [song], of the audio [hash], heard from [path] once [bring] did its part; then Wren listens on
-     * their own and the Camp goes on to another song. [then] has the player: nothing is rendered from there on.
+     * their own and the Camp goes on to another song. [then] has the player, heard on [output] while it waits.
      */
     private suspend fun onTheirOwn(
         library: IosLibraryGraph,
@@ -1623,40 +1622,34 @@ class HuddleGraphIosTest {
         val host = kit.copy(level = Messages.LEVEL)
         befriend(friends = listOf(host))
         val made = launch(started = true, http = clocked(http), library = library)
-        val output = OfflineOutput()
+        val output = OfflineOutput().also { this.output = it }
         val player = player(made, emptyList(), output)
-        try {
-            // Off the main thread, as Huddle's own: the Camp asks the player there.
-            suspend fun said(what: String, work: suspend (at: Long) -> Unit) {
-                val done = CoroutineScope(Dispatchers.Default).async { work(Clock.System.now().toEpochMilliseconds()) }
-                assertTrue(mainUntil(20.seconds, each = { output.render() }) { done.isCompleted }, "no answer to $what")
-                done.await()
-            }
-            val campId = "k".repeat(22)
-            fun state(at: Long, seq: Long, song: CardSong, hash: String) = Message.CampState(
-                "state-$seq", at, campId, seq, serverMs = at, positionMs = 0, playing = true, song = song, hash = hash, membersKeep = false,
-                members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren")), join = CampJoin.FREE,
-            )
-            said("the invite") { made.camp.received(host, Message.CampSignal("invite", it, campId, CampSignalType.INVITE, song = song, startedAt = it, join = CampJoin.FREE)) }
-            said("the join") { assertTrue(made.camp.join(campId), "${made.camp.view.value}") }
-            said("its song") { made.camp.received(host, state(it, 1, song, hash)) }
-            said("its song's file") { bring(made, host, campId) }
-            assertTrue(mainUntil(30.seconds, each = { output.render() }) { player.playing.value && !player.engine.campHolding }, "not heard: ${made.camp.view.value}, ${made.files.incoming.value}")
-            assertEquals(path, player.core.book.value.current?.current?.song?.path)
-            assertTrue(path in made.files.arriving.value, "its tags are kept")
-            assertTrue(mainUntil(each = { output.render() }) { nows.lastOrNull()?.song?.title == song.title }, "Kit is not told of the Camp's song: ${told.value}")
-
-            said("Listen on my own") { assertTrue(made.camp.stepOut(StepOut.OWN)) }
-            player.core.ownCopy()
-            said("the Camp's next song") { made.camp.received(host, state(it, 2, CardSong("Copper Ferry", "Rook", null, 200_000), "h-ferry")) }
-            assertEquals("h-ferry" to null, made.camp.view.value.state?.hash to made.camp.playingSong(path), "the Camp itself names it no more")
-            assertTrue(player.engine.playWhenReady, "it plays on")
-            then(player)
-        } finally {
-            // Closed after the test, also a failed one.
-            this.output = output
-            this.player = player
+        // Off the main thread, as Huddle's own: the Camp asks the player there.
+        suspend fun said(what: String, work: suspend (at: Long) -> Unit) {
+            val done = scope.async(Dispatchers.Default) { work(Clock.System.now().toEpochMilliseconds()) }
+            assertTrue(mainUntil(20.seconds, each = { output.render() }) { done.isCompleted }, "no answer to $what")
+            done.await()
         }
+        val campId = "k".repeat(22)
+        fun state(at: Long, seq: Long, song: CardSong, hash: String) = Message.CampState(
+            "state-$seq", at, campId, seq, serverMs = at, positionMs = 0, playing = true, song = song, hash = hash, membersKeep = false,
+            members = listOf(CampMember("Wren", CampMemberState.LISTENING, self = "s-wren")), join = CampJoin.FREE,
+        )
+        said("the invite") { made.camp.received(host, Message.CampSignal("invite", it, campId, CampSignalType.INVITE, song = song, startedAt = it, join = CampJoin.FREE)) }
+        said("the join") { assertTrue(made.camp.join(campId), "${made.camp.view.value}") }
+        said("its song") { made.camp.received(host, state(it, 1, song, hash)) }
+        said("its song's file") { bring(made, host, campId) }
+        assertTrue(mainUntil(30.seconds, each = { output.render() }) { player.playing.value && !player.engine.campHolding }, "not heard: ${made.camp.view.value}, ${made.files.incoming.value}")
+        assertEquals(path, player.core.book.value.current?.current?.song?.path)
+        assertTrue(path in made.files.arriving.value, "its tags are kept")
+        assertTrue(mainUntil(each = { output.render() }) { nows.lastOrNull()?.song?.title == song.title }, "Kit is not told of the Camp's song: ${told.value}")
+
+        said("Listen on my own") { assertTrue(made.camp.stepOut(StepOut.OWN)) }
+        player.core.ownCopy()
+        said("the Camp's next song") { made.camp.received(host, state(it, 2, CardSong("Copper Ferry", "Rook", null, 200_000), "h-ferry")) }
+        assertEquals("h-ferry" to null, made.camp.view.value.state?.hash to made.camp.playingSong(path), "the Camp itself names it no more")
+        assertEquals(path to true, player.core.book.value.current?.current?.song?.path to player.engine.playWhenReady, "it plays on")
+        then(player)
     }
 
     /** A tone of a minute at [at]. */
@@ -1672,7 +1665,8 @@ class HuddleGraphIosTest {
         val read = withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.resolver?.find(saved) != null } as LibraryState.Ready }.library
         assertNull(read.song(saved.path), "hidden")
         val tide = CardSong("Tide Line", "Rook", null, 60_000)
-        val row = IncomingFile(FILE, kit.id, tide, SongFile("h-tide", "wav", FILE, "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, at = Clock.System.now().toEpochMilliseconds(), saved = saved.path)
+        val size = checkNotNull(FileSystem.SYSTEM.metadata(folder / "Documents" / "Tide Line.wav").size)
+        val row = IncomingFile(FILE, kit.id, tide, SongFile("h-tide", "wav", FILE, "kjb-huddle.test", size, 1, 4_000_000_000_000), FileStage.SAVED, at = Clock.System.now().toEpochMilliseconds(), saved = saved.path)
         FileSystem.SYSTEM.createDirectories(folder / "huddle")
         FileSystem.SYSTEM.write(folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), row)}]}""") }
         onTheirOwn(library, tide, "h-tide", saved.path) { player ->
@@ -1754,7 +1748,7 @@ class HuddleGraphIosTest {
         val (library, song) = lantern(FileSystem.SYSTEM.read(longSong(folder / "tones", "long-48000-0.wav")) { readByteArray() }, "Paper Lantern.wav")
         val graph = launch(started = true, http = kits(answer), library = library)
         val out = OfflineOutput().also { output = it }
-        val made = player(graph, listOf(song(library)), out).also { player = it }
+        val made = player(graph, listOf(song(library)), out)
         made.core.switch(Move.START) { it.play(listOf(song), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1) }
         assertTrue(mainUntil { made.engine.loaded.size == 1 }, "the song is not loaded")
         made.setPlayWhenReady(true)
