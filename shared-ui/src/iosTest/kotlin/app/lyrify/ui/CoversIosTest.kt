@@ -341,11 +341,13 @@ class CoversIosTest {
         counted.holdsScaling { letGo ->
             var shown by mutableStateOf(all.take(3))
             setContent { LyrifyTheme { Column { shown.forEach { path -> key(path) { SongCover(art(path), size = 20.dp) } } } } }
-            waitUntil("three are read", 10_000) { counted.reads.value.size == 3 && counted.atOnce.value == 0 }
+            waitUntil("three are read", 10_000) { counted.reads.value.size >= 3 && counted.atOnce.value == 0 }
             halfASecond()
+            assertEquals(3, counted.reads.value.size, "each once")
             shown = all.takeLast(3)
-            waitUntil("the next three are read with nothing scaled yet", 10_000) { counted.reads.value.size == 6 && counted.atOnce.value == 0 }
+            waitUntil("the next three are read with nothing scaled yet", 10_000) { counted.reads.value.size >= 6 && counted.atOnce.value == 0 }
             halfASecond()
+            assertEquals(6, counted.reads.value.size, "each once")
             letGo()
             waitUntil("all that wait are scaled", 10_000) { counted.covers.bytes > 0 && !counted.covers.scaling.isLocked }
             assertEquals(3 * 192 * 192 * 4, counted.covers.bytes, "not the ones that left")
