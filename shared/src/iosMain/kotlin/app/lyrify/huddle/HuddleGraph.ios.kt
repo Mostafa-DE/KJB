@@ -354,7 +354,8 @@ internal class IosHuddleGraph(
 
     /**
      * Back once the card [id] is posted, its hold ended as KJB leaves the front: iOS may stop KJB before it is over. One the
-     * server did not answer goes again every [CARD_AGAIN_MS] behind the front; in front Huddle's own tries send it.
+     * server did not answer goes again every [CARD_AGAIN_MS] behind the front; in front or [playing] Huddle's own tries send
+     * it. One it refused (the friend's mailbox is full) stays in the outbox for KJB's next sync, as on Android.
      */
     private suspend fun posted(id: String) {
         while (true) {
