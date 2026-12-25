@@ -4408,6 +4408,20 @@ class CampTest {
     }
 
     @Test
+    fun `a member looks at the disk for a missing song only as it asks for it`() = runTest {
+        // The host's second try reaches Kit, or none does.
+        for ((lost, asks) in listOf(1 to 2, Int.MAX_VALUE to 3)) {
+            val net = camped(members = listOf("kit")) {
+                it.cards("wren")
+                it["wren"].files.sendsLost = lost
+            }
+            assertEquals(1 to 1, asked(net) to net["kit"].files.looks)
+            wait(5 * Camp.NEED_AGAIN_MS)
+            assertEquals(asks to asks, asked(net) to net["kit"].files.looks, "asks and looks, $lost sends lost")
+        }
+    }
+
+    @Test
     fun `a song missing while the host sent none is asked for once the host sends songs`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false))
         assertEquals(0, asked(net))
