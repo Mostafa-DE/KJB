@@ -15,6 +15,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -50,7 +51,7 @@ import kotlin.math.abs
 
 /**
  * The song playing on the lock screen, in Control Centre and in a car, and the buttons there and on headphones, which do
- * what KJB's own do. iOS counts the place on by itself, so it is told of changes only. Main thread only.
+ * what KJB's own do. iOS counts the place on by itself, so it is told of changes only. Main thread only; the covers are read and scaled off it.
  */
 internal class NowPlaying(
     private val player: IosPlayerGraph,
@@ -89,15 +90,20 @@ internal class NowPlaying(
         write(null)
         listOf(player.transport, library, arriving, settings, campSpeed).forEach { flow -> scope.launch { flow.collect { tell() } } }
         scope.launch {
-            // One read at a time: a song skipped past is waited for, and its cover dropped.
+            // One cover at a time: a song skipped past is waited for, and its cover dropped. Only what iOS still reads of a file
+            // that took too long (AvTagReader) may go on beside the next.
             wanted.collectLatest { of ->
                 if (of == null || of == cover?.first) return@collectLatest
-                val found = withContext(Dispatchers.IO) { read(of.picture)?.let { of to (it as? CoverFound.Own)?.let { own -> lockCover(own.cover) } } }
+                // Nothing else asks again while a song only plays on.
+                val found = READ_AFTER_MS.firstNotNullOfOrNull { waitMs ->
+                    delay(waitMs)
+                    withContext(Dispatchers.IO) { read(of.picture)?.let { of to (it as? CoverFound.Own)?.let { own -> lockCover(own.cover) } } }
+                }
                 if (found != null) {
                     cover = found
                     tell()
                 } else {
-                    // It can't be read now: read again at the next thing told.
+                    // It can't be read: asked again at the next thing told.
                     wanted.value = null
                 }
             }
@@ -112,7 +118,8 @@ internal class NowPlaying(
         return playerUi(player.core.book.value, player.core.repeat.value, null, transport, (library.value as? LibraryState.Ready)?.library, nowMs(), arriving.value)?.takeIf { it.item.uid == transport.uid }
     }
 
-    private fun tell() {
+    /** iOS told what changed, or all of it [anyway]. */
+    private fun tell(anyway: Boolean = false) {
         val ui = shown()
         // The queue is on another song, which the player tells of next.
         if (ui == null && player.transport.value.uid != null) return
@@ -134,7 +141,7 @@ internal class NowPlaying(
         val now = nowMs()
         val positionMs = ui?.positionAt(now) ?: 0
         val counted = toldMs + (told?.takeIf { it.playing }?.let { (now - toldAt) * it.speed } ?: 0f).toLong()
-        if (next != told || abs(positionMs - counted) > OFF_MS) write(next, positionMs)
+        if (anyway || next != told || abs(positionMs - counted) > OFF_MS) write(next, positionMs)
     }
 
     private fun write(next: Told?, positionMs: Long = 0) {
@@ -210,7 +217,7 @@ internal class NowPlaying(
 
     /** Whether there was a song to press a button for; one still being read is waited for. */
     private fun answer(): MPRemoteCommandHandlerStatus =
-        if (player.engine.loaded.isEmpty() && player.core.ready.value && library.value is LibraryState.Ready) MPRemoteCommandHandlerStatusNoActionableNowPlayingItem else MPRemoteCommandHandlerStatusSuccess
+        if (player.engine.loaded.isEmpty() && player.core.ready.value && library.value !is LibraryState.Loading) MPRemoteCommandHandlerStatusNoActionableNowPlayingItem else MPRemoteCommandHandlerStatusSuccess
 
     /** iOS gave a Play no sound. */
     fun refused() {
@@ -219,10 +226,7 @@ internal class NowPlaying(
     }
 
     /** Told again with nothing changed: a Play came to nothing, and iOS may show the song playing since the tap. */
-    fun anew() {
-        told = null
-        tell()
-    }
+    fun anew() = tell(anyway = true)
 
     /** After a media services reset. Apple doesn't say whether iOS still has the buttons and the song then. */
     fun again() {
@@ -239,6 +243,9 @@ internal class NowPlaying(
     private companion object {
         /** How far iOS's own count of the place may be off before it is told again. */
         const val OFF_MS: Long = 1_000
+
+        /** The waits before each try at a cover that can't be read. */
+        val READ_AFTER_MS = listOf(0L, 2_000L, 10_000L)
     }
 }
 
