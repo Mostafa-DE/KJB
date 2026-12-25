@@ -582,6 +582,9 @@ interface HuddleStorage {
 
     /** [change] applied and written; false when it could not be written, never throws for that. [change] may run more than once. */
     suspend fun change(change: (HuddleState) -> HuddleState): Boolean
+
+    /** Returns once [state] is what was kept, no longer an empty Huddle standing in for it; at once where nothing reads it again. */
+    suspend fun untilRead() = Unit
 }
 
 /**

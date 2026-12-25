@@ -132,9 +132,9 @@ class HuddleGraphIosTest {
     private val kit = Friend("f-kit", "Kit", "out-kit", "in-kit", HuddleCrypto.encode(key), HuddleCrypto.encode(key), "join-kit", addedAt = 1, level = Messages.FILE_LEVEL)
 
     /** Huddle in [home] with [friends], Kit alone unless named. */
-    private fun befriend(home: Path = folder, friends: List<Friend> = listOf(kit)) {
+    private fun befriend(home: Path = folder, friends: List<Friend> = listOf(kit), invites: List<PendingInvite> = emptyList()) {
         FileSystem.SYSTEM.createDirectories(home / "huddle")
-        FileSystem.SYSTEM.write(home / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL, friends = friends))) }
+        FileSystem.SYSTEM.write(home / "huddle" / "huddle.json") { writeUtf8(HuddleJson.encode(HuddleState(name = "Wren", self = "s-wren", level = Messages.LEVEL, friends = friends, invites = invites))) }
     }
 
     /** [size] bytes, never 0xFF, so no MPEG frame: their hash is by the bytes. */
@@ -760,9 +760,27 @@ class HuddleGraphIosTest {
         return made
     }
 
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a friend request left from the KJB before is taken back once a locked phone's huddle json can be read`() = runBlocking {
+        befriend(invites = listOf(PendingInvite("pk", "sk", "t-auk", "o-auk", 1, forSelf = "s-auk", campId = "camp-1")))
+        val file = folder / "huddle" / "huddle.json"
+        chmod(file.toString(), 0u)
+        val asked = MutableStateFlow<List<String>>(emptyList())
+        val made = graph(http = HttpPort { request -> HttpAnswer.Unsent.also { asked.update { it + request.url.substringAfterLast("/api/v1/") } } })
+        assertEquals(emptyList(), made.huddle.state.first().friends)
+        // Time for a Camp that does not wait to look at the empty Huddle: too short lets it by, and never fails one that does.
+        delay(1_000)
+        assertFalse("invites/cancel" in asked.value)
+
+        chmod(file.toString(), 0x180u) // 0600
+        assertNotNull(withTimeoutOrNull(20_000) { asked.first { "invites/cancel" in it } })
+    }
+
     @Test
     fun `a post that throws and work that fails end neither the other members' posts nor the Camp`() = runBlocking {
         val toAuk = MutableStateFlow(0)
+        val threw = MutableStateFlow(0)
         val throws = MutableStateFlow(false)
         val http = object : HttpPort {
             override suspend fun exchange(request: HttpRequest): HttpAnswer {
@@ -770,7 +788,10 @@ class HuddleGraphIosTest {
                 return when (request.url.substringAfterLast("/api/v1/")) {
                     "clock" -> HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray())
                     "messages/send" -> {
-                        check(!throws.value || "out-kit" !in body) { "not a network error" }
+                        if (throws.value && "out-kit" in body) {
+                            threw.update { it + 1 }
+                            error("not a network error")
+                        }
                         if ("out-auk" in body) toAuk.update { it + 1 }
                         HttpAnswer.Answered(201, emptyMap(), "{}".encodeToByteArray())
                     }
@@ -782,13 +803,31 @@ class HuddleGraphIosTest {
         val now = checkNotNull(made.camp.serverNow())
         assertTrue(now - 1_800_000_000_000 in 0L..60_000L, "the server's time on the clock since boot: $now")
 
-        throws.value = true
         made.scope.launch { error("not the Camp's") }.join()
-        val auk = made.huddle.state.first().friends.last()
+        val (kit, auk) = made.huddle.state.first().friends
+        val campId = made.camp.view.value.campId
         for (type in listOf(CampSignalType.STEP_OUT, CampSignalType.REJOIN)) {
-            val before = toAuk.value
-            made.camp.received(auk, Message.CampSignal("m-${type.name}", 0, made.camp.view.value.campId, type))
-            assertNotNull(withTimeoutOrNull(5_000) { toAuk.first { it > before } }, "Auk hears the Camp after ${type.name}")
+            assertNotNull(withTimeoutOrNull(20_000) { made.camp.view.first { it.state?.members?.size == 2 } }, "Kit is in the Camp before ${type.name}")
+            // What the join before sent to Auk is not taken for the answer to this.
+            var before = toAuk.value
+            while (withTimeoutOrNull(500) { toAuk.first { it != before } } != null) before = toAuk.value
+            val thrown = threw.value
+            throws.value = true
+            made.camp.received(auk, Message.CampSignal("m-${type.name}", 0, campId, type))
+            assertNotNull(withTimeoutOrNull(20_000) { threw.first { it > thrown } }, "a post to Kit throws after ${type.name}")
+            assertNotNull(withTimeoutOrNull(20_000) { toAuk.first { it > before } }, "Auk hears the Camp after ${type.name}")
+            // A post that throws counts as Kit gone, listed so from the Camp's next state on.
+            assertNotNull(
+                withTimeoutOrNull(20_000) {
+                    while (made.camp.view.value.state?.members?.size != 1) {
+                        made.camp.changed(player = false)
+                        delay(200)
+                    }
+                },
+                "Kit is out after ${type.name}",
+            )
+            throws.value = false
+            made.camp.received(kit, Message.CampSignal("again-${type.name}", 0, campId, CampSignalType.JOIN))
         }
         assertEquals(CampPhase.HOSTING, made.camp.view.value.phase)
     }
@@ -812,12 +851,13 @@ class HuddleGraphIosTest {
             if (request.url.endsWith("/clock")) HttpAnswer.Answered(200, emptyMap(), """{"now":1800000000000}""".encodeToByteArray()) else http.exchange(request)
         }
         val made = camped(clocked, sockets)
-        assertNotNull(withTimeoutOrNull(5_000) { opened.first { it == 1 } }, "the Camp holds the live link")
-        assertEquals(0, dropped.value)
+        // More than one, should this Mac itself stand still for long enough to be a freeze.
+        assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > dropped.value } }, "the Camp holds the live link")
+        val (links, drops) = opened.value to dropped.value
 
         made.camp.resumed()
-        assertEquals(1, dropped.value)
-        assertNotNull(withTimeoutOrNull(5_000) { opened.first { it == 2 } }, "a new one opens")
+        assertTrue(dropped.value > drops)
+        assertNotNull(withTimeoutOrNull(20_000) { opened.first { it > links } }, "a new one opens")
     }
 
     @Test

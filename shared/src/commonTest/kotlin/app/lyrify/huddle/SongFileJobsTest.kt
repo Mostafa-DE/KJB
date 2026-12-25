@@ -254,6 +254,47 @@ class SongFileJobsTest {
     }
 
     @Test
+    fun `an upload that had a place gives it back as a Camp comes to need it`() = runTest {
+        val ends = HashMap<String, CompletableDeferred<FileStep>>()
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
+            heard += fileId
+            CompletableDeferred<FileStep>().also { ends[fileId] = it }.await()
+        }
+        // As SongFiles asks for a Camp's new upload: as any other's first, then for the Camp.
+        jobs.send("camp")
+        assertEquals(listOf("camp"), heardSoFar())
+        jobs.send("camp", first = true)
+        for (file in 1..5) jobs.send("F$file")
+        assertEquals(listOf("F1", "F2", "F3"), heardSoFar(), "three beside it")
+        ends.getValue("camp").complete(FileStep.DONE)
+        assertEquals(emptyList(), heardSoFar(), "given back once")
+        ends.getValue("F1").complete(FileStep.DONE)
+        assertEquals(listOf("F4"), heardSoFar())
+    }
+
+    @Test
+    fun `an upload that waits for its place again as a Camp comes to need it takes none`() = runTest {
+        val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
+            heard += fileId
+            if (fileId == "camp") {
+                turn.leave()
+                delay(1_000)
+                turn.take()
+                heard += "goes on"
+            }
+            awaitCancellation()
+        }
+        jobs.send("camp")
+        for (file in 1..2) jobs.send("F$file")
+        assertEquals(listOf("camp", "F1", "F2"), heardSoFar())
+        jobs.send("camp", first = true)
+        advanceTimeBy(1_001)
+        assertEquals(listOf("goes on"), heardSoFar())
+        for (file in 3..4) jobs.send("F$file")
+        assertEquals(listOf("F3"), heardSoFar())
+    }
+
+    @Test
     fun `an upload a Camp needs stays past the line as it is tried again and as KJB asks for all of them`() = runTest {
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
             heard += fileId
