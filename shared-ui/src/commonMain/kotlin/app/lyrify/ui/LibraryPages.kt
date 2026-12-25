@@ -285,6 +285,7 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
     val actions = rememberSongActions()
+    var sharing by remember { mutableStateOf(false) }
     BackHandler(enabled = selection.active) { onChange(SongSelection()) }
     LaunchedEffect(list, loaded) { selection.within(list.takeIf { loaded }).let { if (it != selection) onChange(it) } }
     val bar: @Composable () -> Unit = {
@@ -303,11 +304,19 @@ fun SelectionHost(selection: SongSelection, list: List<Song>, loaded: Boolean, u
                 scope.launch { toasts.say(actions.favourite(refs, ui.playlists.favouriteSongs)) }
             },
             // The selection stays when nothing was shared (too many songs), so it can be made smaller.
+            // A tap while the songs' files are still looked up opens no second share sheet.
             onShare = {
-                scope.launch {
-                    val shared = graph.shareSheet.shareSongs(picked, ui::title)
-                    if (shared == Shared.Opened) onChange(SongSelection())
-                    toasts.say(shared)
+                if (!sharing) {
+                    sharing = true
+                    scope.launch {
+                        val shared = try {
+                            graph.shareSheet.shareSongs(picked, ui::title)
+                        } finally {
+                            sharing = false
+                        }
+                        if (shared == Shared.Opened) onChange(SongSelection())
+                        toasts.say(shared)
+                    }
                 }
             },
             onMore = { sheets.show(OpenSheet.More(refs)) },
