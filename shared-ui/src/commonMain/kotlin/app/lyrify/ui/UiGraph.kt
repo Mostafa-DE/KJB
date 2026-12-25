@@ -400,7 +400,7 @@ data class UiFeatures(
     val books: Boolean,
     /** New playlist: off on the iPhone till U4c brings its dialog. */
     val newPlaylists: Boolean,
-    /** Playlists written to files and read from them: off on the iPhone till U4k. */
+    /** Playlists written to files and read from them, and KJB's backups with the Huddle page's Backup passphrase: off on the iPhone till U4k. */
     val backupFiles: Boolean,
     /** What only Android's player does to the sound: Volume levelling, its boost and the Gapless playback switch. Off on the iPhone in release 1. */
     val playerSound: Boolean,
@@ -418,6 +418,10 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
+    /** Friends are told what you play ([Huddle.played], [Huddle.listening]): off on the iPhone, where nothing tells them yet. */
+    val sharePlays: Boolean,
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
+    val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide folder, whose way back is there: off on the iPhone till U4e's e-7. */
     val tools: Boolean,
 ) {

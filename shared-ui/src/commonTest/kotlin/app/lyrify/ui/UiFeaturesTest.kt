@@ -12,7 +12,7 @@ class UiFeaturesTest {
         lockLyrics = true, crossfade = true, tagEditing = true, coversTags = true, updates = true, trash = true, insights = true,
         huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = true, lyricsSearch = true, otherPlayers = true, songSheets = true, suggestions = true,
         books = true, newPlaylists = true, backupFiles = true, playerSound = true, mediaService = true, phoneAccess = true, crashReports = true,
-        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, tools = true,
+        lyricsLookup = true, selectLyrics = true, equalizer = true, outputPicker = true, sharePlays = true, wakesItself = true, tools = true,
     )
 
     private val playerRows = playerMenuRows(song = true, album = true, artist = true, tone = true, cut = true, bookmarks = true)
@@ -69,7 +69,7 @@ class UiFeaturesTest {
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = false, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
-            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, tools = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, sharePlays = false, wakesItself = false, tools = false,
         )
         assertEquals(DockTab.entries - DockTab.DOWNLOADS - DockTab.INSIGHTS - DockTab.BOOKS - DockTab.TOOLS, DockTab.entries.filter(none::offers))
         assertEquals(playerRows, playerRows.filter(on::offers))

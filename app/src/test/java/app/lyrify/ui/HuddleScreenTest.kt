@@ -806,7 +806,7 @@ class HuddleScreenTest {
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
+        val privacy = Regex("""<string name="huddle_privacy(?:_(?!title)\w+)?">([^<]*)</string>""").findAll(strings).joinToString(" ") { it.groupValues[1] }
         for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
             assertTrue(said, privacy.contains(said))
         }

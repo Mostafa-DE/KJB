@@ -1182,6 +1182,47 @@ class HuddleHostTest {
     }
 
     @Test
+    fun whatLeavesYourPhoneSaysEachThingOnlyWhereItIsTrue() {
+        var change by mutableStateOf<(UiFeatures) -> UiFeatures>({ it })
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val features get() = change(app.features) } }) { HuddlePage(onBack = {}) }
+        }
+        showing(sharedWords("huddle_paste"))
+        compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
+        compose.onNodeWithText(sharedWords("huddle_privacy_title")).performClick()
+        fun says(vararg parts: String) {
+            compose.waitForIdle()
+            compose.onNodeWithText(parts.joinToString(" ") { sharedWords("huddle_privacy$it") }).assertExists()
+        }
+        says("", "_plays", "_server", "_wake", "_camp", "_lyrics", "_invite")
+        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertExists()
+        change = { it.copy(sharePlays = false) }
+        says("", "_server", "_wake", "_camp", "_lyrics", "_invite")
+        change = { it.copy(wakesItself = false) }
+        says("", "_plays", "_server", "_wake_iphone", "_camp", "_lyrics", "_invite")
+        change = { it.copy(camp = false) }
+        says("", "_plays", "_server", "_wake", "_lyrics", "_invite")
+        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertDoesNotExist()
+    }
+
+    @Test
+    fun aPhoneWithNoBackupFileOffersNoBackupPassphrase() {
+        var backups by mutableStateOf(true)
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val features get() = app.features.copy(backupFiles = backups) } }) { HuddlePage(onBack = {}) }
+        }
+        showing(sharedWords("huddle_paste"))
+        compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
+        compose.onNodeWithText(sharedWords("huddle_passphrase_title")).assertExists()
+        backups = false
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("huddle_passphrase_title")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("huddle_privacy_title")).assertExists()
+    }
+
+    @Test
     fun theExamplePostcardSaysWhatItIsToTalkBack() {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
