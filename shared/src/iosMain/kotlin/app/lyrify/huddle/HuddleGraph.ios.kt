@@ -615,7 +615,7 @@ class IosHuddleGraph(
         // however busy the other threads are.
         scope.launch(Dispatchers.Main.immediate) { playing.collect { finishParts() } }
         scope.launch(Dispatchers.Main.immediate) { for (event in events) shared.onEvent(event) }
-        // A Camp behind the front held it, till it was over or a call outlived KJB's time.
+        // A Camp behind the front held it, till it was over or KJB went to sleep, in a call or silent.
         scope.launch(Dispatchers.Main.immediate) {
             socket?.held?.collect { held ->
                 if (!held) closeLink()
