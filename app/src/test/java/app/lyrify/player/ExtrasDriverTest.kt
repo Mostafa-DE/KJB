@@ -556,6 +556,64 @@ class ExtrasDriverTest {
     }
 
     @Test
+    fun `a song heard to its end before its place is read has no kept place any more, started again before that or after`() = runTest {
+        listOf<Run.() -> Unit>(
+            { start(short, natural = true) },
+            // The queue's end: paused there, then KJB waits at the first song.
+            {
+                pausedAt(long.durationMs)
+                start(short)
+            },
+            { pausedAt(long.durationMs - 5_000) },
+            // A lap of Repeat one leaves it kept, the end after it does not.
+            {
+                start(long, lap = true, natural = true)
+                start(short, natural = true)
+            },
+        ).forEachIndexed { at, ends ->
+            for (again in listOf(false, true)) {
+                val (run, disk) = drivingUnread(halfWay)
+                run.start(long)
+                run.driver.playingChanged(true)
+                run.ends()
+                if (again) {
+                    run.start(long)
+                    run.pausedAt(20_000)
+                    run.driver.playingChanged(true)
+                    run.port.positionMs = 60_000
+                }
+                read(run, disk)
+                assertEquals("$at, again $again", if (again) 20_000L else null, disk.stored.places[long.path])
+                if (!again) run.start(long)
+                assertEquals("$at, again $again", emptyList<Pair<Int, Long>>(), run.port.seeks)
+            }
+        }
+    }
+
+    @Test
+    fun `a song heard to its end while its place is still being read has none once it is`() = runTest {
+        val storage = object : SongStateStorage {
+            val read = CompletableDeferred<SongState>()
+            var stored: SongState? = null
+
+            override suspend fun load(): SongState = read.await()
+
+            override suspend fun save(state: SongState): Boolean = true.also { stored = state }
+        }
+        val port = FakeExtrasPort()
+        val extras = PlayerExtras(storage, backgroundScope)
+        val run = Run(port, MemoryStorage(), extras, ExtrasDriver(port, extras, songs::get) { RememberPlace.LONG_SONGS }, mutableListOf())
+        backgroundScope.launch { run.driver.run() }
+        runCurrent()
+        run.start(long)
+        run.start(short, natural = true)
+        storage.read.complete(halfWay)
+        runCurrent()
+        assertEquals(emptyMap<String, Long>(), extras.state.value.places)
+        assertEquals(emptyMap<String, Long>(), storage.stored?.places)
+    }
+
+    @Test
     fun `a song a Camp took over before its place is read is not moved, and its kept place stays`() = runTest {
         val camp = MutableStateFlow<Speed?>(null)
         val (run, disk) = drivingUnread(halfWay, camp)
@@ -600,6 +658,25 @@ class ExtrasDriverTest {
 
     @Test
     fun `a song started at its old path before the library found it moved goes on from the kept place too`() = runTest { movedUnread(long) }
+
+    @Test
+    fun `a song heard to its end by its old path or its new one has no place kept under the old one any more`() = runTest {
+        val moved = long.copy(song = movedFile.ref)
+        for (first in listOf(long, moved)) {
+            var now = first
+            val (run, disk) = drivingUnread(halfWay.copy(ids = mapOf(long.path to 101L))) { uid -> if (uid == long.uid) now else songs[uid] }
+            val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+            backgroundScope.launch { run.extras.followLibrary(library) }
+            run.start(first)
+            run.start(short, natural = true)
+            library.value = LibraryState.Ready(Library.of(listOf(movedFile), Settings()))
+            now = moved
+            read(run, disk)
+            assertEquals(first.path, emptyMap<String, Long>(), disk.stored.places)
+            run.start(moved)
+            assertEquals(first.path, emptyList<Pair<Int, Long>>(), run.port.seeks)
+        }
+    }
 
     /**
      * [kept] under [long]'s old path is read late, the library after it; the service hears of the library first, and its queue
