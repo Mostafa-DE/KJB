@@ -131,7 +131,7 @@ fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Mov
         val known = library()
         val made = change(queues)
         queues.asBook(made, known, books.state.value, now()).also { started ->
-            val part = playingBook(started.book.current, known)?.takeIf { started.book !== queues } ?: return@also
+            val part = playingBook(started.book.current, known)?.takeIf { made.book !== queues } ?: return@also
             // "Play from start" on the book's own queue means its start, also when the kept place is in that part.
             if (move == Move.START && started === made) books.chose(part.book) else books.tapped(part)
         }
