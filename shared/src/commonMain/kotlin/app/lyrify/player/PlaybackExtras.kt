@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -346,8 +346,8 @@ interface SongStateStorage {
 /**
  * The extras of the whole app, one per process (`PlayerGraph.extras`): the [state] kept in `song-state.json` (speeds, places,
  * bookmarks, the part repeating), the [sleep] timer, and what the service [said]. The player's sheets change them; the
- * service's drivers apply them to the player. Read from storage once ([ready]); every change is stored, none while the
- * file cannot be read: it is read again then, as the queues are. Main thread.
+ * service's drivers apply them to the player. Read from storage as the process starts ([ready]), or later when it
+ * could not be then ([readable]); every change is stored, none before it is read. Main thread.
  */
 class PlayerExtras(private val storage: SongStateStorage, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val _state = MutableStateFlow(SongState())
@@ -411,15 +411,16 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             read?.let { _state.value = it }
             readable = read != null
             // Listening before the changes that waited for the read come in.
-            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep(read) }
             _ready.value = true
             if (!refused) return@launch
-            val kept = ReadAgain().read(storage::load).let { if (played || loaded != null && loaded != it.part?.path) it.copy(part = null) else it }
-            launch(start = CoroutineStart.UNDISPATCHED) { keep() }
+            val stored = ReadAgain().read(storage::load)
+            val kept = if (played || loaded != null && loaded != stored.part?.path) stored.copy(part = null) else stored
             readable = true
             usualKept = kept.usual
             _state.value = _state.value.over(kept)
             late.value = true
+            keep(stored)
         }
     }
 
@@ -432,7 +433,8 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
         combine(libraries, late) { library, _ -> library }.collect { library -> change { it.followLibrary(library) } }
     }
 
-    private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
+    /** Writes the state whenever it is not as [read]: also at once, when a late read changed nothing in it but the file has less. */
+    private suspend fun keep(read: SongState) = _state.dropWhile { it == read }.collect { writing.withLock { storage.save(_state.value) } }
 
     /** [change] applied to the state; before it is read, once it is. */
     fun change(change: (SongState) -> SongState) {

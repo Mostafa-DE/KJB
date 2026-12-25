@@ -226,13 +226,20 @@ class PlayerCore(
             // The place first: [over] says the queue playing played now, which is newer than its place.
             val book = withPlace(before, live.value).over(kept, wall()).let { if (before.queues.any(copy)) it.withoutCopies(before) else it }
             // In the file first: both books count their ids from 1, so a place told of the new one must not meet the old one.
-            val written = book === kept || storage.saveBook(book)
+            var said = live.value
+            var written = book === kept || storage.saveBook(book)
             if (_book.value !== before) continue
             _book.value = book
             if (_repeat.value == Repeat.OFF) _repeat.value = repeat
             var last = book
-            // Not written, it is the run's all the same, and tried again at each change; till then no place is told.
-            if (!written) do last = _book.first { it !== last } while (!storage.saveBook(last))
+            // Not written, it is the run's all the same, and tried again at each change and each place said (a pause, a song's
+            // start, every 10 s while playing): one try for all said during the one before. Till then no place is told.
+            while (!written) {
+                combine(_book, live) { now, place -> now !== last || place != null && place !== said }.first { it }
+                last = _book.value
+                said = live.value
+                written = storage.saveBook(last)
+            }
             _stored.value = true
             setRepeat(_repeat.value)
             return keep(last)
