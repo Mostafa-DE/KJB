@@ -10,6 +10,7 @@ import app.lyrify.models.ModelState
 import app.lyrify.models.NpuChip
 import app.lyrify.models.NpuChips
 import app.lyrify.overnight.AiProgress
+import org.jetbrains.compose.resources.PluralStringResource
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -38,7 +39,7 @@ class ToolsRowsTest {
     @Test
     fun `the rows come in the prototype's order, Trash after Duplicates, Bookmarks after Tones, Settings last`() {
         assertEquals(listOf(Tool.CHECK, Tool.DUPLICATES, Tool.TRASH, Tool.TONES, Tool.BOOKMARKS, Tool.COVERS_TAGS, Tool.DOWNLOADS, Tool.AI, Tool.INSIGHTS, Tool.HUDDLE, Tool.SETTINGS), toolRows(0, DupesView.Loading, 0, 0, null, ai(), 0).map { it.tool })
-        val huddle = EntryRow(ToolLine.Count(R.plurals.huddle_friends, 2), badge = 1)
+        val huddle = EntryRow(EntryLine.Count(sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends"), 2), badge = 1)
         assertEquals(ToolRow(Tool.HUDDLE, huddle.line, badge = 1), toolRows(0, DupesView.Loading, 0, 0, null, ai(), 0, huddle = huddle).single { it.tool == Tool.HUDDLE })
     }
 

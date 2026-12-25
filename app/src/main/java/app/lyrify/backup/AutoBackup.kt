@@ -45,7 +45,7 @@ import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsSerializer
 import app.lyrify.library.PlaylistsState
-import app.lyrify.library.search.RecentSearchesStore
+import app.lyrify.library.search.RecentSearchesFile
 import app.lyrify.library.search.SearchGraph
 import app.lyrify.overnight.AiLyrics
 import app.lyrify.player.PlayerExtras
@@ -187,8 +187,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
-     * `queues.json` could not be read (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
-     * leaves the queues out rather than save none.
+     * `queues.json` could not be read, or not written since (PlayerCore.stored), or the queues started over from it
+     * ([startedOver]): a backup leaves the queues out rather than save none.
      */
     override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
@@ -198,8 +198,8 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The merge off the main thread ([app.lyrify.player.PlayerCore.changeNow]). False while `queues.json` could not be
-     * read (the change would live in memory only, and be lost), or when it was not written: the restore waits for the
-     * file, so the queues' note goes only once they are in it.
+     * read, or not written since (the change would live in memory only, and be lost), or when this was not written: the
+     * restore waits for the file, so the queues' note goes only once they are in it.
      */
     override suspend fun updateQueues(change: (QueueBook) -> QueueBook): Boolean = withContext(Dispatchers.Main) { PlayerGraph.core(app).changeNow(MERGE_TRIES, change = change) }
 
@@ -237,14 +237,14 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun updateSettings(change: (Settings) -> Settings): Boolean = Lyrify.settings(app).update(change)
 
-    /** Null while the queues could not be read, Repeat read with them, as [queues]. */
+    /** Null while the queues are unread, Repeat read with them, or not written after a late read, as [queues]. */
     override suspend fun repeat(): Repeat? = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
         core.repeat.value.takeIf { core.stored }
     }
 
-    /** False while the queues could not be read, as [updateQueues]. */
+    /** False while the queues are unread, or not written after a late read, as [updateQueues]. */
     override suspend fun replaceRepeat(repeat: Repeat): Boolean = withContext(Dispatchers.Main) {
         val core = PlayerGraph.core(app)
         core.ready.first { it }
@@ -294,7 +294,7 @@ class AppBackupStores(context: Context) : BackupStores {
 
     override suspend fun addKeptApart(pairs: Set<NamePair>): Boolean = TagsGraph.keptApart(app).addAll(pairs)
 
-    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesStore.NOTE) } }
+    override suspend fun searches(): List<String>? = SearchGraph.recent(app).let { recent -> recent.state.first { it != null }.takeIf { recent.readable && !startedOver(RecentSearchesFile.NOTE) } }
 
     override suspend fun addSearches(searches: List<String>): Boolean = SearchGraph.recent(app).addAll(searches)
 
@@ -374,7 +374,7 @@ class AppBackupStores(context: Context) : BackupStores {
         Section.DUPLICATES -> DuplicatesStore.NOTE
         Section.COVERS -> CoversTagsStore.NOTE
         Section.NAMES -> KeptApart.NOTE
-        Section.SEARCHES -> RecentSearchesStore.NOTE
+        Section.SEARCHES -> RecentSearchesFile.NOTE
         Section.DOWNLOADS -> DownloadsStore.NOTE
     }
 

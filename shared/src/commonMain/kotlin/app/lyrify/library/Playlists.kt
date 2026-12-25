@@ -5,7 +5,6 @@ package app.lyrify.library
 import app.lyrify.stats.PlaysQuery
 import app.lyrify.stats.SongPlays
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.serialization.json.JsonElement
 
 /** One of the user's playlists: its songs in the user's order, a song possibly twice. [id] never changes. */
@@ -14,7 +13,7 @@ data class Playlist(val id: String, val name: String, val songs: List<SongRef>, 
 /**
  * The user's playlists, in the order they were made, and Favourites: songs, and albums, artists, folders and playlists,
  * the latest added first. Songs are known by their path ([SongRef]); [Library.listed] finds them again. Stored by
- * `PlaylistsJson` (in :app) in `playlists.json`; every change gives a new state.
+ * [PlaylistsJson] in `playlists.json`; every change gives a new state.
  */
 data class PlaylistsState(
     val playlists: List<Playlist> = emptyList(),
@@ -29,6 +28,11 @@ data class PlaylistsState(
     val unknownPlaylists: List<JsonElement> = emptyList(),
     /** Favourite collections of a kind this version does not know, kept the same way. */
     val unknownCollections: List<JsonElement> = emptyList(),
+    /**
+     * False only for [UNREADABLE]: the file could not be read, so nothing is known of the playlists and hearts. What
+     * compares two states starts from a readable one, or every kept heart looks new. Never stored.
+     */
+    val readable: Boolean = true,
 ) {
     fun playlist(id: String): Playlist? = playlists.firstOrNull { it.id == id }
 
@@ -84,6 +88,11 @@ data class PlaylistsState(
     )
 
     private fun edit(id: String, change: (Playlist) -> Playlist): PlaylistsState = copy(playlists = playlists.map { if (it.id == id) change(it) else it })
+
+    companion object {
+        /** What stands in while the playlists file can't be read: no playlists and no hearts to show. */
+        val UNREADABLE: PlaylistsState = PlaylistsState(readable = false)
+    }
 }
 
 /**
@@ -111,9 +120,12 @@ private fun takeOne(copies: MutableMap<String, Int>, song: String): Boolean {
     return true
 }
 
-/** Playlists and Favourites: `playlists.json` in the app (PlaylistsRepository, in :app), a fake in other features' tests. */
+/** Playlists and Favourites: `playlists.json` in the app ([PlaylistsRepository]), a fake in other features' tests. */
 interface PlaylistStore : FavouritesPort {
-    /** The playlists and Favourites now and after every change; empty while the file cannot be read. */
+    /**
+     * The playlists and Favourites now and after every change. While the file can't be read, a new collector gets
+     * [PlaylistsState.UNREADABLE], which is empty, and one that has them keeps what it has.
+     */
     val state: Flow<PlaylistsState>
 
     /** A new playlist named [name] (trimmed) holding [songs]; null when the name is blank or it could not be stored. */
@@ -149,40 +161,11 @@ interface PlaylistStore : FavouritesPort {
     suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean
 
     /**
-     * A backup (backup/): the state as stored; null while the file cannot be read. After a start over it is the empty
-     * state: the backup leaves it out while the store's started-over note is there (AppBackupStores.playlists), which its
-     * writes keep.
+     * The state as stored, for a backup (backup/) and for a heart's Undo; null while the file cannot be read. After a
+     * start over it is the empty state: the backup leaves it out while the store's started-over note is there
+     * (AppBackupStores.playlists), which its writes keep.
      */
     suspend fun stored(): PlaylistsState?
-}
-
-/** No playlists and no Favourites, and nothing can be stored, as [NoFavourites]: the iPhone's until its own store. */
-object NoPlaylists : PlaylistStore, FavouritesPort by NoFavourites {
-    override val state: Flow<PlaylistsState> = flowOf(PlaylistsState())
-
-    override suspend fun create(name: String, songs: List<SongRef>): Playlist? = null
-
-    override suspend fun rename(id: String, name: String): Boolean = false
-
-    override suspend fun add(id: String, songs: List<SongRef>): Boolean = false
-
-    override suspend fun removeAt(id: String, positions: Set<Int>): Boolean = false
-
-    override suspend fun delete(id: String): Boolean = false
-
-    override suspend fun arrange(id: String, order: List<SongRef>): Boolean = false
-
-    override suspend fun arrangeFavourites(order: List<SongRef>): Boolean = false
-
-    override suspend fun put(playlist: Playlist): Boolean = false
-
-    override suspend fun edit(id: String, change: (Playlist) -> Playlist): Boolean = false
-
-    override suspend fun forget(paths: Set<String>): Boolean = false
-
-    override suspend fun update(change: (PlaylistsState) -> PlaylistsState): Boolean = false
-
-    override suspend fun stored(): PlaylistsState? = null
 }
 
 /** The Songs tab's "This month" run of its Recently added order: the last 30 days, today one of them. */

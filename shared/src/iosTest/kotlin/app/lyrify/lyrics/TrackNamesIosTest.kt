@@ -35,7 +35,7 @@ class TrackNamesIosTest {
 
     @Test
     fun whatStandsForARareLetterIsLettersAlone() {
-        assertTrue(Regex("""[\uA000-\uA43F]{6}""").matches(regexText("\uD840\uDC00\uD800\uDF30\uD87E\uDE1D")))
+        assertTrue(Regex("""[\uA000-\uA43F]{8}""").matches(regexText("\uD840\uDC00\uD800\uDF30\uD87E\uDE1D\uD81C\uDC00")))
         assertTrue(CharRange('\uA000', '\uA43F').all { Regex("""\p{L}""").matches(it.toString()) && it.isLetter() })
     }
 

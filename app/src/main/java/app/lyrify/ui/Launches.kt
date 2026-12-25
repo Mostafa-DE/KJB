@@ -15,6 +15,7 @@ import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.Invites
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.player.OpenedFiles
@@ -86,8 +87,7 @@ fun launchOf(intent: LaunchIntent, inviteHosts: Collection<String> = HuddleGraph
     Intent.ACTION_VIEW -> intent.data?.let { data ->
         when {
             openable(data) -> Launch.Open(listOf(data))
-            intent.type == null && INVITE_LINK.matchEntire(data)?.groupValues?.get(1)?.let { host -> inviteHosts.any { it.equals(host, ignoreCase = true) } } == true ->
-                Launch.Invite(data)
+            intent.type == null && Invites.opens(data, inviteHosts) -> Launch.Invite(data)
             else -> null
         }
     }
@@ -98,9 +98,6 @@ fun launchOf(intent: LaunchIntent, inviteHosts: Collection<String> = HuddleGraph
 }
 
 private fun openable(uri: String): Boolean = uri.startsWith("content://", ignoreCase = true)
-
-/** A Huddle invite link: https, its host, Huddle's path and a code after the `#` (huddle/Invites.kt). */
-private val INVITE_LINK = Regex("""https://([A-Za-z0-9.-]+)(?::443)?/i/?#[A-Za-z0-9_.-]+""")
 
 private fun audio(type: String?): Boolean = type != null && (type.startsWith("audio/", ignoreCase = true) || type.lowercase() in AUDIO_TYPES)
 

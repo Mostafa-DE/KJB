@@ -92,9 +92,11 @@ class Huddle(
     /** The open Camp this phone is in ([Camp.openCampId]), read for each now (cj1); none: no Camp. */
     private val openCamp: () -> String? = { null },
     /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
-    private val photos: HuddlePhotos,
+    val photos: HuddlePhotos,
     /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
     private val opens: (NowCover) -> Boolean,
+    /** The message an opened box holds; one it throws an [IllegalArgumentException] on counts as one that does not open. */
+    private val decode: (ByteArray) -> Message? = Messages::decode,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -1286,7 +1288,13 @@ class Huddle(
                     // Their newest profile not seen before, with its seq.
                     var profile: Pair<Long, Message.Profile>? = null
                     for (one in box) {
-                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
+                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let { plain ->
+                            try {
+                                decode(plain)
+                            } catch (_: IllegalArgumentException) {
+                                null
+                            }
+                        }
                         // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {
@@ -1463,7 +1471,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]).
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },

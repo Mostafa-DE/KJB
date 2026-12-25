@@ -211,7 +211,7 @@ class MemoryHuddle(initial: HuddleState = HuddleState()) : HuddleStorage {
     override val state: Flow<HuddleState> = flow {
         if (standIns > 0) {
             standIns--
-            emit(HuddleState())
+            emit(HuddleState(standIn = true))
         }
         emitAll(held)
     }

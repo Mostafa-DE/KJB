@@ -1,0 +1,288 @@
+package app.lyrify.ui
+
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextReplacement
+import app.lyrify.data.LedgerState
+import app.lyrify.models.NpuChips
+import app.lyrify.player.StartWhenConnected
+import app.lyrify.settings.AdvancedSettings
+import app.lyrify.settings.AudioSettings
+import app.lyrify.settings.DockTab
+import app.lyrify.settings.Levelling
+import app.lyrify.settings.LibrarySettings
+import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.LibraryTabSetting
+import app.lyrify.settings.NavSettings
+import app.lyrify.settings.Settings
+import app.lyrify.settings.SettingsSection
+import app.lyrify.settings.SettingsStore
+import app.lyrify.settings.SuggestionSettings
+import kotlinx.coroutines.flow.flowOf
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** Settings' page as each phone's KJB draws it: its rows in their order, those its features leave out, and what search finds. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], qualifiers = "w411dp-h9000dp")
+class SettingsPageTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    /** Everything that brings a row of its own is on, and every section open. */
+    private val all = Settings(
+        audio = AudioSettings(levelling = Levelling.AUTO, crossfadeSeconds = 4),
+        suggestions = SuggestionSettings(weeklyMix = true),
+        advanced = AdvancedSettings(levellingBoostDb = 3),
+        nav = NavSettings(settingsSections = SettingsSection.entries.associateWith { true }),
+    )
+
+    @Test
+    fun `Settings draws each of its rows once, in the order of its items and under its section, and search finds the same rows`() {
+        show(tour = Tour()) { AndroidPage(all) }
+        compose.onNodeWithText("Advanced").performClick()
+        assertEquals(rows - listOfNotNull(SettingItem.AUTOSTART.takeUnless { StartWhenConnected.supported(compose.activity) }).toSet(), drawn())
+        assertUnderTheirSections()
+        compose.onNodeWithText("50% heard").assertExists()
+        compose.onNodeWithText("+3 dB").assertExists()
+        // A title no other row has a word of in its title, line or section, so each search finds its own row.
+        for (item in listOf(SettingItem.HEADSET, SettingItem.CRASHES, SettingItem.AI_DOWNLOAD, SettingItem.BOOST, SettingItem.ALBUMS_GAPLESS, SettingItem.WEEKLY_DAY)) {
+            search(sharedWords(item.title))
+            assertTrue(item.name, item in drawn())
+        }
+    }
+
+    @Test
+    fun `without a tour to show, What's new comes first in About`() {
+        show { AndroidPage(all) }
+        assertFalse(SettingItem.TOUR in drawn())
+        assertEquals(SettingItem.WHATS_NEW, drawn().first { it.section == SettingsSection.ABOUT })
+    }
+
+    @Test
+    fun `Levelling boost, Keep albums gapless and the mix's day and note are there only while what they set is on`() {
+        val off = all.copy(audio = AudioSettings(levelling = Levelling.OFF), suggestions = SuggestionSettings(weeklyMix = false))
+        show(stored = off) { AndroidPage(off) }
+        compose.onNodeWithText("Advanced").performClick()
+        val waiting = listOf(SettingItem.BOOST, SettingItem.ALBUMS_GAPLESS, SettingItem.WEEKLY_DAY, SettingItem.WEEKLY_NOTIFY)
+        assertEquals(emptyList<SettingItem>(), drawn().filter { it in waiting })
+        assertTrue(SettingItem.OFFLOAD in drawn())
+        for (item in waiting) {
+            search(sharedWords(item.title))
+            assertFalse(item.name, item in drawn())
+        }
+    }
+
+    @Test
+    fun `the iPhone's Settings has only what its KJB does, and search finds nothing else`() {
+        show(iphone) { IphonePage(all) }
+        assertEquals(
+            listOf(
+                SettingItem.CLIPS,
+                SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
+                SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
+            ),
+            drawn(),
+        )
+        assertUnderTheirSections()
+        val sections = SettingsSection.entries.filter { compose.onAllNodesWithText(sharedWords(it.title)).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf(SettingsSection.PLAYBACK, SettingsSection.LIBRARY, SettingsSection.DISPLAY, SettingsSection.ABOUT), sections)
+        compose.onNodeWithText("Advanced").assertDoesNotExist()
+        compose.onNodeWithText("Version 1.0").assertExists()
+        for (item in SettingItem.entries - drawn().toSet() - SettingItem.BAR_HIDE) {
+            search(sharedWords(item.title))
+            assertFalse(item.name, item in drawn())
+        }
+        search(sharedWords(SettingItem.BAR_HIDE.title))
+        assertTrue(SettingItem.BAR_HIDE in drawn())
+        search("crash")
+        compose.onNodeWithText("No setting matches").assertExists()
+    }
+
+    @Test
+    fun `once the iPhone's player is in, what it plays by has its rows, Advanced among them`() {
+        show(iphone.copy(player = true)) { IphonePage(all) }
+        compose.onNodeWithText("Advanced").performClick()
+        val added = listOf(SettingItem.REMEMBER, SettingItem.SKIPS, SettingItem.LEVELLING, SettingItem.GAPLESS, SettingItem.BOOST)
+        assertEquals(added, drawn().filter { it in added })
+        assertFalse(SettingItem.NOTIFICATION_BUTTONS in drawn())
+    }
+
+    @Test
+    fun `once the iPhone has friends' song files, Huddle's rows for them are there and found, before its song picker is`() {
+        show(iphone.copy(songFiles = true, sendSongs = false)) { IphonePage(all) }
+        val added = listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK)
+        assertEquals(added, drawn().filter { it.section == SettingsSection.HUDDLE })
+        assertUnderTheirSections()
+        search(sharedWords(SettingItem.HUDDLE_WIFI.title))
+        assertTrue(SettingItem.HUDDLE_WIFI in drawn())
+    }
+
+    // Display is the iPhone's third section and Android's fourth: from the top it is off the page, and the ones after it fill the page.
+    @Test
+    @Config(qualifiers = "w411dp-h400dp")
+    fun `a link to a section starts at it, past the ones this phone has none of`() {
+        show(iphone) { IphonePage(all, SettingsSection.DISPLAY) }
+        compose.onNodeWithText(sharedWords(SettingsSection.DISPLAY.title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).assertIsNotDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h400dp")
+    fun `a row search found is gone to, past the sections this phone has none of`() {
+        show(iphone) { IphonePage(all) }
+        search("pure black")
+        compose.onNodeWithText(sharedWords(SettingItem.PURE_BLACK.title)).performClick()
+        compose.onNodeWithText(sharedWords(SettingItem.PURE_BLACK.title)).assertIsDisplayed()
+        // The search is over: the row above it on the page, which it did not find.
+        compose.onNodeWithText(sharedWords(SettingItem.THEME.title)).assertIsDisplayed()
+        compose.onNodeWithText(sharedWords(SettingsSection.PLAYBACK.title)).assertIsNotDisplayed()
+    }
+
+    @Test
+    fun `the bottom bar's page lists the tabs this phone's KJB has, and no other`() {
+        // The phone has Downloads and a book, so only what its KJB does keeps their tabs out.
+        show(iphone) {
+            CompositionLocalProvider(LocalDockBar provides DockBar(offered = DockOffers(downloads = true, books = true))) { BottomBarScreen(Settings(), onChange = {}) {} }
+        }
+        val listed = DockTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.label)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(setOf(DockTab.LIBRARY, DockTab.PLAYLISTS, DockTab.SEARCH, DockTab.QUEUES, DockTab.FAVOURITES, DockTab.HUDDLE), listed.toSet())
+    }
+
+    @Test
+    fun `the bottom bar's page lists Tools on Android, whose KJB has it`() {
+        show { BottomBarScreen(Settings(), onChange = {}) {} }
+        compose.onNode(hasText(sharedWords(DockTab.TOOLS.label)) and isToggleable()).assertExists()
+    }
+
+    @Test
+    fun `Library tabs counts, lists and guards only the tabs this phone's KJB has, and moves a tab past one it has none of`() {
+        val tabs = listOf(LibraryTab.SONGS, LibraryTab.BOOKS, LibraryTab.ALBUMS, LibraryTab.GENRES).map { LibraryTabSetting(it, shown = it != LibraryTab.GENRES) }
+        var settings by mutableStateOf(all.copy(library = LibrarySettings(tabs = tabs)))
+        var page by mutableStateOf(false)
+        show(iphone) { if (page) LibraryTabsScreen(settings, { settings = it(settings) }) {} else IphonePage(settings) }
+        compose.onNodeWithText("2 shown").assertExists()
+        page = true
+        fun move(words: String) = compose.onNodeWithContentDescription(sharedWords(words, sharedWords(LibraryTab.SONGS.words))).performClick().also { compose.waitForIdle() }
+        fun tab(tab: LibraryTab) = compose.onNode(hasText(sharedWords(tab.words)) and isToggleable())
+        tab(LibraryTab.BOOKS).assertDoesNotExist()
+        move("set_tab_down")
+        assertEquals(listOf(LibraryTab.ALBUMS, LibraryTab.BOOKS, LibraryTab.SONGS, LibraryTab.GENRES), settings.library.tabs.map { it.tab })
+        move("set_tab_up")
+        assertEquals(listOf(LibraryTab.SONGS, LibraryTab.BOOKS, LibraryTab.ALBUMS, LibraryTab.GENRES), settings.library.tabs.map { it.tab })
+        tab(LibraryTab.SONGS).assertIsEnabled().performClick()
+        tab(LibraryTab.ALBUMS).assertIsNotEnabled()
+        assertTrue(settings.library.tabs.single { it.tab == LibraryTab.BOOKS }.shown)
+    }
+
+    @Test
+    fun `Library tabs lists Books on Android, whose KJB has them`() {
+        show { LibraryTabsScreen(Settings(), onChange = {}) {} }
+        assertEquals(LibraryTab.entries, LibraryTab.entries.filter { compose.onAllNodes(hasText(sharedWords(it.words)) and isToggleable()).fetchSemanticsNodes().isNotEmpty() })
+    }
+
+    private val rows = SettingItem.entries.filter { it.page == null }
+
+    /** The iPhone's features, read from UiGraph.ios.kt, which no test here compiles: a feature it gets brings its rows here. */
+    private val iphone: UiFeatures by lazy {
+        val source = File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText().substringAfter("UiFeatures = UiFeatures(").substringBefore("\n    )")
+        fun flags(text: String) = Regex("""(\w+) ?= ?(true|false)""").findAll(text).associate { it.groupValues[1] to it.groupValues[2].toBoolean() }
+        val given = UiFeatures::class.java.declaredFields.filter { it.type == Boolean::class.javaPrimitiveType }.map { flags(source).getValue(it.name) }
+        val features = UiFeatures::class.java.declaredConstructors.single { it.parameterCount == given.size }.newInstance(*given.toTypedArray()) as UiFeatures
+        features.also { assertEquals(flags(source), flags(it.toString())) }
+    }
+
+    /** The rows on the page or found, top to bottom, each by its title, with its place down the page. */
+    private fun places(): List<Pair<SettingItem, Float>> = SettingItem.entries.flatMap { item ->
+        val title = sharedWords(item.title)
+        compose.onAllNodes(hasText(title)).fetchSemanticsNodes()
+            .filter { it.config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text == title }
+            .map { item to it.positionInRoot.y }
+    }.sortedBy { it.second }
+
+    private fun drawn(): List<SettingItem> = places().map { it.first }
+
+    /** The title above each row is its section's; the rows of no section are Advanced's. */
+    private fun assertUnderTheirSections() {
+        val titles: List<Pair<SettingsSection?, Float>> = SettingsSection.entries.flatMap { section ->
+            compose.onAllNodes(hasText(sharedWords(section.title)) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).fetchSemanticsNodes().map { section to it.positionInRoot.y }
+        } + compose.onAllNodesWithText("Advanced").fetchSemanticsNodes().map { null to it.positionInRoot.y }
+        for ((item, y) in places()) assertEquals(item.name, item.section, titles.last { it.second < y }.first)
+    }
+
+    private fun search(words: String) = compose.onNode(hasSetTextAction()).performTextReplacement(words)
+
+    /** The page on a phone whose KJB [has] these features. [stored] is what the page is given: Suggestions reads the store itself. */
+    private fun show(has: UiFeatures = uiGraph.features, stored: Settings = all, tour: Tour? = null, page: @Composable () -> Unit) {
+        val graph = object : UiGraph by uiGraph {
+            override val features = has
+            override val settings = object : SettingsStore {
+                override val settings = flowOf(stored)
+                override suspend fun update(change: (Settings) -> Settings): Boolean = true
+            }
+        }
+        compose.setContent {
+            CompositionLocalProvider(
+                LocalUiGraph provides graph,
+                LocalTour provides tour,
+                LocalNavigator provides remember { Navigator(NavState.start(DockTab.TOOLS)) },
+                LocalToasts provides remember { ToastState() },
+                LocalLedger provides remember { mutableStateOf(LedgerState()) },
+            ) { LyrifyTheme { page() } }
+        }
+    }
+
+    @Composable
+    private fun AndroidPage(settings: Settings) = AndroidSettingsScreen(
+        settings = settings,
+        onChange = {},
+        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+        ai = AiState(NpuChips.ALL.first(), newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+        aiActions = AiActions({}, {}, {}, {}, { "" }),
+        backup = BackupActions({}, {}, {}, {}, lost = false, startFresh = {}),
+        versionName = "4.6",
+        onOpen = {},
+        onBack = {},
+    )
+
+    /** As the iPhone's root draws it: no row or section of its own, and What's new, the tour and the licences not there yet. */
+    @Composable
+    private fun IphonePage(settings: Settings, section: SettingsSection? = null) = SettingsScreen(
+        settings = settings,
+        onChange = {},
+        versionName = "1.0",
+        missing = setOf(SettingItem.TOUR, SettingItem.WHATS_NEW, SettingItem.LICENCES),
+        onOpen = {},
+        section = section,
+        phoneSection = { at, _ -> error("$at is not the iPhone's") },
+        phoneRow = { item, _ -> error("$item is not the iPhone's") },
+        onBack = {},
+    )
+}

@@ -43,7 +43,7 @@ class DownloadsRowTest {
         val rows = downloads.substringAfter("private fun DownloadsSettings(").substringBefore("/** A Settings row that opens a sheet").replace(Regex("\\s+"), " ")
         assertTrue(rows.contains("SettingValueRow(SettingItem.DL_UPDATE, update) { if (addon?.state == AddonState.Missing) { onOpen(Page.Downloads) } else if (!updating) {"))
         assertTrue(downloads.contains("DownloadsSettings(scope, updating, onOpen) { updating = it }"))
-        assertTrue(File("src/main/java/app/lyrify/ui/SettingsScreen.kt").readText().contains("downloadsSettings(sections, onOpen)"))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText().contains("DownloadsSection(sections, onOpen)"))
     }
 
     @Test

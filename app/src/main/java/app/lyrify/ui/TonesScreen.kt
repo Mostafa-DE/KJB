@@ -10,8 +10,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,7 +31,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
@@ -45,7 +42,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.R
-import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.tones.ActiveDefaults
 import app.lyrify.tones.AndroidSystemSounds
@@ -62,10 +58,6 @@ import app.lyrify.tones.TonesState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-
-/** The Songs list in picker mode: a tap picks the song ([onPick]); [label] is what TalkBack says a tap does. */
-@Immutable
-data class SongPicker(@StringRes val label: Int, val onPick: (LedgerEntry) -> Unit)
 
 @StringRes
 fun kindLabel(kind: ToneKind): Int = when (kind) {
@@ -428,44 +420,6 @@ private fun DefaultPill(kind: ToneKind) {
     }
 }
 
-/** The song picker: the Songs list with its search, filters and covers, full screen; a tap picks the song (a tone's, a song for a friend). */
-@Composable
-internal fun SongPickerScreen(ledger: LedgerState, onDismiss: () -> Unit, onPick: (LedgerEntry) -> Unit) {
-    FullScreen(onDismiss) {
-        var query by rememberSaveable(stateSaver = SongQuery.Saver) { mutableStateOf(SongQuery()) }
-        val focus = remember { FocusRequester() }
-        // The song sheet never opens in picker mode, so nothing is ever removed from here.
-        val removal = remember { RemovalState(leftOnDisk = { emptySet() }) {} }
-        Column(Modifier.fillMaxSize()) {
-            SongSearchBar(
-                query,
-                { query = it },
-                focus,
-                onSettings = null,
-                navigation = { ChromeIconButton(R.drawable.ic_arrow_back, stringResource(R.string.tones_back), onDismiss) },
-            )
-            Box(Modifier.weight(1f)) {
-                SongsScreen(
-                    ledger = ledger,
-                    query = query,
-                    onQuery = { query = it },
-                    timing = PlainTiming.AI_OFF,
-                    removal = removal,
-                    retrying = false,
-                    connected = true,
-                    reselect = 0,
-                    onRetryFailed = {},
-                    onPickLyrics = {},
-                    banner = {},
-                    picker = SongPicker(R.string.tones_choose_song, onPick),
-                )
-            }
-            // Messages float over the end of the list, above the keyboard.
-            ToastSlot(Modifier.navigationBarsPadding().imePadding().padding(horizontal = ScreenPadding), padding = PaddingValues(bottom = 12.dp))
-        }
-    }
-}
-
 /** The set-default sheet: its title, its sentence with the tone's name, and its dismiss and button side by side. */
 @Composable
 private fun DefaultSheetView(sheet: DefaultSheet, tone: SavedTone, onAction: (SheetAction) -> Unit, onDismiss: () -> Unit) {
@@ -473,6 +427,7 @@ private fun DefaultSheetView(sheet: DefaultSheet, tone: SavedTone, onAction: (Sh
     LyrifySheet(
         onDismiss = onDismiss,
         spacing = 12.dp,
+        room = false,
         footer = {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 LyrifyButton(stringResource(copy.dismiss), onClick = onDismiss, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY)

@@ -17,8 +17,8 @@ const SECURITY_HEADERS = {
   "X-Frame-Options": "DENY",
 }
 
-// Railway's health check, and the App Links verifiers (Google's, and every phone at install), are never limited.
-const UNLIMITED_PATHS = new Set(["/health", "/.well-known/assetlinks.json"])
+// Railway's health check, and the link verifiers (Google's and Apple's, and every phone at install), are never limited.
+const UNLIMITED_PATHS = new Set(["/health", "/.well-known/assetlinks.json", "/.well-known/apple-app-site-association"])
 
 async function cleanUp() {
   try {

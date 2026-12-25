@@ -1,10 +1,15 @@
 package app.lyrify.ui
 
+import androidx.compose.animation.core.SeekableTransitionState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -21,6 +26,7 @@ import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.NowCover
+import app.lyrify.settings.DockTab
 import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
 import platform.Foundation.NSNotificationCenter
@@ -119,6 +125,55 @@ class PlatformUiIosTest {
         back.backCompleted()
         waitForIdle()
         assertEquals(listOf("cancelled", "outer back"), ends)
+    }
+
+    /** U2b council r1 N10, on the iPhone's first shell with pages: what is left of the swipe is a back for no one under it. */
+    @Test
+    fun `a swipe begun on a leaf that leaves mid-swipe commits no back on the shell's views or pages under it`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var leaf by mutableStateOf(false)
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, LocalNavigator provides nav) {
+                val pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+                val swipe = remember { BackSwipe() }
+                PagesBack(nav, pages, swipe, reduced = true)
+                PageLayers(pages, swipe, rtl = false, reduced = true) { Box(Modifier.fillMaxSize()) }
+                ViewsBack(nav, swipe, reduced = true)
+                if (leaf) PredictiveBack { events -> events.collect {} }
+            }
+        }
+        runOnUiThread {
+            nav.open(Page.Huddle())
+            nav.show(FullScreen.FullLyrics)
+        }
+        waitForIdle()
+        // The leaf comes over the view's Back, as a view's own sheet does, and leaves as the swipe on it is under way.
+        fun leftMidSwipe() {
+            leaf = true
+            waitForIdle()
+            swipe(back, NavigationEvent.EDGE_LEFT)
+            leaf = false
+            waitForIdle()
+            back.backCompleted()
+            waitForIdle()
+        }
+        fun pressBack() {
+            back.backCompleted()
+            waitForIdle()
+        }
+
+        leftMidSwipe()
+        assertEquals(listOf<FullScreen>(FullScreen.FullLyrics), nav.state.views)
+        pressBack()
+        assertEquals(emptyList<FullScreen>(), nav.state.views)
+        leftMidSwipe()
+        assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
+        pressBack()
+        assertEquals(emptyList<Page>(), nav.state.pages)
     }
 
     @Test

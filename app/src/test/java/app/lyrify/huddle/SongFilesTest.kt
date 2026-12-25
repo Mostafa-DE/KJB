@@ -2390,7 +2390,7 @@ class SongFilesTest {
                     assertEquals(case, own?.path ?: receiver.phone.saves.single(), row?.saved)
 
                     // The next start: the job that gives that token back (on any network), as the job runs it.
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
                     receiver.phone.receives.clear()
                     val next = receiver.files(scope, windowRecords = 8).also { it.start() }
                     assertTrue(case, camp.fileId to false in receiver.phone.receives)
@@ -2445,7 +2445,7 @@ class SongFilesTest {
                     assertEquals(case, "t-card", row?.file?.token)
                     assertEquals(case, own?.path ?: receiver.phone.saves.single(), row?.saved)
 
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
                     receiver.phone.receives.clear()
                     val next = receiver.files(scope, windowRecords = 8).also { it.start() }
                     assertTrue(case, camp.fileId to false in receiver.phone.receives)
@@ -2614,7 +2614,7 @@ class SongFilesTest {
                     }
                     runCatching { files.decline(fileId) }
                     server.afterAck = { true }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     val next = receiver.files(scope).also { it.start() }
                     assertNull("$how: No thanks stands", next.incoming.value[fileId])
@@ -2646,7 +2646,7 @@ class SongFilesTest {
                     runCatching { files.decline(camp.fileId) }
                     withTimeoutOrNull(10_000) { missed.await() }
                     assertNull(how, files.incoming.value.getValue(camp.fileId).card)
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     receiver.files(scope, windowRecords = 8).start()
                     assertTrue(how, "t-card" in server.ackTokens)
@@ -2679,13 +2679,13 @@ class SongFilesTest {
                     files.putIncoming(listOf(IncomingFile(camp.fileId, null, lantern, camp.copy(token = "t-camp"), at = 900, temporary = true, card = card)))
                     val missed = server.missAck("t-camp", stopped = how == "stopped")
                     if (at == "start") {
-                        run.cancel()
+                        run.coroutineContext.job.cancelAndJoin()
                         runCatching { receiver.files(scope, windowRecords = 8).start() }
                     } else {
                         files.ended()
                     }
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     val next = receiver.files(scope, windowRecords = 8).also { it.start() }
                     assertEquals(case, FileStage.HELD, next.incoming.value.getValue(camp.fileId).stage)
@@ -2715,7 +2715,7 @@ class SongFilesTest {
                     val missed = server.missAck("t-old", stopped = how == "stopped")
                     files.fetch(camp.copy(token = "t-new"), CampFetch.KEEP)
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     receiver.files(scope, windowRecords = 8).start()
                     assertTrue(how, "t-old" in server.ackTokens)
@@ -2749,7 +2749,7 @@ class SongFilesTest {
                     val missed = server.missAck(dropped, stopped = how == "stopped")
                     runCatching { files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file?.copy(token = "t-again")))) }
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     receiver.files(scope).start()
                     assertTrue(case, dropped in server.ackTokens)
@@ -2780,7 +2780,7 @@ class SongFilesTest {
                     val missed = server.missAck(checkNotNull(file.token), stopped = how == "stopped")
                     files.played(file.hash)
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     receiver.files(scope, windowRecords = 8).start()
                     assertTrue(how, file.token in server.ackTokens)
@@ -2817,7 +2817,7 @@ class SongFilesTest {
                     val missed = server.missAck("t-card2", stopped = true)
                     files.fetch(camp.copy(token = "t-camp"), CampFetch.KEEP)
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
 
                     val next = receiver.files(scope, windowRecords = 8).also { it.start() }
                     assertEquals(where, "t-card2", next.incoming.value.getValue(camp.fileId).file.token)
@@ -2914,7 +2914,7 @@ class SongFilesTest {
                         while (mark.exists()) delay(10)
                         files
                     } else {
-                        run.cancel()
+                        run.coroutineContext.job.cancelAndJoin()
                         receiver.files(scope, windowRecords = 8).also { it.start() }
                     }
                     val fetched = kind != "neither"
@@ -2947,7 +2947,7 @@ class SongFilesTest {
                     val missed = server.missAck("t-again", stopped = false)
                     files.received(juniper, Message.Share("m2", 3_000, card.copy(file = card.file?.copy(token = "t-again"))))
                     withTimeoutOrNull(10_000) { missed.await() }
-                    run.cancel()
+                    run.coroutineContext.job.cancelAndJoin()
                     if (kind == "ended on the server") server.expire() else now = checkNotNull(card.file).expiresAt + 1
                     val acks = { server.calls.count { it == "ack $fileId" } }
                     val before = acks()
@@ -3638,7 +3638,7 @@ class SongFilesTest {
                         files.played(file.hash)
                         withTimeoutOrNull(10_000) { while (receiver.owed().isNotEmpty()) delay(10) }
                     } else {
-                        run.cancel()
+                        run.coroutineContext.job.cancelAndJoin()
                         receiver.files(scope, windowRecords = 8).start()
                     }
                     assertTrue("$kind: given back", file.token in server.ackTokens)
@@ -6138,12 +6138,12 @@ class SongFilesTest {
             val lrc = File(LrcFormat.sidecarPath(copy)!!)
             assertEquals(lyrics.lrc, lrc.readText())
             // The lyrics panel reads it: synced lines, as the sender's phone shows them.
-            assertEquals(PanelLyrics.Synced(LrcFormat.parseLrclib(lyrics.lrc)), songLyrics(copy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertEquals(PanelLyrics.Synced(LrcFormat.parseLrclib(lyrics.lrc)), songLyrics(copy, null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
             // One without lyrics, or a song file not here: none, never still to find, as no lookup is made for them.
             val bareCopy = files.incoming.value.getValue(bare.fileId).saved!!
             assertFalse(File(LrcFormat.sidecarPath(bareCopy)!!).exists())
-            assertEquals(PanelLyrics.None, songLyrics(bareCopy, null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
-            assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, looked = false))
+            assertEquals(PanelLyrics.None, songLyrics(bareCopy, null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
+            assertEquals(PanelLyrics.None, songLyrics("kjbfile://${bare.fileId}", null, false, lrc = { readLrc(it) }, plain = { null }, tags = { null }, looked = false))
             assertTrue("a temporary copy is no song of the library", receiver.phone.pipeline.isEmpty())
 
             // Save: the song kept, its lyrics handed on once the book says it is kept (changed on purpose, council: none beside
@@ -6326,11 +6326,14 @@ class SongFilesTest {
         val part = File(receiver.dir.apply { mkdirs() }, "$fileId.mp3").apply { writeBytes(ByteArray(10)) }
 
         // Not readable now (an I/O error): left as it is, its part too, and a change meanwhile writes nothing over it.
-        assertTrue(book.setReadable(false))
-        val unread = receiver.files(backgroundScope)
+        assertTrue("the book made unreadable", book.setReadable(false))
+        val run = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        val unread = receiver.files(run)
         unread.start()
-        unread.getCopy(juniper.id, lantern)
-        assertTrue(book.setReadable(true))
+        assertFalse("no ask kept over it", unread.getCopy(juniper.id, lantern))
+        // KJB has one SongFiles: this one reads the book again till it can, so it ends before the next.
+        run.coroutineContext.job.cancelAndJoin()
+        assertTrue("the book made readable again", book.setReadable(true))
         assertTrue("its part stays", part.isFile)
         assertArrayEquals("nothing written over it", bytes, book.readBytes())
         assertEquals("readable again: the song is there as it was", FileStage.WAITING, receiver.files(backgroundScope).also { it.start() }.incoming.value.getValue(fileId).stage)
@@ -6338,11 +6341,11 @@ class SongFilesTest {
         // Not a book at all: its bytes kept aside as they were, then a new book, so song files work again.
         book.writeText("{ not a book")
         receiver.files(backgroundScope).start()
-        assertEquals("{ not a book", receiver.root.listFiles().orEmpty().single { it.name.startsWith("huddle-files-corrupt-") }.readText())
+        assertEquals("its bytes kept aside", "{ not a book", receiver.root.listFiles().orEmpty().single { it.name.startsWith("huddle-files-corrupt-") }.readText())
         // Grok's review: the new book is on the disk at once, not only in memory over a file still unreadable.
-        assertFalse(book.readText().contains("not a book"))
-        assertTrue(receiver.files(backgroundScope).getCopy(juniper.id, lantern))
-        assertEquals(juniper.id, receiver.files(backgroundScope).also { it.start() }.wants.value.single().friendId)
+        assertFalse("a new book on the disk", book.readText().contains("not a book"))
+        assertTrue("an ask kept in the new book", receiver.files(backgroundScope).getCopy(juniper.id, lantern))
+        assertEquals("and there at the next start", juniper.id, receiver.files(backgroundScope).also { it.start() }.wants.value.single().friendId)
     }
 
     @Test
@@ -6401,10 +6404,10 @@ class SongFilesTest {
         val fileId = server.files.keys.single()
         val receiver = Side("receiver", server, listOf(juniper))
         receiver.files(backgroundScope).received(juniper, Message.Share("m1", 2_000, Card(CardKind.SONG, listOf(lantern), file = SongFile("h-lantern", "mp3", fileId, host, 300_000, 1, 9_999_999, "key", "token"))))
-        for (side in listOf(sender, receiver)) assertTrue(File(side.root, "huddle-files.json").setReadable(false))
-        assertEquals(FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
-        assertEquals(FileStep.RETRY, receiver.files(backgroundScope).receive(fileId))
-        for (side in listOf(sender, receiver)) assertTrue(File(side.root, "huddle-files.json").setReadable(true))
+        for (side in listOf(sender, receiver)) assertTrue("the book made unreadable", File(side.root, "huddle-files.json").setReadable(false))
+        assertEquals("the upload", FileStep.RETRY, sender.files(backgroundScope).upload(fileId))
+        assertEquals("the download", FileStep.RETRY, receiver.files(backgroundScope).receive(fileId))
+        for (side in listOf(sender, receiver)) assertTrue("the book made readable again", File(side.root, "huddle-files.json").setReadable(true))
     }
 
     @Test

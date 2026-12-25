@@ -2,7 +2,6 @@ package app.lyrify.backup
 
 import app.lyrify.audio.EqProfiles
 import app.lyrify.books.BookEntry
-import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.folderBookAlbum
@@ -783,18 +782,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
                 val played = entry.lastPlayedAt ?: return@mapNotNull null
                 if (played > (mine.lastPlayedAt ?: Long.MIN_VALUE)) entry.copy(chapters = mine.chapters, chaptersStamp = mine.chaptersStamp) else null
             }
-            val marks = now.marks
-            val songs = marks.songs + marks.notSongs
-            val folders = marks.folders + marks.notFolders
-            return BookState(
-                BookState.keepNewest(now.books + newer.associateBy { it.id }),
-                BookMarks(
-                    songs = marks.songs + (restored.marks.songs - songs),
-                    folders = marks.folders + (restored.marks.folders - folders),
-                    notSongs = marks.notSongs + (restored.marks.notSongs - songs),
-                    notFolders = marks.notFolders + (restored.marks.notFolders - folders),
-                ),
-            )
+            return BookState(BookState.keepNewest(now.books + newer.associateBy { it.id }), now.marks.over(restored.marks))
         }
     }
 }

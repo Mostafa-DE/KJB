@@ -71,6 +71,22 @@ class InvitesTest {
     }
 
     @Test
+    fun `a phone opens an invite's link alone on one of the hosts with a code and one cut short too`() {
+        val link = Invites.link(railway, invite().second, random)
+        listOf(link, link.dropLast(4), link.replace(railway, domain.uppercase()), "https://$railway:443/i/#AQ").forEach { assertTrue(Invites.opens(it, hosts), it) }
+        listOf(
+            link.replace(railway, "huddle.example.net"),
+            link.replace("https://", "http://"),
+            "https://$railway/i",
+            "https://$railway/i#",
+            "https://$railway/health#AQ",
+            "Join me: $link",
+            link.substringAfter('#'),
+            "",
+        ).forEach { assertFalse(Invites.opens(it, hosts), it) }
+    }
+
+    @Test
     fun `the join mailbox is the same for both phones secret and one per invite`() {
         val (_, one) = invite()
         val (_, two) = invite()

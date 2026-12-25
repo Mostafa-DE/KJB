@@ -27,7 +27,21 @@ data class BookMarks(
     val folders: Set<String> = emptySet(),
     val notSongs: Set<String> = emptySet(),
     val notFolders: Set<String> = emptySet(),
-)
+) {
+    /** These marks, and those [kept] for the songs and folders these say nothing of either way. */
+    fun over(kept: BookMarks): BookMarks = BookMarks(
+        songs = songs + (kept.songs - songs - notSongs),
+        folders = folders + (kept.folders - folders - notFolders),
+        notSongs = notSongs + (kept.notSongs - songs - notSongs),
+        notFolders = notFolders + (kept.notFolders - folders - notFolders),
+    )
+
+    /** The change that made [before] into [after] taken back, and every other mark left as it is by now. */
+    fun undone(before: BookMarks, after: BookMarks): BookMarks {
+        fun back(now: Set<String>, was: Set<String>, made: Set<String>) = now - (made - was) + (was - made)
+        return BookMarks(back(songs, before.songs, after.songs), back(folders, before.folders, after.folders), back(notSongs, before.notSongs, after.notSongs), back(notFolders, before.notFolders, after.notFolders))
+    }
+}
 
 /** A book of one file (its chapters inside it, or none), or of the files of one folder and album (a file per chapter). */
 enum class BookKind { SINGLE, FOLDER }

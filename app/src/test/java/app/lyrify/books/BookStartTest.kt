@@ -294,14 +294,14 @@ class BookStartTest {
     @Test
     fun `the chapter buttons, a chapter's tap and the cover's swipe all go to another part through toChapter (BC1)`() {
         // Unit tests run in the module's folder.
-        val books = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText()
+        val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerSheets.kt").readText()
         val controls = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerControls.kt").readText()
         assertTrue(controls.contains("if (place.partIndex == now.partIndex) connection.seekTo(place.positionMs) else connection.toChapter(now, index)"))
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         assertTrue(connection.contains("core.switch { it.toChapter(book, index, library(), core.now()) }"))
         // The chapter buttons and the cover's swipe step through goToChapter, a chapter's tap too.
         assertTrue(controls.contains("if (target != null) goToChapter(connection, fresh, target) else if (!forward) connection.seekTo(0)"))
-        assertTrue(books.contains("goToChapter(connection, now, index)"))
+        assertTrue(sheets.contains("goToChapter(connection, now, index)"))
         // The swipe's cover shows the part the very same step plays.
         val rules = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerRules.kt").readText()
         assertTrue(rules.contains("ui.book.toChapter(fresh, chapter, ui.library, now = 0)"))
@@ -474,8 +474,9 @@ class BookStartTest {
         assertSame(state, state.keptFor(musicPlaying, library, now = 300))
         assertSame(state, state.keptFor(converted, null, now = 300))
         // Resume on the queues pages writes it too.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
-        assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { OpenedFiles.libraryCopyOf(context, path, it.all) } }) send { it.play() }"))
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
+        assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { copyOf(path, it) } }) play()"))
+        assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("override suspend fun copyOf(path: String, library: Library): Song? = OpenedFiles.libraryCopyOf(context, path, library.all)"))
     }
 
     @Test
@@ -682,19 +683,20 @@ class BookStartTest {
     @Test
     fun `every list, queue and car start goes through the book check, the Books tab's own start and Shuffle do not`() {
         // Unit tests run in the module's folder.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
+        val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         // Play from start and Shuffle note a queue started for the play counter (LG1), the others a pick.
         listOf(
             "switchAsBook { it.play(songs, start, source, core.now()) }",
             "switchAsBook(Move.START) { it.playFromStart(queueId, core.now()) }",
             "switchAsBook { it.jump(queueId, index, core.now()) }",
+            "core.switchAsBook({ library() }, bookStore, move, change)",
         ).forEach { start -> assertTrue(start, connection.contains(start)) }
         assertTrue(connection.contains("resuming?.cancel()"))
         assertFalse(connection.contains("core.switch { it.play(songs, start, source"))
         assertTrue(connection.contains("core.switch(Move.START) { it.shuffle(songs, source"))
         assertTrue(connection.contains("core.switch { book -> book.play(songs, start, source, core.now())"))
         val car = File("src/main/java/app/lyrify/auto/CarBrowse.kt").readText()
-        assertTrue(car.contains("it.asBook(it.play(play.songs, play.start, play.source, core.now()), data.library, books.value, core.now())"))
-        assertTrue(car.contains("it.asBook(it.jump(play.queueId, play.index, core.now()), data.library, books.value, core.now())"))
+        assertTrue(car.contains("core.switchAsBook({ data.library }, books) { it.play(play.songs, play.start, play.source, core.now()) }"))
+        assertTrue(car.contains("core.switchAsBook({ data.library }, books) { it.jump(play.queueId, play.index, core.now()) }"))
     }
 }

@@ -2,6 +2,7 @@ package app.lyrify.huddle
 
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import app.lyrify.SecureRandom
+import app.lyrify.books.IosBooks
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
@@ -9,6 +10,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
 import app.lyrify.settings.CampSettings
+import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -72,8 +74,8 @@ import kotlin.time.TimeSource
 /**
  * The iPhone's Huddle graph (I2c-b) over a folder of its own: KJB's launch ([IosHuddleGraph.graph] with Info.plist and
  * the app's state as seams), where its files go, the push entry and its one writer, the front rule, the host it asks,
- * an unreadable plays.db at launch (I2c-a's rule, end to end), and friends' song files (I2d) with a [SongServer]. On CI
- * only, on the simulator.
+ * an unreadable plays.db at launch (I2c-a's rule, end to end), its Camp, and friends' song files (I2d) with a
+ * [SongServer]. On CI only, on the simulator.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class HuddleGraphIosTest {
@@ -124,6 +126,15 @@ class HuddleGraphIosTest {
     ) {
         startedAsked++
         started
+    }
+
+    /** The stand-in on 127.0.0.1 [port] for the configured host, over plain HTTP; any other host's request is noted and goes nowhere. */
+    private fun local(port: Int) = object : HttpPort {
+        override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.startsWith("https://kjb-huddle.test/")) {
+            KtorHttp().exchange(HttpRequest(request.method, request.url.replace("https://kjb-huddle.test/", "http://127.0.0.1:$port/"), request.headers, request.body, request.connectMs, request.readMs, request.maxBytes, request.readsBodyOf))
+        } else {
+            HttpAnswer.Unsent.also { asked += request.url }
+        }
     }
 
     private val key = ByteArray(32) { 7 }
@@ -258,6 +269,19 @@ class HuddleGraphIosTest {
         assertEquals(listOf(true, false), listOf(folder / "huddle", folder).map(::excluded), "only huddle.json's folder is left out of backups")
     }
 
+    @Test
+    fun `an answer to Is this the song is kept in the graph's folder and a new graph reads it back`() = runBlocking {
+        val answer = CardAnswer(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000), "Music/Paper Lantern.mp3", yes = true)
+        val first = graph()
+        first.answer(answer.song, answer.path, answer.yes)
+        assertEquals(listOf(answer), withTimeoutOrNull(5.seconds) { first.answers.kept.first { it.isNotEmpty() } })
+        // It shows before it is written, and close() drops a write not done.
+        assertTrue(mainUntil { FileSystem.SYSTEM.exists(folder / "datastore" / "card-answers.json") }, "written")
+        first.close()
+
+        assertEquals(listOf(answer), graph().answers.kept.first())
+    }
+
     @OptIn(ExperimentalForeignApi::class)
     @Test
     fun `a huddle_json not to be read yet is asked nothing for and nothing is lost and its friends show once it can be read`() = runBlocking {
@@ -298,13 +322,21 @@ class HuddleGraphIosTest {
         assertNotNull(made.huddle.parse(link("kjb-huddle.test")), "the host")
         assertNotNull(made.huddle.parse(link("kjb.test")), "the domain")
         assertNull(made.huddle.parse(link("huddle.kjb.mostafade.com")), "Info.plist's, not Android's default")
-        assertTrue(mainUntil { made.socket.wanted }, "KJB started: Huddle syncs")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "KJB started: Huddle syncs")
         assertSame(made, IosHuddleGraph.graph({ folder }, plist::get, { offline }) {
             startedAsked++
             true
         }, "the push entry's graph")
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(500.milliseconds) { startedAsked > 1 }, "the front rule is installed once")
+    }
+
+    @Test
+    fun `the graph hears from the phone that its network is unmetered as Android's network callback does`() = runBlocking {
+        val made = launch(paths = ::pathMonitor)
+        assertFalse(made.unmetered.value, "nothing until the phone tells")
+        // CI's Mac is on a cable: the simulator's network is neither cellular nor a hotspot, nor in Low Data Mode.
+        assertTrue(mainUntil { made.unmetered.value })
     }
 
     @Test
@@ -317,14 +349,14 @@ class HuddleGraphIosTest {
     fun `Huddle syncs from the foreground to the background as Android's start and stop`() = runBlocking {
         val made = launch(started = false)
         assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
-        assertFalse(made.socket.wanted)
+        assertFalse(checkNotNull(made.socket).wanted)
 
         post(UIApplicationWillEnterForegroundNotification)
-        assertTrue(mainUntil { made.socket.wanted }, "in the foreground")
+        assertTrue(mainUntil { checkNotNull(made.socket).wanted }, "in the foreground")
         post(UIApplicationWillResignActiveNotification)
-        assertFalse(mainUntil(500.milliseconds) { !made.socket.wanted }, "Control Center or a call banner keeps the sync")
+        assertFalse(mainUntil(500.milliseconds) { !checkNotNull(made.socket).wanted }, "Control Center or a call banner keeps the sync")
         post(UIApplicationDidEnterBackgroundNotification)
-        assertTrue(mainUntil { !made.socket.wanted }, "in the background")
+        assertTrue(mainUntil { !checkNotNull(made.socket).wanted }, "in the background")
     }
 
     @Test
@@ -652,16 +684,17 @@ class HuddleGraphIosTest {
     fun `a card without an answer in the background goes again before iOS's time is given back`() = runBlocking {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         lastParts(server)
-        server.unanswered.value = 4
+        // At 0, 2, 4, 6 and 8 s, and Huddle's own at 5 s: more than a loop of a few tries outlasts.
+        server.unanswered.value = 6
         post(UIApplicationDidEnterBackgroundNotification)
         server.let.value = Int.MAX_VALUE
-        assertTrue(mainUntil(20.seconds) { tasks.size > 1 }, "${calls.value}")
+        assertTrue(mainUntil(30.seconds) { tasks.size > 1 }, "${calls.value}")
         assertEquals(0, server.unanswered.value)
         assertEquals(ENDED, sinceAsked().filterNot { it.startsWith("https://bucket.test/") })
     }
 
     @Test
-    fun `a card Kit's full mailbox refuses in the background is not tried again there and goes once KJB is opened`() = runBlocking {
+    fun `a card Kit's full mailbox refuses in the background is not tried again there and goes once KJB is opened`() = runBlocking<Unit> {
         val server = SongServer(FIVE_PARTS.toLong(), let = 0)
         val made = lastParts(server)
         server.refused.value = 1
@@ -673,6 +706,7 @@ class HuddleGraphIosTest {
 
         post(UIApplicationWillEnterForegroundNotification)
         assertTrue(mainUntil(20.seconds) { calls.value.count { it == "messages/send" } == 2 }, "${calls.value}")
+        assertNotNull(withTimeoutOrNull(10.seconds) { made.huddle.state.first { it.outbox.isEmpty() } }, "it left")
     }
 
     @Test
@@ -944,6 +978,20 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `the process's graph closes plays db before it is let go`() = runBlocking {
+        // U2h-a council r2: a test's next graph over the same folder never opens plays.db beside the old connection.
+        val card = Sent("m1", "f1", 4_000, Card(CardKind.SONG, listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000))))
+        val wal = folder / "plays.db-wal"
+        assertTrue(launch().history.keep(listOf(card), emptyList(), 0))
+        assertTrue(FileSystem.SYSTEM.exists(wal), "open, plays.db has its WAL")
+
+        IosHuddleGraph.close()
+
+        assertFalse(FileSystem.SYSTEM.exists(wal), "closed, SQLite took the WAL back into plays.db")
+        assertNull(IosHuddleGraph.made)
+    }
+
+    @Test
     fun `KJB's launch asks Info plist's host with Info plist's version`() = serve({
         routing {
             route("/api/v1/clock") {
@@ -954,17 +1002,92 @@ class HuddleGraphIosTest {
             }
         }
     }) { port ->
-        // The stand-in speaks plain HTTP on 127.0.0.1: only the configured host's requests are sent there.
-        val local = object : HttpPort {
-            override suspend fun exchange(request: HttpRequest): HttpAnswer = if (request.url.startsWith("https://kjb-huddle.test/")) {
-                KtorHttp().exchange(HttpRequest(request.method, request.url.replace("https://kjb-huddle.test/", "http://127.0.0.1:$port/"), request.headers, request.body, request.connectMs, request.readMs, request.maxBytes, request.readsBodyOf))
-            } else {
-                HttpAnswer.Unsent.also { asked += request.url }
-            }
-        }
-
-        assertEquals(1.8e12, launch(http = local).huddle.serverClock()?.serverMs)
+        assertEquals(1.8e12, launch(http = local(port)).huddle.serverClock()?.serverMs)
         assertEquals(listOf("/api/v1/clock KJB/4.6.0 ( https://github.com/Mostafa-DE/KJB )"), asked)
+    }
+
+    @Test
+    fun `a debug build launched for the UI tests asks nothing over a new empty folder and a release build ignores it`() = runBlocking {
+        // U2h-a council r1 A: LaunchTest runs the real app on every CI push, so no request may reach Huddle's server.
+        val before = graph()
+        assertTrue(before.huddle.setName("Rook"))
+        before.close()
+        val arguments = { listOf("KJB", IosHuddleGraph.OFFLINE) }
+        val tested = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = true) { false }
+        assertTrue(tested.folder != folder && tested.folder.toString().startsWith(FileSystem.SYSTEM_TEMPORARY_DIRECTORY.toString()), tested.folder.toString())
+        assertEquals(IosHuddleGraph.launchFolder(arguments(), debug = true), tested.folder, "the settings' folder too")
+        assertNull(tested.huddle.state.first().name, "a new empty folder: no name from a launch before")
+        assertNull(tested.socket)
+        assertNull(tested.huddle.serverClock())
+        assertEquals(emptyList(), asked, "nothing reached the graph's network")
+        IosHuddleGraph.close()
+        FileSystem.SYSTEM.deleteRecursively(tested.folder)
+
+        val release = IosHuddleGraph.graph({ folder }, plist::get, { offline }, { folder / "Documents" }, { library() }, { flowOf(Settings()) }, arguments, debug = false) { false }
+        assertEquals(folder, release.folder)
+        assertEquals("Rook", release.huddle.state.first().name)
+        assertNotNull(release.socket)
+        assertNull(release.huddle.serverClock())
+        assertEquals(listOf("https://kjb-huddle.test/api/v1/clock"), asked)
+    }
+
+    @Test
+    fun `a launch over a folder of its own has its songs in there and one without KJB's Info plist opens none`() = runBlocking {
+        IosSettings.close()
+        IosSettings.store { folder / "KJB" }
+        IosBooks.close()
+        IosBooks.store { folder / "KJB" }
+        try {
+            assertFailsWith<IllegalStateException> { IosHuddleGraph.graph({ folder }, { null }, { offline }) { false } }
+            assertFalse(FileSystem.SYSTEM.exists(folder / "Documents"))
+
+            FileSystem.SYSTEM.createDirectories(folder / "Documents")
+            FileSystem.SYSTEM.write(folder / "Documents" / "Tide Bell.mp3") { write(audio(20_000)) }
+            IosHuddleGraph.graph({ folder }, plist::get, { offline }) { false }
+            // The process's library, made by then: the folder given here is not read.
+            val library = IosLibraryGraph.graph { folder / "another" }
+            // Its books are read on the main queue, so it runs meanwhile.
+            assertTrue(mainUntil(10.seconds) { library.repository.state.value is LibraryState.Ready }, "not read")
+            assertEquals("Tide Bell", song(library).title)
+        } finally {
+            IosLibraryGraph.close()
+            val books = checkNotNull(IosBooks.close())
+            assertTrue(mainUntil { books.isCompleted }, "books not closed")
+            IosSettings.close()
+        }
+    }
+
+    @Test
+    fun `a UI test's launches share the folder it names and any other launch keeps KJB's`() {
+        // U1g: LaunchTest's second launch reads the settings its first one kept; its next run starts clean.
+        val named = listOf("KJB", IosHuddleGraph.OFFLINE, "launch-1")
+        assertEquals(FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-offline-launch-1", IosHuddleGraph.launchFolder(named, debug = true))
+        assertEquals(IosHuddleGraph.kjbFolder(), IosHuddleGraph.launchFolder(named, debug = false))
+        assertEquals(IosHuddleGraph.kjbFolder(), IosHuddleGraph.launchFolder(listOf("KJB"), debug = true))
+        // A name that could leave the temporary folder is not taken: the process's own one instead.
+        val unnamed = IosHuddleGraph.launchFolder(listOf("KJB", IosHuddleGraph.OFFLINE), debug = true)
+        assertEquals(unnamed, IosHuddleGraph.launchFolder(listOf("KJB", IosHuddleGraph.OFFLINE, "../KJB"), debug = true))
+        assertEquals(FileSystem.SYSTEM_TEMPORARY_DIRECTORY, unnamed.parent)
+    }
+
+    @Test
+    fun `the Camp is never plugged in so a friend's Camp invite reaches Huddle and leaves the Camp idle`() = serve(standInHuddle()) { port ->
+        val auk = graph(http = local(port))
+        val wren = graph(http = local(port), home = folder / "wren")
+        assertTrue(auk.huddle.setName("Auk"))
+        assertTrue(wren.huddle.setName("Wren"))
+        val link = (auk.huddle.invite(null) as Invited.Link).text
+        val joined = wren.huddle.accept(checkNotNull(wren.huddle.parse(link))) as Accepted.Joined
+        assertTrue(auk.huddle.sync())
+        val friend = auk.huddle.state.first().friends.single()
+        val heard = mutableListOf<Message>()
+        auk.huddle.plug { from, message -> if (from.id == friend.id) heard += message }
+        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+
+        assertEquals(PostAnswer.POSTED, wren.huddle.post(joined.friend.id) { id, at -> Message.CampSignal(id, at, "Y2FtcC1vbmUtMTIzNDU2Nw", CampSignalType.INVITE, song = tide, startedAt = at) })
+        assertTrue(auk.huddle.sync())
+        assertEquals(listOf(CampSignalType.INVITE to "Y2FtcC1vbmUtMTIzNDU2Nw"), heard.map { (it as Message.CampSignal).type to it.campId }, "the stand-in's invite reached Auk's Huddle")
+        assertEquals(CampView(), auk.camp.view.value)
     }
 
     @Test

@@ -19,7 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import okio.IOException
 
-/** The phone's network as song files use it: none, one paid by use (mobile data, a hotspot), or Wi-Fi. */
+/** The phone's network as song files use it: none, one paid by use (mobile data, a hotspot) or in Low Data Mode, or Wi-Fi. */
 internal enum class FileNetwork { NONE, METERED, WIFI }
 
 /**

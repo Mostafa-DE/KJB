@@ -18,6 +18,8 @@
     <string name="huddle_file_getting">Getting the song file: %1$s%</string>
     <string name="huddle_found">In your library</string>
     <string name="huddle_file_saved">Saved, adding to your library</string>
+    <!-- A song in a format the iPhone can't play (.opus, .ogg, .mka), which its library never lists. -->
+    <string name="huddle_file_cannot_play">Saved, but it can't play on this phone</string>
     <!-- A friend's song file whose song this phone has in another version (u6): Get it downloads theirs, No thanks lets it go. -->
     <string name="huddle_file_other_copy">You have a copy of this song. Get theirs too?</string>
     <string name="huddle_file_expired">This song expired</string>
@@ -157,6 +159,7 @@
     <string name="huddle_photo_add">Add a photo</string>
     <string name="huddle_photo_change">Change photo</string>
     <string name="huddle_photo_crop">Drag and pinch to fit the circle</string>
+    <string name="huddle_photo_getting">Getting your photo…</string>
     <string name="huddle_photo_note">Friends see your photo on KJB 4.3 or newer</string>
     <string name="huddle_photo_remove">Remove photo</string>
     <string name="huddle_photo_use">Use this photo</string>
@@ -642,6 +645,7 @@
     <string name="huddle_cards_from_title">Show cards from</string>
     <string name="huddle_cards_from">Show cards from: %1$s</string>
     <string name="huddle_find_friend">Find a friend</string>
+    <string name="huddle_not_read">Couldn't read Huddle</string>
     <string name="huddle_cards_not_read">Couldn't read your cards</string>
     <plurals name="huddle_cards_skipped">
         <item quantity="one">1 song isn't in your library, so it was skipped.</item>
@@ -751,4 +755,21 @@
     <string name="huddle_file_gone">The song isn't on your phone any more.</string>
     <!-- Sent to you: filter by sender, and play several cards at once. -->
     <string name="huddle_select_cards">Select cards</string>
+    <string name="set_huddle">Huddle</string>
+    <string name="set_huddle_wifi">Download received songs on Wi-Fi only</string>
+    <string name="set_huddle_download">Download songs friends send me</string>
+    <string name="set_huddle_ask">Song requests from friends</string>
+    <string name="set_huddle_open_camps">Friends' open Camps</string>
+    <string name="set_huddle_ask_sheet">When a friend asks for your copy of a song</string>
+    <string name="set_huddle_wifi_on">Songs friends send wait for Wi-Fi. A Camp plays on any network</string>
+    <string name="set_huddle_wifi_off">Songs friends send come on any network</string>
+    <string name="set_huddle_download_on">Songs friends send come to your phone at once</string>
+    <string name="set_huddle_download_off">Songs friends send wait 3 days for you to download them</string>
+    <string name="set_huddle_open_camps_on">A notification when a friend opens a Camp</string>
+    <string name="set_huddle_open_camps_off">They show in KJB only</string>
+    <string name="set_huddle_ask_me">Ask me</string>
+    <string name="set_huddle_ask_auto">Send automatically</string>
+    <string name="set_huddle_ask_on">You choose Send or Not now, in a notification or on the Huddle page</string>
+    <string name="set_huddle_ask_off">Songs friends ask for go from your phone at once</string>
+    <string name="huddle_tool_none">Send songs to friends</string>
 </resources>
