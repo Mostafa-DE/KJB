@@ -456,7 +456,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     SettingItem.DL_CLIPBOARD, SettingItem.DL_UPDATE,
     -> features.downloads
     // What becomes of the song files friends send and ask for.
-    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.sendSongs
+    SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.songFiles
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
