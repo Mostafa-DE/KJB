@@ -4560,7 +4560,8 @@ class Camp(
 
     /**
      * A card from the host for a song this member asked for: no more asks, its file comes from here on ([CampFiles.fetch]).
-     * One without a file too: a song whose ending KJB doesn't send comes as its card alone, each time it is asked for.
+     * One without a file too: a song whose ending KJB doesn't send comes as its card alone, each time it is asked for, with
+     * the library's length where the state has the player's.
      */
     private suspend fun answered(friend: Friend, card: Card) {
         val v = _view.value
@@ -4568,7 +4569,7 @@ class Camp(
         val state = v.state ?: return
         val file = card.file
         val hashes = if (file != null) listOf(file.hash).filter { file.campId == v.campId }
-        else (listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }) + state.next).filter { it.song == card.songs.singleOrNull() }.map { it.hash }
+        else (listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }) + state.next).filter { it.song == card.songs.singleOrNull()?.copy(durationMs = it.song.durationMs) }.map { it.hash }
         lock.withLock { hashes.forEach { if (it in looked) looked[it] = Asked(NEEDS_MAX) } }
     }
 
