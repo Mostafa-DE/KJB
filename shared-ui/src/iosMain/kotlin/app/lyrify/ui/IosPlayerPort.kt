@@ -37,6 +37,7 @@ import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -46,7 +47,7 @@ import org.jetbrains.compose.resources.getString
 
 /**
  * The iPhone's player for the screens ([OwnPlayerPort]): over the process's own player, so nothing connects or lets go. No
- * Camp till U2h, and no files other apps opened till I5. Main thread only.
+ * Camp till I2d wires it, and no files other apps opened till I5. Main thread only.
  */
 internal class IosPlayerPort(
     private val player: IosPlayerGraph,
@@ -84,6 +85,8 @@ internal class IosPlayerPort(
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun sourceName(source: QueueSource, songs: Int): String = if (words.isCompleted) words.getCompleted().source(source, songs) else source.name
 
+    override val wordsRead: Job get() = words
+
     override suspend fun copyOf(path: String, library: Library): Song? = null
 
     override fun extras(): PlayerExtras = player.extras
@@ -93,7 +96,8 @@ internal class IosPlayerPort(
 
 /**
  * The words of [queueLabels] outside a composition, read ahead: a name is asked for at once on the main thread, where
- * runBlocking on getString can wait for ever on a read of the same string the main thread began itself.
+ * runBlocking on getString can wait for ever on a read of the same string the main thread began itself. One form for
+ * every count but 1, as English has.
  */
 internal class QueueWords(private val sources: Map<SourceKind, String>, private val song: String, private val songs: String, private val made: String) {
     /** As [sourceLabel]. */

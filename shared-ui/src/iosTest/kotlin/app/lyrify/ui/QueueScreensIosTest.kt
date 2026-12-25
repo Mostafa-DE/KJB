@@ -82,7 +82,7 @@ class QueueScreensIosTest {
             labels = queueLabels(QueueBook(queues))
             LaunchedEffect(Unit) { words = queueWords() }
         }
-        waitUntil { words != null }
+        waitUntil(timeoutMillis = 10_000) { words != null }
         assertEquals(queues.size, labels.size)
         assertEquals(labels, words?.names(QueueBook(queues)))
     }

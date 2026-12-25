@@ -176,7 +176,7 @@
     <string name="suggest_from_autoplay">Autoplay · after %1$s</string>
     <string name="player_recent_hint">Your last queue is in Recent</string>
     <string name="player_flip_hint">Tap the cover for lyrics</string>
-    <!-- The cover. -->
+    <!-- The cover, and an opened file's line under its title. -->
     <string name="player_lyrics_chip">Lyrics</string>
     <string name="player_show_lyrics">Show the lyrics</string>
     <string name="player_show_cover">Show the cover of %1$s</string>

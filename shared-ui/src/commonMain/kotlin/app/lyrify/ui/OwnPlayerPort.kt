@@ -55,9 +55,9 @@ import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 
 /**
- * KJB's own player as the screens use it, but for what plays the sound (Android's PlayerConnection, the iPhone's
- * IosPlayerPort): queue changes straight into the model ([PlayerCore]), which the player applies; a book's file started
- * from a list or a queue plays its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
+ * KJB's own player as the screens use it, but for what plays the sound (on Android, PlayerConnection): queue changes
+ * straight into the model ([PlayerCore]), which the player applies; a book's file started from a list or a queue plays
+ * its book ([asBook], by the library [read] and [bookStore], `books.json`). Main thread only.
  */
 @HiddenFromObjC
 abstract class OwnPlayerPort(
@@ -73,9 +73,9 @@ abstract class OwnPlayerPort(
     opened: Flow<Map<String, Song>>,
     /** Every queue's name by its id, as every list shows it. */
     names: suspend (QueueBook) -> Map<String, String>,
-    /** The clock [Transport.at] is read on. */
+    /** The time now, on the clock [Transport.at] is written on. */
     private val ticks: () -> Long,
-    /** Whether this phone suggests songs: without, Shuffle has no Smart shuffle, and a queue kept with it on is plain Shuffle. */
+    /** Whether this phone suggests songs: without, Shuffle has no Smart shuffle, and a queue kept with it on turns to plain Shuffle once it is the one playing. */
     private val suggests: Boolean,
 ) : PlayerUiPort {
     /** What the player says, while the screens are connected to it. */
@@ -115,6 +115,9 @@ abstract class OwnPlayerPort(
 
     /** A source as the app names it, of [songs] songs. */
     protected abstract fun sourceName(source: QueueSource, songs: Int): String
+
+    /** The read of the words [sourceName] needs; null where they are always there. */
+    protected open val wordsRead: Job? get() = null
 
     /** The library's own song of a file another app opened (its cache copy at [path]), null for none. */
     protected abstract suspend fun copyOf(path: String, library: Library): Song?
@@ -233,10 +236,18 @@ abstract class OwnPlayerPort(
 
     override fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Undo? = core.edit { book ->
         val from = source ?: picked()
+        val given = name.trim()
         // The source's own name as the name keeps the queue named after its source, as Rename can change later.
-        val own = name.trim().takeUnless { it == sourceName(from, songs.distinctBy { song -> song.path }.size) }
-        book.newQueue(own, songs, from, core.now())?.let { made ->
+        val asItsSource = { given == sourceName(from, songs.distinctBy { song -> song.path }.size) }
+        val reading = wordsRead?.takeUnless { it.isCompleted }
+        book.newQueue(given.takeIf { reading != null || !asItsSource() }, songs, from, core.now())?.let { made ->
             val id = made.book.saved.first()
+            if (reading != null) {
+                scope.launch {
+                    reading.join()
+                    if (asItsSource()) core.upkeep { now -> now.copy(queues = now.queues.map { if (it.id == id && it.name == given) it.copy(name = null) else it }) }
+                }
+            }
             made.book to Undo { core.change { it.delete(id) } }
         }
     }
