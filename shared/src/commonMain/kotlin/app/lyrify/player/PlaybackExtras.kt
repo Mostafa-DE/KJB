@@ -146,9 +146,10 @@ data class SongState(
 
     /**
      * This state, set while the [kept] one could not be read, over that: what was set for a song wins over what was kept for
-     * it, and its bookmarks join the kept ones under new ids.
+     * it, and its bookmarks join the kept ones under new ids. The kept places of the songs at [unplaced] stay
+     * ([PlayerExtras.heard]).
      */
-    fun over(kept: SongState): SongState {
+    fun over(kept: SongState, unplaced: Set<String> = emptySet()): SongState {
         val set = kept.copy(
             usual = if (usual == Speed()) kept.usual else usual,
             speeds = (kept.speeds - speeds.keys + speeds).entries.toList().takeLast(MAX_SPEEDS).associate { it.key to it.value },
@@ -158,7 +159,7 @@ data class SongState(
         val marked = bookmarks.entries.fold(set) { state, (path, marks) ->
             marks.fold(state) { all, mark -> all.withBookmark(SongRef(path, ids[path]), mark.positionMs, mark.note, mark.addedAt)?.first ?: all }
         }
-        return places.entries.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
+        return places.entries.filter { it.key !in unplaced || it.key !in kept.places }.fold(marked) { state, (path, positionMs) -> state.withPlace(SongRef(path, ids[path]), positionMs) }
     }
 
     /** The place kept for [song]: [positionMs], or none when null; at most [MAX_PLACES], the oldest go first. */
@@ -297,7 +298,7 @@ fun startedAtPlace(mode: RememberPlace, durationMs: Long, kept: Long, startMs: L
     placeToKeep(mode, durationMs, kept) != null && abs(startMs - kept) < FROM_THE_START_MS
 
 /** A song that starts this close to its beginning starts from it. */
-private const val FROM_THE_START_MS: Long = 1_000
+const val FROM_THE_START_MS: Long = 1_000
 
 // Jumps and the seek buttons
 
@@ -385,6 +386,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
     /** One write at a time, each of the state as it is then: an older one never lands after a newer one. */
     private val writing = Mutex()
 
+    /** The songs the person went to a place in ([chose]), by path. */
+    private val chosen = HashSet<String>()
+
+    /** The songs started from their start before their places could be read ([heard]), by path. */
+    private val unplaced = HashSet<String>()
+
     init {
         scope.launch {
             var refused = false
@@ -398,8 +405,11 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
                 refused = e.asIOException() != null
                 null
             }
-            read?.let { _state.value = it }
             readable = read != null
+            read?.let {
+                unplaced.retainAll(it.places.keys)
+                _state.value = it
+            }
             // Listening before the changes that waited for the read come in.
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             _ready.value = true
@@ -408,8 +418,34 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             readable = true
             usualKept = kept.usual
-            _state.value = _state.value.over(kept)
+            val now = _state.value.over(kept, unplaced)
+            unplaced.retainAll(kept.places.keys)
+            _state.value = now
         }
+    }
+
+    /** The song at [path] starts from its start: while song state could not be read, maybe for want of its place. */
+    fun heard(path: String) {
+        if (readable) unplaced -= path else if (path !in chosen) unplaced += path
+    }
+
+    /** The person went to a place in the song at [path] (a seek, a bookmark, its part): the kept place does not take it from there. */
+    fun chose(path: String) {
+        chosen += path
+        unplaced -= path
+    }
+
+    /**
+     * Whether the song at [path] was started before its kept place could be read, and is to go on from that now: till it
+     * does, or the person went to a place in it ([chose]), where it stands is no place to keep.
+     */
+    fun goesBack(path: String): Boolean = readable && path in unplaced
+
+    /** The place of [song] left at [positionMs], or none when null; never over a kept one it is still to go to ([goesBack]). */
+    fun keepPlace(song: SongRef, positionMs: Long?) {
+        // As it is now: before the first read has ended the change comes after it, and the song may be at its place by then.
+        val unread = song.path in unplaced && (readable || !_ready.value)
+        change { if (unread && song.path in it.places) it else it.withPlace(song, positionMs) }
     }
 
     private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }

@@ -30,6 +30,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 // Speed and pitch with a speed of a song's own, Repeat a part (A-B), bookmarks and Remember my place (milestone P2): the
 // rules as pure functions over [SongState] (:shared's player/PlaybackExtras.kt; kept in `song-state.json`,
@@ -59,6 +60,9 @@ class ExtrasDriver(
 
     /** Where the song playing was last seen: at a song change the player is in the next one already. */
     private var lastMs: Long = 0
+
+    /** The song playing started before its place could be read, and takes it once it is ([goBack]). */
+    private var waits = false
     private val path = MutableStateFlow<String?>(null)
     private val playing = MutableStateFlow(false)
 
@@ -67,6 +71,7 @@ class ExtrasDriver(
 
     /** Runs until cancelled. */
     suspend fun run() = coroutineScope {
+        launch { extras.state.collect { goBack() } }
         launch { combine(path, extras.state, bookSpeed, campSpeed) { song, state, book, camp -> camp ?: book ?: state.speedOf(song) }.distinctUntilChanged().collect { port.setSpeed(it.speed, it.pitch) } }
         // A part set or moved while its song plays takes the player into it; the loop runs while the song plays. In a Camp
         // neither moves the player: the Camp does (cs1 item 10).
@@ -97,6 +102,7 @@ class ExtrasDriver(
 
     /** The song [uid] started ([EngineListener.onSongStarted]). */
     fun songStarted(uid: Long, lap: Boolean, natural: Boolean) {
+        waits = false
         val looping = extras.state.value.part
         val parked = extras.parked == uid
         extras.parked = null
@@ -122,17 +128,38 @@ class ExtrasDriver(
         if (extras.state.value.part?.let { it.path != song.path } == true) extras.change { it.copy(part = null) }
         val jump = extras.jumpingTo == song.path
         extras.jumpingTo = null
-        // Not a new play: a lap, a bookmark's jump, a park at the start, or a song held by its part. A book's part
-        // starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place, never at a place
-        // of its own.
-        if (lap || jump || parked || song.inBook || inCamp || extras.state.value.part?.path == song.path) return
+        // A book's part starts where its book's place says (books/BookPlayback.kt), a Camp's song at the Camp's place,
+        // never at a place of its own.
+        if (song.inBook || inCamp) return
+        // At a place already: a bookmark's jump, a song held by its part, or the queue's own place, as a restart brings it.
+        val placed = jump || extras.state.value.part?.path == song.path || !natural && lastMs >= FROM_THE_START_MS
+        if (placed) extras.chose(song.path) else extras.heard(song.path)
+        // Not a new play: a lap, or a park at the start.
+        if (placed || lap || parked) return
+        waits = !extras.readable
+        resume(song, lastMs, natural)
+    }
+
+    /** [song], started at [startMs], goes on from its kept place, when it has one to take. */
+    private fun resume(song: Playing, startMs: Long, natural: Boolean) {
         val kept = extras.state.value.places[song.path] ?: return
         // Come in at its place already (crossfade loads the next song there): nothing to move, only the toast.
-        if (natural && startedAtPlace(mode(), song.durationMs, kept, port.positionMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
-        val at = resumeAt(mode(), song.durationMs, kept, port.positionMs) ?: return
-        port.seek(port.index, at)
+        if (natural && startedAtPlace(mode(), song.durationMs, kept, startMs)) return extras.say(ExtrasSaid.Resumed(song.path, kept))
+        val at = resumeAt(mode(), song.durationMs, kept, startMs) ?: return
+        // Before the seek, which is no choice of the person's ([seeked]).
         lastMs = at
+        port.seek(port.index, at)
         extras.say(ExtrasSaid.Resumed(song.path, at))
+    }
+
+    /** The song playing goes to its kept place, when that was read only after it started ([PlayerExtras.goesBack]). */
+    private fun goBack() {
+        if (!waits || !extras.readable) return
+        waits = false
+        val song = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
+        extras.chose(song.path)
+        // Named again: its length may be known only since the library was read.
+        if (extras.state.value.part?.path != song.path) resume(songOf(song.uid) ?: song, startMs = 0, natural = false)
     }
 
     fun playingChanged(playing: Boolean) {
@@ -144,6 +171,7 @@ class ExtrasDriver(
 
     /** A seek inside the song playing: past B of its part, it goes back to A at once (before A, it plays on into the part); not in a Camp. */
     fun seeked(toMs: Long) {
+        if (!inCamp && abs(toMs - lastMs) > OWN_SEEK_MS) current?.let { extras.chose(it.path) }
         lastMs = toMs
         val part = extras.state.value.part?.takeIf { it.path == current?.path && !inCamp } ?: return
         loopTo(part, toMs)?.let {
@@ -166,12 +194,15 @@ class ExtrasDriver(
     private fun keep(song: Playing, positionMs: Long) {
         if (song.inBook || inCamp) return
         val place = placeToKeep(mode(), song.durationMs, positionMs)
-        if (extras.state.value.places[song.path] != place) extras.change { it.withPlace(song.song, place) }
+        if (extras.state.value.places[song.path] != place) extras.keepPlace(song.song, place)
     }
 
     private companion object {
         /** How often the position is noted while playing. */
         const val LOOK_EVERY_MS: Long = 1_000
+
+        /** A seek this near is the driver's own, to where [lastMs] stands already, or changes nothing. */
+        const val OWN_SEEK_MS: Long = 3_000
 
         /** The loop looks again at most this often near B, and at least this often. */
         const val LOOP_MIN_WAIT_MS: Long = 20
