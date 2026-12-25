@@ -118,10 +118,7 @@ class IosPlayerGraph internal constructor(
         }
         scope.launch { savePlaces(playing, save = ::savePlace) }
         scope.launch { core.followLibrary(library) }
-        scope.launch {
-            extras.ready.first { it }
-            library.collect { state -> extras.change { it.followLibrary(state) } }
-        }
+        scope.launch { extras.followLibrary(library) }
     }
 
     /** The person's Play or Pause. */

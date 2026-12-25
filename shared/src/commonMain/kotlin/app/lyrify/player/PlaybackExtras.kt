@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -410,6 +411,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             usualKept = kept.usual
             _state.value = _state.value.over(kept)
         }
+    }
+
+    /** Each library read of [libraries], once the state is read: a moved song's state follows it, and songs gone leave (never on an empty read). */
+    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+        _ready.first { it }
+        libraries.collect { library -> change { it.followLibrary(library) } }
     }
 
     private suspend fun keep() = _state.drop(1).collect { writing.withLock { storage.save(_state.value) } }
