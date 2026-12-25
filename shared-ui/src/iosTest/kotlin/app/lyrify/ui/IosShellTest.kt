@@ -670,9 +670,9 @@ class IosShellTest {
     private fun dockOf(tabs: List<DockTab>) = (tabs + (DockTab.entries - tabs.toSet())).map { DockItemSetting(it, shown = it in tabs) }
 
     @Test
-    fun theFirstFrameIsTheShellInTheStoredThemeAndANewThemeShowsAtOnce() = runComposeUiTest {
+    fun theFirstFrameIsTheShellNotAnEmptyPage() = runComposeUiTest {
         // Dead button 7: settings.json is read off the main thread, so KJB opened on an empty page in the phone's own theme.
-        own.start(SettingsJson.encode(Settings(display = DisplaySettings(ThemeChoice.DARK, pureBlack = true)).let { it.copy(nav = it.nav.copy(setupDone = true)) }))
+        own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true)) }))
         var shell = false
         var first: Boolean? = null
         val graph = object : UiGraph by offline {
@@ -685,7 +685,12 @@ class IosShellTest {
             }
             SideEffect { if (first == null) first = shell }
         }
-        assertEquals(true, first, "the shell is in the first frame")
+        assertEquals(true, first)
+    }
+
+    @Test
+    fun theStoredThemeShowsAndSoDoesANewOne() = runComposeUiTest {
+        openWith(DisplaySettings(ThemeChoice.DARK, pureBlack = true))
         fun page() = onRoot().captureToImage().toPixelMap().let { it[0, it.height / 2].toArgb() }
         assertEquals(ThemeVariant.PURE_BLACK.colors.background.toArgb(), page())
         runBlocking { IosSettings.store().update { it.copy(display = it.display.copy(theme = ThemeChoice.LIGHT)) } }
@@ -699,13 +704,18 @@ class IosShellTest {
     )
 
     @Test
-    fun theBarHasTheStoredOrderAndLookAndFavouritesOpensItsPage() = runComposeUiTest {
+    fun theBarHasTheStoredOrderAndLook() = runComposeUiTest {
         val order = listOf(DockTab.SEARCH, DockTab.FAVOURITES, DockTab.LIBRARY)
         openWith(DisplaySettings(dock = dockOf(order), dockStyle = DockStyle.SLIM))
         val places = order.map { onNodeWithTag("bar $it").getBoundsInRoot() }
         assertEquals(places.sortedBy { it.left }, places)
         // Standard's items are 56 dp or more, for the names under them.
         assertTrue(places.all { it.height < 56.dp }, "$places")
+    }
+
+    @Test
+    fun favouritesOnTheBarOpensItsPage() = runComposeUiTest {
+        openWith(DisplaySettings(dock = dockOf(listOf(DockTab.LIBRARY, DockTab.FAVOURITES))))
         onNodeWithTag("bar FAVOURITES").performClick()
         waitFor(hasText("No favourites yet") and onScreen)
     }
