@@ -109,6 +109,7 @@ class QueueStoreTest {
 
         /** False: every write of the queues fails, as on a full disk. */
         var writes = true
+        private var refused = 0
         var written = 0
         val landed = mutableListOf<QueueBook>()
 
@@ -122,7 +123,11 @@ class QueueStoreTest {
 
         override suspend fun saveBook(book: QueueBook): Boolean {
             hold?.await()
-            if (!writes) return false
+            if (!writes) {
+                // Refused at once, so a loop here would hang the test: no time passes.
+                assertTrue("a refused write is tried without end", ++refused < 1_000)
+                return false
+            }
             written++
             landed += book
             this.book = book

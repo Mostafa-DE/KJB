@@ -285,7 +285,8 @@ class OkioQueueFilesTest {
         advanceTimeBy(3_600_000)
         assertEquals(before, tries, "tried with nothing said")
         core.savePlace(playing.uid, 10_000)
-        advanceTimeBy(3_600_000)
+        // Not an hour: each try is a real write.
+        advanceTimeBy(60_000)
         assertEquals(2 * before, tries, "not tried once as the place was said")
         assertEquals(ANDROID_QUEUES, read(queuesFile))
         assertFalse(files.exists(placeFile))
