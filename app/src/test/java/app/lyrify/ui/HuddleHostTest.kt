@@ -906,7 +906,7 @@ class HuddleHostTest {
             has = false
             compose.waitForIdle()
             said += "$place, without: ${offered()}"
-            val room = with(compose.density) { mapOf("playing now" to (40.dp + 12.dp).toPx(), "a card's sheet" to (52.dp + 24.dp + 10.dp).toPx() + line)[place] ?: 0f }
+            val room = with(compose.density) { mapOf("playing now" to (48.dp + 12.dp).toPx(), "a card's sheet" to (52.dp + 24.dp + 10.dp).toPx() + line)[place] ?: 0f }
             if (abs(tall - size() - room) > 1f) said += "$place keeps the button's room: ${tall - size()} of $room px gone"
         }
         assertEquals(places.flatMap { (place, words) -> listOf("$place, with: $words", "$place, without: []") }.joinToString("\n"), said.joinToString("\n"))
