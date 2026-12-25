@@ -9,6 +9,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
+import app.lyrify.player.CoverFound
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import kotlinx.atomicfu.locks.SynchronizedObject
@@ -231,6 +232,9 @@ internal class AvTagReader(
         open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
     }
+
+    /** The [artwork] of the file at [path]. Blocking. */
+    fun picture(path: Path): CoverFound<ByteArray>? = artwork(path)?.let { CoverFound.Own(it) } ?: CoverFound.NoArt
 
     /** Loads [asset]'s tags and length; null once it has them. */
     private fun failure(asset: AVURLAsset, limitMs: Long): TagsRead? {

@@ -14,6 +14,7 @@ import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongResolver
 import app.lyrify.library.TagsRead
@@ -820,6 +821,9 @@ class HuddleGraphIosTest {
         assertEquals(SongRef("kjbfile://$FILE"), made.files.playable(card.file.hash))
         assertContentEquals(bytes, FileSystem.SYSTEM.read(checkNotNull(made.files.file("kjbfile://$FILE")).toPath()) { readByteArray() })
         assertTrue("kjbfile://$FILE" in made.files.arriving.value)
+        val cover = assertNotNull(SongPicture.of("kjbfile://$FILE"), "its cover is read from that file")
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(cover.file) { readByteArray() })
+        assertNull(cover.folder, "and from none beside it")
     }
 
     @Test

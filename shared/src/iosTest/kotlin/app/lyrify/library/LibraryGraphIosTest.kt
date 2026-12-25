@@ -8,6 +8,7 @@ import app.lyrify.books.IosBooks
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.LyricsTagFixtures
 import app.lyrify.normalize
+import app.lyrify.player.CoverFound
 import app.lyrify.player.fixture
 import app.lyrify.player.mainUntil
 import app.lyrify.settings.IosSettings
@@ -336,6 +337,30 @@ class LibraryGraphIosTest {
         }
 
         assertEquals(songs.map { (type, song) -> song.name to images[type] }, songs.map { (_, song) -> song.name to AvTagReader().artwork(song)?.toByteString() })
+    }
+
+    @Test
+    fun `a song without a picture takes its folder's as Android ranks them and one whose file hangs is told apart from none`() {
+        val song = write("song.mp3", bytes(fixture("first-44-mono.mp3")))
+        fun picture(folder: Path? = this.folder): String? = when (val found = SongPicture(song, null, null, folder).read()) {
+            is CoverFound.Own -> found.cover.decodeToString()
+            CoverFound.NoArt -> "none"
+            null -> null
+        }
+        assertEquals("none", picture())
+        write("._AlbumArt.jpg")
+        write("notes.txt")
+        assertEquals("none", picture(), "neither a hidden file nor a text")
+        for (better in listOf("b.png", "scan.JPG", "my albumart.jpg", "AlbumArt_Large.jpg", "AlbumArt.jpg")) {
+            write(better)
+            assertEquals(better, picture())
+        }
+        assertEquals("none", picture(folder = null), "in no folder")
+        val own = write("tide.m4a", bytes(tagged / "northbound-tide.m4a"))
+        assertContentEquals(AvTagReader().artwork(own), (SongPicture(own, null, null, folder).read() as? CoverFound.Own)?.cover, "its own first")
+
+        assertEquals(CoverFound.NoArt, AvTagReader().picture(song))
+        assertNull(AvTagReader(load = { _, _ -> }).picture(song), "it hung")
     }
 
     /** Asked for a file's bytes, it never gives them. */

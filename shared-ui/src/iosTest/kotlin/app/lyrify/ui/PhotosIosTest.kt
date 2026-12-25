@@ -536,7 +536,7 @@ internal fun jpegOf(width: Int, height: Int, red: Double = 0.8, green: Double = 
  * A real JPEG of [side] x [side] in mid grey, a photo of 200 megapixels in under a megabyte: with one Huffman code of one
  * bit for "as the block before" and one for "nothing more in this block", each of its blocks is two zero bits.
  */
-private fun greyJpeg(side: Int): ByteArray {
+internal fun greyJpeg(side: Int): ByteArray {
     fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
     val code = bytes(1) + ByteArray(16)
     val blocks = (side + 7) / 8

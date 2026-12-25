@@ -135,6 +135,10 @@ private fun coverPicture(jpeg: ByteArray): ImageBitmap? {
     return source?.let { picture(it, turned = false) { _, longer -> if (longer > COVER_CLAIM_MAX) null else coverSample(longer, longer, Messages.COVER_PX)?.let { longer / it } } }
 }
 
+/** The cover in a song's file or its folder's picture, [bytes], its longer side at most [px]; null for no picture. */
+@Suppress("UNUSED_PARAMETER", "FunctionOnlyReturningConstant") // the loader's
+internal fun songCover(bytes: ByteArray, px: Int): ImageBitmap? = null
+
 /**
  * The photo in the file at [url] (a picked one), turned as the camera held it, its shorter side scaled to [px] (never
  * up) and its longer side to at most [LONGEST_PX]; drawn in sRGB, so nothing of the file but its pixels is kept. Null

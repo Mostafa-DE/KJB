@@ -439,17 +439,3 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
         popover.permittedArrowDirections = 0u
     }
 }
-
-/** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
-internal object IosCovers : CoverPort {
-    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
-
-    @Composable
-    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
-
-    @Composable
-    override fun backdropReady(art: SongArt): Boolean = false
-
-    @Composable
-    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
-}
