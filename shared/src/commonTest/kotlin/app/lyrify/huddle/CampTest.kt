@@ -4106,18 +4106,21 @@ class CampTest {
     }
 
     @Test
-    fun `a member who joins again and has no network from the first moment till second 9 gets in on the new network's samples`() = runTest {
+    fun `a member who joins again and has no network from the host's state till second 9 gets in on the new network's samples`() = runTest {
         val net = camped(members = listOf("kit"))
         val kit = net["kit"]
         // 16 of the clock's 40 went on the first join.
         assertEquals(16, kit.link.clockReads)
         assertTrue(kit.camp.leave())
+        // Weak already: its first readings are too slow to keep.
+        kit.link.rttMs = 2_000
         assertTrue(kit.camp.join(camp(net)))
-        runCurrent()
+        wait(Camp.COALESCE_MS)
         assertNotNull(kit.view.state, "the host's state got through")
         kit.link.online = false
         wait(9_000)
         assertEquals(CampPhase.JOINING, kit.view.phase)
+        kit.link.rttMs = 40
         kit.link.online = true
         kit.camp.networkChanged()
         wait(2_000)
