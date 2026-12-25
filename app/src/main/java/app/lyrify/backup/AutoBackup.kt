@@ -187,7 +187,7 @@ class AppBackupStores(context: Context) : BackupStores {
 
     /**
      * The book with the place of the queue playing now folded in, so a backup holds its song and second. Null while
-     * `queues.json` could not be read (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
+     * `queues.json` could not be read, or not written since (PlayerCore.stored), or the queues started over from it ([startedOver]): a backup
      * leaves the queues out rather than save none.
      */
     override suspend fun queues(): QueueBook? = withContext(Dispatchers.Main) {

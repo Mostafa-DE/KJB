@@ -382,8 +382,12 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
      */
     var parked: Long? = null
 
-    /** A song started, so a part read only later is let go: it would move the song playing, or loop by itself when its own comes. */
-    var started = false
+    /**
+     * Whether something played, and the song loaded last, by path: a part read only later is let go after the first, as it
+     * would move the song playing or loop by itself, and beside another song than its own, as when that is loaded.
+     */
+    var played = false
+    var loaded: String? = null
 
     /** Whether the state read only later is in. */
     private val late = MutableStateFlow(false)
@@ -410,7 +414,7 @@ class PlayerExtras(private val storage: SongStateStorage, private val scope: Cor
             if (read != null) launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             _ready.value = true
             if (!refused) return@launch
-            val kept = ReadAgain().read(storage::load).let { if (started) it.copy(part = null) else it }
+            val kept = ReadAgain().read(storage::load).let { if (played || loaded != null && loaded != it.part?.path) it.copy(part = null) else it }
             launch(start = CoroutineStart.UNDISPATCHED) { keep() }
             readable = true
             usualKept = kept.usual
