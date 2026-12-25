@@ -458,7 +458,7 @@ fun SyncedLyrics(
                         // Where its words show now, for the text to show them there.
                         val item = list.layoutInfo.visibleItemsInfo.firstOrNull { it.index == i }
                         if (item != null) held = HeldLine(i, item.offset - list.layoutInfo.viewportStartOffset + with(density) { LINE_PADDING_V.roundToPx() }, landed.value)
-                    }.takeIf { ui != null && LocalUiGraph.current.features.selectLyrics },
+                    }.takeIf { ui != null },
                 ) {
                     if (taps.value) {
                         follow = follow.tapped()
