@@ -89,8 +89,8 @@ sealed interface Adding {
 /**
  * Copies music from the Files app and the Music app into [library]'s folder (design 6.4), one import at a time and in the
  * library's own scope, so it goes on whatever screen is open. Nothing outside the folder is changed. With KJB left it goes
- * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] has
- * iOS bring a file here when it's in iCloud only.
+ * on for as long as iOS lets it ([moreTime], asked for with each song), then waits for KJB to be in front again. [fetch] asks
+ * iOS for a file, whatever it is: one still in iCloud or with another app is brought here first.
  */
 @HiddenFromObjC
 class MusicImport internal constructor(private val library: IosLibraryGraph, private val fetch: suspend (NSURL) -> Unit = ::download, private val moreTime: () -> () -> Unit = ::backgroundTime) {
@@ -257,6 +257,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
                 error = run(session() ?: continue) ?: return
                 FileSystem.SYSTEM.delete(to) // iOS writes over no file, not even its own half
                 if (cut(error)) {
+                    currentCoroutineContext().ensureActive()
                     error = run(session() ?: break) ?: return
                     FileSystem.SYSTEM.delete(to)
                 }
