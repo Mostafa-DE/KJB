@@ -584,7 +584,7 @@ class CampPlayerLayoutTest {
     fun eachCampWaitSaysTodaysWords() {
         // U2d0b-2: campWaitWords gives a CampWait and campWaitText its words, each the words :app's strings said.
         var words = emptyMap<CampWait, String>()
-        compose.setContent { Shell(1f) { words = CampWait.entries.associateWith { campWaitText(it) } } }
+        compose.setContent { Shell(1f) { words = CampWait.entries.associateWith { campWaitText(it, "Kit") } } }
         compose.runOnIdle {
             assertEquals("Couldn't receive this song", words[CampWait.FAILED])
             assertEquals("This song expired", words[CampWait.EXPIRED])
@@ -592,6 +592,8 @@ class CampPlayerLayoutTest {
             assertEquals("Host keeps it temporary", words[CampWait.TEMP_HOST])
             assertEquals("Save this song to keep it?", words[CampWait.SAVE_ASK])
             assertEquals("Available once downloaded", words[CampWait.DOWNLOAD])
+            assertEquals("Not on your phone", words[CampWait.NOT_HERE])
+            assertEquals("Kit isn't sending songs", words[CampWait.NOT_SENDING])
         }
     }
 
@@ -5446,16 +5448,16 @@ class CampPlayerLayoutTest {
             button(activity.getString(R.string.player_play)).assertIsNotEnabled()
         }
         camps("a member who may control")
-        // A seek moves nobody: there is no song's place to seek from.
+        // A seek moves nobody: there is no song's place to seek from. Each control goes to Kit after the one before it, so
+        // once the Previous is there, a seek would be too.
         compose.runOnIdle { checkNotNull(steer)(CampAction.SEEK, 60_000) }
-        // What the steer began goes on by the composition's own clock, which a wait moves.
-        runCatching {
-            compose.waitUntil("a seek is shown", 1_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                camp.view.value.real != null
-            }
+        button(activity.getString(R.string.player_previous)).performClick()
+        fun asks() = sentTo(campKit).filterIsInstance<Message.CampSignal>().filter { it.type == CampSignalType.CONTROL }.map { it.action }
+        compose.waitUntil("Kit is asked for the Previous", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            CampAction.PREVIOUS in asks()
         }
-        assertNull("a seek with no song", camp.view.value.real)
+        assertEquals("a seek with no song", listOf<CampAction?>(CampAction.PREVIOUS), asks())
         // Kit leaves, and passes the mic.
         runBlocking { camp.received(campKit, Message.CampSignal("m-hand", System.currentTimeMillis(), CAMP_ID, CampSignalType.HAND_OVER)) }
         shows(hasText(sharedWords("camp_yours")) and inPlayer, unmerged = true)

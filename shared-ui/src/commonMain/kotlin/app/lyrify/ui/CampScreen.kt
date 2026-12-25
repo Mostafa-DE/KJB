@@ -294,7 +294,6 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.insights_plus
 import app.lyrify.sharedui.lib_add
 import app.lyrify.sharedui.player_more
-import app.lyrify.sharedui.player_not_on_phone
 import app.lyrify.sharedui.player_queue
 import app.lyrify.sharedui.player_undo
 import app.lyrify.sharedui.recap_see_insights
@@ -424,6 +423,23 @@ fun campGetting(view: CampView, song: CardSong?, hash: String?, incoming: Map<St
  */
 internal fun campComes(view: CampView, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): Boolean =
     campFile(incoming, hash)?.let { it.stage !in NOT_COMING } ?: (hash in streaming.values || view.state?.autoSend == true)
+
+/**
+ * With nothing loaded, why [view]'s song of [hash] is not here, for the Camp's bar and its heart and More alike: its download
+ * ended without it, this phone is the host, it is still to come ([campComes]), or the host sends none. Null while joining,
+ * and with no song playing from a host who sends them, when nothing can be promised.
+ */
+internal fun campNoSong(view: CampView, hash: String?, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): CampWait? {
+    if (view.phase == CampPhase.JOINING) return null
+    val ended = campFile(incoming, hash)?.takeIf { it.stage in NOT_COMING }
+    return when {
+        ended != null -> campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view)
+        view.phase == CampPhase.HOSTING -> CampWait.NOT_HERE
+        hash != null && campComes(view, hash, incoming, streaming) -> CampWait.DOWNLOAD
+        view.state?.autoSend == false -> CampWait.NOT_SENDING
+        else -> null
+    }
+}
 
 /**
  * The Camp's own file of its song of [hash] among [incoming], else a friend's card of the same song still coming: one that
@@ -908,7 +924,7 @@ internal fun SyncPill(sync: CampSync, hostName: String) {
  * plays ([campOwnSong]); while a song file still arrives they are greyed and a tap says until when, or that the song is
  * not saved on this phone; on a temporary copy the host lets this phone keep, a tap asks to save it first, then loves it
  * or opens More on the saved song (fx14). With nothing loaded (no [ui]) both are greyed and say what the Camp's bar
- * does ([campNoSongText]). TalkBack reads each one's name.
+ * does ([campNoSong]). TalkBack reads each one's name.
  */
 @Composable
 fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () -> Unit, onMore: (SongRef) -> Unit, onEnd: () -> Unit, modifier: Modifier = Modifier) {
@@ -923,7 +939,12 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
     val own = campOwnSong(song, incoming).takeIf { ui != null }
     val reason = campWaitWords(song, incoming, streaming, view)
     val hosting = view.phase == CampPhase.HOSTING
-    val wait = if (ui != null) campWaitText(reason) else campNoSongText(view, incoming, streaming)
+    val wait = if (ui != null) {
+        campWaitText(reason)
+    } else {
+        val now by rememberNow()
+        campNoSong(view, view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }?.hash, incoming, streaming)?.let { campWaitText(it, view.hostName.orEmpty()) }
+    }
     val (favourite, heart) = rememberHeart(own ?: song)
     val taps = LocalDoubleTaps.current
     // Save on a temporary copy (fx14): what the tap asked for, done on the saved song once it is here; asked of this song only.
@@ -974,27 +995,6 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         }
     }
     saving?.let { then -> CampSaveAsk(song, onDismiss = { saving = null }, then = then) }
-}
-
-/**
- * Why [view]'s song has no copy here with nothing loaded, for the Camp's heart and More, as its bar says it ([CampBars]):
- * its download ended without it, this phone is the host, it is still to come, or the host sends none. Null while joining
- * and with no song playing, when nothing can be promised.
- */
-@Composable
-private fun campNoSongText(view: CampView, incoming: Map<String, IncomingFile>, streaming: Map<String, String>): String? {
-    val camp = rememberCamp()
-    val now by rememberNow()
-    if (view.phase == CampPhase.JOINING) return null
-    val hash = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now) }?.hash
-    val ended = campFile(incoming, hash)?.takeIf { it.stage in NOT_COMING }
-    return when {
-        ended != null -> campWaitText(campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view))
-        view.phase == CampPhase.HOSTING -> stringResource(Res.string.player_not_on_phone)
-        hash == null -> null
-        campComes(view, hash, incoming, streaming) -> campWaitText(CampWait.DOWNLOAD)
-        else -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
-    }
 }
 
 /**
@@ -1708,13 +1708,11 @@ fun CampBars() {
         val getting = campGetting(view, place?.song, place?.hash, incoming, streaming)
         if (getting == null) {
             val ui by remember(graph) { graph.player }.ui.collectAsStateWithLifecycle()
-            val ended = campFile(incoming, place?.hash)?.takeIf { it.stage in NOT_COMING }
+            val wait = campNoSong(view, place?.hash, incoming, streaming)
             when {
                 ui != null -> stringResource(Res.string.camp_filling)
-                ended != null -> campWaitText(campWaitWords(SongRef("$SONG_FILE_SCHEME://${ended.fileId}"), incoming, streaming, view))
-                view.phase == CampPhase.HOSTING -> place?.let { "${it.song.title} · ${stringResource(Res.string.player_not_on_phone)}" }
-                view.state?.autoSend == false -> stringResource(Res.string.camp_not_sending, view.hostName.orEmpty())
-                else -> null
+                wait == CampWait.NOT_HERE -> place?.let { "${it.song.title} · ${campWaitText(wait)}" }
+                else -> wait?.let { campWaitText(it, view.hostName.orEmpty()) }
             }?.let { CampBar(it, action = null, onClick = null) }
         } else {
             CampBar(

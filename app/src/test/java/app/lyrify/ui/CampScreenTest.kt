@@ -276,6 +276,10 @@ class CampScreenTest {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
             assertTrue(file, Regex("val reason = campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
         }
+        // With nothing loaded, the heart and More ask what the Camp's bar asks.
+        for (start in listOf("fun CampRow(", "fun CampBars(")) {
+            assertTrue(start, "campNoSong(view, " in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter(start).substringBefore("\n}\n"))
+        }
     }
 
     @Test

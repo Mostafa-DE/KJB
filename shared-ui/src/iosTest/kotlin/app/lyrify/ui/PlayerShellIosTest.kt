@@ -107,8 +107,8 @@ class PlayerShellIosTest {
     private val lantern = song("Music/Paper Lantern.mp3", "Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
     private val bell = song("Music/Bell Buoy.mp3", "Bell Buoy", "Rook Tern", "Low Water", 180_000)
     private val orchard = song("Stories/Quiet Orchard.m4b", "Quiet Orchard", "Auk Tern", null, 18_000_000)
-    private val music = listOf(tide, lantern, bell)
-    private val songs = Library.of(music + orchard, Settings())
+    private var music = listOf(tide, lantern, bell)
+    private var songs = Library.of(music + orchard, Settings())
     private val library = MutableStateFlow<LibraryState>(LibraryState.Ready(songs))
 
     /** Placed, and not off the side: Library's pager also places the tabs beside the one shown. */
@@ -731,6 +731,13 @@ class PlayerShellIosTest {
         assertNoCampInQueueAndMenu()
     }
 
+    /** A phone with no song on it, before anything is shown. */
+    private fun noMusic() {
+        music = emptyList()
+        songs = Library.of(emptyList(), Settings())
+        library.value = LibraryState.Ready(songs)
+    }
+
     /**
      * Wren's Camp joined from Library on a phone that has never played, up to where it listens; its song is not here, and
      * nothing of this phone's plays for it. Wren sends songs or not ([sends]).
@@ -763,8 +770,7 @@ class PlayerShellIosTest {
 
     @Test
     fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
-        // Music of its own, but not the Camp's song.
-        library.value = LibraryState.Ready(Library.of(listOf(lantern), Settings()))
+        noMusic()
         joinedWithNothingPlayed(sends = true)
         waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
         // Previous and Next go to the Camp.
@@ -778,6 +784,15 @@ class PlayerShellIosTest {
         // A seek goes to the Camp here, which would say that Wren controls.
         assertEquals(emptyList(), words().filter { "controls this Camp" in it })
         for (button in seeks) onNode(hasContentDescription(button) and inPlayer).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        // Wren controls: Previous says so, and Next offers the ask alone, with no song to play on one's own.
+        tap(hasContentDescription("Previous") and inPlayer)
+        waitFor(hasText("Wren controls this Camp. Next lets you ask to skip."))
+        tap(hasContentDescription("Next") and inPlayer)
+        waitFor(hasText("Ask to skip") and onScreen)
+        assertEquals(emptyList(), words().filter { "on my own" in it || "on your own" in it })
+        tap(hasText("Cancel") and hasClickAction() and onScreen)
+        waitUntil("Next's sheet goes", 10_000) { onAllNodes(hasText("Ask to skip")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(asked, player.asked.toList())
         // The heart and More name no song's action: there is none.
         val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
         waits.assertCountEquals(2)
@@ -793,7 +808,7 @@ class PlayerShellIosTest {
 
     @Test
     fun joinWithAnEmptyLibraryAndAHostThatSendsNoSongsSaysSo() = runComposeUiTest {
-        library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        noMusic()
         joinedWithNothingPlayed(sends = false)
         waitFor(hasText("Wren isn't sending songs") and inPlayer)
         waitFor(hasText("Waiting for Wren") and inPlayer)

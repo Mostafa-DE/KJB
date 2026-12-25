@@ -44,11 +44,13 @@ import app.lyrify.sharedui.camp_control_you_others
 import app.lyrify.sharedui.camp_not_added
 import app.lyrify.sharedui.camp_not_added_songs
 import app.lyrify.sharedui.camp_not_saved_room
+import app.lyrify.sharedui.camp_not_sending
 import app.lyrify.sharedui.camp_save_ask
 import app.lyrify.sharedui.camp_temp_host
 import app.lyrify.sharedui.camp_wait_download
 import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
+import app.lyrify.sharedui.player_not_on_phone
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
@@ -233,8 +235,11 @@ fun campPicks(view: CampView, self: String?): List<CampPick> = when {
 fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
     social && (view.phase == CampPhase.LISTENING || view.phase == CampPhase.STEPPED_OUT) && CampPick.ADD !in campPicks(view, self)
 
-/** Why a Camp song has no own copy yet ([campWaitWords]): failed, expired, no room, kept temporary by the host, Save offered, or still downloading. */
-enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, DOWNLOAD }
+/**
+ * Why a Camp song has no own copy yet ([campWaitWords]): failed, expired, no room, kept temporary by the host, Save offered,
+ * or still downloading; with nothing loaded ([campNoSong]) also not on this phone, its host, or not sent by the host.
+ */
+enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, DOWNLOAD, NOT_HERE, NOT_SENDING }
 
 /**
  * Why [playing] has no own copy yet (:app's campOwnSong null), for the Camp's heart and More and the cover's double tap: its
@@ -255,9 +260,9 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
     }
 }
 
-/** [wait] ([campWaitWords]) in words. */
+/** [wait] ([campWaitWords], [campNoSong]) in words, with the [host]'s name where it is the host's doing. */
 @Composable
-fun campWaitText(wait: CampWait): String = stringResource(
+fun campWaitText(wait: CampWait, host: String = ""): String = stringResource(
     when (wait) {
         CampWait.FAILED -> Res.string.huddle_file_failed
         CampWait.EXPIRED -> Res.string.huddle_file_expired
@@ -265,7 +270,10 @@ fun campWaitText(wait: CampWait): String = stringResource(
         CampWait.TEMP_HOST -> Res.string.camp_temp_host
         CampWait.SAVE_ASK -> Res.string.camp_save_ask
         CampWait.DOWNLOAD -> Res.string.camp_wait_download
+        CampWait.NOT_HERE -> Res.string.player_not_on_phone
+        CampWait.NOT_SENDING -> Res.string.camp_not_sending
     },
+    host,
 )
 
 /**
