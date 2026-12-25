@@ -226,6 +226,7 @@ class IosHuddleGraph(
 
     /** Each song's audio hash by its path, size and change time, as Android's CampPart keeps it: a file is read once while KJB runs. */
     private val hashes = HashMap<Triple<String, Long, Long?>, String>()
+    private val hashLock = SynchronizedObject()
 
     /** Before any save, so it takes nothing of one under way. */
     private val cleared = scope.launch { phone.clearCutShort() }
@@ -264,7 +265,7 @@ class IosHuddleGraph(
     /** The audio's hash of [song], read once per file as it is; null when it cannot be read. */
     internal suspend fun hashOf(song: Song): String? {
         val key = Triple(song.path, song.sizeBytes, song.modifiedAt)
-        return synchronized(hashes) { hashes[key] } ?: phone.hash(song.path, song.sizeBytes)?.also { synchronized(hashes) { hashes[key] = it } }
+        return synchronized(hashLock) { hashes[key] } ?: phone.hash(song.path, song.sizeBytes)?.also { synchronized(hashLock) { hashes[key] = it } }
     }
 
     /** The song at [path] that a Camp or a friend brought and the library has not read, while its file is there. */
