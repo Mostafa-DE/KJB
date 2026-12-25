@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.Book
 import app.lyrify.books.BookEntry
@@ -348,6 +349,8 @@ class PlayerExtrasRowTest {
             made.set(PlayerGraph, connection)
             LibraryGraph.putRepository(library)
         }
+        // The player's first opening says "Tap the cover for lyrics" for 3 s: in a sheet it floats over the last row and takes its tap.
+        runBlocking { Lyrify.settings(activity).update { it.copy(playerUi = it.playerUi.copy(flipHintShown = true)) } }
         val core = PlayerGraph.core(activity)
         compose.waitUntil(30_000) {
             shadowOf(Looper.getMainLooper()).idle()

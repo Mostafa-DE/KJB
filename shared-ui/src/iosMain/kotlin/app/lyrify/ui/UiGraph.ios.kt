@@ -412,17 +412,17 @@ internal fun shareFrom(root: () -> UIViewController?, items: List<Any>): Boolean
         return shown
     }
     val top = topController(root())?.takeIf { it !is UIActivityViewController } ?: return false
-    top.presentViewController(shareSheetOn(top, items), animated = true, completion = null)
+    top.presentViewController(shareSheetOn(top, UIActivityViewController(items, null)), animated = true, completion = null)
     return true
 }
 
 /**
- * The share sheet for [items], to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
+ * [sheet], ready to show from [top]. Where iOS shows it as a popover (an iPad), it stands in the middle of
  * [top]'s screen: iOS stops an app that names no place for one.
  */
 @OptIn(ExperimentalForeignApi::class)
-internal fun shareSheetOn(top: UIViewController, items: List<Any>): UIActivityViewController = UIActivityViewController(items, null).also { sheet ->
-    sheet.popoverPresentationController?.let { popover ->
+internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIViewController = sheet.also {
+    it.popoverPresentationController?.let { popover ->
         popover.sourceView = top.view
         popover.sourceRect = top.view.bounds.useContents { CGRectMake(origin.x + size.width / 2, origin.y + size.height / 2, 0.0, 0.0) }
         popover.permittedArrowDirections = 0u

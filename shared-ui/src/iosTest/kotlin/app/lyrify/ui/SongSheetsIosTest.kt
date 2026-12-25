@@ -38,6 +38,7 @@ import platform.Foundation.NSThread
 import platform.Foundation.NSURL
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
+import platform.UIKit.UIModalPresentationPopover
 import platform.UIKit.UIViewController
 import platform.UIKit.popoverPresentationController
 import kotlin.test.BeforeTest
@@ -284,7 +285,10 @@ class SongSheetsIosTest {
     fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
         val top = UIViewController()
         top.view.setFrame(CGRectMake(0.0, 0.0, 300.0, 500.0))
-        val popover = checkNotNull(shareSheetOn(top, listOf("made-up words")).popoverPresentationController) { "this iPhone gives the share sheet no popover, so where one stands is not checked" }
+        // Never a UIActivityViewController in a test: making one starts Apple's share service a little later, which stops a
+        // process that is no app (Mac run 51722477500's crash report).
+        val sheet = UIViewController().apply { modalPresentationStyle = UIModalPresentationPopover }
+        val popover = checkNotNull(shareSheetOn(top, sheet).popoverPresentationController) { "a controller shown as a popover has no popover" }
         assertEquals(top.view, popover.sourceView)
         assertEquals(listOf(150.0, 250.0, 0.0, 0.0), popover.sourceRect.useContents { listOf(origin.x, origin.y, size.width, size.height) })
         assertEquals(0uL, popover.permittedArrowDirections)
