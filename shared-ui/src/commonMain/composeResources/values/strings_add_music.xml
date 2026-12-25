@@ -31,14 +31,17 @@
         <item quantity="other">Added %1$s lyrics files</item>
     </plurals>
     <string name="add_none">No new songs</string>
+    <!-- The message when something was left out, as "Added 2 songs, 5 left out" -->
+    <string name="add_left_out">%1$s, %2$s left out</string>
     <string name="add_details">Details</string>
     <plurals name="add_there">
         <item quantity="one">%1$s song was here already</item>
         <item quantity="other">%1$s songs were here already</item>
     </plurals>
+    <!-- Songs, or lyrics files picked by themselves -->
     <plurals name="add_no_room">
-        <item quantity="one">No room for %1$s more song. Free up some space, then add it again.</item>
-        <item quantity="other">No room for %1$s more songs. Free up some space, then add them again.</item>
+        <item quantity="one">No room for %1$s more. Free up some space, then add it again.</item>
+        <item quantity="other">No room for %1$s more. Free up some space, then add them again.</item>
     </plurals>
     <plurals name="add_not_playable">
         <item quantity="one">KJB can't play this kind of file:</item>
