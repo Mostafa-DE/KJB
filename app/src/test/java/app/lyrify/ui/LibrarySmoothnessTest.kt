@@ -467,6 +467,44 @@ class LibrarySmoothnessTest {
     }
 
     @Test
+    fun songsSortSheetHasShowOnlyWhereLyricsAreLookedUp() {
+        var looks by mutableStateOf(true)
+        filteredSongs(LyricsFilter.ALL) { looks }
+        openSortSheet("Sort by Title")
+        fun words() = listOf("Sort and filter", "Sort", "Show", "Synced", "No lyrics").filter { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("Sort and filter", "Show", "Synced", "No lyrics"), words())
+        compose.runOnIdle { looks = false }
+        openSortSheet("Sort by Title")
+        assertEquals(listOf("Sort"), words())
+    }
+
+    @Test
+    fun aShowKeptFromAnotherPhoneHidesNoSongWhereLyricsAreNotLookedUp() {
+        var looks by mutableStateOf(true)
+        filteredSongs(LyricsFilter.SYNCED) { looks }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText(sharedWords("songs_no_match")).fetchSemanticsNodes().isNotEmpty() }
+        compose.runOnIdle { looks = false }
+        compose.waitUntil(10_000) { rows().size == 5 }
+        assertEquals(songs.map { it.title }, rows())
+    }
+
+    /** Library's Songs over five songs whose lyrics nobody knows, with Show left on [filter]; opened again as [looks] changes. */
+    private fun filteredSongs(filter: LyricsFilter, looks: () -> Boolean) {
+        val left = MutableStateFlow(Settings(library = LibrarySettings(songFilter = filter)))
+        val five = Library.of(songs, Settings())
+        val app = phoneOf(five, left, left, playCounts = true)
+        compose.setContent {
+            val on = looks()
+            val graph = remember(on) {
+                object : UiGraph by app {
+                    override val features = app.features.copy(lyricsLookup = on)
+                }
+            }
+            key(on) { TabOf(graph, five, LibraryTab.SONGS) }
+        }
+    }
+
+    @Test
     fun songsLeftSortedByPlaysOpenByTitleWherePlaysAreNotKept() = opensInItsDefaultOrder(LibraryTab.SONGS, "Sort by Title")
 
     @Test
