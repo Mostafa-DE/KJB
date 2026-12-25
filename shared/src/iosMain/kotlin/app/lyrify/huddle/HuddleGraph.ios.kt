@@ -170,8 +170,7 @@ internal class IosHuddleGraph(
 
     /** The files [camp] needs, first to last: none known till it is made below. */
     @Volatile
-    internal var order: () -> List<String> = { emptyList() }
-        private set
+    private var order: () -> List<String> = { emptyList() }
 
     private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 

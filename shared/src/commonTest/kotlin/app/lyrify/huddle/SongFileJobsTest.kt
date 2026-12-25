@@ -233,7 +233,7 @@ class SongFileJobsTest {
     }
 
     @Test
-    fun `an upload a Camp needs goes past the three and past the line and takes no place`() = runTest {
+    fun `an upload a Camp needs takes one of the Camp's own places and none of the three`() = runTest {
         val ends = HashMap<String, CompletableDeferred<FileStep>>()
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
             heard += fileId
@@ -247,7 +247,7 @@ class SongFileJobsTest {
         assertEquals(listOf("F7"), heardSoFar(), "one new")
         ends.getValue("F5").complete(FileStep.DONE)
         ends.getValue("F7").complete(FileStep.DONE)
-        assertEquals(emptyList(), heardSoFar(), "they had no place to give")
+        assertEquals(emptyList(), heardSoFar(), "none of the three was theirs to give back")
         ends.getValue("F1").complete(FileStep.DONE)
         assertEquals(listOf("F4"), heardSoFar())
         ends.getValue("F2").complete(FileStep.DONE)
@@ -359,7 +359,7 @@ class SongFileJobsTest {
     }
 
     @Test
-    fun `an upload that waits for its place again as a Camp comes to need it takes none`() = runTest {
+    fun `an upload that waits for its place again as a Camp comes to need it takes one of the Camp's own`() = runTest {
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, turn, _ ->
             heard += fileId
             if (fileId == "camp") {

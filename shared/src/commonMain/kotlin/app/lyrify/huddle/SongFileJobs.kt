@@ -29,8 +29,8 @@ internal enum class FileNetwork { NONE, METERED, WIFI }
  * way is finished, and the run goes on from there. A run to be tried again waits a minute, then twice as long each time, up
  * to an hour. [AT_ONCE] move bytes at a time, uploads and downloads together, nearly in the order they were asked for, as each
  * runner gets in line on its own. One that only waits, for an answer or for a part not uploaded yet, gives its place back and
- * gets in line again ([Turn]). A Camp's files are not among them: its download is run by [SongFiles.fetch], and its upload
- * goes past the line ([send]), [AT_ONCE] of a Camp's at a time beside the others, the one it plays soonest first ([order]).
+ * gets in line again ([Turn]). A Camp's files don't stand in that line: its download is run by [SongFiles.fetch], and its
+ * upload takes one of the Camp's own [AT_ONCE] places beside it ([send]), the one it plays soonest first ([order]).
  */
 internal class SongFileJobs(
     private val scope: CoroutineScope,
@@ -88,8 +88,8 @@ internal class SongFileJobs(
     fun receive(fileId: String, wifiOnly: Boolean, follow: Boolean) = ask(Transfer(fileId, sending = false), wifiOnly, follow)
 
     /**
-     * [fileId]'s upload, on any network: one waiting starts again now, one running goes on. [first]: by a
-     * Camp's places, also one in line already; one that has a place gives it back for one of the Camp's, if one is free.
+     * [fileId]'s upload, on any network: one waiting starts again now, one running goes on. [first]: a Camp needs it, so it
+     * takes one of the Camp's places, also one in line already; one that has a place there keeps it while the Camp has none free.
      */
     fun send(fileId: String, first: Boolean = false) = ask(Transfer(fileId, sending = true), wifiOnly = false, follow = false, first)
 

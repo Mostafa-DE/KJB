@@ -145,7 +145,8 @@ class HuddleGraphIosTest {
 
     /**
      * Huddle's server and its bucket for one song file of [size] bytes: each part PUT waits till [let] has let it through,
-     * and [sealed] is what a download gives. [inbox] is handed out to the first read. A new file is the next of [files], then the last again.
+     * and [sealed] is what a download gives. [inbox] is handed out to the first read. A new file is the next of [files], then
+     * the last again.
      */
     private inner class SongServer(private val size: Long, private val sealed: List<ByteArray> = emptyList(), private var inbox: String? = null, let: Int = Int.MAX_VALUE, files: List<String> = listOf(FILE)) : HttpPort {
         private val files = MutableStateFlow(files)
@@ -155,6 +156,9 @@ class HuddleGraphIosTest {
         /** Parts whose PUT began, or GETs of the friend's; and the bodies that went up, by part. */
         val begun = MutableStateFlow(0)
         val up = MutableStateFlow<Map<Int, ByteArray>>(emptyMap())
+
+        /** The file of each PUT, as they began. */
+        val sent = MutableStateFlow<List<String>>(emptyList())
 
         /** How many of the PUTs let through next the bucket answers with an error. */
         val errors = MutableStateFlow(0)
@@ -175,6 +179,7 @@ class HuddleGraphIosTest {
             return when {
                 request.method == "PUT" -> {
                     val place = begun.updateAndGet { it + 1 }
+                    sent.update { it + request.url.split('/').takeLast(2).first() }
                     let.first { it >= place }
                     if (errors.getAndUpdate { maxOf(0, it - 1) } > 0) return answer(500, "")
                     up.update { it + (request.url.substringAfterLast('/').toInt() to checkNotNull(request.body)) }
@@ -187,7 +192,9 @@ class HuddleGraphIosTest {
                     val (from, to) = request.headers.getValue("Range").removePrefix("bytes=").split('-').map(String::toInt)
                     HttpAnswer.Answered(206, emptyMap(), sealed[request.url.substringAfterLast('/').toInt()].copyOfRange(from, to + 1))
                 }
-                name == "files/create" -> answer(201, """{"file":"${files.getAndUpdate { if (it.size > 1) it.drop(1) else it }.first()}","parts":$parts,"expiresAt":4000000000000,"urls":[$links]}""")
+                name == "files/create" -> files.getAndUpdate { if (it.size > 1) it.drop(1) else it }.first().let { file ->
+                    answer(201, """{"file":"$file","parts":$parts,"expiresAt":4000000000000,"urls":[${(0 until parts).joinToString(",") { "\"https://bucket.test/$file/$it\"" }}]}""")
+                }
                 name == "files/download" -> answer(200, """{"size":$size,"parts":$parts,"expiresAt":4000000000000,"complete":${there.value},"urls":[$links]}""")
                 name == "messages/inbox" -> inbox?.let { answer(200, it) }.also { inbox = null } ?: HttpAnswer.Unsent
                 name == "messages/send" -> when {
@@ -755,39 +762,54 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a Camp's song goes up beside three others again once KJB was killed`() = runBlocking {
+    fun `a Camp's songs go up three at a time beside three others again once KJB was killed`() = runBlocking {
         befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
         val library = library()
-        val songs = songs(library, "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern")
-        val server = SongServer(300_000, let = 0, files = (1..4).map { FILE.dropLast(1) + it })
-        // No network: they wait in the book, the Camp's last.
+        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell")
+        val server = SongServer(300_000, let = 0, files = (1..7).map { FILE.dropLast(1) + it })
+        // No network: they wait in the book, the Camp's four last.
         val killed = graph(http = server, library = library)
-        for (song in songs.dropLast(1)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
-        assertTrue(killed.files.send(songs.last().ref, listOf("f-kit"), campId = "k".repeat(22)))
+        for (song in songs.take(3)) assertEquals(SendAnswer.SENT, killed.files.send(song, listOf("f-kit"), note = null))
+        for (song in songs.drop(3)) assertTrue(killed.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
         killed.close()
 
         val made = graph(http = server, library = library)
         made.network.value = FileNetwork.WIFI
         made.front.value = true
-        assertTrue(mainUntil(20.seconds) { server.begun.value == 4 }, "${server.begun.value} went up")
+        assertTrue(mainUntil(20.seconds) { server.begun.value >= 6 }, "${server.begun.value} began")
+        assertFalse(mainUntil(500.milliseconds) { server.begun.value > 6 }, "the Camp's fourth waits for one of its three places")
     }
 
     @Test
     fun `the songs a Camp needs go up in the order it plays them`() = runBlocking {
         befriend(friends = listOf(kit.copy(self = "s-kit", level = Messages.LEVEL)))
         val library = library()
-        val songs = songs(library, "Ember Gate", "Paper Lantern")
-        val ids = listOf("1", "2").map { FILE.dropLast(1) + it }
-        val made = graph(http = SongServer(300_000, let = 0, files = ids), library = library)
-        for (song in songs) assertEquals(SendAnswer.SENT, made.files.send(song, listOf("f-kit"), note = null))
-        assertEquals(ids, made.order(), "as they were sent")
+        val songs = songs(library, "Brass Kite", "Ember Gate", "Harbour Glass", "Low Tide", "Paper Lantern", "Salt Road", "Tide Bell", "Winter Field")
+        val ids = (1..8).map { FILE.dropLast(1) + it }
+        val server = SongServer(300_000, let = 0, files = ids)
+        val made = graph(http = server, library = library)
+        made.network.value = FileNetwork.WIFI
+        made.front.value = true
+        // The three places taken by others, then the Camp's own three: its last two wait.
+        for (song in songs.take(3)) assertEquals(SendAnswer.SENT, made.files.send(song, listOf("f-kit"), note = null))
+        assertTrue(mainUntil(20.seconds) { server.sent.value.size == 3 }, "${server.sent.value}")
+        for (song in songs.drop(3)) assertTrue(made.files.send(song.ref, listOf("f-kit"), campId = "k".repeat(22)))
+        assertTrue(mainUntil(20.seconds) { server.sent.value.size == 6 }, "${server.sent.value}")
+        assertEquals(ids.take(6).toSet(), server.sent.value.toSet())
 
         val hashes = Regex("\"hash\":\"([^\"]+)\"").findAll(FileSystem.SYSTEM.read(folder / "huddle" / "huddle-files.json") { readUtf8() }).map { it.groupValues[1] }.distinct().toList()
-        assertEquals(2, hashes.size, "$hashes")
+        assertEquals(8, hashes.size, "$hashes")
         val boot = { sinceBootNanos() / 1_000_000 }
-        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes[1], 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
+        made.camp.attach(FakePlayer(boot).apply { now = CampNow(CardSong("Paper Lantern", "Rook", null, 200_000), hashes.last(), 0, true, emptyList(), readMs = boot(), queue = emptyList()) })
         assertTrue(made.camp.start(listOf("f-kit"), CampSettings()))
-        assertEquals(ids.reversed(), made.order(), "the song playing first")
+        // Time for the two to stand in line for the Camp's places, which nothing tells of.
+        delay(1_000)
+        // The three others' go, and one of the Camp's.
+        server.let.value = 4
+        assertTrue(mainUntil(20.seconds) { server.sent.value.size == 7 }, "${server.sent.value}")
+        server.let.value = 5
+        assertTrue(mainUntil(20.seconds) { server.sent.value.size == 8 }, "${server.sent.value}")
+        assertEquals(listOf(ids[7], ids[6]), server.sent.value.takeLast(2), "the song playing, then the one sent before it")
     }
 
     /** Wren hosting a Camp of Kit and Auk, on a graph with [http] and [sockets]; the music is a [FakePlayer]'s. */

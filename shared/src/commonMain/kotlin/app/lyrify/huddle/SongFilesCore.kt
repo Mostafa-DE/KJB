@@ -116,7 +116,7 @@ interface FilePhone {
     /** The upload of [fileId] as a background job. */
     fun sendLater(fileId: String)
 
-    /** A live Camp needs the upload of [fileId]: on the iPhone it goes past the line ([SongFileJobs.send]); Android has none. */
+    /** A live Camp needs the upload of [fileId]: on the iPhone it takes one of the Camp's own places ([SongFileJobs.send]). */
     fun sendFirst(fileId: String) {}
 
     /** Settings > Huddle > "Download received songs on Wi-Fi only". */
@@ -175,8 +175,8 @@ interface FileTurn {
     fun leave()
 
     /**
-     * In line for a place again; nothing for a run that has one. Cancelled once a Camp needs the song or the player reads
-     * it: the run goes on without a place then.
+     * In line for a place again; nothing for a run that has one. Cancelled for a download once a Camp needs the song or
+     * nothing more of it can be kept: the run goes on without a place then.
      */
     suspend fun take()
 
@@ -435,7 +435,7 @@ class SongFiles(
 
     /**
      * The files sent and not up yet as a Camp of [state] comes to need them: the song playing, the next ones, then those it
-     * does not name, as they were sent.
+     * does not name, as they were sent. The Camp's word names [Messages.CAMP_NEXT_MAX] songs ahead at most.
      */
     fun sendOrder(state: Message.CampState?): List<String> {
         val songs = listOfNotNull(state?.hash) + state?.next.orEmpty().map { it.hash }
