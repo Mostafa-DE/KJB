@@ -363,7 +363,7 @@ class SongMenuSheetTest {
             compose.waitUntil(TIMEOUT_MS / 4) { compose.onAllNodesWithText(sharedWords("book_looks_like")).fetchSemanticsNodes().isNotEmpty() }
             assertFalse("Media3 asked for the first song", media3Asked.get())
             compose.runOnIdle { sheets.show(OpenSheet.Menu(plain.ref, SheetPlace.List)) }
-            compose.waitUntil(TIMEOUT_MS / 4) { media3Asked.get() }
+            compose.waitUntil(TIMEOUT_MS / 4) { compose.waitForIdle(); media3Asked.get() }
             // That read is on Dispatchers.IO now: filesRead returns only once it is over.
             filesRead()
             compose.onNodeWithText(sharedWords("book_mark")).assertExists()
