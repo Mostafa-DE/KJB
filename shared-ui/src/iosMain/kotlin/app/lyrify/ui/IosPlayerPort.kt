@@ -94,8 +94,12 @@ internal class IosPlayerPort(
     override fun playlists(): PlaylistStore = IosPlaylists.store()
 }
 
-/** The queues of [book] by name once the words are read. */
-internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> = await().names(book)
+/** The queues of [book] by name once the words are read; by their sources' names when they could not be, as a queue without a name is in no list. */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun Deferred<QueueWords>.names(book: QueueBook): Map<String, String> {
+    join()
+    return if (isCancelled) queueNames(book.queues) { it.source.name } else getCompleted().names(book)
+}
 
 /**
  * The words of [queueLabels] outside a composition, read ahead: a name is asked for at once on the main thread, where
