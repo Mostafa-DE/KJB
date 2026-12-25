@@ -9,6 +9,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
@@ -35,6 +36,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -565,6 +567,13 @@ class IosShellTest {
         onNodeWithText("From your Music app").assertExists()
     }
 
+    /** Past the library's own next look (3 s after a change), which would find the song too. */
+    private fun ComposeUiTest.copyIn(name: String) {
+        val since = TimeSource.Monotonic.markNow()
+        waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
+        FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
+    }
+
     @Test
     fun aSongCopiedInIsThereOnceAnyPageOfTheLibraryIsOpened() = runComposeUiTest {
         coverPort = IosCovers
@@ -577,12 +586,6 @@ class IosShellTest {
         waitFor(hasText("No songs yet"))
         onNode(hasContentDescription("Playlists") and isSelectable()).performClick()
         waitForIdle()
-        // Past the library's own next look (3 s after a change), which would find the song too.
-        fun copyIn(name: String) {
-            val since = TimeSource.Monotonic.markNow()
-            waitUntil(timeoutMillis = 10_000) { since.elapsedNow() > 5.seconds }
-            FileSystem.SYSTEM.write(own.songs / "$name.mp3") { writeUtf8(name) }
-        }
         copyIn("Tide")
         onNode(hasContentDescription("Library") and isSelectable()).performClick()
         waitFor(hasContentDescription("Tide, No artist", substring = true))
@@ -593,6 +596,25 @@ class IosShellTest {
         copyIn("Lamp")
         onNode(added).performClick()
         waitFor(hasContentDescription("Lamp, No artist", substring = true) and onScreen)
+    }
+
+    @Test
+    fun aSongCopiedInWhileLibraryShowsIsThereOnceItsListIsPulledDown() = runComposeUiTest {
+        coverPort = IosCovers
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides offline) {
+                IosApp(DisplaySettings.DEFAULT_DOCK)
+            }
+        }
+        skipSetup()
+        waitFor(hasText("No songs yet"))
+        copyIn("Tide")
+        onNodeWithText("No songs yet").performTouchInput {
+            down(center)
+            repeat(20) { moveBy(Offset(0f, 15.dp.toPx())) }
+            up()
+        }
+        waitFor(hasContentDescription("Tide, No artist", substring = true))
     }
 
     @Test
