@@ -1074,6 +1074,114 @@ class CampPartTest {
         loop.assertInStep(0, state)
     }
 
+    /** A member in a Camp whose song is not on this phone, other music of theirs heard for 5 s instead; and that Camp's view. */
+    private fun TestScope.filledIn(): Pair<Loop, CampView> {
+        val songs = tones(4)
+        val loop = Loop(this, songs, filler = { except -> listOf(songs[2].ref, songs[3].ref).first { it.path != except } })
+        val view = loop.view().let { it.copy(copies = it.copies - songs[0].path) }
+        loop.follow(view, 5_000)
+        assertEquals("heard filling in", 2, loop.heard.last().second)
+        loop.heard.clear()
+        return loop to view
+    }
+
+    /** The music filling in plays on for 20 s of [view] and is heard, all but its first moment. */
+    private fun Loop.assertFillerHeard(view: CampView) {
+        follow(view, 20_000)
+        assertTrue("it plays", engine.isPlaying)
+        assertTrue("other music fills in", song in 2..3)
+        assertTrue("playing for 20 s, heard for ${heard.size * Loop.TICK_MS} ms, the Camp's gain ${engine.campGain}", heard.size * Loop.TICK_MS >= 19_000)
+    }
+
+    @Test
+    fun `a member who pauses and plays again while other music fills in hears it again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.engine.setPlayWhenReady(true)
+        loop.turn(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED))
+        assertEquals(listOf("paused", "played"), loop.asked)
+        loop.assertFillerHeard(view)
+    }
+
+    @Test
+    fun `a member who pauses and taps Rejoin while other music fills in hears it again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.assertFillerHeard(view)
+    }
+
+    @Test
+    fun `a call over while other music fills in, that music is heard again`() = runTest {
+        val (loop, view) = filledIn()
+        loop.slot.hold(true)
+        loop.follow(view, 5_000)
+        assertEquals("silent in the call", 0f, loop.engine.campGain)
+        loop.heard.clear()
+        loop.slot.hold(false)
+        loop.assertFillerHeard(view)
+    }
+
+    @Test
+    fun `a member who paused on a Camp song plays again once the Camp is on one not on this phone, and hears the song they paused on fill in`() = runTest {
+        val loop = Loop(this)
+        loop.follow(loop.view(), 5_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(loop.view())
+        val moved = loop.view(loop.state(1, 0, atMs = loop.clock(), seq = 2)).let { it.copy(copies = it.copies - loop.songs[1].path) }
+        loop.follow(moved.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.heard.clear()
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(moved, 20_000)
+        assertEquals("the song it paused on", 0, loop.song)
+        assertTrue("playing for 20 s, heard for ${loop.heard.size * Loop.TICK_MS} ms, the Camp's gain ${loop.engine.campGain}", loop.heard.size * Loop.TICK_MS >= 19_000)
+    }
+
+    @Test
+    fun `a member who plays again while the Camp's new song is still looked for on this phone hears what they paused on`() = runTest {
+        val loop = Loop(this)
+        loop.follow(loop.view(), 5_000)
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(loop.view())
+        val found = loop.view(loop.state(1, 0, atMs = loop.clock(), seq = 2))
+        val looking = found.copy(copies = found.copies - loop.songs[1].path, lookedUp = found.lookedUp - loop.songs[1].path)
+        loop.follow(looking.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.heard.clear()
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(looking, 5_000)
+        assertTrue("looked for 5 s, heard for ${loop.heard.size * Loop.TICK_MS} ms, the Camp's gain ${loop.engine.campGain}", loop.heard.size * Loop.TICK_MS >= 4_000)
+        loop.follow(found, 300)
+        assertEquals("found, it comes in", 1, loop.song)
+        // On a song it has, a Play is silent again till placed (cs1 item 14), one a moment after it came in too.
+        val before = loop.heardOffMs
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(found)
+        loop.follow(found.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 700)
+        loop.engine.setPlayWhenReady(true)
+        loop.follow(found, 2_500)
+        assertEquals("heard off its place, ms", before, loop.heardOffMs)
+        loop.assertInStep(1, found.state!!)
+    }
+
+    @Test
+    fun `back after a pause to other music filling in, a member is placed at once as the Camp moves on to that very song`() = runTest {
+        val (loop, view) = filledIn()
+        loop.engine.setPlayWhenReady(false)
+        loop.turn(view)
+        loop.follow(view.copy(phase = CampPhase.STEPPED_OUT, away = StepOut.PAUSED), 5_000)
+        loop.engine.setPlayWhenReady(true)
+        loop.assertFillerHeard(view)
+        assertEquals("the same one plays on", 2, loop.song)
+        val before = loop.heardOffMs
+        val now = loop.view(loop.state(2, 50_000, atMs = loop.clock(), seq = 2))
+        loop.follow(now, 1_500)
+        assertTrue("heard off its place for ${loop.heardOffMs - before} ms", loop.heardOffMs - before <= 2 * CampFollower.DIP_OUT_MS)
+        loop.assertInStep(2, now.state!!)
+    }
+
     @Test
     fun `a catch-up dip on its way when the host seeks elsewhere never seeks the old place, and the member is at the new one at once (cs1 item 18)`() = runTest {
         val loop = Loop(this)
