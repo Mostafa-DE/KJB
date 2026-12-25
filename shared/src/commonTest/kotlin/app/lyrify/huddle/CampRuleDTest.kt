@@ -1967,6 +1967,8 @@ class CampRuleDTest {
             val sim = held(listOf("kit", "auk"))
             wait(60_000)
             val wren = sim["wren"]
+            // Its ended state takes its time to go.
+            wren.link.slowTo["f-auk"] = 100
             val leave = Message.CampSignal("m-kit", 0, wren.view.campId, CampSignalType.LEAVE)
             suspend fun leaves() = wren.camp.received(wren.state.friends.first { it.id == "f-kit" }, leave)
             if (way != "the target's answer") sim.net.freeze("kit")
