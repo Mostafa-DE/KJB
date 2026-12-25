@@ -561,7 +561,7 @@ class EditTagsUiTest {
 
         startSwipe()
         assertEquals(Page.TagHistory, navNow.state.pages.lastOrNull())
-        assertTrue(shown(compose.activity.getString(R.string.edit_close)))
+        waitFor { shown(compose.activity.getString(R.string.edit_close)) }
         endSwipe(commit = true)
 
         assertEquals(listOf<FullScreen>(view), navNow.state.views)

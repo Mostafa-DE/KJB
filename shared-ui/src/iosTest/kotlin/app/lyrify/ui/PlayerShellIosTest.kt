@@ -79,7 +79,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -562,11 +561,14 @@ class PlayerShellIosTest {
             edge.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
         }
         fun place(view: SemanticsMatcher) = onNode(view).fetchSemanticsNode().boundsInRoot
-        fun settled(expected: List<Boolean>, what: String) {
+        /** [now] once the screen is still, with 10 s more to come to [expected]. */
+        fun <T> settled(expected: T, what: String, now: () -> T) {
             settle()
             waitForIdle()
-            assertEquals(expected, said(), what)
+            runCatching { waitUntil(what, 10_000) { now() == expected } }
+            assertEquals(expected, now(), what)
         }
+        fun settled(expected: List<Boolean>, what: String) = settled(expected, what, ::said)
         waitFor(row)
         runOnUiThread { this@PlayerShellIosTest.player.play(music.map { it.ref }, 0, SongsTabSource) }
         waitFor(bar)
@@ -577,7 +579,7 @@ class PlayerShellIosTest {
         val still = place(hasContentDescription("Close the player"))
         halfASwipe()
         settled(player, "under a back swipe")
-        assertNotEquals(still, place(hasContentDescription("Close the player")), "the swipe moves the player")
+        waitUntil("the swipe moves the player", 10_000) { place(hasContentDescription("Close the player")) != still }
         runOnUiThread { edge.backCancelled() }
         settled(player, "after a back swipe given up")
 
@@ -586,19 +588,17 @@ class PlayerShellIosTest {
         val lyricsStill = place(hasContentDescription("Back to the player"))
         halfASwipe()
         settled(lyrics, "the full lyrics under a back swipe")
-        assertNotEquals(lyricsStill, place(hasContentDescription("Back to the player")), "the swipe moves the full lyrics")
+        waitUntil("the swipe moves the full lyrics", 10_000) { place(hasContentDescription("Back to the player")) != lyricsStill }
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player")
 
         // A page opened from the player: a swipe back shows the player under it.
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
-        settle()
         /** Whether the player is drawn, and whether it is said. */
         fun shows() = (onAllNodes(hasContentDescription("Close the player"), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()) to said()[3]
-        assertEquals(false to false, shows(), "the player has left for its artist's page")
+        settled(false to false, "the player has left for its artist's page", ::shows)
         halfASwipe()
-        settle()
-        assertEquals(true to false, shows(), "the player a back swipe shows under the page")
+        settled(true to false, "the player a back swipe shows under the page", ::shows)
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player from the page")
 
