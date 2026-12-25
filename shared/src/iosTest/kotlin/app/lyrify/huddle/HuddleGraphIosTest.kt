@@ -991,6 +991,14 @@ class HuddleGraphIosTest {
                     while (made.underWay.value > 0 && !free.value) usleep(1_000u)
                 }
             }
+            // No thread is left once no more of them get one.
+            var held = 0
+            withTimeout(20.seconds) {
+                while (held == 0 || held != taken.value) {
+                    held = taken.value
+                    delay(500)
+                }
+            }
 
             post(UIApplicationDidEnterBackgroundNotification)
             assertEquals(listOf("asked"), tasks)
