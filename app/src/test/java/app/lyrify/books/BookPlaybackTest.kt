@@ -757,6 +757,19 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a book left for music and continued before its place is read goes to the kept place once it is`() = runTest {
+        val run = Late(this, keptAt(1, 300_000))
+        run.goOn()
+        run.hear(20)
+        run.playMusic()
+        run.goOn()
+        assertEquals(BookPlace(0, 20_000), run.at)
+        run.hear(5)
+        run.readAt()
+        assertTrue("at ${run.at}", run.at.partIndex == 1 && run.at.positionMs in 300_000..331_000)
+    }
+
+    @Test
     fun `a book with no place kept plays on as its file is read, and keeps its own`() = runTest {
         for (kept in listOf(BookState(), BookState().finished(book, now = 1))) {
             // The read comes between two saves of the place, and before and after the first one.
@@ -830,7 +843,7 @@ class BookPlaybackTest {
                 if (!resumed) run.goOn()
                 run.hear(5)
                 run.readAt()
-                if (playedAt < 100) assertEquals(case, BookPlace(0, 436_000), run.at) else assertEquals(case, 1, run.at.partIndex)
+                if (playedAt < 100) assertEquals(case, BookPlace(0, 436_000), run.at) else assertTrue("$case: ${run.at}", run.at.partIndex == 1 && run.at.positionMs in 300_000..331_000)
                 run.pause()
                 assertEquals(case, run.at, run.kept.placeOf(book))
             }
@@ -924,8 +937,8 @@ class BookPlaybackTest {
             run.tap(1)
             run.hear(5)
             run.readAt()
-            assertEquals("late: $late", 1, run.at.partIndex)
-            assertTrue("late: $late, at ${run.at}", run.at.positionMs in 36_000..60_000)
+            // Kept at 0:10; the part's start would be at 0:36 now, where the chapter was left at 0:56.
+            assertEquals("late: $late", BookPlace(1, 46_000), run.at)
         }
     }
 
@@ -934,6 +947,7 @@ class BookPlaybackTest {
         val part = File("src/main/java/app/lyrify/books/BookPlayback.kt").readText()
         assertTrue(part.contains("BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)"))
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
-        assertTrue(service.contains("to?.let { playingBook(core.book.value.current, library.value, it) }?.let { BooksGraph.store(this).chose(it.book) }"))
+        val beforeSeek = service.substringAfter("beforeSeek = {").substringBefore("campTap = {").filterNot(Char::isWhitespace)
+        assertTrue(beforeSeek, "playingBook(core.book.value.current,library.value,it)" in beforeSeek && "BooksGraph.store(this).chose(it.book)" in beforeSeek)
     }
 }

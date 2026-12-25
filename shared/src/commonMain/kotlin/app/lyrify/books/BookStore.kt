@@ -175,8 +175,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     /**
      * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]). A book's
-     * kept place stays, as one started meanwhile began at its start for want of it; not when the person went to a place
-     * in it ([chosen], by id), it was finished meanwhile, or it was kept at its start. The rest set meanwhile wins.
+     * kept place stays, as one started meanwhile began at its start for want of it; not for one [chosen] meanwhile, by id (the
+     * person went to a place in it, a restart brought its queue's own, a list's tap or an opened file began it elsewhere),
+     * one finished meanwhile, or one kept at its start. The rest set meanwhile wins.
      */
     fun over(kept: BookState, chosen: Set<String>): BookState = BookState(
         keepNewest(
