@@ -425,7 +425,6 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
     ModalBottomSheet(
         onDismissRequest = request@{
             if (away) return@request
-            away = true
             if (canHide) dismiss()
         },
         sheetState = state,
