@@ -2,7 +2,9 @@
 
 package app.lyrify.library
 
+import app.lyrify.player.BackgroundTasks
 import app.lyrify.player.fixture
+import app.lyrify.player.wav
 import app.lyrify.settings.Settings
 import app.lyrify.tags.PayloadHash
 import kotlinx.cinterop.BetaInteropApi
@@ -13,6 +15,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -24,6 +27,9 @@ import okio.IOException
 import okio.Path
 import platform.AVFoundation.AVAssetExportPresetAppleM4A
 import platform.AVFoundation.AVAssetExportPresetPassthrough
+import platform.AVFoundation.AVAssetExportSession
+import platform.AVFoundation.AVAssetExportSessionStatusCancelled
+import platform.AVFoundation.AVAssetExportSessionStatusExporting
 import platform.AVFoundation.AVErrorDiskFull
 import platform.AVFoundation.AVErrorOperationInterrupted
 import platform.AVFoundation.AVErrorOperationNotSupportedForAsset
@@ -46,6 +52,7 @@ import platform.Foundation.NSString
 import platform.Foundation.NSURL
 import platform.Foundation.NSUTF8StringEncoding
 import platform.Foundation.NSUnderlyingErrorKey
+import platform.Foundation.URLByResolvingSymlinksInPath
 import platform.Foundation.create
 import platform.Foundation.dataUsingEncoding
 import platform.darwin.NSObject
@@ -54,6 +61,7 @@ import platform.posix.ENOSPC
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -170,34 +178,51 @@ class MusicImportIosTest {
         assertEquals(Imported(emptyList(), emptyList(), emptyList(), listOf("R.E.M", "S.O.S")), import.files(listOf(NSURL.fileURLWithPath("$temporary/files/Wren"))))
     }
 
-    /** Lets iOS be asked for [url] [lets] times, then keeps who asks waiting, as a file still on its way from iCloud does. */
-    private class Holding(private val url: NSURL, private val lets: Int = 0) : NSObject(), NSFilePresenterProtocol {
+    /** Keeps who asks iOS for [url] waiting while it [holds], as a file still on its way from iCloud does. */
+    private class Holding(private val url: NSURL, private val holds: () -> Boolean = { true }) : NSObject(), NSFilePresenterProtocol {
         val asked = CompletableDeferred<((() -> Unit)?) -> Unit>()
-        private var asks = 0
         private val queue = NSOperationQueue().apply { maxConcurrentOperationCount = 1 }
         override fun presentedItemURL(): NSURL? = url
         override fun presentedItemOperationQueue(): NSOperationQueue = queue
         override fun relinquishPresentedItemToReader(reader: ((() -> Unit)?) -> Unit) {
-            if (++asks <= lets) reader(null) else asked.complete(reader)
+            if (holds()) asked.complete(reader) else reader(null)
         }
     }
 
     @Test
     fun `a file picked by itself is asked of iOS again before it is copied and that wait can be stopped`() = runBlocking {
         val kite = write("files/Kite.mp3")
-        // Here when the import begins, gone again by its copy.
-        val holding = Holding(kite, lets = 1)
+        // Here however often it is asked for while the import lists what was picked, gone again by its copy.
+        val copying = MutableStateFlow(false)
+        val holding = Holding(kite) { copying.value }
         NSFileCoordinator.addFilePresenter(holding)
         try {
-            val running = launch { import.files(listOf(kite)) }
+            val running = launch { import.files(listOf(kite)) { _, _, _ -> copying.value = true } }
             val go = assertNotNull(withTimeoutOrNull(10.seconds) { holding.asked.await() }, "copied without asking again")
             withTimeout(10.seconds) { running.cancelAndJoin() }
             go(null)
 
             assertEquals(emptyList(), FileSystem.SYSTEM.list(temporary / "library"))
+
+            copying.value = false
+            withTimeout(10.seconds) { import.files(listOf(kite)) }
+            assertEquals("files/Kite.mp3", FileSystem.SYSTEM.read(temporary / "library/Kite.mp3") { readUtf8() })
         } finally {
             NSFileCoordinator.removeFilePresenter(holding)
         }
+    }
+
+    @Test
+    fun `iOS is asked for a file picked by itself when it is listed and once more for its copy`() = runBlocking {
+        val kite = write("files/Kite.mp3")
+        var copying = false
+        val asks = mutableListOf<Pair<Boolean, String?>>()
+        val import = MusicImport(graph, fetch = { asks += copying to it.URLByResolvingSymlinksInPath?.path }) { {} }
+
+        import.files(listOf(kite)) { _, _, _ -> copying = true }
+
+        assertEquals(listOf(false, true).map { it to kite.URLByResolvingSymlinksInPath?.path }, asks)
+        assertEquals("files/Kite.mp3", FileSystem.SYSTEM.read(temporary / "library/Kite.mp3") { readUtf8() })
     }
 
     @Test
@@ -227,11 +252,12 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `an M4A song is exported with its own audio and tags`() = runBlocking {
+    fun `an M4A song is exported with its own audio and tags and picture`() = runBlocking {
         val (song, file) = exported("northbound-tide.m4a")
 
         assertEquals("Northbound Tide, Mira Solen, Glass Harbour Sessions, Mira Solen, 5, 2021", song.run { "$title, $artist, $album, $albumArtist, $track, $year" })
         assertEquals(assertNotNull(PayloadHash.of(tagged / "northbound-tide.m4a")).sha256, PayloadHash.of(file)?.sha256)
+        assertContentEquals(assertNotNull(AvTagReader().artwork(tagged / "northbound-tide.m4a")), AvTagReader().artwork(file))
     }
 
     @Test
@@ -293,18 +319,48 @@ class MusicImportIosTest {
     }
 
     @Test
-    fun `an export that fails just as it is stopped is not tried another way`() = runBlocking {
-        val tried = mutableListOf<String>()
+    fun `iOS ends its export when that is stopped`() = runBlocking {
+        val tone = object : AbstractList<Double>() {
+            override val size = 5 * 60 * 44_100
+            override fun get(index: Int): Double = index % 100 / 200.0
+        }
+        wav(temporary / "tone.wav", 44_100, tone)
+        val sessions = mutableListOf<AVAssetExportSession>()
+        suspend fun waitFor(what: String, done: () -> Boolean) = assertNotNull(
+            withTimeoutOrNull(10.seconds) { while (!done()) delay(5.milliseconds) },
+            "not $what: ${sessions.map { "${it.presetName}, status ${it.status}, ${it.progress} done" }}",
+        )
         val running = launch {
-            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") { session ->
-                tried += session.presetName
-                currentCoroutineContext().cancel()
-                NSError.errorWithDomain(AVFoundationErrorDomain, AVErrorUnknown, null)
+            MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath("$temporary/tone.wav"), options = null), temporary / "tone.m4a") { session ->
+                sessions += session
+                MusicImport.exported(session)
             }
         }
-        withTimeout(10.seconds) { running.join() }
+        // A WAV can't be passed on, so iOS encodes it.
+        waitFor("encoding") { sessions.any { it.presetName == AVAssetExportPresetAppleM4A && it.status == AVAssetExportSessionStatusExporting && it.progress > 0f } }
+        running.cancel()
+        waitFor("stopped") { running.isCompleted }
+        waitFor("ended by iOS") { sessions.last().status != AVAssetExportSessionStatusExporting }
 
-        assertEquals(listOf(AVAssetExportPresetPassthrough), tried)
+        assertEquals(AVAssetExportSessionStatusCancelled, sessions.last().status)
+    }
+
+    @Test
+    fun `an export that fails just as it is stopped is not tried another way`() = runBlocking {
+        // One that iOS cut off would run once more the same way.
+        for (code in listOf(AVErrorUnknown, AVErrorOperationInterrupted)) {
+            val tried = mutableListOf<String>()
+            val running = launch {
+                MusicImport.export(AVURLAsset(uRL = NSURL.fileURLWithPath((tagged / "northbound-tide.m4a").toString()), options = null), temporary / "Tide Bell.m4a") { session ->
+                    tried += session.presetName
+                    currentCoroutineContext().cancel()
+                    NSError.errorWithDomain(AVFoundationErrorDomain, code, null)
+                }
+            }
+            withTimeout(10.seconds) { running.join() }
+
+            assertEquals(listOf(AVAssetExportPresetPassthrough), tried, "$code")
+        }
     }
 
     @Test
@@ -407,11 +463,51 @@ class MusicImportIosTest {
         listed(1)
     }
 
+    @Test
+    fun `no room for a folder that was picked is told without a number`() = runBlocking<Unit> {
+        listOf("Wren/01.mp3", "Wren/02.mp3").forEach { write("files/$it") }
+        val (kite, lantern) = listOf("Kite.mp3", "Paper Lantern.mp3").map { write("files/$it") }
+        val wren = NSURL.fileURLWithPath("$temporary/files/Wren")
+        // The folder has no room itself, or comes after a song that had none.
+        for ((full, urls) in listOf("Wren" to listOf(kite, wren, lantern), "Paper Lantern.mp3" to listOf(kite, lantern, wren))) {
+            val import = MusicImport(graph, fetch = { if (it.lastPathComponent == full) throw NoRoomException() }) { {} }
+            val imported = import.files(urls)
+
+            assertNull(imported.noRoom, full)
+            assertEquals(listOf(SongRef("kjb-docs:/Kite.mp3")), imported.songs + imported.alreadyThere, full)
+            assertEquals(emptyList(), imported.failed + imported.notPlayable, full)
+        }
+    }
+
+    @Test
+    fun `time that iOS ends before it is kept is given back too and only once`() {
+        for (early in listOf(true, false)) {
+            val ended = mutableListOf<ULong>()
+            val giveBack = backgroundTime(object : BackgroundTasks {
+                override fun begin(expired: () -> Unit): ULong {
+                    if (early) expired()
+                    return 7uL
+                }
+
+                override fun end(task: ULong) {
+                    ended += task
+                }
+
+                override val leftSeconds = 0.0
+            })
+            assertEquals(if (early) listOf(7uL) else emptyList(), ended)
+            giveBack()
+            assertEquals(listOf(7uL), ended)
+        }
+    }
+
     /** What a picker gives: it can be read only while [opens] is over 0. */
     private class Pick(path: String) : NSURL(fileURLWithPath = path) {
         var opens = 0
+        var opened = 0
 
         override fun startAccessingSecurityScopedResource(): Boolean {
+            opened++
             opens++
             return true
         }
@@ -433,6 +529,7 @@ class MusicImportIosTest {
         import.addFiles(listOf(second))
         assertEquals(1, openAtStart.first())
         assertEquals(1 to 0, first.opens to second.opens)
+        assertEquals(1, second.opened, "times opened")
         go.complete(Unit)
 
         assertEquals(Adding.Ended(Imported(listOf(SongRef("kjb-docs:/Tide Bell.mp3")), emptyList(), emptyList(), emptyList()), stopped = false), import.ended())
