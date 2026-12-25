@@ -743,6 +743,9 @@ class PlayerShellIosTest {
         assertEquals(CampPhase.JOINING, camp.view.value.phase)
         settle()
         assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
+        // Nobody let this phone in yet: nothing to skip, and no song is promised.
+        for (button in listOf("Previous", "Next", "More options")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        onAllNodes(hasContentDescription("Available once downloaded")).assertCountEquals(0)
         val now = Clock.System.now().toEpochMilliseconds()
         runBlocking {
             camp.received(
@@ -760,6 +763,8 @@ class PlayerShellIosTest {
 
     @Test
     fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
+        // Music of its own, but not the Camp's song.
+        library.value = LibraryState.Ready(Library.of(listOf(lantern), Settings()))
         joinedWithNothingPlayed(sends = true)
         waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
         // Previous and Next go to the Camp.

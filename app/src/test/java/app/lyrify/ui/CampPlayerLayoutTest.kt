@@ -5159,9 +5159,9 @@ class CampPlayerLayoutTest {
      * that opened, once Kit's first state is heard: Kit sends songs or not ([sends]), [control]s them or lets everyone, and
      * the song is not here, nor any other to play for it. A turn of the follower goes with `follows`. With [slides] the
      * player is still drawn once closed, as while it slides away; with [told] the app says what the Camp tells it, with no
-     * recap kept. [kit] is Kit as a friend.
+     * recap kept. [kit] is Kit as a friend; [joining] looks at the player before Kit's first state.
      */
-    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
+    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, joining: () -> Unit = {}, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val part = object : CampPlayer by NotedPlayer() {
             // The library is read, and has neither the song nor another version of it.
@@ -5216,6 +5216,7 @@ class CampPlayerLayoutTest {
             assertEquals("Joining, the player: ${camp.view.value.phase}", listOf<FullScreen>(FullScreen.Player), nav.state.views)
             compose.onNode(header, useUnmergedTree = true).assertExists()
             compose.waitUntil("the server's clock is read", 10_000) { camp.serverNow() != null }
+            joining()
             val kits = state.copy(
                 campId = CAMP_ID, serverMs = camp.serverNow()!!, autoSend = sends, control = control,
                 members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren"), next = listOf(CampSong(bell, "h-bell")),
@@ -5232,6 +5233,13 @@ class CampPlayerLayoutTest {
 
     /** The player's button named [label]. */
     private fun button(label: String) = compose.onNode(hasContentDescription(label) and inPlayer)
+
+    /** The heart and More are greyed and both say [words]. */
+    private fun heartAndMoreSay(words: String) {
+        val greyed = compose.onAllNodes(hasContentDescription(words) and inPlayer)
+        greyed.assertCountEquals(2)
+        for (at in 0..1) greyed[at].assertIsNotEnabled()
+    }
 
     /** The player, opened or open, closes itself: drawn between the looks, as one never drawn has nothing to close it. */
     private fun closes(nav: Navigator, why: String) {
@@ -5258,9 +5266,7 @@ class CampPlayerLayoutTest {
         assertNull("a greyed seek says nothing", toasts.current?.toast?.text)
         for (label in seeks) button(label).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
         // The heart and More name no song's action: there is none.
-        val waits = compose.onAllNodes(hasContentDescription(sharedWords("camp_wait_download")) and inPlayer)
-        waits.assertCountEquals(2)
-        for (at in 0..1) waits[at].assertIsNotEnabled()
+        heartAndMoreSay(sharedWords("camp_wait_download"))
         compose.onNode(hasContentDescription(activity.getString(R.string.lib_favourite_song)) and inPlayer).assertDoesNotExist()
         button(sharedWords("player_queue")).assertIsEnabled()
         // Only Kit controls: Previous says so, and Next asks them, which needs no song here.
@@ -5271,6 +5277,7 @@ class CampPlayerLayoutTest {
         shows(hasText(sharedWords("camp_ask_skip")))
         // There is no next song to play just for them.
         compose.onNodeWithText(sharedWords("camp_own")).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_controls_text", "Kit", lantern.title)).assertDoesNotExist()
         val cancel = hasText(sharedWords("remove_cancel")) and hasClickAction()
         compose.onNode(cancel).performClick()
         compose.waitUntil("the ask is closed", 10_000) {
@@ -5285,6 +5292,33 @@ class CampPlayerLayoutTest {
         }
         says(sharedWords("camp_left_card"))
         closes(nav, "the Camp left, the player")
+    }
+
+    @Test
+    fun whileJoiningPreviousAndNextAreOffAndTheHeartAndMorePromiseNothing() {
+        val steps = listOf(R.string.player_previous, R.string.player_next)
+        joinedWithNothingLoaded(
+            sends = true,
+            joining = {
+                for (label in steps + listOf(R.string.lib_favourite_song)) button(compose.activity.getString(label)).assertIsNotEnabled()
+                button(sharedWords("player_more")).assertIsNotEnabled()
+                compose.onAllNodes(hasContentDescription(sharedWords("camp_wait_download"))).assertCountEquals(0)
+            },
+        ) { _, _, _ -> for (label in steps) button(compose.activity.getString(label)).assertIsEnabled() }
+    }
+
+    @Test
+    fun whoIsInTheCampSaysYouGetItsSongOnlyWhileItComes() = joinedWithNothingLoaded(sends = false) { _, _, _ ->
+        compose.onNode(SemanticsMatcher("opens who is in the Camp") { it.config.getOrNull(SemanticsActions.OnClick)?.label == sharedWords("camp_members_see") } and inPlayer).performClick()
+        shows(hasText(sharedWords("camp_members")))
+        val you = compose.activity.getString(R.string.camp_you)
+        fun yours(words: String) = compose.onNode(hasText("Wren") and hasText(words)).assertExists()
+        yours(you)
+        val file = IncomingFile("file-9", null, lantern, SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token"), FileStage.RECEIVING, at = System.currentTimeMillis())
+        incoming(mapOf("file-9" to file))
+        yours("$you · ${sharedWords("camp_getting_song")}")
+        incoming(mapOf("file-9" to file.copy(stage = FileStage.EXPIRED)))
+        yours(you)
     }
 
     @Test
@@ -5343,16 +5377,20 @@ class CampPlayerLayoutTest {
         compose.onNode(hasText(sharedWords("camp_sync_waiting", "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
         for (words in listOf("camp_filling", "camp_sync_filling")) compose.onAllNodesWithText(sharedWords(words), useUnmergedTree = true).assertCountEquals(0)
         // The heart and More promise no download.
-        val greyed = compose.onAllNodes(hasContentDescription(sharedWords("camp_not_sending", "Kit")) and inPlayer)
-        greyed.assertCountEquals(2)
-        for (at in 0..1) greyed[at].assertIsNotEnabled()
+        heartAndMoreSay(sharedWords("camp_not_sending", "Kit"))
         // A friend's old card of the same song says nothing of the Camp's own file.
         val file = SongFile("h-lantern", "mp3", "file-9", "huddle.example", 4_000_000, parts = 1, expiresAt = Long.MAX_VALUE, key = "key", token = "token")
         incoming(mapOf("file-9" to IncomingFile("file-9", "f-rook", lantern, file, FileStage.EXPIRED, at = System.currentTimeMillis())))
         compose.onNode(notSending, useUnmergedTree = true).assertExists()
-        // Its file asked for by itself, which then could not come: that, not the host.
+        heartAndMoreSay(sharedWords("camp_not_sending", "Kit"))
+        // Its file, still coming since before Kit stopped sending: it comes.
+        incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.RECEIVING, at = System.currentTimeMillis())))
+        compose.onNode(hasText(sharedWords("camp_getting", lantern.title, "Kit")) and inPlayer, useUnmergedTree = true).assertExists()
+        heartAndMoreSay(sharedWords("camp_wait_download"))
+        // And then it could not come: that, not the host.
         incoming(mapOf("file-9" to IncomingFile("file-9", null, lantern, file, FileStage.EXPIRED, at = System.currentTimeMillis())))
         compose.onNode(hasText(sharedWords("huddle_file_expired")) and inPlayer, useUnmergedTree = true).assertExists()
+        heartAndMoreSay(sharedWords("huddle_file_expired"))
         // A song of this phone's plays for it now.
         queues(songsPlaying)
         incoming(emptyMap())
