@@ -761,7 +761,7 @@ class PeekSheetTest {
     fun theHistoryPagesSaySoWhileTheHuddleCannotBeReadAndShowTheirsOnceItIs() {
         val files = huddleFiles("""{"schemaVersion":99}""")
         val pages = listOf(Page.HuddleThread(wren.id) to "You and Wren", Page.HuddlePlays(wren.id) to "Wren's recent plays", Page.HuddleCards to sharedWords("huddle_cards_empty"), Page.HuddlePast to "No past friends")
-        var page by mutableStateOf<Page>(Page.HuddlePast)
+        var page by mutableStateOf<Page.HuddlePages>(Page.HuddlePast)
         compose.setContent { OnHuddle(files) { key(page) { HuddleHistoryPage(page) } } }
         // Whether each says it, and shows its own.
         fun says(told: Pair<Boolean, Boolean>) = pages.forEach { (to, own) ->

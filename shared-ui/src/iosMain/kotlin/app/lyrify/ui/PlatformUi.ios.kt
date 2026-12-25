@@ -71,9 +71,6 @@ import kotlinx.cinterop.useContents
 import platform.Foundation.NSString
 import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
 import platform.UIKit.UIPasteboard
-import platform.UserNotifications.UNAuthorizationOptionAlert
-import platform.UserNotifications.UNAuthorizationOptionSound
-import platform.UserNotifications.UNUserNotificationCenter
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -166,13 +163,6 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
 
 @HiddenFromObjC
 actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNotNullOfOrNull { (it as? String)?.takeIf(String::isNotBlank) }
-
-/** iOS asks only once of itself; later calls answer without a prompt. */
-@Composable
-@HiddenFromObjC
-actual fun rememberNoticeAsk(): () -> Unit = {
-    UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
-}
 
 /** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
