@@ -19,9 +19,6 @@
 
     <string name="lib_done">Done</string>
 
-    <!-- Song rows -->
-    <string name="lib_select">Select</string>
-
     <!-- The tabs and their pages -->
     <string name="lib_unreadable_title">Can\'t read your songs</string>
     <string name="lib_unreadable">Turn on All files access in Settings.</string>
@@ -61,9 +58,6 @@
     <string name="lib_add_to_end">Add to end</string>
     <string name="lib_new_queue">New queue</string>
     <string name="lib_added">Added</string>
-
-    <!-- A queue's swipe -->
-    <string name="lib_more">More</string>
 
     <!-- A toast's action after a change that can be taken back -->
     <string name="lib_undo">Undo</string>
