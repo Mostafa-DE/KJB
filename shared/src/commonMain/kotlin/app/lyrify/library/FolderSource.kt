@@ -208,12 +208,10 @@ class FolderSource(
             log("delete: none, as a song can't be read (${e::class.simpleName})")
             return null
         }
-        val (gone, left) = listed.partition { (_, file) ->
+        val (gone, left) = listed.partition { (ref, file) ->
             try {
-                file?.let {
-                    files.delete(it, mustExist = false)
-                    deleteLyrics(it)
-                }
+                file?.let { files.delete(it, mustExist = false) }
+                deleteLyrics(file ?: (files.canonicalize(root) / ref.path.removePrefix(DOCUMENTS)))
                 true
             } catch (e: IOException) {
                 log("delete: a song stays (${e::class.simpleName})")

@@ -493,6 +493,8 @@ fun SongTrashDialog(count: Int, onCancel: () -> Unit, title: String = "", onConf
         dismiss = stringResource(Res.string.remove_cancel),
         onConfirm = onConfirm,
         onDismiss = onCancel,
+        // A song's tag can be of any length, and the buttons must stay on the screen.
+        titleLines = if (forGood) 2 else Int.MAX_VALUE,
     )
 }
 

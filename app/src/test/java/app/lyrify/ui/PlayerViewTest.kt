@@ -55,6 +55,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -925,12 +926,24 @@ class PlayerViewTest {
             loaded.value = plays(1)
             compose.waitForIdle()
         }
+        // The player behind them shows the next song by now, so the only one of this name is the menu's head, then the sheet's.
+        for (row in listOf("player_menu_add_to", "huddle_send", "player_menu_info")) {
+            openedThenNext()
+            compose.onNodeWithText("Amber Lantern").assertExists()
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().performClick()
+            compose.waitUntil("$row is the menu's song's", 10_000) {
+                compose.onAllNodesWithText(sharedWords("player_menu_go_to")).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithText("Amber Lantern", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.activity.onBackPressedDispatcher.onBackPressed()
+            compose.waitForIdle()
+        }
         // The trash first: it says nothing here, and a delete's message lies over the menu's end, where these rows are.
         for (words in listOf(listOf("lib_move_to_trash", sharedPlural("dupes_trash_title", 1, "1"), "dupes_trash_confirm"), listOf("lib_song_delete", "Delete “Amber Lantern”?", "lib_song_delete"))) {
             openedThenNext()
             compose.onNodeWithText(sharedWords(words[0])).performScrollTo().performClick()
             compose.waitForIdle()
-            compose.onNodeWithText(words[1]).assertExists()
+            val asked = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().map { it.config[SemanticsProperties.PaneTitle] }
+            assertTrue("${words[1]} is asked, not $asked", words[1] in asked)
             compose.onNodeWithText(sharedWords(words[2])).performClick()
             compose.waitForIdle()
             forGood = true

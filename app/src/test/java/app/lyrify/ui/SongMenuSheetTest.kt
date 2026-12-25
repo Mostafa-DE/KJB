@@ -29,6 +29,8 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
@@ -359,6 +361,15 @@ class SongMenuSheetTest {
             }
         }
         CompositionLocalProvider(LocalUiGraph provides graph) { Shell { SongSheetsHost(sheets, listed()) } }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(qualifiers = "w375dp-h667dp-xhdpi", fontScale = 2f)
+    fun aSongOfALongNameIsAskedAboutWithBothButtonsWhole() {
+        val long = LibraryUi(LibraryState.Ready(Library.of(listOf(bell.copy(title = "Tide Bell ".repeat(40))), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        deleting(SongSheets(OpenSheet.Trash(listOf(bell.ref))), { long }) { error("nothing is confirmed") }
+        compose.waitForIdle()
+        for (button in listOf("lib_song_delete", "remove_cancel")) compose.onNodeWithText(sharedWords(button)).assertIsDisplayed().assertHeightIsAtLeast(48.dp)
     }
 
     @Test(timeout = TIMEOUT_MS)
