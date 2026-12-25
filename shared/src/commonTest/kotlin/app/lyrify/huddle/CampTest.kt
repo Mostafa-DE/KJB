@@ -6770,22 +6770,22 @@ class CampTest {
     }
 
     /**
-     * Kit alone in Wren's Camp on an iPhone, frozen about [ms] after 90 s of its Camp log ([watchCamp]) on Kit's own clock,
-     * its next look [lookMs] after the thaw; [meanwhile] is what Wren does first.
+     * Kit alone in Wren's Camp, the one of them [who] on an iPhone, frozen about [ms] after 90 s of its Camp log
+     * ([watchCamp]) on its own clock, its next look [lookMs] after the thaw; [meanwhile] is what comes about first.
      */
-    private suspend fun TestScope.loggedFrozen(ms: Long, lookMs: Long, meanwhile: (Net) -> Unit = {}): Pair<Net, SqlHuddleLog> {
-        val net = camped(listOf("kit"), iphones = setOf("kit"))
-        val kit = net["kit"]
+    private suspend fun TestScope.loggedFrozen(ms: Long, lookMs: Long, who: String = "kit", meanwhile: (Net) -> Unit = {}): Pair<Net, SqlHuddleLog> {
+        val net = camped(listOf("kit"), iphones = setOf(who))
+        val phone = net[who]
         val log = SqlHuddleLog(DriverSql(testSqlDriver(), ":memory:"), Dispatchers.Unconfined)
         val startedMs = currentTime
-        watchCamp(kit.camp.view, kit.camp.reactions, MutableStateFlow(kit.state), log, backgroundScope, RESUME_GAP_MS) { kit.bootMs() }
+        watchCamp(phone.camp.view, phone.camp.reactions, MutableStateFlow(phone.state), log, backgroundScope, RESUME_GAP_MS, { phone.camp.gapCheck() }) { phone.bootMs() }
         runCurrent()
         wait(90_000)
-        net.freeze("kit")
+        net.freeze(who)
         meanwhile(net)
         // A look each minute since the start, [ms] in whole ones.
         wait(startedMs + 120_000 + ms - lookMs - currentTime)
-        net.thaw("kit")
+        net.thaw(who)
         return net to log
     }
 
@@ -6796,7 +6796,7 @@ class CampTest {
         val gone: (Net) -> Unit = { it["wren"].link.online = false }
         val ended: (Net) -> Unit = { net -> backgroundScope.launch { net["wren"].camp.end() } }
         for ((lookMs, syncMs, over) in listOf(Triple(20_000L, 0L, gone), Triple(1_000L, 10_000L, gone), Triple(1_000L, 10_000L, ended))) {
-            val (net, log) = loggedFrozen(18_000_000, lookMs, over)
+            val (net, log) = loggedFrozen(18_000_000, lookMs, meanwhile = over)
             val kit = net["kit"]
             kit.link.syncMs = syncMs
             wait(5_000)
@@ -6826,6 +6826,35 @@ class CampTest {
             assertEquals(if (left) CampPhase.LEFT else CampPhase.ENDED, kit.view.phase)
             val kept = checkNotNull(log.recapOf(camp(net)))
             assertEquals(listOf(kit.bootMs(), 90_000 + afterMs - 1_000), listOf(kept.endedAt, kept.inMs), "$afterMs ms after the thaw")
+        }
+    }
+
+    @Test
+    fun `an end an iPhone back from a freeze reads before it has seen the freeze is at the look before`() = runTest {
+        val (net, log) = loggedFrozen(18_000_000, lookMs = 30_000) { backgroundScope.launch { it["wren"].camp.end() } }
+        val kit = net["kit"]
+        kit.link.mailbox.last()()
+        runCurrent()
+        assertEquals(CampPhase.ENDED, kit.view.phase)
+        assertEquals(emptyList(), kit.link.thawCalls, "no check yet")
+        val kept = checkNotNull(log.recapOf(camp(net)))
+        assertEquals(listOf(90_000L, 90_000L), listOf(checkNotNull(kept.endedAt) - kept.startedAt, kept.inMs))
+    }
+
+    @Test
+    fun `an iPhone that hosts counts on once no one took its Camp over while it was frozen`() = runTest {
+        // Frozen a moment, its sends not held; and longer, when it waits for a late invite first. Kit, frozen too, takes nothing over.
+        for ((ms, heldMs, inMs) in listOf(Triple(-20_000L, 0L, 102_000L), Triple(60_000L, Camp.WAITING_MS, 137_000L))) {
+            val (net, log) = loggedFrozen(ms, lookMs = 1_000, who = "wren") { it.freeze("kit") }
+            val host = net["wren"]
+            wait(heldMs)
+            assertEquals(heldMs > 0, host.view.thawing)
+            wait(3_000)
+            assertEquals(CampPhase.HOSTING to false, host.view.phase to host.view.thawing)
+            host.camp.end()
+            runCurrent()
+            val kept = checkNotNull(log.recapOf(camp(net)))
+            assertEquals(listOf(host.bootMs(), inMs), listOf(kept.endedAt, kept.inMs))
         }
     }
 

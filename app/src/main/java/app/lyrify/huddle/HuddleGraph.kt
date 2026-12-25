@@ -204,7 +204,7 @@ object HuddleGraph {
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.
-                watchCamp(plugged.view, plugged.reactions, made.state, history, scope, resumeGapMs = null, System::currentTimeMillis)
+                watchCamp(plugged.view, plugged.reactions, made.state, history, scope, resumeGapMs = null, clock = System::currentTimeMillis)
             }
             // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told. Plugged
             // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.

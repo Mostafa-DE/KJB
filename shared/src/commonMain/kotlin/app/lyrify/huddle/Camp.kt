@@ -1182,7 +1182,9 @@ sealed interface CampMoment {
  * a member's own asks its host acked, by the friend's [HuddleState.self] ([brought]), till it leaves. A member's friend
  * requests from other members ([meets], F2), one each, in memory only, for this stay; and the members whose request it is
  * making now ([adding]), so their rows read Requested from the tap. The host is [handing] its Camp over while Rule D waits
- * for the answer ([Camp.handOver], S-19): End, Leave and Hand the Camp to are off.
+ * for the answer ([Camp.handOver], S-19): End, Leave and Hand the Camp to are off. An iPhone back from a freeze is
+ * [thawing] till its gate opens, its Camp known to go on (F-26); one that ends before that stays so, as it may have ended
+ * in the freeze.
  */
 data class CampView(
     val phase: CampPhase = CampPhase.NONE,
@@ -1216,6 +1218,7 @@ data class CampView(
     val meets: List<CampMeet> = emptyList(),
     val adding: Set<String> = emptySet(),
     val handing: Boolean = false,
+    val thawing: Boolean = false,
 ) {
     /**
      * The timeline this phone's player follows: the host's state as it came ([real], while [state] shows a member's own
@@ -2238,7 +2241,7 @@ class Camp(
             lastHeard = joinedAt
             lastHeardBoot = bootMs()
             startedAt = invite.startedAt
-            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null, suggestAnswer = null, micTo = null) }
+            _view.update { it.copy(phase = CampPhase.JOINING, campId = campId, hostId = invite.hostId, hostName = invite.hostName, state = null, away = null, waiting = false, asking = null, copies = emptyMap(), duplicates = emptyMap(), lookedUp = emptySet(), ownQueue = false, keep = null, suggestAnswer = null, micTo = null, thawing = false) }
             goLive()
             invite
         }
@@ -3304,7 +3307,7 @@ class Camp(
      * closed replaces it, so only the newest gate's own sync opens it. A host's gate holds its sends only once its last send
      * is [WAITING_MS] old; younger, no member can have taken over yet.
      */
-    private suspend fun gapCheck(thawed: Boolean = false) {
+    internal suspend fun gapCheck(thawed: Boolean = false) {
         val gap = resumeGapMs ?: return
         lock.withLock {
             if (live == null) return
@@ -3328,6 +3331,7 @@ class Camp(
                 }
             }
             this.gate = gate
+            if (moved) _view.update { it.copy(thawing = true) }
             handing?.let {
                 it.thawed = true
                 it.synced = false
@@ -3353,7 +3357,10 @@ class Camp(
                                 handing?.synced = true
                                 scope.launch { handed() }
                             }
-                            !gate.holds -> this@Camp.gate = null
+                            !gate.holds -> {
+                                this@Camp.gate = null
+                                _view.update { it.copy(thawing = false) }
+                            }
                             boot - lastSentBoot >= GONE_MS -> scope.launch { end() }
                             else -> gate.until = boot + WAITING_MS
                         }
@@ -3372,6 +3379,7 @@ class Camp(
                         log("camp: host gone while frozen")
                         return@launch
                     }
+                    _view.update { it.copy(thawing = false) }
                     gate.handOver?.takeIf { (from, _) -> from == v.hostId && boot - lastHeardBoot < HAND_OVER_MS }
                 }
                 handOver?.let { (_, bye) -> takeOver(handedOver = true, bye = bye) }
@@ -4983,6 +4991,7 @@ class Camp(
                     gate?.let { gate ->
                         if (gate.until?.let { boot >= it } == true) {
                             this.gate = null
+                            _view.update { it.copy(thawing = false) }
                             kept = keptAsks.values.toList()
                             keptAsks.clear()
                         }
@@ -5251,6 +5260,8 @@ class Camp(
 
     /** No longer live: the live link let go, the timers stopped, nothing playing on for a Camp song and no host away. Under [lock]. */
     private fun stop() {
+        // Ended by what came before the first gap check since a freeze.
+        if (resumeGapMs?.let(::frozen) == true) _view.update { it.copy(thawing = true) }
         gate = null
         dropHanding()
         keptAsks.clear()
