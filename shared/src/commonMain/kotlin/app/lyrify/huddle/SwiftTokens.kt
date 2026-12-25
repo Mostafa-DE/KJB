@@ -21,7 +21,10 @@ interface SwiftFirebase {
     /** Firebase's address for this phone, made when there is none; null without one. */
     fun token(answer: (String?) -> Unit)
 
-    /** Messaging.deleteToken's error by its code, null once the address is deleted. */
+    /**
+     * Messaging.deleteToken's error, null once the address is deleted: its raw NSError.code, also one outside the public
+     * enum ([SwiftTokens] reads 6), and 0 for an error of another domain.
+     */
     fun deleteToken(answer: (Int?) -> Unit)
 }
 
@@ -60,7 +63,11 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     }
 
     private companion object {
-        /** Firebase was never asked for an address here: there is none to delete (FIRMessagingTokenOperation.m; not in its public errors). */
+        /**
+         * Firebase holds no check-in: it was never asked for an address here, so there is none to delete
+         * (FIRMessagingTokenOperation.m; not in its public errors). It reads the check-in from the keychain as it starts, which
+         * is closed until the first unlock after a restart: started before that, it says so with an address live.
+         */
         const val NO_CHECK_IN: Int = 6
         const val REGISTER_MS: Long = 10_000
 

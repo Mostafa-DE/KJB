@@ -315,6 +315,26 @@ class HuddleGraphIosTest {
         assertTrue("register" in firebase.steps)
     }
 
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `KJB launched before the first unlock after a restart starts Firebase only once huddle_json can be read`() = runBlocking {
+        // Firebase's check-in in the keychain opens with the first unlock too: started before, it would say there is no address to delete.
+        stored("wren-old", "Kit")
+        firebase.address = "wren-new"
+        val file = (folder / "huddle" / "huddle.json").toString()
+        chmod(file, 0u)
+        val made = launch(http = online)
+        startHuddle(firebase)
+        assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
+        post(UIApplicationWillEnterForegroundNotification)
+        assertFalse(mainUntil(2.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
+
+        chmod(file, 0x180u) // 0600
+        made.addressed("wren-new")
+        assertEquals("start", firebase.steps.first())
+        assertEquals(0, firebase.deletes)
+    }
+
     @Test
     fun `the old address Firebase tells as it starts is not told to friends again while its delete is owed`() = runBlocking {
         // A friend went, the delete failed and KJB ended.

@@ -86,7 +86,10 @@ final class HuddleFirebase: NSObject, SwiftFirebase, MessagingDelegate {
 
     func deleteToken(answer: @escaping (KotlinInt?) -> Void) {
         DispatchQueue.main.async {
-            Messaging.messaging().deleteToken { error in answer(error.map { KotlinInt(int: Int32(truncatingIfNeeded: ($0 as NSError).code)) }) }
+            // The code as it is: MessagingError leaves out the one for no address to delete, which SwiftTokens reads.
+            Messaging.messaging().deleteToken { error in
+                answer((error as NSError?).map { KotlinInt(int: $0.domain == MessagingErrorDomain ? Int32(truncatingIfNeeded: $0.code) : 0) })
+            }
         }
     }
 
