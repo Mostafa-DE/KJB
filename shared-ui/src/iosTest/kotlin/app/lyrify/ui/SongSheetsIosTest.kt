@@ -36,7 +36,6 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** A song's, an album's and a selection's sheets on the iPhone (U4c): their words, icons and rows, and what each hands back. */
@@ -215,7 +214,7 @@ class SongSheetsIosTest {
     fun theShareSheetHasAPlaceToStandWhereIosShowsItAsAPopover() {
         val top = UIViewController()
         val popover = assertNotNull(shareSheetOn(top, listOf("made-up words")).popoverPresentationController)
-        assertSame(top.view, popover.sourceView)
+        assertEquals(top.view, popover.sourceView)
         assertEquals(0uL, popover.permittedArrowDirections)
     }
 }
