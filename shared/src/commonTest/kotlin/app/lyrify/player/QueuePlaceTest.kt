@@ -6,6 +6,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.settings.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -288,9 +289,19 @@ class QueuePlaceTest {
     @Test
     fun `a queue started before the queues are read is stored as it lands`() = runTest {
         val files = Files()
-        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        val read = CompletableDeferred<Unit>()
+        val slow = object : QueueStorage by files {
+            override suspend fun load(): Pair<QueueBook, Repeat> {
+                read.await()
+                return files.load()
+            }
+        }
+        val core = PlayerCore(slow, backgroundScope, wall = { currentTime })
         core.switch { it.play(songs, 3, album, currentTime) }
+        runCurrent()
         assertFalse(core.ready.value)
+        assertEquals(QueueBook(), core.book.value)
+        read.complete(Unit)
         runCurrent()
         assertEquals(songs[3], core.book.value.current?.current?.song)
         assertEquals(core.book.value, files.book, "not stored")
