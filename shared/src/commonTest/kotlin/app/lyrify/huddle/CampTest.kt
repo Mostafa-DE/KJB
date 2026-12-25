@@ -4047,6 +4047,25 @@ class CampTest {
     }
 
     @Test
+    fun `Join pressed at once after a join given up still has its own samples past its first 16`() = runTest {
+        val net = Net(this, listOf("wren", "kit"))
+        val kit = net["kit"]
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.link.rttMs = 2_000
+        assertTrue(kit.camp.join(camp(net)))
+        wait(Camp.JOIN_WAIT_MS + 1_000)
+        assertEquals(CampPhase.INVITED, kit.view.phase, "given up")
+        assertTrue(kit.camp.join(camp(net)))
+        wait(2_000)
+        assertNotNull(kit.view.state, "the host answered")
+        kit.link.rttMs = 40
+        wait(4_000)
+        assertEquals(CampPhase.LISTENING, kit.view.phase, "its first 16 too slow, the next ones not")
+    }
+
+    @Test
     fun `a join whose clock never settles takes 5 samples past its first 16 also while it waits as an ask to join`() = runTest {
         // The ask to join waits a minute: a round of 3 at 32 s is in it too.
         for ((how, reads) in listOf(CampJoin.INVITE to 21, CampJoin.ASK to 24)) {

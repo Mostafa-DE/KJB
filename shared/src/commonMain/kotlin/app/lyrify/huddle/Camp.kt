@@ -1505,8 +1505,9 @@ interface CampFiles {
  *   host's own queue while it follows it, else the timeline moved on ([rebased]). The newest one that got no answer goes to
  *   that member again soon ([RESEND_MS], rt1).
  * - A member joins ([join]): a JOIN, 16 clock samples [SAMPLE_GAP_MS] apart (then rounds of 3, further apart as the
- *   clock holds steady, [sampleClock]; a few single ones before them when the 16 settled no clock, [tick]), and [CampPhase.LISTENING] once a state and the clock are here; the JOIN goes again
- *   while no state came (rt1), and nothing in [JOIN_WAIT_MS] goes back to the invite.
+ *   clock holds steady, [sampleClock]; before those a few single ones when the 16 settled no clock, [tick]), and
+ *   [CampPhase.LISTENING] once a state and the clock are here; the JOIN goes again while no state came (rt1), and nothing
+ *   in [JOIN_WAIT_MS] goes back to the invite.
  * - Every Pause is personal ([paused]): the member steps out, the host is away; Play rejoins live ([played]). "Pause for
  *   everyone" ([pauseForEveryone]) stops the timeline at its place and "Resume for everyone" starts it there.
  * - A member hearing no state for [WAITING_MS] shows "Waiting"; after [HAND_OVER_MS] the first member listed hosts (the
