@@ -560,12 +560,13 @@ fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = f
 data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null, val holds: Boolean = false)
 
 /**
- * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on
- * screen at once, as Android's Snackbar does: the replaced one's caller hears "no action" (its Undo goes away, its change
- * stays done), but a message with an action only at its own time ([toastMillis]), so what its Undo needs (a backup, a
- * record) is never let go sooner than had it stayed. Only over one that [Toast.holds] its place a newer one waits, the
- * newest of them, and is shown once that has gone; the message such a one finds on screen waits the same way, and comes
- * once more for its whole time. [show] waits until its message has gone and says whether its action was tapped. A message
+ * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins but over one that [Toast.holds] its
+ * place. [show] replaces the message on screen at once, as Android's Snackbar does: the replaced one's caller hears "no
+ * action" (its Undo goes away, its change stays done), but a message with an action only at its own time ([toastMillis]),
+ * so what its Undo needs (a backup, a record) is never let go sooner than had it stayed. Under one that holds its place a
+ * newer one waits, the newest of them, and is shown once that has gone; the message such a one finds on screen waits the
+ * same way, and comes back for its whole time, though what its Undo needs is kept for sure only for the time it had at
+ * first. [show] waits until its message has gone and says whether its action was tapped. A message
  * floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the open sheet's or full
  * screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager], stretches each message's
  * time to the phone's accessibility timeout.
@@ -618,7 +619,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
             waiting = shown
         } else {
             // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
-            // Under one that holds its place it waits.
+            // Under one that holds its place it waits instead, and only its action, tapped as it fades, ends it ([ToastPill]).
             if (toast.holds && up?.toast?.holds == false) waiting = up else up?.result?.complete(End.REPLACED)
             current = shown
             shown.begun.complete()
@@ -649,8 +650,9 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     /** The screen has gone: the message on screen and the one that waits end as dismissed, and any message after drops at once. */
     internal fun end() {
         ended = true
-        current?.dismiss()
+        // The waiting one first: a caller that goes on at once would put it on the screen.
         waiting?.dismiss()
+        current?.dismiss()
     }
 
     internal fun register(slot: Any) {
@@ -784,7 +786,7 @@ fun ToastSlot(
         label = "toast",
         modifier = modifier.floatOver(float, gap),
     ) { message ->
-        if (message != null) ToastPill(message)
+        if (message != null) ToastPill(message, state)
     }
 }
 
@@ -801,26 +803,31 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
 
 /**
  * The ink pill, one line high: its icon, its words (ellipsised), its action; hold it to keep it, swipe it away, TalkBack
- * can dismiss it.
+ * can dismiss it. As it fades behind one that holds its place, only its action does anything: it comes back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) {
+private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier = Modifier) {
     val toast = message.toast
+    val up = state.current === message
+    // Asked as it happens: the message may have been put behind since this was composed.
+    fun leave() {
+        if (state.current === message) message.dismiss()
+    }
     val chrome = LocalChromeColors.current
     // Its time stops while a finger is on it and starts again, whole, when the finger lifts, as Snackbar's does.
     var held by remember(message) { mutableStateOf(false) }
-    LaunchedEffect(message, held) {
-        if (held) return@LaunchedEffect
+    LaunchedEffect(message, held, up) {
+        if (held || !up) return@LaunchedEffect
         delay(message.millis)
-        message.dismiss()
+        leave()
     }
     val shape = CircleShape
     SwipeToDismissBox(
         state = rememberSwipeToDismissBoxState(),
         backgroundContent = {},
         modifier = modifier,
-        onDismiss = { message.dismiss() },
+        onDismiss = { leave() },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -840,7 +847,7 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
                 .semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
                     dismiss {
-                        message.dismiss()
+                        leave()
                         true
                     }
                 }
