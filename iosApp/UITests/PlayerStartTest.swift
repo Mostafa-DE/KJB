@@ -57,7 +57,7 @@ final class PlayerStartTest: XCTestCase {
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the menu's last row\n\(app.debugDescription)")
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
         row.tap()
-        XCTAssertTrue(app.staticTexts["Delete “Harbour Glass”?"].waitForExistence(timeout: 30), "the question names the song\n\(app.debugDescription)")
+        XCTAssertTrue(app.descendants(matching: .any)["Delete “Harbour Glass”?"].waitForExistence(timeout: 30), "the question names the song\n\(app.debugDescription)")
         shoot("C6 the question")
         let file = try container().appendingPathComponent("Documents/Harbour Glass.wav")
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "nothing goes before the yes")
