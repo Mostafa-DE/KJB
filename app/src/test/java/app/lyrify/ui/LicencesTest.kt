@@ -217,9 +217,13 @@ class LicencesTest {
     }
 
     @Test
-    fun `every static library inside the iPhone's libraries is a row's, and Kotlin's rows and its NOTICE say the Kotlin it is built with`() {
+    fun `every static library inside the iPhone's libraries is a row's`() {
         assertEquals(IPHONE_STATIC.values.flatten().sorted(), File("../shared-ui/build/ios-static-libraries.txt").readLines())
         assertEquals(emptySet<String>(), IPHONE_STATIC.keys - IPHONE_SHIPS.keys)
+    }
+
+    @Test
+    fun `Kotlin's rows and the iPhone's NOTICE say the Kotlin its app is built with`() {
         val kotlin = Regex("""(?m)^kotlin = "([^"]+)"""").find(File("../gradle/libs.versions.toml").readText())?.groupValues?.get(1)
         assertTrue("Kotlin's row", KOTLIN_SHIPPED.single { it.name == "Kotlin" }.parts.endsWith("kotlin-stdlib $kotlin"))
         assertTrue("Kotlin/Native's row", "\"Kotlin $kotlin's native library and runtime" in File(IPHONE_LIST).readText())
