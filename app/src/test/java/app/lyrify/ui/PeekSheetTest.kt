@@ -813,7 +813,12 @@ class PeekSheetTest {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) } }
         val ledger = LedgerState(entries = mapOf(tide.path to LedgerEntry(tide.path, "Made-up Tide", "Made-up Band", durationMs = 300_000, status = LyricsStatus.SYNCED, updatedAt = 0)))
         var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
-        compose.setContent { Shell { HuddleSheetsHost(sheet, remember { mutableStateOf(ledger) }, onPlayer = {}, onPage = {}) { sheet = it } } }
+        // The phone's own library is empty here, and once it is read the song picked would not be in it.
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(tide), Settings()))) } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(ledger) }, onPlayer = {}, onPage = {}) { sheet = it }
+            }
+        }
         runCatching { compose.waitUntil(5_000) { count("Made-up Tide") > 0 } }
         compose.onNodeWithText("Made-up Tide").performClick()
         compose.runOnIdle { assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet) }
