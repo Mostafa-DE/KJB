@@ -78,8 +78,8 @@ class QueuesListDeviceTest {
     val compose = createComposeRule()
 
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val playingNow = context.getString(R.string.queues_playing)
-    private val recent = context.getString(R.string.queues_recent)
+    private val playingNow = sharedWords("queues_playing")
+    private val recent = sharedWords("queues_recent")
     private val opened = mutableListOf<String>()
 
     private fun song(name: String) = SongRef("/storage/emulated/0/Music/$name.mp3")
@@ -143,7 +143,7 @@ class QueuesListDeviceTest {
     @Test
     fun withNoQueueAtAllThePageShowsOneCalmEmptyStateAndNoEmptyPart() {
         show(QueueBook())
-        compose.onNodeWithText(context.getString(R.string.queues_none)).assertExists()
+        compose.onNodeWithText(sharedWords("queues_none")).assertExists()
         compose.onAllNodesWithText(playingNow).assertCountEquals(0)
         compose.onAllNodesWithText(recent).assertCountEquals(0)
     }
@@ -274,8 +274,8 @@ class QueuesListDeviceTest {
         show(width = 360.dp) {
             QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onMore = { more += it.id }, onDelete = { deleted += it.id }) { opened += it }
         }
-        val delete = context.getString(R.string.queue_delete)
-        val moreWord = context.getString(R.string.lib_more)
+        val delete = sharedWords("queue_delete")
+        val moreWord = sharedWords("lib_more")
         compose.onAllNodesWithText(delete).assertCountEquals(0)
         compose.onNodeWithText("Rips", substring = true).performTouchInput { swipeLeft() }
         compose.onNodeWithText(delete).performClick()
@@ -283,7 +283,7 @@ class QueuesListDeviceTest {
         assertEquals(listOf(rips), deleted)
         // The queue playing: More, and a lock where Delete would be.
         compose.onNodeWithText("3 of 4", useUnmergedTree = true).performTouchInput { swipeLeft() }
-        compose.onNodeWithText(context.getString(R.string.queue_locked)).assertExists()
+        compose.onNodeWithText(sharedWords("queue_locked")).assertExists()
         compose.onAllNodesWithText(delete).assertCountEquals(0)
         compose.onNodeWithText(moreWord).performClick()
         assertEquals(listOf(book.currentId), more)
@@ -301,7 +301,7 @@ class QueuesListDeviceTest {
             }
         }
         compose.onNodeWithText("Rips", substring = true).performTouchInput { swipeRight() }
-        compose.onNodeWithText(context.getString(R.string.queue_delete)).performClick()
+        compose.onNodeWithText(sharedWords("queue_delete")).performClick()
         assertEquals(listOf(book.others.first().id), deleted)
         assertTrue(opened.isEmpty())
     }
@@ -314,9 +314,9 @@ class QueuesListDeviceTest {
         show(width = 360.dp) {
             QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onMore = { more += it.id }) { opened += it }
         }
-        val moreWord = context.getString(R.string.lib_more)
+        val moreWord = sharedWords("lib_more")
         fun actions(words: String) = compose.onNodeWithText(words, substring = true).fetchSemanticsNode().config.getOrNull(SemanticsActions.CustomActions).orEmpty()
-        assertEquals(listOf(moreWord, context.getString(R.string.queue_delete)), actions("Rips").map { it.label })
+        assertEquals(listOf(moreWord, sharedWords("queue_delete")), actions("Rips").map { it.label })
         // The queue playing: More only.
         val playing = actions("3 of 4")
         assertEquals(listOf(moreWord), playing.map { it.label })
@@ -331,11 +331,11 @@ class QueuesListDeviceTest {
         show(width = 360.dp, fontScale = 2f) {
             QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), onClearAll = { cleared++ }) { opened += it }
         }
-        val pinnedTitle = compose.onNodeWithText(context.getString(R.string.queues_pinned)).getUnclippedBoundsInRoot()
+        val pinnedTitle = compose.onNodeWithText(sharedWords("queues_pinned")).getUnclippedBoundsInRoot()
         val sunday = compose.onNodeWithText("Sunday chores", substring = true).getUnclippedBoundsInRoot()
         val recentTitle = compose.onNodeWithText(recent).getUnclippedBoundsInRoot()
         assertTrue("Pinned, its queue, then Recent", pinnedTitle.bottom <= sunday.top && sunday.bottom <= recentTitle.top)
-        compose.onNodeWithText(context.getString(R.string.queues_clear_all)).performClick()
+        compose.onNodeWithText(sharedWords("queues_clear_all")).performClick()
         assertEquals(1, cleared)
     }
 
@@ -346,9 +346,9 @@ class QueuesListDeviceTest {
         show(width = 360.dp) {
             QueuesList(book, ui = null, library = null, names = LibrarySettings(), padding = PaddingValues(0.dp), picked = picked.value, onPick = { picked.value = it }) { opened += it }
         }
-        compose.onNodeWithText(context.getString(R.string.queue_playing_kept)).assertExists()
+        compose.onNodeWithText(sharedWords("queue_playing_kept")).assertExists()
         // No Clear all while selecting.
-        compose.onAllNodesWithText(context.getString(R.string.queues_clear_all)).assertCountEquals(0)
+        compose.onAllNodesWithText(sharedWords("queues_clear_all")).assertCountEquals(0)
         compose.onNodeWithText("Rips", substring = true).performClick()
         assertEquals(setOf(book.others.first().id), picked.value)
         // The queue playing is never ticked, and nothing opens.
