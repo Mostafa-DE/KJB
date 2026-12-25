@@ -340,10 +340,8 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             val pcm = linearPcm(AVURLAsset(uRL = asset.URL, options = null))
             var error: NSError? = null
             // Each preset, and whether it is given the tags.
-            val ways = listOfNotNull(AVAssetExportPresetPassthrough to pcm, (AVAssetExportPresetPassthrough to false).takeIf { pcm }, AVAssetExportPresetAppleM4A to true)
+            val ways = listOfNotNull(AVAssetExportPresetPassthrough to pcm, (AVAssetExportPresetPassthrough to false).takeIf { false }, AVAssetExportPresetAppleM4A to true)
             for ((preset, tagged) in ways) {
-                // Stopped before this way, maybe just as the one before it failed: no tags to wait for.
-                currentCoroutineContext().ensureActive()
                 fun session(): AVAssetExportSession? = open(asset, preset)?.takeIf { AVFileTypeAppleM4A in it.supportedFileTypes }?.apply {
                     outputURL = NSURL.fileURLWithPath(to.toString())
                     outputFileType = AVFileTypeAppleM4A
@@ -369,7 +367,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
         /** Whether [asset]'s audio is plain samples, as a WAV's and an AIFF's: iOS passes those on without the file's tags. False when it doesn't tell in time. [asset] is of no use afterwards. */
         internal suspend fun linearPcm(asset: AVURLAsset): Boolean {
             suspend fun loaded(key: String, from: AVAsynchronousKeyValueLoadingProtocol): Boolean {
-                withTimeoutOrNull(FolderSource.SONG_MS) { suspendCancellableCoroutine { done -> from.loadValuesAsynchronouslyForKeys(listOf(key)) { done.resume(Unit) } } }
+                withTimeoutOrNull(FolderSource.SONG_MS) { kotlin.coroutines.suspendCoroutine { done -> from.loadValuesAsynchronouslyForKeys(listOf(key)) { done.resume(Unit) } } }
                 // Also after the time, as AvTagReader does.
                 return (from.statusOfValueForKey(key, null) == AVKeyValueStatusLoaded).also { if (!it) phoneLog("import: a song's $key didn't load, so whether iOS would leave its tags out isn't known") }
             }
@@ -419,7 +417,7 @@ class MusicImport internal constructor(private val library: IosLibraryGraph, pri
             }
             // An asset's lyrics leave out a WAV's: USLT, or ULT in an older tag.
             val lyrics = read?.let {
-                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { reader.name(it.identifier, it.keySpace(), it.key())?.uppercase() in setOf("ID3/USLT", "ID3/ULT") }?.stringValue()?.ifBlank { null } }
+                opened.lyrics?.ifBlank { null } ?: opened.metadata.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { reader.name(it.identifier, it.keySpace(), it.key())?.uppercase() in setOf("ID3/USLT") }?.stringValue() }
             }
             return listOfNotNull(
                 text(AVMetadataIdentifieriTunesMetadataSongName, song.title),
