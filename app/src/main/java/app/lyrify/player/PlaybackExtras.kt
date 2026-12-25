@@ -156,10 +156,12 @@ class ExtrasDriver(
     private fun goBack() {
         if (!waits || !extras.readable) return
         waits = false
-        val song = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
-        extras.chose(song.path)
+        val was = current?.takeIf { !inCamp && extras.goesBack(it.path) && port.loaded.getOrNull(port.index) == it.uid } ?: return
+        extras.chose(was.path)
         // Named again: its length may be known only since the library was read.
-        if (extras.state.value.part?.path != song.path) resume(songOf(song.uid) ?: song, startMs = 0, natural = false)
+        val song = songOf(was.uid) ?: was
+        current = song
+        if (extras.state.value.part?.path != song.path) resume(song, startMs = 0, natural = false)
     }
 
     fun playingChanged(playing: Boolean) {
