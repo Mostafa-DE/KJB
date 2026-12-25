@@ -256,9 +256,7 @@ class SongSheetsIosTest {
             CoroutineScope(Dispatchers.Unconfined),
         )
         val sent = mutableListOf<String>()
-        // As the iPhone's own once its player plays.
         val graph = object : UiGraph by offline {
-            override val features = IosUiGraph.features.copy(songSheets = true, newPlaylists = true, books = true)
             override val extras = kept
             override val books = marks
             override val chapterReader = ChapterReader { path, durationMs -> listOf(Chapter(0, durationMs, null)).takeIf { path == lantern.path } }

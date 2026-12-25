@@ -200,7 +200,8 @@ class IosShellTest {
         // Changed on purpose (U2h-a): Huddle is on; its Camp (U2h-b) and song picker (U4b) are not yet. Changed on purpose
         // (U2h-c): its photos are on. Changed on purpose (U3h): its player and its books are on. Changed on purpose (U4c):
         // Play on has Apple's picker.
-        assertEquals(listOf("huddle", "photos", "player", "books", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
+        // Changed on purpose (U4c): a song's sheets and New playlist are on.
+        assertEquals(listOf("huddle", "photos", "player", "songSheets", "books", "newPlaylists", "outputPicker"), Regex("""(\w+)=true""").findAll(IosUiGraph.features.toString()).map { it.groupValues[1] }.toList(), IosUiGraph.features.toString())
     }
 
     @Test
@@ -371,10 +372,10 @@ class IosShellTest {
         skipSetup()
         val back = hasContentDescription("Back") and onScreen
         val song = hasContentDescription("Made-up", substring = true) and onScreen
-        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and (U3h) Playlists'
-        // Queues, which PlayerShellIosTest opens.
+        // Everything to tap in the list shown but the songs, which play, its headers' own buttons, and Playlists' Queues and
+        // New playlist, which PlayerShellIosTest and SongSheetsIosTest open.
         val rows = hasClickAction() and hasAnyAncestor(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)) and !hasContentDescription("Made-up", substring = true) and
-            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and onScreen
+            !hasContentDescription("Play") and !hasContentDescription("Shuffle") and !hasContentDescription("Sort by", substring = true) and !hasText("View all") and !hasContentDescription("Queues") and !hasText("New playlist") and onScreen
         // The list has a row for each of [names] and no other; each, read with what it holds after its name, opens the page of that name with a song on it.
         fun openEach(vararg names: String) {
             for (name in names) waitFor(rows and hasContentDescription("$name, ", substring = true))

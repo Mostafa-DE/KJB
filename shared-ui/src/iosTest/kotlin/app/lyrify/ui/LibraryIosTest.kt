@@ -321,7 +321,7 @@ class LibraryIosTest {
     }
 
     @Test
-    fun aPageOfSongsShowsItsRowsWithNoWayToTheSheetsItLacks() = runComposeUiTest {
+    fun aPageOfSongsHasTheWaysToItsSheets() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
         coverPort = IosCovers
         setContent {
@@ -333,7 +333,7 @@ class LibraryIosTest {
                 LocalLedger provides ledger,
             ) {
                 LyrifyTheme {
-                    val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
+                    val ui = remember { LibraryUi(LibraryState.Ready(Library.of(listOf(song), Settings())), Settings(), PlaylistsState(), ledger) }
                     SongListFrame(ui, listOf(song), QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> Text("Songs") }) { list ->
                         item { ListHeader(1, "song", list::shuffle, { list.play() }, onAddAll = list::addAll) }
                         songRows(list)
@@ -343,10 +343,11 @@ class LibraryIosTest {
         }
         onNodeWithText("Songs").assertExists()
         onNodeWithContentDescription("Made-up Tide, Wren, 3 minutes 20 seconds").assertExists()
-        assertEquals(0, onAllNodesWithContentDescription("More for Made-up Tide").fetchSemanticsNodes().size)
-        assertEquals(0, onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.OnLongClick)).fetchSemanticsNodes().size)
         onNodeWithContentDescription("1 song").assertExists()
-        assertEquals(0, onAllNodesWithContentDescription("Add all", substring = true).fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithContentDescription("Add all 1 song").fetchSemanticsNodes().size)
+        onNodeWithContentDescription("More for Made-up Tide").performClick()
+        waitUntil("the song's sheet opens", 10_000) { onAllNodesWithText("Song info").fetchSemanticsNodes().isNotEmpty() }
     }
 
     @Test
@@ -379,8 +380,8 @@ class LibraryIosTest {
         listOf("Weekly mix", "On Repeat", "Most played", "Recently played", "Not played").forEach { list ->
             assertEquals(0, onAllNodesWithContentDescription(list, substring = true).fetchSemanticsNodes().size, list)
         }
-        assertEquals(0, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
-        assertEquals(0, onAllNodesWithContentDescription("More options").fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithText("New playlist").fetchSemanticsNodes().size)
+        assertEquals(1, onAllNodesWithContentDescription("More options").fetchSemanticsNodes().size)
     }
 
     @Test
@@ -457,8 +458,8 @@ class LibraryIosTest {
         }
         val rows = listOf("Play next", "Add to…", "Shuffle", "Send to a friend", "Go to artist", "Covers & tags", "Edit album", "Rename artist", "Merge with…", "Mark as book", "Hide folder", "Rename", "Export", "Delete playlist", "More like this")
         listOf(
-            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Shuffle", "Go to artist")),
-            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Shuffle")),
+            Triple(Page.Album(made.albums.single().key), "More for this album", listOf("Play next", "Add to…", "Shuffle", "Go to artist")),
+            Triple(Page.Artist("Wren"), "More for this artist", listOf("Play next", "Add to…", "Shuffle")),
             Triple(Page.Playlist("p1"), "More for this playlist", listOf("Rename", "Delete playlist")),
             // Changed on purpose (U3h): Mark as book came with the books. Hide folder has no way back yet but its Undo (U4b council r1).
             Triple(Page.Folder("Music"), "More for this folder", listOf("Mark as book")),
