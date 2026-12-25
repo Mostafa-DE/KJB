@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -24,6 +25,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Received
 import app.lyrify.settings.DockTab
@@ -45,6 +47,7 @@ import app.lyrify.sharedui.tools_covers
 import app.lyrify.sharedui.trash_title
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
+import kotlinx.coroutines.flow.combine
 import org.jetbrains.compose.resources.PluralStringResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.pluralStringResource
@@ -111,6 +114,15 @@ fun huddleEntry(state: HuddleState, inbox: List<Received>): EntryRow = when {
 fun huddleRow(): EntryRow? {
     val inbox = rememberHuddleInbox()
     return rememberHuddleState()?.let { huddleEntry(it, inbox.orEmpty()) }
+}
+
+/** How many bookmarks are kept; null until they are read. A place kept as music plays changes no count, so it redraws nothing here. */
+@Composable
+fun rememberBookmarkCount(): Int? {
+    val extras = LocalUiGraph.current.extras
+    return remember(extras) {
+        extras.state.combine(extras.ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
+    }.collectAsStateWithLifecycle(null).value
 }
 
 // The screens
