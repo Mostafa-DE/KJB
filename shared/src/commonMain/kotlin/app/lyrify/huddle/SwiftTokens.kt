@@ -8,19 +8,23 @@ import kotlinx.coroutines.withTimeoutOrNull
  * main thread and answers by a call.
  */
 interface SwiftFirebase {
-    /** Firebase was started in this run of KJB. */
+    /** Firebase was started in this run of KJB; read from any thread. */
     val started: Boolean
 
     /** Starts Firebase, once; false on a build without its config. */
     fun start(answer: (Boolean) -> Unit)
 
-    /** Asks Apple for this phone's push token and hands it to Firebase; with no network iOS may never answer. */
+    /**
+     * Asks Apple for this phone's push token and hands it to Firebase; with no network iOS may never answer. Asked again
+     * before each address: also true once Firebase holds the token, whenever that came.
+     */
     fun register(answer: (Boolean) -> Unit)
 
     /** Firebase's address for this phone, made when there is none; null without one. */
     fun token(answer: (String?) -> Unit)
 
-    fun deleteToken(answer: (Boolean) -> Unit)
+    /** Messaging.deleteToken's error by its code, null once the address is deleted. */
+    fun deleteToken(answer: (Int?) -> Unit)
 }
 
 /**
@@ -33,7 +37,8 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     override suspend fun token(): String? =
         if (start() && answered(REGISTER_MS, firebase::register) == true) answered(ANSWER_MS, firebase::token) else null
 
-    override suspend fun deleteToken(): Boolean = start() && answered(ANSWER_MS, firebase::deleteToken) == true
+    override suspend fun deleteToken(): Boolean =
+        start() && answered(ANSWER_MS) { answer -> firebase.deleteToken { error -> answer(error == null) } } == true
 
     private suspend fun start(): Boolean = answered(ANSWER_MS, firebase::start) == true
 
@@ -44,7 +49,10 @@ class SwiftTokens(private val firebase: SwiftFirebase) : PushTokens {
     private companion object {
         const val REGISTER_MS: Long = 10_000
 
-        /** Past Firebase's own minute for a request. */
+        /**
+         * Past Firebase's own minute for a request. A first address takes two of them, so on a bad network it may come later:
+         * it is kept then only if Firebase tells it by itself ([PushAddress.newToken]), as the next try deletes it.
+         */
         const val ANSWER_MS: Long = 90_000
     }
 }
