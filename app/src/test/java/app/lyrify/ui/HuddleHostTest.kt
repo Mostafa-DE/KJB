@@ -505,7 +505,7 @@ class HuddleHostTest {
         // Not asked yet after all, read while the first answer is on its way: KJB asks, and the mark it then stores looks again.
         inTime("the asked mark") { Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) } }
         runCatching { pumped(5_000) { answers.size == 2 } }
-        // The first too: iOS's answer (UiGraph.ios.kt) comes back to a wait already cancelled, which must not ask again.
+        // The first too: an answer may come back to a wait already cancelled, which must not ask again.
         answers.toList().forEach { it.resume(true) }
         compose.waitForIdle()
         assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
