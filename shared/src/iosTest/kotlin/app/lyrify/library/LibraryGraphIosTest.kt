@@ -476,6 +476,7 @@ class LibraryGraphIosTest {
         assertEquals("cover.jpg", picture(), "one is empty")
         write("AlbumArt_2.jpg", jpeg("AlbumArt_2.jpg", EmbeddedLyrics.MAX_PICTURE_BYTES + 1))
         assertEquals("cover.jpg", picture(), "one is over 8 MB")
+        // ImageIO opens no folder either, so this holds with or without the look at what kind of file it is.
         FileSystem.SYSTEM.createDirectory(folder / "AlbumArt_3.jpg")
         assertEquals("cover.jpg", picture(), "one is a folder")
     }
@@ -499,6 +500,7 @@ class LibraryGraphIosTest {
 
     @Test
     fun `a song whose own picture is of no bytes takes its folder's`() {
+        // AVFoundation gives no such picture, so the reader's own bound of one byte is not what this holds.
         val song = write("song.mp3", mp3(ByteArray(0)))
         write("cover.jpg", jpeg("cover.jpg"))
         assertEquals("cover.jpg", (SongPicture(song, null, null, folder).read() as? CoverFound.Own)?.cover?.let(::nameIn))

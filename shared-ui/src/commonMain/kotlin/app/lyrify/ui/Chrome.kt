@@ -621,7 +621,7 @@ class ToastState private constructor(private val live: Boolean, private val a11y
             }
             waiting = shown
         } else {
-            // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
+            // A message on screen that is replaced goes at once, its action with it: a late tap or timer on it changes nothing.
             // Under one that holds its place it waits instead, and only its action, tapped as it fades, ends it ([ToastPill]).
             if (toast.holds && up?.toast?.holds == false) waiting = up else up?.result?.complete(End.REPLACED)
             current = shown
@@ -811,7 +811,7 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
 
 /**
  * The ink pill, one line high: its icon, its words (ellipsised), its action; hold it to keep it, swipe it away, TalkBack
- * can dismiss it. As it fades behind one that holds its place, only its action does anything: it comes back.
+ * can dismiss it. As it fades behind one that holds its place, only its action does anything, and ends it: else it comes back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
