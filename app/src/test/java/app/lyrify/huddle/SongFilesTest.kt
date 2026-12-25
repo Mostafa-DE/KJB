@@ -7117,7 +7117,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a Camp's song goes up past the line, one a friend was sent before too, and not once it is up`() = runTest(timeout = 30.seconds) {
+    fun `a Camp's song goes up by the Camp's places, one a friend was sent before too, and not once it is up`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren, juniper))
         val files = sender.files(backgroundScope)
@@ -7139,7 +7139,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a Camp's song not up yet goes past the line again after KJB was killed, one a friend was sent before too`() = runTest(timeout = 30.seconds) {
+    fun `a Camp's song not up yet goes by the Camp's places again after KJB was killed, one a friend was sent before too`() = runTest(timeout = 30.seconds) {
         val sender = Side("sender", FakeFiles { 1_000L }, listOf(wren, juniper))
         val files = sender.files(backgroundScope)
         val camp = "k".repeat(22)
@@ -7179,7 +7179,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `after KJB was killed a song stands in line once its Camp is over, and one for the Camp after it goes past the line`() = runTest(timeout = 30.seconds) {
+    fun `after KJB was killed a song stands in line once its Camp is over, and one for the Camp after it goes by the Camp's places`() = runTest(timeout = 30.seconds) {
         val server = FakeFiles { 1_000L }
         val sender = Side("sender", server, listOf(wren))
         // What a Camp's end starts goes on only when the test says so.
@@ -7218,7 +7218,7 @@ class SongFilesTest {
         sender.phone.firsts.clear()
         sender.files(backgroundScope).start()
         assertEquals("all three go on", sent, sender.phone.uploads.toList())
-        assertEquals("the next Camp's two go past the line", listOf(sent.first(), sent.last()), sender.phone.firsts.toList())
+        assertEquals("the next Camp's two go by the Camp's places", listOf(sent.first(), sent.last()), sender.phone.firsts.toList())
     }
 
     @Test
@@ -8849,7 +8849,7 @@ class SongFilesTest {
         val hashed = CopyOnWriteArrayList<String>()
         val uploads = CopyOnWriteArrayList<String>()
 
-        /** Each upload a Camp asked for past the line ([FilePhone.sendFirst]). */
+        /** Each upload a Camp asked for by the Camp's places ([FilePhone.sendFirst]). */
         val firsts = CopyOnWriteArrayList<String>()
         val receives = CopyOnWriteArrayList<Pair<String, Boolean>>()
 

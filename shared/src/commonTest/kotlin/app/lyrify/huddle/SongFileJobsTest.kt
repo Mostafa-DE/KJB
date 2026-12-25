@@ -381,7 +381,7 @@ class SongFileJobsTest {
     }
 
     @Test
-    fun `an upload a Camp needs stays past the line as it is tried again and as KJB asks for all of them`() = runTest {
+    fun `an upload a Camp needs keeps to the Camp's places as it is tried again and as KJB asks for all of them`() = runTest {
         val jobs = SongFileJobs(backgroundScope, network, open, said::add) { fileId, _, _, _ ->
             heard += fileId
             if (fileId == "camp") FileStep.RETRY else awaitCancellation()

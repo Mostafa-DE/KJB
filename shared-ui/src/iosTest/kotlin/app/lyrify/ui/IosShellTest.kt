@@ -200,7 +200,7 @@ class IosShellTest {
         assertEquals(IosUiGraph.songFiles !== NoSongFiles, IosUiGraph.features.songFiles)
 
     @Test
-    fun theIphoneTakesHuddleAndItsIdleCampFromItsGraphAndPlaysNothing() {
+    fun theIphoneTakesHuddleAndItsCampFromItsGraphAndPlaysNothing() {
         // The process's graph as KJB's launch makes it, here over a folder of its own and offline, let go and deleted after.
         val plist = mapOf("KJBHuddleHost" to "kjb-huddle.test", "KJBHuddleDomain" to "kjb.test", "CFBundleShortVersionString" to "4.6.0")
         val folder = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-process-${Random.nextLong().toULong()}"

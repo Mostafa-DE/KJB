@@ -104,7 +104,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.suspendCoroutine
 
 /**
- * Huddle from the process's graph ([IosHuddleGraph.graph]) with its idle Camp, the songs in KJB's folder
+ * Huddle from the process's graph ([IosHuddleGraph.graph]) with its Camp, not plugged in yet, the songs in KJB's folder
  * ([IosLibraryGraph.graph]), its settings kept ([IosSettings]), its playlists and Favourites ([IosPlaylists]) and its
  * books with their files' chapters ([IosBooks]); the rest idle until U3h.
  */
