@@ -101,7 +101,8 @@ tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test"
 }
 
 // The libraries the iPhone app is linked with, "group:name:version" a line, and the static libraries inside them, a name a
-// line, for LicencesTest (:app). The simulator's: the phone's are the same, and a gate has those already.
+// line, for LicencesTest (:app). The simulator's, which a gate has already: the phone's klibs hold the same, but for the
+// name of Skiko's own bridges (read once, Skiko 0.156.1).
 tasks.register("iosLibraries") {
     val linked = configurations.named("iosSimulatorArm64CompileKlibraries").map { libraries ->
         libraries.incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts

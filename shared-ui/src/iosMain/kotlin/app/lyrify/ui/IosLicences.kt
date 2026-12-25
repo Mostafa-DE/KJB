@@ -8,10 +8,11 @@ import org.jetbrains.compose.resources.MissingResourceException
 import platform.Foundation.NSLog
 
 // What the iPhone's KJB ships, for Settings > About > Licences ([LicencesPage]): the libraries :shared-ui is linked with
-// (`:shared-ui:iosLibraries`), the code inside Skiko's static libraries (the names of the objects in its klib's
-// included/ folder) and inside Kotlin's own (its licenses/README.md), and iosApp/project.yml's package. LicencesTest
-// (:app) checks it against the linked libraries, the static libraries inside them, the packages, the texts and
-// NOTICE.txt; what Kotlin's runtime, libskia.a (Wuffs, Chromium's zlib) and Firebase's package hold no test sees.
+// (`:shared-ui:iosLibraries`), the static libraries inside them (their klibs' included/ folders), the code in Kotlin's own
+// library and runtime (its licenses/README.md, which leaves out utfcpp and Unicode's data, and its sources), and
+// iosApp/project.yml's package. LicencesTest (:app) checks it against the linked libraries, the static libraries' names,
+// the packages, the texts and NOTICE.txt; what is inside Kotlin's runtime, a static library (libskia.a: Wuffs, Chromium's
+// zlib) or Firebase's package no test sees.
 
 private const val APACHE: String = "Apache 2.0"
 private const val APACHE_TEXT: String = "apache-2.0.txt"

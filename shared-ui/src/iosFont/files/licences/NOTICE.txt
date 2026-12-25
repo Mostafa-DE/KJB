@@ -66,7 +66,8 @@ Third-party software built into the app (drawing)
   Expat maintainers.
 - piex (https://android.googlesource.com/platform/external/piex), Apache License 2.0, Copyright Google Inc.
 - DNG SDK, Adobe's, under the DNG SDK License Agreement. This product includes DNG technology under license by Adobe
-  Systems Incorporated.
+  Systems Incorporated. Two colour profiles in it: sRGB IEC61966-2.1, Copyright (c) 1998 Hewlett-Packard Company, and
+  ProPhoto RGB, Copyright (c) Eastman Kodak Company, 1999, all rights reserved.
 
 Icons, fonts and emoji
 
