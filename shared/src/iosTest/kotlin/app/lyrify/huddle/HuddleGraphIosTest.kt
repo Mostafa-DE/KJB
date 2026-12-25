@@ -1992,9 +1992,6 @@ class HuddleGraphIosTest {
         /** The size of a song of five parts, the last of them short. */
         const val FIVE_PARTS = 4 * FileSeal.PART_RECORDS * FileSeal.RECORD_BYTES + 10
 
-        /** All that Dispatchers.IO runs at once (coroutines 1.11.0, nativeMain/Dispatchers.kt). */
-        const val IO_THREADS = 64
-
         const val LATE = 4_000
     }
 }
