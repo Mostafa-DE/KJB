@@ -481,13 +481,13 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Uni
 
 /**
  * KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. On a
- * phone without a trash "Delete 2 songs?" ([UiGraph.deleteSongs]).
+ * phone without a trash "Delete 2 songs?", or one song by its [title] ([UiGraph.deleteSongs]).
  */
 @Composable
-fun SongTrashDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+fun SongTrashDialog(count: Int, onCancel: () -> Unit, title: String = "", onConfirm: () -> Unit) {
     val forGood = LocalUiGraph.current.deleteSongs != null
     ConfirmDialog(
-        title = pluralStringResource(if (forGood) Res.plurals.lib_song_delete_title else Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
+        title = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_title, count, plainNumber(count.toLong()), title) else pluralStringResource(Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
         text = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_text, count) else stringResource(Res.string.lib_trash_text),
         confirm = stringResource(if (forGood) Res.string.lib_song_delete else Res.string.dupes_trash_confirm),
         dismiss = stringResource(Res.string.remove_cancel),

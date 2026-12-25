@@ -188,26 +188,45 @@ class FolderSource(
     }
 
     /**
-     * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
-     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. The
-     * `.lrc` beside a song goes with it only as KJB wrote it for that song ([lyricsMark]). Blocking.
+     * Deletes the files of [songs] for good; one whose file is gone already counts as deleted. Null, with none deleted, when
+     * one of them isn't the file that was listed any more: it has another size or date, or [fileOf] refuses it. One that
+     * can't be deleted stays and the others go. The `.lrc` beside a song goes with it only as KJB wrote it for that song
+     * ([lyricsMark]). Blocking.
      */
     fun delete(songs: List<Song>): Deleted? {
         val listed = try {
-            songs.distinctBy { it.path }.map { song -> song.ref to (fileOf(song.ref)?.takeIf { files.metadata(it).size == song.sizeBytes } ?: return null) }
-        } catch (_: IOException) {
+            songs.distinctBy { it.path }.map { song ->
+                val file = fileOf(song.ref)
+                val same = file?.let(files::metadata)?.let { it.size == song.sizeBytes && it.lastModifiedAtMillis == song.modifiedAt } ?: isGone(song.ref)
+                if (!same) {
+                    log("delete: none, as a song changed")
+                    return null
+                }
+                song.ref to file
+            }
+        } catch (e: IOException) {
+            log("delete: none, as a song can't be read (${e::class.simpleName})")
             return null
         }
         val (gone, left) = listed.partition { (_, file) ->
             try {
-                files.delete(file)
-                deleteLyrics(file)
+                file?.let {
+                    files.delete(it, mustExist = false)
+                    deleteLyrics(it)
+                }
                 true
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                log("delete: a song stays (${e::class.simpleName})")
                 false
             }
         }
         return Deleted(gone.map { it.first }, left.size)
+    }
+
+    /** Whether nothing in [root] has [ref]'s name any more, nor the name iCloud gives a file it took off the phone. */
+    private fun isGone(ref: SongRef): Boolean {
+        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return false)
+        return files.metadataOrNull(file) == null && !files.exists(checkNotNull(file.parent) / ".${file.name}.icloud")
     }
 
     private fun deleteLyrics(song: Path) {
