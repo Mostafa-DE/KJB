@@ -433,6 +433,13 @@ class BookPlaybackTest {
             sound()
         }
 
+        /** A chapter of the book playing, by its row, Next, Previous or the cover's swipe (OwnPlayerPort's toChapter). */
+        fun toChapter(index: Int) {
+            store.chose(book)
+            core.switch { it.toChapter(bookNow(book, this.index, positionMs, store.state.value), index, library, core.now()) }
+            sound()
+        }
+
         fun playMusic() {
             core.switch { it.play(listOf(music.ref), 0, QueueSource(SourceKind.ALBUM, "album", "Harbour Glass"), core.now()) }
             sound()
@@ -581,10 +588,11 @@ class BookPlaybackTest {
     fun `a part of the book's own queue tapped, or that queue played from its start, before the place is read stays`() = runTest {
         val taps = listOf<Pair<BookPlace, (Late, String) -> Boolean>>(
             BookPlace(2, 36_000) to { run, queue -> run.core.switchAsBook({ library }, run.store) { it.jump(queue, 2, run.core.now()) } },
+            BookPlace(0, 36_000) to { run, queue -> run.core.switchAsBook({ library }, run.store) { it.jump(queue, 0, run.core.now()) } },
             BookPlace(0, 36_000) to { run, queue -> run.core.switchAsBook({ library }, run.store, Move.START) { it.playFromStart(queue, run.core.now()) } },
         )
         for ((place, tap) in taps) {
-            // Kept in the part played from the start too: "Play from start" is no tap on it.
+            // Kept in the part played from its start too: the book's own queue never goes by the kept place.
             val run = Late(this, keptAt(0, 300_000))
             run.goOn()
             run.hear(5)
@@ -614,15 +622,10 @@ class BookPlaybackTest {
     }
 
     @Test
-    fun `the kept part started from a queue before its place is read goes to that place, and a tap that plays nothing is none`() = runTest {
+    fun `the kept part started from a queue of songs before its place is read goes to that place, and a tap that plays nothing is none`() = runTest {
         val car = QueueSource(SourceKind.PICKED, "", "")
         val starts = listOf<Pair<Int, (Late, String) -> Boolean>>(
-            // Its own queue's row, a queue of songs played from its start, and a row that is gone.
-            0 to { run, queue ->
-                run.keepQueue()
-                run.playMusic()
-                run.core.switchAsBook({ library }, run.store) { it.jump(queue, 0, run.core.now()) }
-            },
+            // A queue of songs played from its start, and a row that is gone.
             0 to { run, _ ->
                 run.core.change { it.newQueue("Car", parts.map { part -> part.ref }, car, run.core.now())!!.book }
                 run.core.switchAsBook({ library }, run.store, Move.START) { it.playFromStart(it.saved.first(), run.core.now()) }
@@ -730,16 +733,34 @@ class BookPlaybackTest {
     @Test
     fun `a book with no place kept plays on as its file is read, and keeps its own`() = runTest {
         for (kept in listOf(BookState(), BookState().finished(book, now = 1))) {
-            val run = Late(this, kept)
-            // The read comes between two saves of the place.
-            run.hear(8)
+            // The read comes between two saves of the place, and before and after the first one.
+            for (heard in listOf(5, 20)) {
+                val run = Late(this, kept)
+                run.hear(8)
+                run.goOn()
+                run.hear(heard)
+                run.readAt()
+                assertEquals(BookPlace(0, (heard + 31) * 1_000L), run.at)
+                run.pause()
+                assertEquals(run.at, run.kept.placeOf(book))
+                assertFalse(run.kept.entryOf(book)!!.finished)
+            }
+        }
+    }
+
+    @Test
+    fun `a part gone to with Next, Previous or its chapter before the book's place is read plays from its start and stays, the kept one too`() = runTest {
+        for (part in listOf(1, 2)) {
+            val run = Late(this, keptAt(1, 300_000))
             run.goOn()
             run.hear(5)
+            run.toChapter(part)
+            run.hear(5)
             run.readAt()
-            assertEquals(BookPlace(0, 36_000), run.at)
+            assertEquals(BookPlace(part, 36_000), run.at)
             run.pause()
             assertEquals(run.at, run.kept.placeOf(book))
-            assertFalse(run.kept.entryOf(book)!!.finished)
+            for (save in run.saves) assertTrue("kept ${save.placeOf(book)}", save.placeOf(book).let { it.partIndex == part && it.positionMs < 300_000 })
         }
     }
 
@@ -747,6 +768,15 @@ class BookPlaybackTest {
     fun `the service hands the book driver the way to a kept place and the player's own skips`() {
         val part = File("src/main/java/app/lyrify/books/BookPlayback.kt").readText()
         assertTrue(part.contains("BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)"))
-        assertTrue(part.contains("override fun onError(error: PlaybackException, next: Int) = made.failed()"))
+        // Told before the skip, never by the same onError as the skip: which listener hears that first is not for a part to say.
+        assertTrue(part.contains("override fun songFailed() {\n        driver?.failed()\n    }"))
+        assertFalse(part.contains("override fun onError"))
+        val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
+        val told = service.indexOf("parts.forEach(ServicePart::songFailed)")
+        assertTrue(told in 0 until service.indexOf("skipAfterError(engine"))
+        // A part picked in the car's list of the queue; and the player page's chapters.
+        assertTrue(service.contains("to?.let { playingBook(core.book.value.current, library.value, it) }?.let { BooksGraph.store(this).chose(it.book) }"))
+        val port = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
+        assertTrue(port.contains("        bookStore.chose(book.book)\n        core.switch { it.toChapter(book, index, library(), core.now()) }"))
     }
 }

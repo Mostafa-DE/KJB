@@ -34,6 +34,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpRect
 import androidx.compose.ui.unit.LayoutDirection
@@ -715,12 +716,12 @@ class PlayerExtrasRowTest {
         noteWritten(extras)
     }
 
-    /** [choose] while `books.json`, which keeps the book of [parts] at 10:00, is not read yet and the book was started: what it chose stays. */
-    private fun chosenBeforeTheRead(chosen: BookPlace, parts: List<Song> = listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)), choose: (Book, BookStore) -> Unit) {
+    /** [choose] while `books.json`, which keeps the book of [parts] at 10:00 of its [keptPart], is not read yet and the book was started: what it chose stays. */
+    private fun chosenBeforeTheRead(chosen: BookPlace, parts: List<Song> = listOf(song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)), keptPart: Int = 0, choose: (Book, BookStore) -> Unit) {
         val book = Library.of(parts, Settings()).books.single()
         inPlaceOf(BooksGraph, "store", { main ->
             BookStore(object : BookStorage {
-                override suspend fun load(): BookState = read(BookState().withPlace(book, BookPlace(0, 600_000), now = 1))
+                override suspend fun load(): BookState = read(BookState().withPlace(book, BookPlace(keptPart, 600_000), now = 1))
 
                 override suspend fun save(state: BookState): Boolean = true
             }, main)
@@ -759,6 +760,45 @@ class PlayerExtrasRowTest {
         chosenBeforeTheRead(BookPlace(1, 0), listOf("1", "2").map { song("Audiobooks/Tide Bell/$it.mp3", title = "Tide Bell $it", album = "Tide Bell", durationMs = 900_000) }) { book, books ->
             played(book, books, BookPlace(1, 0)) { PlayerGraph.connection(compose.activity).play(book.parts.map { it.ref }, 1, QueueSource(SourceKind.FOLDER, "folder", "Tide Bell")) }
         }
+
+    /**
+     * [go] from part [from] of a book playing to its part [to], the kept one, by the player's own controls before the kept
+     * place is read: that part's start, as once it is, kept as the book driver keeps it.
+     */
+    private fun toTheKeptPart(from: Int, to: Int, go: () -> Unit) =
+        chosenBeforeTheRead(BookPlace(to, 0), listOf("1", "2").map { song("Audiobooks/Tide Bell/$it.mp3", title = "Tide Bell $it", album = "Tide Bell", durationMs = 900_000) }, keptPart = to) { book, books ->
+            player(book.parts, book.parts[from]) { QueueBook().play(book.parts.map { it.ref }, from, bookSource(book), now = 1).book }
+            shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
+            go()
+            compose.waitUntil(10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onRoot().fetchSemanticsNode()
+                PlayerGraph.core(compose.activity).book.value.current?.index == to
+            }
+            compose.runOnUiThread {
+                assertEquals(0L, PlayerGraph.core(compose.activity).book.value.current!!.positionMs)
+                books.change { it.withPlace(book, BookPlace(to, 0), now = 3) }
+            }
+        }
+
+    @Test
+    fun nextToTheKeptPartBeforeTheBooksPlaceIsReadMeansItsStart() =
+        toTheKeptPart(from = 0, to = 1) { compose.onNodeWithContentDescription(sharedWords("book_next_chapter")).performClick() }
+
+    @Test
+    fun previousToTheKeptPartBeforeTheBooksPlaceIsReadMeansItsStart() =
+        toTheKeptPart(from = 1, to = 0) { compose.onNodeWithContentDescription(sharedWords("book_previous_chapter")).performClick() }
+
+    @Test
+    fun theKeptPartsChapterTappedBeforeTheBooksPlaceIsReadMeansItsStart() = toTheKeptPart(from = 0, to = 1) {
+        compose.onNodeWithContentDescription(sharedWords("books_chapters")).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Tide Bell 2").performClick()
+    }
+
+    @Test
+    fun theCoversSwipeToTheKeptPartBeforeTheBooksPlaceIsReadMeansItsStart() =
+        toTheKeptPart(from = 0, to = 1) { compose.onNodeWithTag(PLAYER_FLIP_TAG).performTouchInput { swipeLeft() } }
 
     @Test
     fun startOverBeforeTheBooksPlaceIsReadStays() = chosenBeforeTheRead(BookPlace()) { book, _ ->

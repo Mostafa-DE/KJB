@@ -284,15 +284,18 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         if (_ready.value && !readable && book.id !in chosen) unplaced[book.id] = book
     }
 
-    /** The person went to a place in [book] (a seek, a bookmark, Start over): the kept place does not take it from there. */
+    /**
+     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by Next, Previous, its chapter or
+     * the book's own queue): the kept place does not take it from there.
+     */
     fun chose(book: Book) {
         chosen += book.id
         unplaced -= book.id
     }
 
     /**
-     * The person tapped a [part], or went to it with Next or Previous: it plays from its start, or, the kept place in it,
-     * from there ([bookStart]), also when that place is read only later.
+     * The person tapped a [part] in a list, or the player came to it as the one before left the queue: it plays from its
+     * start, or, the kept place in it, from there ([bookStart]), also when that place is read only later.
      */
     fun tapped(part: PlayingBook) {
         if (readable) chose(part.book) else taps[part.book.id] = part
