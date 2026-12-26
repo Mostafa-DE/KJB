@@ -4,10 +4,17 @@ package app.lyrify.ui
 
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.StartOffset
+import androidx.compose.animation.core.StartOffsetType
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.MarqueeAnimationMode
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -16,12 +23,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
@@ -31,9 +41,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,10 +55,12 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -59,21 +75,31 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -97,9 +123,12 @@ import app.lyrify.sharedui.player_not_on_phone
 import app.lyrify.sharedui.player_show_lyrics
 import app.lyrify.sinceBootNanos
 import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.ceil
+import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
 // The top of the player: the cover with its swipe and its Lyrics chip, the title and links under it, and the cover's glow
@@ -363,25 +392,40 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
  * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
  * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
  * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
- * top and foot, so the row is no taller than the title and the cover keeps its size.
+ * top and foot, so the row is no taller than the title and the cover keeps its size. A title or line too long for its
+ * width is one line that scrolls the way its words read while the player is [onTop], each song from its start; with
+ * Reduce motion it ends in dots as above.
  */
 @Composable
-fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
+fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTop: Boolean = true, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
     val nav = LocalNavigator.current
     val colors = MaterialTheme.colorScheme
     val song = ui.song
+    // Covered or closing, long lines hold still at their start, laid out the same; with Reduce motion they end in dots.
+    val moves = !LocalReducedMotion.current
+    val scrolls = huddleMoves() && onTop
     Box(Modifier.onGloballyPositioned(onTitleRow).fillMaxWidth().padding(top = 12.dp)) {
-        Text(
-            // A book: the chapter playing, else the book's title.
-            book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title }
-                ?: shownTitle(ui, settings),
-            style = MaterialTheme.typography.headlineSmall,
-            textAlign = TextAlign.Center,
-            // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
-            maxLines = if (react != null) 1 else 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = if (react != null) TOUCH else 0.dp),
-        )
+        // A book: the chapter playing, else the book's title.
+        val title = book?.let { now -> if (now.chapter >= 0) chapterTitle(now.chapters, now.chapter) else now.book.title } ?: shownTitle(ui, settings)
+        // A new marquee for each song, so it waits from its start again.
+        key(ui.item.uid, title) {
+            CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(title)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    textAlign = TextAlign.Center,
+                    // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+                    maxLines = if (react != null || moves) 1 else 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = if (react != null) TOUCH else 0.dp)
+                        // Clipped as the marquee draws, so its bounds (TalkBack's box) are the room it shows in, not its whole words.
+                        // Not on top it waits for focus, which a title never takes, so it rests at its start.
+                        .then(if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier),
+                )
+            }
+        }
         if (react != null) {
             Box(Modifier.matchParentSize().wrapContentHeight(unbounded = true), contentAlignment = Alignment.CenterEnd) {
                 react()
@@ -394,14 +438,20 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
         if (song == null && opened != null && (opened.artist != null || opened.album != null)) {
             // A file another app opened that the library lacks (player/OpenedFiles.kt): its own tags, which open no page.
             val meta = metaLine(opened.artist, opened.album)
-            Text(
-                "${meta.artist.text ?: stringResource(Res.string.player_no_artist)} · ${meta.album.text ?: stringResource(Res.string.player_no_album)}",
-                style = MetaStyle,
-                color = colors.outline,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            val words = "${meta.artist.text ?: stringResource(Res.string.player_no_artist)} · ${meta.album.text ?: stringResource(Res.string.player_no_album)}"
+            key(ui.item.uid, words) {
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(words)) {
+                    Text(
+                        words,
+                        style = MetaStyle,
+                        color = colors.outline,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = if (moves) Modifier.clipToBounds().basicMarquee(iterations = Int.MAX_VALUE, animationMode = if (scrolls) MarqueeAnimationMode.Immediately else MarqueeAnimationMode.WhileFocused, repeatDelayMillis = MARQUEE_PAUSE_MS, initialDelayMillis = MARQUEE_START_MS, velocity = MARQUEE_SPEED) else Modifier,
+                    )
+                }
+            }
             return@Row
         }
         if (song == null) {
@@ -424,21 +474,61 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
         val album = albumKey(song)?.takeIf { meta.album.tappable }
         ArtistLink(artists, { nav.open(Page.Artist(it)) }) { go ->
             val tapped = TextLinkStyles(SpanStyle(color = colors.onSurfaceVariant, fontWeight = FontWeight.Medium), pressedStyle = SpanStyle(background = colors.onSurface.copy(alpha = 0.12f)))
-            Text(
-                buildAnnotatedString {
-                    val artist = meta.artist.text ?: stringResource(Res.string.player_no_artist)
-                    val onArtist = go?.takeIf { meta.artist.tappable }
-                    if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
-                    withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
-                    val name = meta.album.text ?: stringResource(Res.string.player_no_album)
-                    if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
-                },
-                style = MetaStyle,
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+            val line = buildAnnotatedString {
+                val artist = meta.artist.text ?: stringResource(Res.string.player_no_artist)
+                val onArtist = go?.takeIf { meta.artist.tappable }
+                if (onArtist != null) withLink(LinkAnnotation.Clickable("artist", tapped) { onArtist() }) { append(artist) } else withStyle(SpanStyle(color = colors.outline)) { append(artist) }
+                withStyle(SpanStyle(color = colors.onSurfaceVariant)) { append(" · ") }
+                val name = meta.album.text ?: stringResource(Res.string.player_no_album)
+                if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
+            }
+            if (!moves) {
+                Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                return@ArtistLink
+            }
+            // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line moves its
+            // layout at the title's pace instead, and comes again a third of its room after its end to loop on.
+            key(ui.item.uid, line.text) {
+                val density = LocalDensity.current
+                var room by remember { mutableIntStateOf(0) }
+                var wide by remember { mutableIntStateOf(0) }
+                var at by remember { mutableFloatStateOf(0f) }
+                val gap = (room / 3f).roundToInt()
+                LaunchedEffect(room, wide, scrolls) {
+                    at = 0f
+                    if (wide <= room || !scrolls) return@LaunchedEffect
+                    val loop = wide + gap
+                    // As basicMarquee's: endless, at the same pace whatever the phone's animation scale, the pause leading each
+                    // loop and fast-forwarded to 1.5 s on the first.
+                    withContext(object : MotionDurationScale { override val scaleFactor = 1f }) {
+                        animate(
+                            0f,
+                            loop.toFloat(),
+                            animationSpec = infiniteRepeatable(
+                                tween(ceil(loop / with(density) { MARQUEE_SPEED.toPx() } * 1_000).toInt(), MARQUEE_PAUSE_MS, LinearEasing),
+                                initialStartOffset = StartOffset(MARQUEE_PAUSE_MS - MARQUEE_START_MS, StartOffsetType.FastForward),
+                            ),
+                        ) { value, _ -> at = value }
+                    }
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text)) {
+                    // TalkBack has the line here, in the room it shows in, each name opening its page; the moving words say nothing.
+                    Box(
+                        Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.clipToBounds().clearAndSetSemantics {
+                            text = line
+                            customActions = line.getLinkAnnotations(0, line.length).map { link -> CustomAccessibilityAction(line.substring(link.start, link.end)) { (link.item as LinkAnnotation.Clickable).linkInteractionListener?.onClick(link.item); true } }
+                        },
+                    ) {
+                        Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(-at.roundToInt(), 0) }) {
+                            Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
+                            if (wide > room) {
+                                Spacer(Modifier.width(with(density) { gap.toDp() }))
+                                Text(line, style = MetaStyle, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -467,9 +557,17 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
     }
 }
 
-/** The way [words] read: red, the tests' stub. */
+/**
+ * The way [words] read, by their first strong letter, else the phone's, as their text lays them out. A marquee scrolls the
+ * layout's way, so an Arabic title on an English phone is given its own to start at its first word.
+ */
 @Composable
-fun wordsDirection(words: String): LayoutDirection = LocalLayoutDirection.current
+fun wordsDirection(words: String): LayoutDirection {
+    val measurer = rememberTextMeasurer()
+    return remember(measurer, words) {
+        if (measurer.measure(words, TextStyle(textDirection = TextDirection.Content)).getParagraphDirection(0) == ResolvedTextDirection.Rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+    }
+}
 
 /** A chapter's title, or "Chapter 7" when the file names none. */
 @Composable
@@ -482,6 +580,11 @@ fun chapterOf(now: BookNow): String? = now.chapter.takeIf { it >= 0 }?.let { str
 
 /** The artist and album line (.pmeta, 15/22). */
 private val MetaStyle = body(15f, 22)
+
+/** A long title or artist line: still 1.5 s after the song starts, 2 s again at each loop's start, 30 dp a second. */
+private const val MARQUEE_START_MS = 1_500
+private const val MARQUEE_PAUSE_MS = 2_000
+private val MARQUEE_SPEED = 30.dp
 
 /** The backdrop's height, as a share of the player's: by there the glow has faded into the page. */
 private const val BACKDROP_SHARE = 0.6f
