@@ -588,7 +588,9 @@ val LIFT = 8.dp
  * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
  * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
  * either end it stays, the finger's offset with it. A [card] px tall between places [gap] and the next (Autoplay's) is
- * passed with the row after it; not laid out (null), its height is not known and the row stays on its side.
+ * passed with the row after it, once the held row is within half a row of its new place: at half the way that place can
+ * be out of the rows laid out, and the list would drop the row. A card not laid out (null) has no height known, and the
+ * row stays on its side.
  */
 @HiddenFromObjC
 fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = null, card: Float? = null): Pair<Int, Float> {
@@ -597,13 +599,13 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = nu
     var left = offset
     while (at < size - 1) {
         val step = pitch(at) ?: break
-        if (left <= step / 2) break
+        if (left <= step - row / 2) break
         at++
         left -= step
     }
     while (at > 0) {
         val step = pitch(at - 1) ?: break
-        if (left >= -step / 2) break
+        if (left >= row / 2 - step) break
         at--
         left += step
     }
