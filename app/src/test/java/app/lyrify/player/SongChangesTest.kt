@@ -790,7 +790,11 @@ class SongChangesTest {
             assertEquals("$what: the song on the notification", marked(), shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
             assertTrue("$what: its buttons $buttons", buttons.containsAll(listOf(if (player.playWhenReady) "Pause" else "Play", heart)))
         }
-        posts("Play", again = 2) { tap { onPlay() } }
+        posts("Play", again = 2) {
+            // A song read already brings nothing after the tap, a place not read yet does.
+            if (late == "Play") tap { onSeekTo(150_000) }
+            tap { onPlay() }
+        }
         posts("playing on") { }
         posts("a seek") { tap { onSeekTo(10_000) } }
         heart = "Remove from Favourites"
@@ -800,6 +804,9 @@ class SongChangesTest {
         posts("Next", details = 2, more = 1, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
+
+    @Test
+    fun `a Play the player takes up only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Play")
 
     @Test
     fun `a Next whose song is ready only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Next")
