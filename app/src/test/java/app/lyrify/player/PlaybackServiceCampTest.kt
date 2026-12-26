@@ -240,10 +240,19 @@ class PlaybackServiceCampTest {
         assertTrue("heard: ${story()}", engine.isPlaying)
     }
 
-    /** The host's Camp runs out, this player [aheadMs] of it all along, so its last song's own end comes first, or behind, so the Camp's does. */
-    private fun runsOut(aheadMs: Long) {
+    /**
+     * The host's Camp runs out, this player [aheadMs] of it all along, so its last song's own end comes first, or behind, so
+     * the Camp's does. The host then adds that song again: the plays begun by it.
+     */
+    private fun runsOut(aheadMs: Long): List<PlayEvent.Started> {
         val part = (PlaybackService::class.java.getDeclaredField("parts").apply { isAccessible = true }.get(service.get()) as List<*>).filterIsInstance<CampPart>().single()
         CampPart::class.java.getDeclaredField("lateMs").apply { isAccessible = true }.set(part, { aheadMs })
+        val told = mutableListOf<PlayEvent>()
+        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
+        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
+            val counter = events.get(tracker) as PlayEvents
+            events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
+        }
         hosts()
         waitUntil("the last song plays") { playing() == tin.path && engine.isPlaying }
         waitUntil("its end, here or in the Camp") { engine.playbackState == Player.STATE_ENDED || camp.ranOutAt() }
@@ -253,33 +262,26 @@ class PlaybackServiceCampTest {
         goOn(2_000)
         assertNull("nobody paused: ${story()}", camp.view.value.away)
         assertFalse("silent: ${story()}", engine.isPlaying)
-    }
-
-    @Test
-    fun `a Camp that runs out after its last song ended here by itself is nobody's Pause`() = runsOut(aheadMs = 1_500)
-
-    @Test
-    fun `a Camp that runs out before its last song ended here is nobody's Pause`() = runsOut(aheadMs = -1_500)
-
-    @Test
-    fun `a Camp that ran out and goes on with the same song counts one new play of it`() {
-        hosts()
-        waitUntil("the Camp ran out") { camp.ranOutAt() }
-        goOn(3_000)
-        assertEquals("the last song ended: ${story()}", tin.path, playing())
-        val told = mutableListOf<PlayEvent>()
-        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
-        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
-            val counter = events.get(tracker) as PlayEvents
-            events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
-        }
+        val play = told.filterIsInstance<PlayEvent.Started>().last { it.song.path == tin.path }
+        assertEquals("its play is over: $told", aheadMs > 0, told.any { it is PlayEvent.Ended && it.playId == play.playId })
+        told.clear()
         assertTrue(asked("the Camp takes the song") { camp.add(listOf(tin.ref)) })
         goOn(5_000)
         assertEquals("the tin roof is heard: ${story()}", tin.path to true, playing() to engine.isPlaying)
         val started = told.filterIsInstance<PlayEvent.Started>()
-        assertEquals("plays begun: $told", listOf(tin.path), started.map { it.song.path })
         assertEquals("none over yet: $told", 0, told.count { it is PlayEvent.Ended })
-        assertTrue("heard as that play: $told", told.any { it is PlayEvent.Position && it.playId == started.single().playId && it.playing })
+        assertTrue("heard as one play: $told", told.any { it is PlayEvent.Position && it.playId == (started.lastOrNull() ?: play).playId && it.playing })
+        return started
+    }
+
+    @Test
+    fun `a Camp's last song that ended here is one new play when its host adds it again`() {
+        assertEquals(listOf(tin.path), runsOut(aheadMs = 1_500).map { it.song.path })
+    }
+
+    @Test
+    fun `a Camp's last song cut before its end is the same play when its host adds it again`() {
+        assertEquals(emptyList<PlayEvent>(), runsOut(aheadMs = -1_500))
     }
 
     /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
