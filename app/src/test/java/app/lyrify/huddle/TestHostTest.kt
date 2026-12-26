@@ -4,11 +4,16 @@ import app.lyrify.BuildConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
 import java.io.File
+import java.util.concurrent.TimeUnit
 
-/** Test builds use an unreachable server, only what ships the live one (app/build.gradle.kts, iosApp/project.yml). Reads the names, starts nothing. */
+/** Test builds use an unreachable server, only what ships the live one (app/build.gradle.kts, iosApp/project.yml). Reads the names; of the device scripts it starts, adb and curl are fakes. */
 class TestHostTest {
+    @get:Rule val temp = TemporaryFolder()
+
     private val live = listOf("kjb-huddle.up.railway.app", "huddle.kjb.mostafade.com")
     private val none = listOf("huddle.invalid", "huddle.invalid")
     private val project = File("../iosApp/project.yml").readText()
@@ -36,6 +41,61 @@ class TestHostTest {
         val runner = File("src/androidTest/java/app/lyrify/TestRunner.kt").readText()
         assertEquals("word for word, on purpose", must, Regex("(?s)/\\*.*?\\*/").replace(runner, "").lines().filter(String::isNotBlank).joinToString("\n"))
         assertEquals(listOf("testInstrumentationRunner = \"app.lyrify.TestRunner\""), File("build.gradle.kts").readLines().filter { "testInstrumentationRunner" in it }.map(String::trim))
+    }
+
+    @Test
+    fun `every script that starts device tests, or says how to, names that runner`() {
+        val starts = File("../tools").listFiles { file -> file.extension == "sh" }!!.associate { script ->
+            val lines = script.readLines()
+            val runner = lines.firstOrNull { it.startsWith("RUNNER=") }.orEmpty().removePrefix("RUNNER=")
+            script.name to lines.filter { "am instrument" in it }.map { it.replace("\"\$RUNNER\"", runner.trim('"')) }
+        }.filterValues { it.isNotEmpty() }
+        assertEquals(setOf("push-librivox-books.sh", "run-book-device-tests.sh"), starts.keys)
+        for ((script, lines) in starts) for (line in lines) assertTrue("$script: $line", Regex(" app\\.lyrify\\.debug\\.test/app\\.lyrify\\.TestRunner( |$)").containsMatchIn(line))
+    }
+
+    @Test
+    fun `no script asks adb for anything before it is told an emulator, or a real phone by its own switch`() {
+        val adb = File("../tools").listFiles(File::isFile)!!.filter { Regex("(?i)\\badb\\b") in it.readText() }.map { it.name }
+        assertEquals("a new one needs the same guard, and its runs here", setOf("push-librivox-books.sh", "run-book-device-tests.sh"), adb.toSet())
+        val runs = listOf(listOf("push-librivox-books.sh"), listOf("push-librivox-books.sh", "--remove"), listOf("run-book-device-tests.sh"), listOf("run-book-device-tests.sh", "--install"))
+        for (run in runs) {
+            for (serial in listOf(null, "", "RFAKE123", "192.0.2.1:5555", "emulator-", "emulator-5554:5555", "my-emulator-5554")) {
+                assertEquals("$run on $serial", 2 to emptyList<String>(), asked(run, serial))
+            }
+            assertEquals("$run on a phone nobody named", 2 to emptyList<String>(), asked(run + "--real-phone", null))
+        }
+        for (run in runs.drop(1)) {
+            assertEquals("$run on an emulator", "adb get-state", asked(run, "emulator-5554").second.firstOrNull())
+            assertEquals("$run on a real phone", "adb get-state", asked(run + "--real-phone", "RFAKE123").second.firstOrNull())
+        }
+    }
+
+    /** A script's exit code and what it asked of adb and curl, both fakes: a phone may be on this machine's real adb, so none is in reach. */
+    private fun asked(run: List<String>, serial: String?): Pair<Int, List<String>> {
+        val script = File("../tools/${run.first()}")
+        assertFalse("${script.name} names an adb by its path, or sets a PATH", Regex("/adb\\b|\\bPATH=").containsMatchIn(script.readText()))
+        val system = listOf("/usr/bin", "/bin")
+        for (folder in system) assertFalse("a real adb behind the fake one, in $folder", File(folder, "adb").exists())
+        val home = temp.newFolder()
+        val calls = File(home, "calls")
+        for (name in listOf("adb", "curl")) {
+            val fake = File(home, name).apply { writeText("#!/bin/sh\necho \"$name $*\" >> '$calls'\n[ \"$1\" != get-state ] || echo device\n") }
+            assertTrue("the fake $name can be started", fake.setExecutable(true) && fake.canExecute())
+        }
+        val start = ProcessBuilder(listOf("/bin/bash", script.path) + run.drop(1)).redirectErrorStream(true).redirectOutput(File(home, "said"))
+        start.environment().run {
+            clear()
+            this["PATH"] = (listOf("$home") + system).joinToString(":")
+            this["HOME"] = "$home"
+            this["OUT"] = "$home/out"
+            serial?.let { this["ANDROID_SERIAL"] = it }
+        }
+        val started = start.start()
+        val ended = started.waitFor(30, TimeUnit.SECONDS)
+        if (!ended) started.destroyForcibly()
+        assertTrue("$run on $serial ends", ended)
+        return started.exitValue() to if (calls.exists()) calls.readLines() else emptyList()
     }
 
     @Test

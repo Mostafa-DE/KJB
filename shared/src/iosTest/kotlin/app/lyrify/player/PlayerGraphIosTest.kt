@@ -98,6 +98,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
 import platform.posix.chmod
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -200,6 +201,9 @@ class PlayerGraphIosTest {
     /** Whether the graph starts for a Play. */
     private var starts = true
 
+    /** iOS stops the engine once the next song is scheduled, before it is asked to play. */
+    private var stopsScheduled = false
+
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged.takeUnless { away } else fixture(it) }
 
     /** The song with a cover has no file yet. */
@@ -230,7 +234,7 @@ class PlayerGraphIosTest {
             stirs++
         }
 
-        override val holds = false
+        override var holds = false
         override val spareMs = PhoneStates.TASK_SPARE_MS
 
         override fun front(on: Boolean) = Unit
@@ -293,7 +297,11 @@ class PlayerGraphIosTest {
 
                     override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
-                    override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
+                    override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
+                        graph.schedule(slot, path, fromFrame) { if (dones) done() }
+                        if (stopsScheduled) output.engine.stop()
+                        stopsScheduled = false
+                    }
                 }.also { nodes = it }
             },
             newPhone = { told ->
@@ -1445,6 +1453,77 @@ class PlayerGraphIosTest {
         assertEquals(false, player.engine.playWhenReady)
         assertTrue(player.engine.positionMs > 1_000, "at ${player.engine.positionMs}")
     }
+
+    @Test
+    fun `an output that changes just as a seek has its song scheduled leaves the song heard from there`() {
+        val player = playingPast(500)
+        stopsScheduled = true
+        player.seekTo(4_000)
+        post(AVAudioEngineConfigurationChangeNotification)
+        heardFrom(4_000)
+    }
+
+    @Test
+    fun `an output that changes just as a Play has its song scheduled leaves the song heard from there`() {
+        val player = playingPast(500)
+        player.setPlayWhenReady(false)
+        val place = player.engine.positionMs
+        assertTrue(output.engine.running, "at rest already")
+        stopsScheduled = true
+        player.setPlayWhenReady(true)
+        post(AVAudioEngineConfigurationChangeNotification)
+        heardFrom(place)
+    }
+
+    @Test
+    fun `an output that changes just as a held start has its song scheduled leaves the song heard once let go`() {
+        val player = playingPast(500)
+        camp.holds = true
+        stopsScheduled = true
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        assertFalse(stopsScheduled, "nothing scheduled")
+        assertTrue(output.engine.running, "not scheduled again as the hold began")
+        post(AVAudioEngineConfigurationChangeNotification)
+        letGo(player)
+    }
+
+    @Test
+    fun `an output that changes in front while a Camp holds a start has its song ready before the let-go`() {
+        val player = playingPast(500)
+        camp.holds = true
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        output.engine.stop()
+        post(AVAudioEngineConfigurationChangeNotification)
+        until("ready again") { output.engine.running }
+        letGo(player)
+    }
+
+    /** The held start is silent, and its song heard from its place once let go. */
+    private fun letGo(player: IosPlayerGraph) {
+        val place = player.engine.positionMs
+        // The main queue once, for a notice, then more than [sounding] looks at.
+        pump(Duration.ZERO)
+        output.render(20)
+        assertTrue(player.engine.campHolding)
+        assertFalse(sounding(), "heard before its let-go: ${output.heard()}")
+        camp.holds = false
+        assertTrue(player.states.campPlay { player.engine.campHold(false) })
+        heardFrom(place)
+    }
+
+    /** The song is heard on from [ms], not counted in silence. */
+    private fun heardFrom(ms: Long) {
+        val engine = player!!.engine
+        var first = 0L
+        until("heard again") { engine.isHeard.also { first = engine.positionMs } }
+        assertTrue(first in ms..ms + 500, "heard at $first, not from $ms")
+        until("a second on") { engine.positionMs > ms + 1_000 }
+        assertTrue(sounding(), "silent at ${engine.positionMs}: ${output.heard()}")
+        assertEquals(0, engine.index)
+    }
+
+    /** Whether the last tenth of a second has sound in it. */
+    private fun sounding() = output.left.takeLast(4_800).any { abs(it) > OfflineOutput.HEARD }
 
     @Test
     fun `Control Centre over KJB gives nothing back and leaving the front does once the engine rests`() {

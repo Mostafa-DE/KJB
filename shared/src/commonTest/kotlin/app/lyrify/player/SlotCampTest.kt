@@ -461,6 +461,48 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a held start whose output changes behind the front has its song on the slot that plays once let go`() = runTest {
+        // Silent already, it holds the start for all of the time the Camp leaves its phones.
+        val kit = silentInBackground()
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+        var waited = 0
+        while (!kit.engine.campHolding && waited++ < 500) wait(10)
+        assertTrue(kit.engine.campHolding, "no start held")
+        kit.graph.stopItself()
+        kit.states.configurationChanged()
+        wait(PhoneStates.SETTLE_MS)
+        assertEquals(true to true, kit.engine.campHolding to kit.engine.running, "held on a graph the Camp's silence started again")
+        assertNull(kit.graph.earMs(), "heard before its let-go")
+        wait(5_000)
+        kit.assertInStep()
+        assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard")
+    }
+
+    @Test
+    fun `a held start whose output changes just as its song is scheduled has the song on the slot that plays once let go`() = runTest {
+        for (behind in listOf(true, false)) {
+            val kit = if (behind) silentInBackground() else listening().also { runsOut(it) }
+            kit.graph.stopsScheduled = true
+            kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+            var waited = 0
+            while (kit.graph.stopsScheduled && waited++ < 500) wait(10)
+            assertTrue(kit.engine.campHolding && !kit.graph.stopsScheduled, "no song scheduled for a held start, behind the front: $behind")
+            assertEquals(false to 0, kit.engine.running to kit.graph.scheduled(0).size, "started with nothing scheduled, behind the front: $behind")
+            kit.states.configurationChanged()
+            wait(PhoneStates.SETTLE_MS)
+            assertEquals(true to 1, kit.engine.running to kit.graph.scheduled(0).size, "not ready for its let-go, behind the front: $behind")
+            assertNull(kit.graph.earMs(), "heard before its let-go, behind the front: $behind")
+            kit.graph.calls.clear()
+            waited = 0
+            while (kit.engine.campHolding && waited++ < 500) wait(10)
+            assertEquals(listOf("play 0 now"), kit.graph.calls, "behind the front: $behind")
+            wait(100)
+            kit.assertInStep()
+            assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard, behind the front: $behind")
+        }
+    }
+
+    @Test
     fun `a Camp that ends in a held start on no song does not play the person's songs as their folder comes back`() = runTest {
         val kit = invited()
         kit.away = true
