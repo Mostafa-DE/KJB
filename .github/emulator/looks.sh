@@ -2,7 +2,8 @@
 # Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
 # quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
 # they gone once a fingerprint has unlocked the phone? Printed for the reader, nothing is judged. Red only if the looks at the
-# menus could not be made. Run by offline.sh from the new tree after update/build.sh.
+# menus could not be made, if KJB stopped responding, or Android's System UI did: with the new KJB open, or four times in a step.
+# Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
@@ -179,12 +180,6 @@ enrol() {
   done
   return 1
 }
-# locked: whether the phone is locked, by Android's word in the pages lock_page read last.
-locked() {
-  if grep -E '(eyguardShowing|^ +showing)=true' "$T/pages.txt" > /dev/null; then echo locked
-  elif grep -E '(eyguardShowing|^ +showing)=false' "$T/pages.txt" > /dev/null; then echo unlocked
-  else echo "locked or not, Android doesn't say"; fi
-}
 # at_point <old|new> <when>
 at_point() { lock_page > "$T/point.txt"; echo "LOOK: $1 version, $2: the lyrics page $(sed -n 1p "$T/point.txt"), the phone $(locked)"; }
 # by_finger <old|new> <what the finger finds>: the finger, the page 1, 5 and 15 s after, and whether Android took the finger.
@@ -258,4 +253,5 @@ phone shell locksettings clear --old $pin || true
 sleep 5
 echo "the PIN and the finger taken away; fingerprints left: $(print_count count || true)"
 [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
+[ "$(hangs new)" = 0 ] || fail "FINDING: System UI hung with the new version open"
 echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
