@@ -100,7 +100,6 @@ back_up() {
   phone exec-out "cat '$card/Music/KJB test/KJB backup '*.zip" > "$T/$1.zip"
   python3 -m zipfile -t "$T/$1.zip" || fail "no whole backup saved"
   echo "$1: $(wc -c < "$T/$1.zip") bytes"
-  # The phone stays as this backup has it: the next one, by the new KJB over it, is made from the same state.
   leave "$1" "as it is"
 }
 # Android's page opens on the files last used, or not; Downloads has it.
@@ -177,11 +176,11 @@ typed_sheet() {
   press "Search songs or artists" || true
   phone shell input text Paper; sleep 3
   echo "the keyboard: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
-  press "~More for Paper" || true
+  press "More for 01 Paper Boat 0.mp3" || true
   echo "the keyboard, the sheet open: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
   back_on "a song's sheet opened over the keyboard" "~Play next" button
 }
-# back_looks <old|new> <with swipes, or nothing>: for the reader and never judged. The last looks are left out after 5 minutes.
+# back_looks <old|new> <with swipes, or nothing>: for the reader and never judged. The last looks are left out after 15 minutes.
 back_looks() {
   local look from=$SECONDS
   phone uninstall $app
@@ -195,7 +194,7 @@ back_looks() {
   fi
   song_sheet button; player_sheet button
   for look in typed_sheet ${2:+"song_sheet swipe" "player_sheet swipe"}; do
-    if [ $((SECONDS - from)) -lt 300 ]; then $look; else echo "LOOK: left out for the time: $look"; fi
+    if [ $((SECONDS - from)) -lt 900 ]; then $look; else echo "LOOK: left out for the time: $look"; fi
   done
   echo "these looks took $((SECONDS - from)) s"
 }
@@ -247,7 +246,10 @@ store_test old Fill460Test EMPTY=1 PHONE_DIR="$T/empty"
 step "$was, filled"
 fresh "$T/old.apk" "$T/filled"
 back_up made-old
-step "the new KJB over $was"
+# From the same files as 4.6.0: that one wrote the playing queue's place anew, with the time of its own backup.
+step "$was filled again, and the new KJB over it"
+phone uninstall $app
+fresh "$T/old.apk" "$T/filled"
 phone install -r "$T/new.apk"
 reach
 back_up made-new
