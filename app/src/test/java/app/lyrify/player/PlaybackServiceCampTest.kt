@@ -24,6 +24,7 @@ import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.PostAnswer
 import app.lyrify.huddle.StepOut
+import app.lyrify.huddle.campPlace
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
@@ -65,6 +66,8 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
+import kotlin.math.absoluteValue
+import kotlin.math.sign
 import kotlin.math.sin
 
 /**
@@ -246,12 +249,15 @@ class PlaybackServiceCampTest {
     }
 
     /**
-     * The host's Camp runs out, this player [aheadMs] of it all along, so its last song's own end comes first, or behind, so
+     * The host's Camp runs out, this player put [aheadMs] of it by hand, so its last song's own end comes first, or behind, so
      * the Camp's does. The host then adds that song again: the plays begun by it.
      */
     private fun runsOut(aheadMs: Long): List<PlayEvent.Started> {
         val part = (PlaybackService::class.java.getDeclaredField("parts").apply { isAccessible = true }.get(service.get()) as List<*>).filterIsInstance<CampPart>().single()
-        CampPart::class.java.getDeclaredField("lateMs").apply { isAccessible = true }.set(part, { aheadMs })
+        val lateMs = CampPart::class.java.getDeclaredField("lateMs").apply { isAccessible = true }
+        val real = lateMs.get(part)
+        fun place() = campPlace(camp.view.value.state!!, camp.serverNow()!!)?.takeIf { it.song.title == tin.title }?.positionMs
+        fun ahead() = place()?.let { engine.positionMs - it }
         val told = mutableListOf<PlayEvent>()
         val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
         PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
@@ -259,11 +265,19 @@ class PlaybackServiceCampTest {
             events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
         }
         hosts()
-        waitUntil("the last song plays") { playing() == tin.path && engine.isPlaying }
+        waitUntil("set-up: the last song plays, here and in the Camp") { playing() == tin.path && engine.isPlaying && (place() ?: 0) >= 5_000 }
+        // Wherever the player is, the follower takes it for the right place: it leaves it there.
+        lateMs.set(part, { ahead() ?: 0L })
+        val moves = engine.campMoves
+        engine.campMoves = null
+        engine.seek(engine.index, place()!! + aheadMs)
+        engine.campMoves = moves
+        waitUntil("set-up: the song plays $aheadMs ms from the Camp's place") { engine.isPlaying && ahead()?.let { it * aheadMs.sign > aheadMs.absoluteValue / 2 } == true }
         waitUntil("its end, here or in the Camp") { engine.playbackState == Player.STATE_ENDED || camp.ranOutAt() }
-        assertEquals("the song's own end first: ${story()}", aheadMs > 0, engine.playbackState == Player.STATE_ENDED)
-        assertEquals("the Camp's end first: ${story()}", aheadMs < 0, camp.ranOutAt())
+        assertEquals("set-up: the song's own end first: ${story()}", aheadMs > 0, engine.playbackState == Player.STATE_ENDED)
+        assertEquals("set-up: the Camp's end first: ${story()}", aheadMs < 0, camp.ranOutAt())
         waitUntil("the Camp ran out") { camp.ranOutAt() }
+        lateMs.set(part, real)
         goOn(2_000)
         assertNull("nobody paused: ${story()}", camp.view.value.away)
         assertFalse("silent: ${story()}", engine.isPlaying)
@@ -281,12 +295,12 @@ class PlaybackServiceCampTest {
 
     @Test
     fun `a Camp's last song that ended here is one new play when its host adds it again`() {
-        assertEquals(listOf(tin.path), runsOut(aheadMs = 1_500).map { it.song.path })
+        assertEquals(listOf(tin.path), runsOut(aheadMs = 3_000).map { it.song.path })
     }
 
     @Test
     fun `a Camp's last song cut before its end is the same play when its host adds it again`() {
-        assertEquals(emptyList<PlayEvent>(), runsOut(aheadMs = -1_500))
+        assertEquals(emptyList<PlayEvent>(), runsOut(aheadMs = -3_000))
     }
 
     /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
@@ -294,6 +308,8 @@ class PlaybackServiceCampTest {
         val what = "$way, of $songs"
         listensOn("camp-$way-$songs", *listOf(ferry, tin).takeLast(songs).toTypedArray())
         takes()
+        // In the same call: the follower has its turn only after it, and would put other music on.
+        assertFalse("$what, stopped before the follower's turn: ${story()}", engine.playWhenReady)
         goOn(2_000)
         assertFalse("$what, silent: ${story()}", engine.playWhenReady)
         assertEquals("$what, paused here: ${story()}", StepOut.PAUSED, camp.view.value.away)
