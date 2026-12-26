@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
-# quick swipe down does, and what a slow drag does to one scrolled equally far. Printed for the reader, nothing is judged. Red only
-# if the looks could not be made. Run by offline.sh from the new tree after update/build.sh.
+# quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
+# they gone once a fingerprint has unlocked the phone? Printed for the reader, nothing is judged. Red only if the looks at the
+# menus could not be made. Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
@@ -155,6 +156,73 @@ looks() {
   echo "these looks took $((SECONDS - from_s)) s"
   touch "$T/looked-$1"
 }
+# print_count <count|accept>: Android's own number for this phone's one user: its fingerprints, or how often it took one.
+print_count() { one dumpsys fingerprint > "$T/prints.txt"; sed -nE "s/.*\"prints\":\[\{\"id\":0,[^}]*\"$1\":([0-9]+).*/\1/p" "$T/prints.txt" | sed -n 1p; }
+# enrol: a PIN, and one fingerprint through Android's own pages, each known by its name; 1 when Android doesn't count that one.
+# The finger is the emulator's own (developer.android.com, emulator console).
+enrol() {
+  local turn page
+  phone shell locksettings set-disabled false
+  phone shell locksettings set-pin $pin
+  phone shell am start -a android.settings.FINGERPRINT_ENROLL
+  for turn in $(seq 20); do
+    sleep 3
+    if [ "$(print_count count)" = 1 ]; then echo "enrolled in $((turn - 1)) turns"; phone shell input keyevent KEYCODE_HOME; return 0; fi
+    page=$(one dumpsys window | sed -nE 's/^ *mCurrentFocus=.* ([^ ]+)\}$/\1/p' | tail -1)
+    echo "enrolling, turn $turn: $page"
+    case "$page" in
+      *ConfirmLock*) phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER ;;
+      *EnrollIntroduction*) if at=$(see "I agree") || at=$(see More); then phone shell input tap $at; else words; fi ;;
+      *FindSensor* | *EnrollEnrolling*) phone emu finger touch 1; sleep 1; phone emu finger remove ;;
+      *) words ;;
+    esac
+  done
+  return 1
+}
+# locked: whether the phone is locked, by Android's word in the pages lock_page read last.
+locked() {
+  if grep -E '(eyguardShowing|^ +showing)=true' "$T/pages.txt" > /dev/null; then echo locked
+  elif grep -E '(eyguardShowing|^ +showing)=false' "$T/pages.txt" > /dev/null; then echo unlocked
+  else echo "locked or not, Android doesn't say"; fi
+}
+# at_point <old|new> <when>
+at_point() { lock_page > "$T/point.txt"; echo "LOOK: $1 version, $2: the lyrics page $(sed -n 1p "$T/point.txt"), the phone $(locked)"; }
+# by_finger <old|new> <what the finger finds>: the finger, the page 1, 5 and 15 s after, and whether Android took the finger.
+by_finger() {
+  local s was=0 took; took=$(print_count accept)
+  phone emu finger touch 1
+  for s in 1 5 15; do
+    sleep $((s - was)); was=$s
+    at_point "$1" "$2, $s s after the finger"
+    [ $s != 1 ] || phone emu finger remove
+  done
+  echo "   the fingers Android took, before and after: ${took:-not known}, $(print_count accept); KJB $(if plays > /dev/null; then echo plays; else echo "doesn't play"; fi)"
+}
+# unlock: by the PIN, KJB closed, so that none of its pages is in the way.
+unlock() {
+  phone shell am force-stop $app
+  phone shell input keyevent KEYCODE_WAKEUP; phone shell wm dismiss-keyguard; sleep 3
+  lock_page > /dev/null
+  if [ "$(locked)" = locked ]; then phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER; sleep 4; lock_page > /dev/null; fi
+  [ "$(locked)" = unlocked ]
+}
+# finger_looks <old|new>: the finger with the lyrics page in front, once; then three times on the dark phone, whose page went with
+# the light. Android doesn't ask a sensor on the back, as this phone's is, while an app's page lies over the lock screen
+# (KeyguardUpdateMonitor.shouldListenForFingerprint): the first may leave the phone locked.
+finger_looks() {
+  local n
+  unlock || { echo "LOOK: $1 version, the fingerprint: not reached, the PIN did not unlock the phone"; screen; return 0; }
+  lyrics_ready "$1" || return 0
+  phone shell input keyevent KEYCODE_SLEEP; sleep 8
+  phone shell input keyevent KEYCODE_WAKEUP; sleep 5
+  at_point "$1" "locked, the screen on"
+  by_finger "$1" "the page in front"
+  for n in 1 2 3; do
+    phone shell input keyevent KEYCODE_SLEEP; sleep 8
+    at_point "$1" "the phone dark, time $n"
+    by_finger "$1" "the phone dark, time $n"
+  done
+}
 
 ready
 songs
@@ -178,5 +246,16 @@ done
 step "how often, not judged"
 sort "$T/results.txt" | uniq -c
 python3 "$here/sheet.py" both "$T/results.txt"
+step "the lyrics over the lock screen, unlocked by a fingerprint, not judged"
+pin=1234
+if enrol; then
+  for version in old new; do finger_looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true; done
+else
+  echo "LOOK: the fingerprint: not reached, Android's own pages did not come to an enrolled finger"; screen
+fi
+# Android drops the fingerprints with the PIN.
+phone shell locksettings clear --old $pin || true
+sleep 5
+echo "the PIN and the finger taken away; fingerprints left: $(print_count count || true)"
 [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
 echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
