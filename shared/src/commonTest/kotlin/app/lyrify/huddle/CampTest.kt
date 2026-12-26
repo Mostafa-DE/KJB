@@ -7158,8 +7158,10 @@ class CampTest {
         // Kit's profile reaches the host mid-Camp, after their join.
         net.change("wren", kitIs("s-kit"))
         assertTrue(kit.camp.react("🔥"))
+        assertTrue(kit.camp.cue("riff"))
         wait(1_500)
         assertEquals("s-kit", auk.view.state!!.members.single { it.name == "kit" }.self)
+        for (name in listOf("wren", "auk")) assertEquals(listOf(CampMoment.Said(camp(net), "s-kit", "riff")), net.moments<CampMoment.Said>(name), name)
         assertEquals(listOf(CampMoment.Joined(camp(net), "s-kit")), net.moments<CampMoment.Joined>("auk"), "one note that they came in, the first any phone could give")
         // Never through a profile today (Huddle sets who they are once): a record that says otherwise later renames no one.
         net.change("wren", kitIs("s-other"))
@@ -7207,26 +7209,43 @@ class CampTest {
             it.change("kit") { huddle -> huddle.copy(self = "s-wren") }
         })
         assertTrue(net["kit"].camp.react("❤️"))
-        assertTrue(net["kit"].camp.cue("riff"))
         wait(1_500)
         assertEquals(listOf("s-auk", null), net["auk"].view.state!!.members.sortedBy { it.name }.map { it.self })
+        for (name in listOf("wren", "auk")) assertEquals(listOf(null to "❤️"), net[name].shown.map { it.self to it.emoji }, name)
+    }
+
+    @Test
+    fun `a member listed as no one has their phrases celebrations thanks and drinks passed on to no phone and their hearts to every one`() = runTest {
+        // A KJB on 4.6.0 reads one that names no one as its own ("You start a celebration").
+        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val kit = net["kit"]
+        assertTrue(kit.camp.react("❤️"))
+        listOf("riff", "cheers", "thanks").forEach { assertTrue(kit.camp.cue(it), it) }
+        assertTrue(kit.camp.drink(true))
+        wait(1_500)
+        assertEquals(setOf("riff", "cheers", "thanks", "drink"), net.sent.mapNotNull { it.message as? Message.CampReact }.flatMap { it.cues }.mapTo(HashSet()) { it.code }, "Kit's phone sends them")
         for (name in listOf("wren", "auk")) {
+            assertEquals(emptyList(), net[name].moments.filter { it is CampMoment.Said || it is CampMoment.Celebrated || it is CampMoment.Thanked || it is CampMoment.Break }, name)
             assertEquals(listOf(null to "❤️"), net[name].shown.map { it.self to it.emoji }, name)
-            assertEquals(listOf(CampMoment.Said(camp(net), null, "riff")), net.moments<CampMoment.Said>(name), name)
         }
+        assertTrue(net.states("auk").all { it.cues.isEmpty() }, "none on the way to Auk")
+        assertTrue(net["auk"].camp.cue("rockout"), "Kit's celebration, seen by no one, holds back no other")
     }
 
     @Test
     fun `a member who claims another member's self at their join or the host's later is listed and floats as no one`() = runTest {
-        val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
-        val (kit, auk) = listOf("kit", "auk").map { net[it] }
-        assertNull(auk.view.state!!.members.single { it.name == "kit" }.self)
-        net.change("wren", kitIs("s-wren"))
-        assertTrue(kit.camp.react("❤️"))
-        wait(1_500)
-        assertEquals(listOf(null to "❤️"), auk.shown.map { it.self to it.emoji })
-        assertEquals(listOf(null to "❤️"), net["wren"].shown.map { it.self to it.emoji })
-        assertEquals(listOf("s-auk", null), auk.view.state!!.members.sortedBy { it.name }.map { it.self })
+        // Another's from their join on, or the host's by the first profile that says who they are, after it.
+        for ((atJoin, later) in listOf("s-auk" to "s-auk", null to "s-wren")) {
+            val net = camped(listOf("auk", "kit"), beforeJoins = { it.change("wren", kitIs(atJoin)) })
+            val (kit, auk) = listOf("kit", "auk").map { net[it] }
+            assertNull(auk.view.state!!.members.single { it.name == "kit" }.self, later)
+            net.change("wren", kitIs(later))
+            assertTrue(kit.camp.react("❤️"))
+            wait(1_500)
+            assertEquals(listOf(null to "❤️"), auk.shown.map { it.self to it.emoji }, later)
+            assertEquals(listOf(null to "❤️"), net["wren"].shown.map { it.self to it.emoji }, later)
+            assertEquals(listOf("s-auk", null), auk.view.state!!.members.sortedBy { it.name }.map { it.self }, later)
+        }
     }
 
     @Test
@@ -7252,6 +7271,19 @@ class CampTest {
         val listed = rook.view.state!!
         net["wren"].link.online = false
         rook.camp.received(net.friend("rook", "wren"), listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = "s-auk") else it }))
+        wait(Camp.HAND_OVER_MS + 2_000)
+        assertEquals(CampPhase.HOSTING, rook.view.phase)
+        assertEquals(listOf("auk" to "s-auk"), rook.view.state!!.members.map { it.name to it.self })
+    }
+
+    @Test
+    fun `a member who takes over from a host that listed another by its own self lists that host no more`() = runTest {
+        val net = camped(listOf("rook", "auk", "kit"))
+        val rook = net["rook"]
+        val listed = rook.view.state!!
+        // As a host on 4.6.0 lists Kit when Kit's KJB says it is Wren, the host.
+        rook.camp.received(net.friend("rook", "wren"), listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = "s-wren") else it }))
+        net["wren"].link.online = false
         wait(Camp.HAND_OVER_MS + 2_000)
         assertEquals(CampPhase.HOSTING, rook.view.phase)
         assertEquals(listOf("auk" to "s-auk"), rook.view.state!!.members.map { it.name to it.self })
@@ -7290,6 +7322,38 @@ class CampTest {
         assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-wren", "for you")))
         wait(1_000)
         assertEquals(null to null, wren.camp.timeline!!.entries.single { it.hash == "h-tin" }.let { it.by to it.dedication })
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(emptyList(), kit.said.filterIsInstance<CampSaid.NotAdded>(), "their song went in, plain")
+    }
+
+    @Test
+    fun `a member listed as no one whose dedicated song plays at once in a Camp that ran out is never told it was not added`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        kit.player.songs = mapOf(tinSong.path to CampSong(tin.copy(durationMs = 600_000), "h-tin"))
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+        wait(700_000)
+        assertTrue(wren.camp.ranOutAt(), "the Camp ran out")
+        assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-wren", "for you")))
+        wait(1_000)
+        assertEquals(Triple("h-tin", null, null), kit.view.state!!.let { Triple(it.hash, it.by, it.dedication) })
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(emptyList(), kit.said.filterIsInstance<CampSaid.NotAdded>())
+    }
+
+    @Test
+    fun `two members listed as no one whose songs go in together are each said to have added their own`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren") { huddle -> huddle.copy(friends = huddle.friends.map { friend -> friend.copy(self = null) }) } })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        auk.player.songs = mapOf(copperMoon.path to CampSong(bell, "h-copper"))
+        kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"))
+        // Wren lacks both; their files are here by the same second.
+        assertTrue(auk.camp.add(listOf(copperMoon)))
+        assertTrue(kit.camp.add(listOf(tinSong)))
+        runCurrent()
+        wren.files.here += mapOf("h-copper" to copperMoon, "h-tin" to tinSong)
+        wait(2_000)
+        assertEquals(listOf<CampSaid>(CampSaid.Added("auk", bell), CampSaid.Added("kit", tin)), wren.said.filterIsInstance<CampSaid.Added>())
     }
 
     @Test
@@ -7404,7 +7468,8 @@ class CampTest {
         runCurrent()
         assertEquals(5, wren.shown.size)
         assertTrue(wren.shown.all { it.self == "s-kit" })
-        // A member listed with who they are, though the host's record of them now tells no self: theirs float as listed.
+        // A member listed with who they are, though the host's record of them now tells no self (never through a profile):
+        // theirs float as listed.
         wren.camp.received(friendOf("juniper", Messages.LYRICS_LEVEL).copy(self = null), Message.CampReact("x4", 0, camp(net), listOf(CampReaction("cmVhY3QtZml2ZS0xMjM0NQ", "👏", hostNow))))
         runCurrent()
         assertEquals(6, wren.shown.size)
