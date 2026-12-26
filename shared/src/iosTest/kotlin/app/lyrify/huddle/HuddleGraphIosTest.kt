@@ -1965,6 +1965,7 @@ class HuddleGraphIosTest {
         links.atDrop = { made.link.value = link }
 
         leftOpening(links)
+        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" })
     }
 
     /** KJB leaves the front with its one link of [links] still opening: closed, dropped 3 s later at the soonest, then left alone. */
