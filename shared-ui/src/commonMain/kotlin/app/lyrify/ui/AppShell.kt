@@ -88,6 +88,7 @@ fun SharedTransitionScope.BottomChrome(
     barTop: Kept<Float>,
     slot: BottomSlot,
     still: Boolean,
+    previewed: Boolean,
     hidden: Boolean,
     selection: (@Composable () -> Unit)?,
     bar: @Composable () -> Unit,

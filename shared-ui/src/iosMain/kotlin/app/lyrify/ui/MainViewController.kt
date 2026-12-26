@@ -269,6 +269,7 @@ private fun IosShell(settings: Settings) {
                         barTop = barTop,
                         slot = slot,
                         still = chromeStill,
+                        previewed = overViews,
                         hidden = hides && hide.hidden,
                         selection = nav.selectionBar,
                         bar = {
