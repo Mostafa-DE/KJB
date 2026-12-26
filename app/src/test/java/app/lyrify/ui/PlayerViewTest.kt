@@ -1,6 +1,8 @@
 package app.lyrify.ui
 
+import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
@@ -46,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.captureToImage
@@ -141,10 +144,12 @@ import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -181,8 +186,26 @@ class PlayerViewTest {
     }
 
     @Test
+    @Config(sdk = [31, 35])
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
         assertEquals(listOf(1, 1, 1), backdropsAsked())
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun onAndroid11TheLockScreensLyricsOpenWithTheirSongAndCloseAsTheScreenTurnsOff() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        load()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java)
+        assertNull("KJB closed as they opened", runCatching { lock.setup() }.exceptionOrNull())
+        compose.onNodeWithText(TITLE).assertIsDisplayed()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue(lock.get().isFinishing)
+        lock.pause().stop().destroy()
     }
 
     @Test
@@ -1405,7 +1428,7 @@ class PlayerViewTest {
         }
         return listOf("player", "lyrics", "lock").map { screen ->
             at = screen
-            count()
+            count().also { if (screen == "lock") compose.onNodeWithText(TITLE).assertIsDisplayed() }
         }
     }
 
