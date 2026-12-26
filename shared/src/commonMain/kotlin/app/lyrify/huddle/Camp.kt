@@ -4680,8 +4680,11 @@ class Camp(
             }
             val host = v.hostId ?: continue
             if (!state.autoSend) {
-                // The look can outlast this phone's stay: said only in the Camp it was for.
-                if (before == null && files.playableNow(song.hash) == null) lock.withLock { if (stillIn(v)) _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty())) }
+                // The look can outlast this phone's stay, its host and its rules: said only in the Camp it was for, as it is now.
+                if (before == null && files.playableNow(song.hash) == null) lock.withLock {
+                    val now = _view.value
+                    if (now.phase in MEMBER && now.campId == v.campId && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
+                }
                 continue
             }
             if (lock.withLock { due(v, song.hash) } == null) continue
@@ -4702,11 +4705,9 @@ class Camp(
      * Under [lock].
      */
     private fun due(v: CampView, hash: String): Asked? = looked[hash]?.takeIf {
-        gate == null && !it.settled && it.times < NEEDS_MAX && (it.at == null || nowMs() - it.at >= NEED_AGAIN_MS) && stillIn(v)
+        gate == null && !it.settled && it.times < NEEDS_MAX && (it.at == null || nowMs() - it.at >= NEED_AGAIN_MS) &&
+            _view.value.let { now -> now.phase in MEMBER && now.campId == v.campId && now.hostId == v.hostId }
     }
-
-    /** Whether this phone is a member of [v]'s Camp still, with [v]'s host. Under [lock]. */
-    private fun stillIn(v: CampView): Boolean = _view.value.let { now -> now.phase in MEMBER && now.campId == v.campId && now.hostId == v.hostId }
 
     /**
      * A card for a song this member lacks: no more asks, its file comes from here on ([CampFiles.fetch]), from the host or
