@@ -105,6 +105,14 @@ internal enum class Glyph {
 internal expect fun SheetWindowExit()
 
 /**
+ * Inside a sheet's content: Back as the phone sends it to the sheet's own window, as [PredictiveBack] hears the page's.
+ * Android's Material listens at the page's instead under a shell that lends its own dispatcher ([TourHost], a kept root).
+ * Nothing on the iPhone, where one place hears Back for every window and Material's sheet is told there.
+ */
+@Composable
+internal expect fun SheetWindowBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit)
+
+/**
  * Tracks [change]'s finger, now [at] by its own movement since it landed, on something that goes along with it: Compose
  * 1.13.0 reads it on the screen on Android, but on the iPhone inside that something, where it hardly moves.
  */

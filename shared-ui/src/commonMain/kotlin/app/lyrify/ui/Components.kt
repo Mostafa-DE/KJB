@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
@@ -105,6 +106,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -326,17 +328,18 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 }
 
 /**
- * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content], the
- * toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's, but for a drag down on the content, on the iPhone on the strip around the handle too
- * ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update sheet, a sheet at work), only
- * its buttons do; nor does any of them before its window has been in sight once. Out of sight for a second and still
- * asked for, it comes back. [padding] is the content's side margin; [scroll] where the content starts (the run log: its
- * end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside a [SheetFlow] it is only that
- * flow's current step, in the flow's own window; with no [window], only its card's content, where it is put (the Camp
- * queue in a page or the Queue panel). With no [toasts], its messages go to the page's slot. The content ends with [room]
- * for a message ([toastRoom]), always there, so the last row's buttons never lie under its Undo; a [list] ends with
- * [SHEET_END] only and keeps the rest as its own end padding, and a sheet with nothing to tap in its content needs none.
+ * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
+ * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
+ * ModalBottomSheet's, but for Android's Back ([SheetWindowBack]) and a drag down on the content, on the iPhone on the
+ * strip around the handle too ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update
+ * sheet, a sheet at work), only its buttons do; nor does any of them before its window has been in sight once. Out of
+ * sight for a second and still asked for, it comes back. [padding] is the content's side margin; [scroll] where the
+ * content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside
+ * a [SheetFlow] it is only that flow's current step, in the flow's own window; with no [window], only its card's
+ * content, where it is put (the Camp queue in a page or the Queue panel). With no [toasts], its messages go to the
+ * page's slot. The content ends with [room] for a message ([toastRoom]), always there, so the last row's buttons never
+ * lie under its Undo; a [list] ends with [SHEET_END] only and keeps the rest as its own end padding, and a sheet with
+ * nothing to tap in its content needs none.
  */
 @Composable
 fun LyrifySheet(
@@ -428,13 +431,17 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             } while (!seen)
         }
     }
+    // How far a back swipe has shrunk it. With reduced motion it doesn't follow the finger, as no page does.
+    val swiped = remember { Animatable(0f) }
+    val reduced = LocalReducedMotion.current
+    fun putAway() {
+        // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
+        if (away || !shown) return
+        away = true
+        if (canHide) dismiss()
+    }
     ModalBottomSheet(
-        onDismissRequest = request@{
-            // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
-            if (away || !shown) return@request
-            away = true
-            if (canHide) dismiss()
-        },
+        onDismissRequest = ::putAway,
         sheetState = state,
         shape = RectangleShape,
         containerColor = Color.Transparent,
@@ -446,6 +453,19 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
+        SheetWindowBack(enabled = dismissible) { swipe ->
+            try {
+                swipe.collect { if (!reduced) swiped.snapTo(it.progress) }
+            } catch (e: CancellationException) {
+                // Not in the swipe's own job, which is over: nothing would move there.
+                scope.launch { swiped.animateTo(0f) }
+                throw e
+            }
+            scope.launch { state.hide() }.invokeOnCompletion {
+                if (!state.isVisible) putAway()
+                scope.launch { swiped.animateTo(0f) }
+            }
+        }
         Column(
             Modifier
                 .onGloballyPositioned {
@@ -457,6 +477,11 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
                     val placeable = measurable.measure(constraints.copy(maxHeight = max))
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .graphicsLayer {
+                    scaleX = backScale(swiped.value)
+                    scaleY = scaleX
+                    transformOrigin = TransformOrigin(0.5f, 1f)
                 }
                 .fillMaxWidth()
                 .padding(horizontal = SHEET_GAP)
