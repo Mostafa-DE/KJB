@@ -1398,6 +1398,8 @@ class CampPlayerLayoutTest {
         titleLines()
         val room = band().let { Rect(it.left + 4 * compose.density.density, it.top, it.right - 4 * compose.density.density, it.bottom) }
         val title = compose.onNodeWithText(MARQUEE_TITLE).fetchSemanticsNode().boundsInRoot
+        assertEquals("the title's box starts with its room", band().left, title.left, 1f)
+        assertEquals("the title's box ends with its room", band().right, title.right, 1f)
         repeat(12) { tick ->
             compose.mainClock.advanceTimeBy(2_500)
             val at = "at ${(tick + 1) * 2.5} s"
@@ -1408,6 +1410,10 @@ class CampPlayerLayoutTest {
             assertEquals(at, listOf(meta()), compose.onNodeWithText(meta()).fetchSemanticsNode().config[SemanticsProperties.Text].map { it.text })
             assertEquals("$at: the line's box", room.left, line().left, 1f)
             assertEquals("$at: the line's box", room.right, line().right, 1f)
+            // The 4 dp beside the line's room, at its height.
+            val beside = compose.onNodeWithTag(BAND).captureToImage().asAndroidBitmap()
+            val rows = (line().top - band().top).toInt() until (line().bottom - band().top).toInt()
+            assertTrue("$at: no words beside the line's room", (0 until (4 * compose.density.density).toInt()).all { x -> rows.all { y -> beside.getPixel(x, y) == beside.getPixel(0, 0) } })
         }
         // Each name still opens its page from TalkBack: by its link in the words, and by its action.
         val node = compose.onNodeWithText(meta()).fetchSemanticsNode()
@@ -1516,6 +1522,7 @@ class CampPlayerLayoutTest {
             settle()
             fun frame() = compose.onNodeWithText(words).captureToImage().asAndroidBitmap()
             val still = frame()
+            assertTrue("Reduce motion $reduced: its box is no wider than its room", compose.onNodeWithText(words).fetchSemanticsNode().boundsInRoot.width <= 312 * compose.density.density + 1)
             compose.mainClock.advanceTimeBy(1_200)
             assertTrue("Reduce motion $reduced: still at 1.2 s", still.sameAs(frame()))
             compose.mainClock.advanceTimeBy(1_000)

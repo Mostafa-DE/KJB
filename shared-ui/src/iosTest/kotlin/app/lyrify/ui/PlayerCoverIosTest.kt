@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PixelMap
@@ -159,7 +160,7 @@ class PlayerCoverIosTest {
     }
 
     @Test
-    fun aLongTitleAndItsArtistLineScrollTheWayTheirWordsReadAndHoldStillWithReduceMotion() = runComposeUiTest {
+    fun aLongTitleAndItsArtistLineScrollTheWayTheirWordsReadAndHoldStillWithReduceMotion() = runComposeUiTest(effectContext = object : MotionDurationScale { override val scaleFactor = 3f }) {
         mainClock.autoAdvance = false
         room = 312.dp
         showTitle()
@@ -179,7 +180,7 @@ class PlayerCoverIosTest {
                 mainClock.advanceTimeBy(800)
                 val before = frames()
                 mainClock.advanceTimeBy(600)
-                // 30 dp a second.
+                // 30 dp a second, whatever the phone's animation scale.
                 for ((a, b) in before.zip(frames())) assertEquals(if (reduced) 0f else 18 * density.density * way, drift(a, b).toFloat(), 2f, "${long.title}, Reduce motion $reduced: after 2 s")
             }
         }
