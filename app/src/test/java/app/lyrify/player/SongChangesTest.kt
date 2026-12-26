@@ -511,6 +511,25 @@ class SongChangesTest {
     }
 
     @Test
+    fun `a song carried far in KJB's own list ends where it is let go, just after the phone's part of the queue moved on too`() {
+        queued()
+        playAt(4_999)
+        val queue = core.book.value.currentId!!
+        fun at(place: Int) = core.book.value.current!!.items[place].song.path.substringAfterLast('/').removeSuffix(".wav")
+        core.switch { it.jump(queue, 0, 2) }
+        pass(500)
+        // Within the two seconds in which a move from a car's list does nothing.
+        assertTrue("far down", PlayerGraph.connection(app).move(queue, 1, 7_498))
+        assertEquals("Paper Lantern 2", at(7_498))
+        assertTrue("back up, among the songs the phone has", PlayerGraph.connection(app).move(queue, 7_498, 60))
+        pass(500)
+        assertEquals("Paper Lantern 2", at(60))
+        assertEquals("the phone's own list", "Paper Lantern 2", Sent.queue[60].description.title)
+        assertEquals("Paper Lantern 1", marked())
+        assertEquals("the whole queue", 7_500, core.book.value.current!!.items.size)
+    }
+
+    @Test
     fun `with the whole phone queued, the phone's own buttons and Play a song by voice work`() {
         queued()
         val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())

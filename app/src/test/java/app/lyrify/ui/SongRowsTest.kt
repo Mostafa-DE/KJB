@@ -24,8 +24,6 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import app.lyrify.stats.SongPlays
-import androidx.compose.foundation.lazy.LazyListItemInfo
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -242,17 +240,6 @@ class SongRowsTest {
     }
 
     @Test
-    fun `near an edge a held row scrolls the list that way, faster the closer, and not at all elsewhere`() {
-        // A list from 0 to 1000 px, its edges 100 px deep, at most 20 px this frame; rows 100 px tall.
-        assertEquals(0f, edgeScroll(400f, 500f, 0f, 1000f, 100f, 20f))
-        assertEquals(0f, edgeScroll(100f, 200f, 0f, 1000f, 100f, 20f))
-        assertEquals(-10f, edgeScroll(50f, 150f, 0f, 1000f, 100f, 20f))
-        assertEquals(-20f, edgeScroll(-30f, 70f, 0f, 1000f, 100f, 20f))
-        assertEquals(10f, edgeScroll(850f, 950f, 0f, 1000f, 100f, 20f))
-        assertEquals(20f, edgeScroll(950f, 1050f, 0f, 1000f, 100f, 20f))
-    }
-
-    @Test
     fun `TalkBack offers Move up and Move down, never past either end, and stores the move at once`() {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val up = strings.getValue("lib_move_up")
@@ -287,18 +274,21 @@ class SongRowsTest {
     }
 
     @Test
-    fun `the auto-scroll's edges are those of the room the bars leave the list, its padding not counted twice`() {
-        // A 1000 px list under a 100 px top bar and over 200 px of Now bar and dock: Compose starts the rows' offsets
-        // after the top padding (the viewport starts 100 px before them), so the room shown runs from 0 to 700.
-        val info = layout(size = 1000, before = 100, after = 200)
-        fun step(offset: Int) = edgeStep(info, row(offset), 0f, edge = 50f, most = 10f)
-
-        assertEquals(0f, step(300))
-        // Just under the top bar, and just over the Now bar.
-        assertEquals(-10f, step(-10))
-        assertEquals(-4f, step(30))
-        assertEquals(4f, step(610))
-        assertEquals(10f, step(640))
+    fun `the edge scroll passing rows under a held row ticks at most once each 100 ms, the finger a tick a place`() {
+        var ticks = 0
+        val reorder = SongReorder(tick = { ticks++ })
+        val ms = 1_000_000L
+        reorder.start(songs, 0, "song ${lantern.path}")
+        // A row scrolls under the held row each 50 ms: a tick at the first and the third, not the second.
+        reorder.ride(ROW, ROW, 0L)
+        reorder.ride(ROW, ROW, 50 * ms)
+        reorder.ride(ROW, ROW, 100 * ms)
+        assertEquals(listOf(1, 2, 3, 0), reorder.shown(songs))
+        assertEquals(2, ticks)
+        // The finger takes it back up two places: a tick each.
+        reorder.drag(-2 * ROW, ROW)
+        assertEquals(listOf(1, 0, 2, 3), reorder.shown(songs))
+        assertEquals(4, ticks)
     }
 
     // Stable entries, and the writes in turn
@@ -366,24 +356,6 @@ class SongRowsTest {
         entries.arrange(listOf(1, 0))
         assertFalse(entries.write(listOf(water.ref, lantern.ref)) { false })
         assertEquals(listOf(lantern.ref, water.ref), entries.of(listOf(lantern.ref, water.ref)).first)
-    }
-
-    /** A list's layout as Compose gives it, [size] px tall with [before] and [after] px of padding. */
-    private fun layout(size: Int, before: Int, after: Int): LazyListLayoutInfo = object : LazyListLayoutInfo {
-        override val visibleItemsInfo: List<LazyListItemInfo> = emptyList()
-        override val viewportStartOffset: Int = -before
-        override val viewportEndOffset: Int = size - before
-        override val totalItemsCount: Int = 10
-        override val beforeContentPadding: Int = before
-        override val afterContentPadding: Int = after
-    }
-
-    /** A held row 60 px tall at [offset] in its list's layout. */
-    private fun row(offset: Int): LazyListItemInfo = object : LazyListItemInfo {
-        override val index: Int = 3
-        override val key: Any = "row"
-        override val offset: Int = offset
-        override val size: Int = 60
     }
 
     private companion object {

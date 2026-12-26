@@ -306,8 +306,6 @@ fun OneQueuePage(id: String) {
     val camp = rememberCamp()
     val view = rememberCampView()
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(queue?.items, reorder)
     var dialog by remember { mutableStateOf<QueueDialog?>(null) }
     // Save as playlist saves the songs the page showed as it opened, though the Camp moves on or ends meanwhile.
     var saving by remember { mutableStateOf<Queue?>(null) }
@@ -315,6 +313,8 @@ fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
+    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }, pinned = "buttons") }
+    SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
     LaunchedEffect(list, queue != null) {
@@ -392,6 +392,7 @@ fun OneQueuePage(id: String) {
         // A long queue has the handle (item 146) below the pinned buttons, its bubble counting songs: Autoplay's card
         // among them is not one.
         val shownSongs = reorder.shown(queue)
+        EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }, pinned = "buttons") { dy, row, _ -> reorder.drag(queue, dy, row) }
         val cut = if (playing && graph.features.suggestions) autoplayCut(queue, shownSongs) else null
         IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
             LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
@@ -617,8 +618,6 @@ fun QueueSheet(onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(book.current?.items, reorder)
     val doubleTaps = rememberDoubleTaps()
     // Its songs' "⋯" (the song sheet), over the player.
     val sheets = rememberSongSheets()
@@ -637,6 +636,10 @@ fun QueueSheet(onClose: () -> Unit) {
         val labels = queueLabels(book)
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
+        // Another queue come to play has no song held: its own songs show, and the list stands.
+        val reorder = remember(list, queue.id) { Reorder(list::keepPlace, { list.layoutInfo }) }
+        SettleReorder(queue.items, reorder)
+        EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> reorder.drag(queue, dy, row) }
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = toastRoom())) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {

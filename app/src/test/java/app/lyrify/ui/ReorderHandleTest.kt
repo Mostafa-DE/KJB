@@ -157,6 +157,21 @@ class ReorderHandleTest {
         assertEquals(0 to 0f, reorderStep(index = 0, size = 1, offset = 0f, row = row))
     }
 
+    @Test
+    fun aHeldRowPassesACardBetweenTwoPlacesWithTheRowAfterItAndStaysOnItsSideWhileTheCardIsNotLaidOut() {
+        val row = 100f
+        // An 80 px card between places 2 and 3 (Autoplay's): from 2 the row passes it with the row after it, 180 px.
+        assertEquals(2 to 80f, reorderStep(index = 2, size = 5, offset = 80f, row = row, gap = 2, card = 80f))
+        assertEquals(3 to -80f, reorderStep(index = 2, size = 5, offset = 100f, row = row, gap = 2, card = 80f))
+        assertEquals(4 to -20f, reorderStep(index = 2, size = 5, offset = 260f, row = row, gap = 2, card = 80f))
+        assertEquals(2 to 80f, reorderStep(index = 3, size = 5, offset = -100f, row = row, gap = 2, card = 80f))
+        // Elsewhere, a row's height a place.
+        assertEquals(1 to 40f, reorderStep(index = 2, size = 5, offset = -60f, row = row, gap = 2, card = 80f))
+        // The card not laid out, its height is not known: the row stays on its side of it.
+        assertEquals(2 to 300f, reorderStep(index = 2, size = 5, offset = 300f, row = row, gap = 2, card = null))
+        assertEquals(3 to -300f, reorderStep(index = 3, size = 5, offset = -300f, row = row, gap = 2, card = null))
+    }
+
     // A queue's list: the Queue sheet and a queue's own page
 
     @Test(timeout = TIMEOUT_MS) fun theQueueSheetsRowStartsWithItsHandle() = queueHandleFirst(page = false)

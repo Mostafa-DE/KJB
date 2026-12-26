@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectableGroup
@@ -635,8 +636,10 @@ fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = tru
     // The song playing by the live line, not a drag's first row: a drag shows the rows it started with.
     val playing = songs.firstOrNull()?.first?.id
     val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
-    val reorder = remember { Reorder() }
+    val list = rememberLazyListState()
+    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }) }
     SettleReorder(queue?.items, reorder)
+    EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> queue?.let { reorder.drag(it, dy, row) } }
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite, dedication = state.dedication) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
@@ -698,6 +701,7 @@ fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = tru
         window = window,
         toasts = toasts,
         onSaveAsk = { saving = true },
+        list = list,
     )
     if (saving) ui?.let { CampSaveAsk(it.item.song, onDismiss = { saving = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) } }
 }
@@ -988,12 +992,12 @@ fun CampQueueSheet(
     window: Boolean = true,
     toasts: Boolean = true,
     onSaveAsk: () -> Unit = {},
+    list: LazyListState = rememberLazyListState(),
 ) {
     val colors = MaterialTheme.colorScheme
     val moveUp = stringResource(Res.string.queue_move_up)
     val moveDown = stringResource(Res.string.queue_move_down)
     val reduced = LocalReducedMotion.current
-    val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val playsArriving = LocalUiGraph.current.songFiles.playsArriving
     LyrifySheet(
@@ -1054,7 +1058,8 @@ fun CampQueueSheet(
                     // The handle starts a next song's row, as on the queue's rows; the song playing keeps its place. A held song that
                     // comes to play keeps its handle till let go, so the finger's drag goes on (and moves nothing).
                     if (item != null && reorder != null) {
-                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx }
+                        // A place is the row and the gap after it, so a long drag keeps the row under the finger.
+                        if (row.now && !held) Spacer(Modifier.size(48.dp)) else handle(item, row.song.title) { rowPx + list.layoutInfo.mainAxisItemSpacing }
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
