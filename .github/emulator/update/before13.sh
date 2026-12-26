@@ -90,6 +90,15 @@ looks() {
   echo "LOOK: What's new after a drag down: $(whats_new)"
 }
 
+# by_key <when> <command>: a media key, for the reader and never judged. Android gives it to the app that made sound last, or to
+# the receiver it keeps of that app; on a phone where nothing has played yet, to nobody.
+by_key() {
+  phone shell "$2"; sleep 5
+  one dumpsys media_session > "$T/session.txt"
+  echo "LOOK: $1, $2: $(grep -A15 "package=$app" "$T/session.txt" | sed -nE 's/.*PlaybackState \{(state=[^,]*),.*/\1/p')"
+  sed -nE 's/^ *((Media button session is|Last MediaButtonReceiver:) .*)/   \1/p' "$T/session.txt" | cut -c1-200
+}
+
 real_with_data() {
   local why
   none_there
@@ -132,13 +141,22 @@ real_from_nothing() {
   fi
 }
 new_with_data() {
+  local why= on
   none_there
   fresh "$T/new.apk" "$T/filled"
   start; stays 180
   words
+  by_key "nothing played yet, What's new $(whats_new)" "input keyevent KEYCODE_MEDIA_PLAY"
+  by_key "the same" "cmd media_session dispatch play"
   looks
-  phone shell input keyevent KEYCODE_MEDIA_PLAY
+  if [ "$(whats_new)" = there ]; then press "What's new" "Skip What's new"; fi
+  by_key "nothing played yet, What's new $(whats_new)" "input keyevent KEYCODE_MEDIA_PLAY"
+  by_key "the same" "cmd media_session dispatch play"
+  # The bar's own button, as a person's first Play on a phone must be. It says Pause if a key above did reach KJB.
+  if grep -A15 "package=$app" "$T/session.txt" | grep -E 'state=(PLAYING\(3\)|3),' > /dev/null; then echo "a key has started it"; else press "KJB" "Play"; fi
   heard
+  by_key "KJB has played" "input keyevent KEYCODE_MEDIA_PAUSE"
+  by_key "KJB has played, paused" "input keyevent KEYCODE_MEDIA_PLAY"
 }
 new_from_nothing() {
   local why= on
