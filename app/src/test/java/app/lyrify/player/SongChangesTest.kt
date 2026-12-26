@@ -744,8 +744,9 @@ class SongChangesTest {
 
     /**
      * Media3 posts the notification once for each change its controller hears (counted here on another controller: changes of
-     * the player that wait together reach them as one, the last state in it), [more] for new buttons and
-     * for a cover read late; KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
+     * the player that wait together reach them as one, the last state in it) and [more] for new buttons. A cover read late
+     * is one more, as the session tells the phone the song again, and may be one for each post that went out without it.
+     * KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
      * shows something new ([NotificationRepost]). What the player brings for the tap named [late] comes between those two.
      */
     private fun taps(queued: Int, late: String? = null) {
@@ -783,7 +784,8 @@ class SongChangesTest {
             repeat(20) { pass(500) }
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
-            assertTrue("$what: ${Sent.notifications} notifications for $changes changes", Sent.notifications in changes + again..changes + more + again)
+            val covers = (Sent.metadata.size - 1).coerceAtLeast(0) + Sent.coverless
+            assertTrue("$what: ${Sent.notifications} notifications for $changes changes and $covers for a late cover", Sent.notifications in changes + again..changes + more + covers + again)
             val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION)
             val buttons = shown.actions.map { it.title.toString() }
             assertEquals("$what: the song on the notification", marked(), shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
@@ -796,7 +798,7 @@ class SongChangesTest {
         posts("the heart", more = 1, again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
         posts("Shuffle") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
         heart = "Favourite this song"
-        posts("Next", details = 2, more = 2, again = 2) { tap { onSkipToNext() } }
+        posts("Next", details = 2, more = 1, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
 
@@ -1212,6 +1214,9 @@ class SongChangesTest {
         val metadata = mutableListOf<MediaMetadata>()
         var notifications = 0
 
+        /** Of those, the ones without the song's cover. */
+        var coverless = 0
+
         /** What the phone's own controllers may do now, among the rest. */
         var state: PlaybackState? = null
 
@@ -1226,6 +1231,7 @@ class SongChangesTest {
             queueBytes = 0
             metadata.clear()
             notifications = 0
+            coverless = 0
         }
     }
 
@@ -1267,7 +1273,10 @@ class SongChangesTest {
     class CountedNotifications : ShadowNotificationManager() {
         @Implementation
         override fun notify(tag: String?, id: Int, notification: Notification?) {
-            if (id == PLAYER_NOTIFICATION) Sent.notifications++
+            if (id == PLAYER_NOTIFICATION) {
+                Sent.notifications++
+                if (notification?.getLargeIcon() == null) Sent.coverless++
+            }
             super.notify(tag, id, notification)
         }
     }
