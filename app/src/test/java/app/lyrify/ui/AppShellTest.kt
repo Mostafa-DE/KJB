@@ -1,7 +1,6 @@
 package app.lyrify.ui
 
 import android.app.Application
-import android.app.Dialog
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
