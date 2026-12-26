@@ -2,8 +2,10 @@ package app.lyrify.ui
 
 import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -205,6 +207,32 @@ class PlayerViewTest {
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(lock.get().isFinishing)
+        lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 32, 34, 36])
+    fun theLockScreensLyricsStayWhileThePhoneIsLockedAndCloseOnceItIsUnlocked() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        load()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).setup()
+        lockScreensSongShows()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("closed while the phone is locked", lock.get().isFinishing)
+        // The lock screen is an app of its own (SystemUI) and says that the phone is unlocked. It holds no permission of
+        // KJB's, which counts below Android 13; from 13 on the receiver's flag does, which Robolectric does not look at.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val exported = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }.map { it.flags and Context.RECEIVER_EXPORTED != 0 }
+            assertEquals("the lock screen's word does not reach the page", listOf(true), exported)
+        }
+        shadowOf(app).denyPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
+        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("still there once the phone is unlocked", lock.get().isFinishing)
         lock.pause().stop().destroy()
     }
 
