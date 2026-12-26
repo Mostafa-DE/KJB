@@ -357,8 +357,9 @@ class PhoneStates(
         // The Camp's silence stopped with the engine.
         camp?.stop()
         // Only the stop of a start KJB made counts: the silence's in the background, or a player's with a song open. A hold in
-        // front makes none, and leaves the count as it is.
-        if (!holds || !front) stops = if ((holds || engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
+        // front makes one for a held start alone ([settled]), and never counts anew.
+        val soon = nowMs() - startedMs < PLAYED_MS
+        if (!holds || !front) stops = if ((holds || engine.stalled) && soon) stops + 1 else 0 else if (engine.campHolding && soon) stops++
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
@@ -379,9 +380,11 @@ class PhoneStates(
         // A seek or another song started it.
         if (engine.running) return endTask()
         if (holds && front) {
-            // Else a held start's let-go would be late by its song's load. With no song on, an engine iOS keeps stopping would
-            // be started for as long as the hold goes on.
-            if (engine.campHolding && engine.durationMs > 0) engine.playAgain()
+            // Else a held start's let-go would be late by its song's load.
+            if (tries > 0 && engine.campHolding) {
+                startedMs = nowMs()
+                engine.playAgain()
+            }
             return endTask()
         }
         // Fallen back to the speaker, and no notice told why.
