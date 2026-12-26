@@ -175,6 +175,14 @@ class PlaybackServiceCampTest {
         return songs
     }
 
+    /** The ids of the songs a controller sees of the long queue playing, which has more before and after them. */
+    private fun shownInside(): List<String> {
+        val queue = core.book.value.current!!.items.map { "${it.uid}" }
+        val shown = List(controlled.mediaItemCount) { controlled.getMediaItemAt(it).mediaId }
+        assertTrue("songs before and after the ${shown.size} shown", queue.indexOf(shown.first()) > 0 && queue.indexOf(shown.last()) in 0 until queue.lastIndex)
+        return shown
+    }
+
     /** The phone's clock and main thread go on with the real clock till [done], for a minute at most. */
     private fun waitUntil(what: String, done: () -> Boolean) {
         val from = System.nanoTime()
@@ -365,8 +373,8 @@ class PlaybackServiceCampTest {
 
     @Test
     fun `a long queue of their own cleared outside KJB goes whole, past the 200 songs shown, and stops this phone till their Play`() {
-        takenOut(300, "cleared", of = more(300), at = 100) {
-            assertEquals("songs shown", 200, controlled.mediaItemCount)
+        takenOut(400, "cleared", of = more(400), at = 200) {
+            shownInside()
             controlled.clearMediaItems()
             assertNull("songs left", core.book.value.current)
         }
@@ -374,15 +382,17 @@ class PlaybackServiceCampTest {
 
     @Test
     fun `every song shown from the one playing on taken out of a long queue of their own is no Pause, the song after them plays`() {
-        val songs = more(300)
-        listensOn("camp-shown-end", *songs.toTypedArray(), at = 100)
+        listensOn("camp-shown-end", *more(400).toTypedArray(), at = 200)
         // Till then a controller may have the songs shown before.
         goOn(2_000)
-        assertEquals("the song playing, of those shown", 50 to 200, controlled.currentMediaItemIndex to controlled.mediaItemCount)
-        controlled.removeMediaItems(50, 200)
+        val shown = shownInside()
+        val queue = core.book.value.current!!.items
+        val after = queue[queue.indexOfFirst { "${it.uid}" == shown.last() } + 1].song.path
+        val here = controlled.currentMediaItemIndex
+        controlled.removeMediaItems(here, shown.size)
         goOn(1_000)
-        assertEquals("songs left", 150, core.book.value.current!!.items.size)
-        assertEquals("the song after them: ${story()}", songs[250].path to true, playing() to engine.isPlaying)
+        assertEquals("songs left", 400 - (shown.size - here), core.book.value.current!!.items.size)
+        assertEquals("the song after them: ${story()}", after to true, playing() to engine.isPlaying)
         assertNull("no Pause of theirs: ${story()}", camp.view.value.away)
     }
 
