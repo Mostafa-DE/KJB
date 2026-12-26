@@ -592,7 +592,7 @@ fun SeekJump(icon: Int, label: String, enabled: Boolean = true, jump: () -> Unit
     ) { Icon(painterOf(icon), contentDescription = null, modifier = Modifier.size(27.dp).alpha(if (enabled) 1f else DISABLED_ALPHA)) }
 }
 
-/** A place in the player's second row ([secondaryButtons]); [ROOM] is an empty one, so the others keep their places. */
+/** A place in the player's second row ([secondaryButtons]); [ROOM] is an empty one, so the others keep their places, or where [CHAPTERS] would be says a book has none ([noChapters]). */
 @HiddenFromObjC
 enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, ROOM }
 
@@ -618,7 +618,8 @@ fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<Play
 /**
  * The second row ([secondaryButtons]): Shuffle, Queue, the heart, Library ([onLibrary]: the player closes onto the
  * Library item of the bottom bar) and Repeat, each 48 dp to touch. Toggles that are on show in the highlight colour,
- * with a bar. A [book] has Chapters in Shuffle's place when it has chapters.
+ * with a bar. A [book] has Chapters in Shuffle's place when it has chapters, "No chapters" when they
+ * could not be read or a long file has none ([noChapters]), and else room.
  */
 @Composable
 fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
@@ -627,6 +628,8 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
     val (favourite, heart) = rememberHeart(ui.item.song)
     val step = ui.queue.shuffleStep
     val graph = LocalUiGraph.current
+    val books by remember(graph) { graph.books }.state.collectAsStateWithLifecycle()
+    val chaptersFailed by graph.chaptersFailed.collectAsStateWithLifecycle()
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
@@ -655,9 +658,8 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
                     val next = connection.cycleRepeat()
                     scope.launch { toasts.show(Toast(getString(repeatLabel(next)), if (next == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT))) }
                 }
-                // Where Chapters would be: a book whose chapters could not be read, or a long file without any, says so,
-                // in its place and on a tap, never as a message by itself.
-                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, graph.books.state.collectAsStateWithLifecycle().value, graph.chaptersFailed.collectAsStateWithLifecycle().value)) {
+                // Said in Chapters' place and on a tap, never as a message by itself.
+                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, books, chaptersFailed)) {
                     RoundButton(glyph(Glyph.FORMAT_LIST_NUMBERED), stringResource(Res.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = DISABLED_ALPHA)) {
                         scope.launch { toasts.show(Toast(getString(Res.string.book_no_chapters), glyph(Glyph.FORMAT_LIST_NUMBERED))) }
                     }
