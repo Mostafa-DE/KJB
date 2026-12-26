@@ -10,7 +10,10 @@ sudo udevadm trigger --name-match=kvm
 df -h /
 (yes || true) | "$bin/sdkmanager" --licenses > /dev/null
 "$bin/sdkmanager" emulator platform-tools "$image"
-echo no | "$bin/avdmanager" create avd -n kjb -k "$image" -d pixel_6
+# Left to itself avdmanager put the phone where the emulator does not look on this runner: one folder, and found there.
+mkdir -p "$HOME/.android/avd"
+echo no | ANDROID_AVD_HOME="$HOME/.android/avd" "$bin/avdmanager" create avd -n kjb -k "$image" -d pixel_6
+env -u ANDROID_AVD_HOME "$ANDROID_HOME/emulator/emulator" -list-avds | grep -x kjb
 du -sh "$ANDROID_HOME/emulator" "$ANDROID_HOME/system-images"
 df -h /
 "$ANDROID_HOME/emulator/emulator" -accel-check
