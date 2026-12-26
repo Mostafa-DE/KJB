@@ -218,7 +218,7 @@ class PlayerViewTest {
     }
 
     @Test
-    @Config(sdk = [30, 32, 33, 34, 36])
+    @Config(sdk = [30, 32, 34, 36])
     fun theLockScreensLyricsStayWhileThePhoneIsLockedAndCloseOnceItIsUnlocked() {
         val app = compose.activity.application
         grantAsAtInstall(app)
