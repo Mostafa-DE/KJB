@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
@@ -1375,13 +1376,13 @@ class AppShellTest {
         compose.waitForIdle()
     }
 
-    /** A finger's drag down by [px] from the middle of [from], in 500 ms, what it drags laid out after each move. */
-    private fun dragDown(from: SemanticsMatcher, px: Float) {
+    /** A finger's drag down by [px] from [at] on [from], in [moves] 16 ms apart, what it drags laid out after each. */
+    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
         compose.mainClock.autoAdvance = false
         try {
-            compose.onNode(from).performTouchInput { down(center) }
-            repeat(31) {
-                compose.onNode(from).performTouchInput { moveBy(Offset(0f, px / 31)) }
+            compose.onNode(from).performTouchInput { down(at()) }
+            repeat(moves) {
+                compose.onNode(from).performTouchInput { moveBy(Offset(0f, px / moves)) }
                 compose.waitForIdle()
             }
             compose.onNode(from).performTouchInput { up() }
@@ -1391,10 +1392,10 @@ class AppShellTest {
         compose.waitForIdle()
     }
 
-    /** The open sheet closes by a drag down over half the screen, begun at [from], and what it lay over, with [under], stays. */
-    private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher) {
+    /** The open sheet closes by a drag down over half the screen, begun at [at] on [from], and what it lay over, with [under], stays. */
+    private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
         val before = checkNotNull(newestNavigator).state
-        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2)
+        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at)
         compose.waitUntil("the sheet stays", 10_000) { !said(closeSheet) }
         assertEquals(before, checkNotNull(newestNavigator).state)
         assertTrue(said(under))
@@ -1470,6 +1471,22 @@ class AppShellTest {
     fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() {
         openThePlayersMenu()
         scrollsBeforeItCloses()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aDragDownTheMiddleOfAPhonesScreenClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(closeSheet, songsMore, moves = 25) { Offset(centerX, height * 0.4f) }
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aDragDownFromAboveItClosesASongsSheet() {
+        openASongsSheet()
+        // Its card's top edge is 9 dp over its handle.
+        val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNode().boundsInRoot.top
+        closesByADrag(closeSheet, songsMore) { Offset(centerX, (handle - 9.dp.toPx()) / 2) }
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */
