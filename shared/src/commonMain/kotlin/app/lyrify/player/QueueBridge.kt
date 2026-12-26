@@ -291,7 +291,7 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * with the next song after an edit takes the one playing, but with none it ends there (STATE_ENDED), and the service
  * would take that for the queue played to its end: the song heard to its end, a book's last part finishing the book.
  * With no song after it staying, [stop] is told before it moves, unless it goes round ([repeat] is the user's Repeat:
- * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]).
+ * Repeat all, never for a book) to a song left here, so the player waits where the queue does ([stopsAsItLeaves]).
  *
  * A stop is the person's own Pause to a live Camp's follower, which then puts nothing on till their Play. So while it
  * drives the player ([following]), [stop] is told only where the person took the song out, never as the follower put
@@ -391,11 +391,11 @@ class QueueBridge(
 
 /**
  * Whether the player stops as the song at [index] of [from] leaves it ([to] holds it no more): no song after it stays,
- * so the player would end there, and it does not go [round] (Repeat all; a book never repeats). It then waits, paused,
- * at the queue's song.
+ * so the player would end there, and it does not go [round] (Repeat all; a book never repeats) to one before it: with no
+ * song of the queue left on this phone there is none. It then waits, paused, at the queue's song.
  */
 fun stopsAsItLeaves(from: List<Long>, index: Int, to: List<Projected>, round: Boolean): Boolean {
-    if (round) return false
+    if (round && to.isNotEmpty()) return false
     val kept = to.mapTo(HashSet()) { it.uid }
     return from.drop(index + 1).none { it in kept }
 }
