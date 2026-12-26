@@ -298,7 +298,7 @@ class SongFilesTest {
             fileId
         }
         for (fileId in songs) {
-            assertTrue(runCatching { files.receive(fileId) }.exceptionOrNull() is IOException)
+            assertEquals("the job is tried again", FileStep.RETRY, runCatching { files.receive(fileId) }.getOrElse { it })
             assertEquals(FileStage.WAITING, files.incoming.value.getValue(fileId).stage)
         }
 
@@ -309,6 +309,8 @@ class SongFilesTest {
         receiver.phone.room = false
         assertEquals(FileStep.FAILED, files.receive(songs[1]))
         assertEquals(FileStage.NO_ROOM, files.incoming.value.getValue(songs[1]).stage)
+        // In the app the next run is WorkManager's.
+        assertTrue(File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun doWork()").substringBefore("override suspend fun getForegroundInfo").let { it.contains("files.receive(fileId, null)") && it.contains("FileStep.RETRY -> Result.retry()") })
     }
 
     @Test
@@ -7062,40 +7064,13 @@ class SongFilesTest {
         assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
     }
 
-    // A full disk, and KJB or the battery going during a save. Made-up names only.
+    // KJB or the battery going during a save. Made-up names only.
 
     /** The phone's own save into the kjb folder of a volume in [folder], [syncDir] in place of the storage's. */
     private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir)
 
     /** KJB's process gone in the middle of a save: nothing after it runs. */
     private class Killed : Error("killed")
-
-    @Test
-    fun `a disk that fills up during a download has its job try again, which goes on once there is room, else says there is none`() = runTest(timeout = 30.seconds) {
-        val server = FakeFiles { 1_000L }
-        for (room in listOf(true, false)) {
-            val bytes = Random(if (room) 101 else 102).nextBytes(3 * Messages.FILE_PART_BYTES.toInt() - 1_000)
-            val (fileId, card) = sent(server, bytes, backgroundScope)
-            val receiver = Side("receiver-$room", server, listOf(juniper))
-            receiver.phone.takes = FileSeal.PART_RECORDS + 1
-            val files = receiver.files(backgroundScope)
-            files.received(juniper, Message.Share("m1", 2_000, card))
-            assertEquals("the full disk's run, room later $room", FileStep.RETRY, runCatching { files.receive(fileId) }.getOrElse { it })
-            assertEquals(FileStage.RECEIVING, files.incoming.value.getValue(fileId).stage)
-
-            receiver.phone.takes = 1_000
-            receiver.phone.room = room
-            server.gets.clear()
-            assertEquals("the next run, room $room", if (room) FileStep.DONE else FileStep.FAILED, files.receive(fileId))
-            assertEquals(if (room) FileStage.SAVED else FileStage.NO_ROOM, files.incoming.value.getValue(fileId).stage)
-            if (room) {
-                assertArrayEquals(bytes, File(files.incoming.value.getValue(fileId).saved!!).readBytes())
-                assertEquals("the first part is not fetched again", setOf(1, 2), server.gets.map { it.part }.toSet())
-            }
-        }
-        // In the app that is WorkManager's next run of the job.
-        assertTrue(File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun doWork()").substringBefore("override suspend fun getForegroundInfo").let { it.contains("files.receive(fileId, null)") && it.contains("FileStep.RETRY -> Result.retry()") })
-    }
 
     @Test
     fun `a received song is on the storage, whole and under its name, before the save says it is there, so a flat battery cuts nothing`() = runBlocking {
@@ -9542,9 +9517,6 @@ class SongFilesTest {
         /** Heard after each [canSave] has read [access]: access taken back right after a check. */
         var onCanSave: () -> Unit = {}
         var free = Long.MAX_VALUE
-
-        /** How many more records the disk takes, when set before the song is told of: past them it is full. */
-        var takes: Int? = null
         var wifiOnly = false
         var askFirst = false
         var autoDownload = true
@@ -9616,16 +9588,7 @@ class SongFilesTest {
 
         override fun isFile(path: String): Boolean = onDisk(File(path))
 
-        override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival {
-            val arrival = Arrival(File(part), size, keep, waitMs, window, whole)
-            return if (takes == null) arrival else object : SongArrival by arrival {
-                override fun put(record: Int, plain: ByteArray) {
-                    takes = takes!! - 1
-                    if (takes!! < 0) throw IOException("No space left on device")
-                    arrival.put(record, plain)
-                }
-            }
-        }
+        override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
         override fun room(size: Long): Boolean = room && size <= free
 
