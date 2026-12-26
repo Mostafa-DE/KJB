@@ -54,6 +54,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.scale
 import androidx.core.view.WindowCompat
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
+import androidx.navigationevent.findViewTreeNavigationEventDispatcherOwner
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.NowCover
 import app.lyrify.player.coverSample
@@ -386,6 +388,12 @@ internal actual fun SemanticsPropertyReceiver.tagsAsResourceIds() {
 internal actual fun SheetWindowExit() {
     val view = LocalView.current
     SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
+}
+
+@Composable
+internal actual fun SheetWindowBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
+    val window = LocalView.current.findViewTreeNavigationEventDispatcherOwner() ?: return
+    CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides window) { PredictiveBack(enabled, onBack) }
 }
 
 internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change)

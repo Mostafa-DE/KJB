@@ -6,6 +6,7 @@ import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
@@ -105,6 +106,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import kotlinx.coroutines.CancellationException
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -428,13 +430,16 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             } while (!seen)
         }
     }
+    // How far a back swipe has shrunk it.
+    val swiped = remember { Animatable(0f) }
+    fun putAway() {
+        // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
+        if (away || !shown) return
+        away = true
+        if (canHide) dismiss()
+    }
     ModalBottomSheet(
-        onDismissRequest = request@{
-            // The iPhone's Back without a swipe (Escape, VoiceOver's scrub) comes here whatever the state above says.
-            if (away || !shown) return@request
-            away = true
-            if (canHide) dismiss()
-        },
+        onDismissRequest = ::putAway,
         sheetState = state,
         shape = RectangleShape,
         containerColor = Color.Transparent,
@@ -446,6 +451,19 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
         properties = ModalBottomSheetProperties(shouldDismissOnBackPress = dismissible, shouldDismissOnClickOutside = dismissible),
     ) {
         SheetWindowExit()
+        SheetWindowBack(enabled = dismissible) { swipe ->
+            try {
+                swipe.collect { swiped.snapTo(it.progress) }
+            } catch (e: CancellationException) {
+                // Not in the swipe's own job, which is over: there Material's own never grows back.
+                scope.launch { swiped.animateTo(0f) }
+                throw e
+            }
+            scope.launch { state.hide() }.invokeOnCompletion {
+                if (!state.isVisible) putAway()
+                scope.launch { swiped.animateTo(0f) }
+            }
+        }
         Column(
             Modifier
                 .onGloballyPositioned {
@@ -457,6 +475,11 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                     val max = if (constraints.hasBoundedHeight) (constraints.maxHeight - gap).coerceAtLeast(constraints.minHeight) else constraints.maxHeight
                     val placeable = measurable.measure(constraints.copy(maxHeight = max))
                     layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                }
+                .graphicsLayer {
+                    scaleX = backScale(swiped.value)
+                    scaleY = scaleX
+                    transformOrigin = TransformOrigin(0.5f, 1f)
                 }
                 .fillMaxWidth()
                 .padding(horizontal = SHEET_GAP)
