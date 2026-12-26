@@ -4666,6 +4666,129 @@ class CampTest {
     }
 
     @Test
+    fun `a Camp left or ended while its song is looked for says no more that its host sends none`() = runTest {
+        val said = listOf("left", "ended").associateWith { way ->
+            val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false)) { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
+            assertEquals(CampPhase.LISTENING to false, net["kit"].view.phase to ("h-lantern" in net["kit"].view.lookedUp), way)
+            net[if (way == "left") "kit" else "wren"].camp.leave()
+            wait(10_000)
+            assertTrue("h-lantern" in net["kit"].view.lookedUp, "$way, the look is over")
+            net["kit"].said.filterIsInstance<CampSaid.NotSending>()
+        }
+        assertEquals(mapOf("left" to emptyList(), "ended" to emptyList()), said)
+    }
+
+    @Test
+    fun `a host that sends no songs is named as the Camp is once the look for its song ends`() = runTest {
+        val ways = mapOf<String, suspend (Net) -> Unit>(
+            "another Camp" to {
+                assertTrue(it["kit"].camp.leave())
+                // The first Camp's next song is looked for after its first, by then in Rook's Camp, which has no such song.
+                it["kit"].player.mine = emptyMap()
+                it["rook"].player.now = playing.copy(next = emptyList())
+                assertTrue(it["rook"].camp.start(listOf("f-kit"), CampSettings(autoSend = false)))
+                runCurrent()
+                assertTrue(it["kit"].camp.join(it["rook"].view.campId!!))
+            },
+            "the same Camp again" to {
+                assertTrue(it["kit"].camp.leave())
+                assertTrue(it["kit"].camp.join(camp(it)))
+            },
+            "a new host" to { assertTrue(it["wren"].camp.leave(handTo = "f-auk")) },
+            "hosted here" to { assertTrue(it["wren"].camp.leave(handTo = "f-kit")) },
+            "sent by then" to { it["wren"].camp.changeRules(CampSettings()) },
+        )
+        val said = ways.mapValues { (way, goes) ->
+            val net = camped(settings = CampSettings(autoSend = false), members = listOf("auk", "kit")) {
+                it["auk"].player.mine = it["wren"].player.mine
+                it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L)
+            }
+            goes(net)
+            wait(2_000)
+            val phase = if (way == "hosted here") CampPhase.HOSTING else CampPhase.LISTENING
+            assertEquals(Triple(phase, false, emptyList()), net["kit"].let { kit -> Triple(kit.view.phase, "h-lantern" in kit.view.lookedUp, kit.said.filterIsInstance<CampSaid.NotSending>()) }, "$way, the look still on")
+            wait(10_000)
+            assertTrue("h-lantern" in net["kit"].view.lookedUp, "$way, the look is over")
+            net["kit"].said.filterIsInstance<CampSaid.NotSending>().map { it.name }
+        }
+        assertEquals(mapOf("another Camp" to listOf("rook"), "the same Camp again" to listOf("wren"), "a new host" to listOf("auk"), "hosted here" to emptyList(), "sent by then" to emptyList()), said)
+    }
+
+    @Test
+    fun `each song missing is said once in a new stay by its own look whatever a look left from the stay before does`() = runTest {
+        val rooks: suspend (Net) -> Unit = {
+            it["rook"].player.now = playing
+            assertTrue(it["rook"].camp.start(listOf("f-kit"), CampSettings(autoSend = false)))
+            runCurrent()
+            assertTrue(it["kit"].camp.join(it["rook"].view.campId!!))
+        }
+        val slowLook: (Net) -> Unit = { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
+        val ways = mapOf<String, Triple<Boolean, (Net) -> Unit, suspend (Net) -> Unit>>(
+            "another Camp" to Triple(false, slowLook, rooks),
+            "the same Camp again" to Triple(false, slowLook) { assertTrue(it["kit"].camp.join(camp(it))) },
+            // The first Camp's look is past its first song, its ask for it on the way, as Rook's looks for that song.
+            "another Camp from an ask" to Triple(true, { it["kit"].link.slowTo["f-wren"] = 5_000 }) {
+                slowLook(it)
+                rooks(it)
+            },
+        )
+        // The look left over ends before the new stay, as it begins (its own look not yet at the next song), or later.
+        val gaps = (0L..4_000L step 250).toList()
+        val said = ways.flatMap { (name, way) -> gaps.map { name to it to way } }.associate { (at, way) ->
+            val (sends, before, goes) = way
+            val net = camped(settings = CampSettings(autoSend = sends), members = listOf("kit")) {
+                it["kit"].player.mine = emptyMap()
+                before(it)
+            }
+            val kit = net["kit"]
+            val told = kit.said.filterIsInstance<CampSaid.NotSending>()
+            backgroundScope.launch { kit.camp.leave() }
+            wait(at.second)
+            assertEquals(told, kit.said.filterIsInstance<CampSaid.NotSending>(), "$at, between the stays")
+            goes(net)
+            wait(4_000)
+            // The look left over has ended by now; the new stay's own is still on.
+            val early = "h-lantern" in kit.view.lookedUp
+            wait(10_000)
+            at to (early to kit.said.filterIsInstance<CampSaid.NotSending>().drop(told.size).map { it.name })
+        }
+        val hosts = mapOf("another Camp" to "rook", "the same Camp again" to "wren", "another Camp from an ask" to "rook")
+        assertEquals(emptyMap(), said.filter { (at, heard) -> heard != (false to List(2) { hosts.getValue(at.first) }) }, "a look over early, or not each song once")
+    }
+
+    @Test
+    fun `a look that reads the disk as its stay ends says nothing in the new stay of the same Camp`() = runTest {
+        val net = camped(settings = CampSettings(autoSend = false), members = listOf("kit")) {
+            it["kit"].player.mine = emptyMap()
+            it["kit"].files.looksMs = 5_000
+        }
+        val kit = net["kit"]
+        assertTrue(kit.camp.leave())
+        assertTrue(kit.camp.join(camp(net)))
+        val said = listOf(4_900L, 10_000L).map {
+            wait(it)
+            kit.said.filterIsInstance<CampSaid.NotSending>().map { told -> told.name }
+        }
+        assertEquals(listOf(emptyList(), listOf("wren", "wren")), said, "the looks left over ended, and the new stay's own")
+    }
+
+    @Test
+    fun `a host that sends no songs is named once for a song though its state comes again and a new host goes on with it`() = runTest {
+        val net = camped(settings = CampSettings(autoSend = false), members = listOf("auk", "kit")) { it["auk"].player.mine = it["wren"].player.mine }
+        val kit = net["kit"]
+        assertEquals(listOf("wren"), kit.said.filterIsInstance<CampSaid.NotSending>().map { it.name })
+        net["wren"].camp.changeRules(CampSettings(autoSend = false, membersAdd = true))
+        wait(2_000)
+        assertTrue(kit.view.state!!.membersAdd, "its state came again")
+        assertTrue(net["wren"].camp.leave(handTo = "f-auk"))
+        wait(10_000)
+        assertEquals(Triple("f-auk", "h-lantern", listOf("wren")), Triple(kit.view.hostId, kit.view.state?.hash, kit.said.filterIsInstance<CampSaid.NotSending>().map { it.name }))
+        // The lantern ended and the bell plays: the ferry is next, and not here either.
+        wait(150_000)
+        assertEquals(listOf("wren", "auk"), kit.said.filterIsInstance<CampSaid.NotSending>().map { it.name }, "the next song missing")
+    }
+
+    @Test
     fun `a member back from a freeze reads what came meanwhile before it asks for a song again`() = runTest {
         for (lost in listOf(0, 1)) {
             val net = camped(members = listOf("kit"), iphones = setOf("kit")) {

@@ -4646,20 +4646,23 @@ class Camp(
     /**
      * The song playing on the timeline now and the next one, looked for on this phone once each: the same audio is this
      * phone's copy; one it has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host
-     * (NEED), or the user told the host sends none. An ask or the host's send can be lost: asked again each [NEED_AGAIN_MS]
-     * while it is one of the two and no card of it came ([cardCame]), [NEEDS_MAX] times each host.
+     * (NEED), or the user told the host sends none, in the stay the look was for. An ask or the host's send can be lost: asked
+     * again each [NEED_AGAIN_MS] while it is one of the two and no card of it came ([cardCame]), [NEEDS_MAX] times each host.
      */
     private suspend fun resolve() {
         val player = player ?: return
-        val v = _view.value
+        val (v, began) = lock.withLock { _view.value to stay }
         val state = (v.state ?: return).let { state -> serverNow()?.let(state::rebased) ?: state }
         if (v.phase !in MEMBER && !(v.phase == CampPhase.HOSTING && !v.ownQueue)) return
         val wanted = listOfNotNull(state.song?.let { song -> state.hash?.let { CampSong(song, it) } }, state.next.firstOrNull())
         for (song in wanted) {
             if (song.hash in _view.value.copies) continue
-            // Settled while this phone's own songs are read: no other look asks meanwhile.
+            // Settled while this phone's own songs are read: no other look asks meanwhile. A new stay looks for its songs itself.
             val looking = Asked(settled = true)
-            val before = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = looking } }
+            val before = lock.withLock {
+                if (stay != began) return
+                looked[song.hash].also { if (it == null) looked[song.hash] = looking }
+            }
             if (before == null) {
                 var copy: CampCopy? = null
                 try {
@@ -4670,17 +4673,25 @@ class Camp(
                     if (copy == null) withContext(NonCancellable) { lock.withLock { if (looked[song.hash] === looking) looked.remove(song.hash) } }
                 }
                 if (copy == null) continue
-                if (copy.same != null) {
-                    _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
-                    continue
+                lock.withLock {
+                    if (stay != began) return
+                    if (copy.same != null) {
+                        _view.update { it.copy(copies = it.copies + (song.hash to copy.same), lookedUp = it.lookedUp + song.hash) }
+                    } else {
+                        _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
+                        // Not here: to be asked for, unless its card came meanwhile.
+                        if (looked[song.hash] === looking) looked[song.hash] = Asked()
+                    }
                 }
-                _view.update { it.copy(duplicates = copy.other?.let { other -> it.duplicates + (song.hash to other) } ?: it.duplicates, lookedUp = it.lookedUp + song.hash) }
-                // Not here: to be asked for, unless its card came meanwhile.
-                lock.withLock { if (looked[song.hash] === looking) looked[song.hash] = Asked() }
+                if (copy.same != null) continue
             }
             val host = v.hostId ?: continue
             if (!state.autoSend) {
-                if (before == null && files.playableNow(song.hash) == null) _said.tryEmit(CampSaid.NotSending(v.hostName.orEmpty()))
+                // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
+                if (before == null && files.playableNow(song.hash) == null) lock.withLock {
+                    val now = _view.value
+                    if (now.phase in MEMBER && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
+                }
                 continue
             }
             if (lock.withLock { due(v, song.hash) } == null) continue
