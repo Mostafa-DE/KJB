@@ -1,0 +1,58 @@
+# KJB's release checks on an emulator: a proof pushed by hand, no part of any landing.
+# No secret, no environment, no cache, no artifact, and Google's own sdkmanager alone: what the steps print is the result.
+name: Android emulator
+
+on:
+  push:
+    branches: ['proof/emulator-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # What Back and a drag down do to KJB's sheets in 4.6.0 and in the new KJB, on made-up data: printed, not judged. Both are
+  # built here as the minified bench build, whose Huddle server is huddle.invalid.
+  looks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 140
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest, the newest and one between: Google's image of Android 13 (33) runs no arm64 code, and KJB has no other.
+        api: [34, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # v4.6.0's own commit.
+        with:
+          ref: 530bbc1589577042130bdb8b152238a6aaac25a6
+          path: old
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Debug key
+        # One for both versions, or the new one could not be installed over the other.
+        run: |
+          mkdir -p ~/.android
+          keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android \
+            -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
+      - name: Both versions, and that neither names a server
+        timeout-minutes: 45
+        run: .github/emulator/update/build.sh
+      - name: The store tests start without a network too
+        timeout-minutes: 5
+        run: .github/emulator/offline.sh .github/emulator/update/first.sh
+      - name: Emulator and image
+        timeout-minutes: 10
+        run: .github/emulator/install.sh ${{ matrix.api }}
+      - name: The looks, offline
+        timeout-minutes: 75
+        run: .github/emulator/offline.sh .github/emulator/looks.sh

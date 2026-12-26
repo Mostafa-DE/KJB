@@ -1,0 +1,257 @@
+#!/usr/bin/env bash
+# Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
+# quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
+# they gone once a fingerprint has unlocked the phone? Printed for the reader, nothing is judged. Red only if the looks at the
+# menus could not be made, if KJB stopped responding, or Android's System UI did: with the new KJB open, or four times in a step.
+# Run by offline.sh from the new tree after update/build.sh.
+# The check of the backups brings the taps: its functions, down to where the check itself begins.
+source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
+
+# The finger of run 51990647636: from 40 to 90 % of the phone's height, in the middle, between two tiles.
+x=540 from=960 to=2160 shots=/data/local/tmp
+
+# on <words>: as see, on the page last looked at.
+on() { python3 "$here/page.py" "$T/page.xml" "$1"; }
+# menu <song|player>: the words that tell it is open, the page under it and its words, what opens it there.
+menu() {
+  if [ "$1" = song ]; then words="~Play next" under="~Search in this list" opener="~More for" page=(-a app.lyrify.action.FAVOURITES)
+  else words="~Repeat a part" under="Close the player" opener="More options" page=(--es app.lyrify.destination player); fi
+}
+# look_at: a new look at the open menu, its place in $place, as sheet.py says it; 1 when it is not open.
+look_at() { place=; see "$words" > /dev/null && place=$(python3 "$here/sheet.py" place "$T/page.xml" "$dpi"); }
+# at_rest: the same place in two looks, one after the other.
+at_rest() {
+  local was=none _
+  for _ in 1 2 3 4 5 6; do
+    if look_at && [ "$place" = "$was" ]; then return 0; fi
+    was=${place:-none}
+  done
+  return 1
+}
+# opened: the menu opened anew from its page, at rest and not scrolled.
+opened() {
+  place=
+  if ! on "$under" > /dev/null; then go "${page[@]}"; await "$under" || return 1; fi
+  at=$(on "$opener") || return 1
+  phone shell input tap $at; sleep 1
+  at_rest && [ "${place##* }" != - ]
+}
+# scrolled <px>: the content pushed up by so much, 5 px more or less, and at rest; how far it is, by its first tile, in $far.
+scrolled() {
+  local content top was way slip=21 _
+  read -r _ _ content top <<< "$place"
+  far=0
+  for _ in 1 2 3 4 5 6 7 8; do
+    was=$far way=$(($1 - far))
+    if [ ${way#-} -le 5 ]; then
+      at_rest || return 1
+    else
+      # Slowly, so that it doesn't run on. The first 8 dp of a finger's way scroll nothing; after that, what the last one lost.
+      if [ $way -gt 0 ]; then way=$((way + slip)); else way=$((way - slip)); fi
+      phone shell input swipe $x 1440 $x $((1440 - way)) 1500; sleep 1
+      look_at || return 1
+    fi
+    if [ "${place##* }" = - ]; then far="over $((top - content))"; return 1; fi
+    far=$((top - ${place##* }))
+    if [ ${way#-} -le 5 ]; then [ $far != $was ] || return 0; continue; fi
+    slip=$((way > 0 ? way - far + was : far - was - way))
+    [ $slip -ge 21 ] || slip=21
+  done
+  return 1
+}
+# pull <held|not held|swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and
+# up, each sent for itself. finger: finger.py's, 400 ms. held and not held go 700 px in 1500 ms, well over 56 dp and under half a
+# menu, by finger.py while its touches reach KJB, else as slow and as swipe; held lies still for 300 ms before the up, not held
+# goes up right after the last move. A picture before and one right after; what Android handed to KJB in $touched,
+# how much of the picture stayed as it was in $alike.
+pull() {
+  local n line ms= hold= end=$to over=400 rest=10
+  case "$1" in *held) end=$((from + 700)) over=1500 ;; esac
+  [ "$1" != held ] || { rest=300; hold="sleep 0.3; "; }
+  phone logcat -c || true
+  if [ "$by" = finger.py ]; then
+    python3 "$here/finger.py" play $x $from $end $over $rest 1080 2400 ${screen#* } | phone shell "screencap $shots/0.raw; cat > ${screen%% *}; screencap $shots/1.raw"
+  else
+    line="input swipe $x $from $x $end $over"
+    if [ "$1" = slow ] || [ "$1" = held ]; then
+      line="input motionevent DOWN $x $from"
+      for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $x $((from + (end - from) * n / 20))"; done
+      line+="; ${hold}input motionevent UP $x $end"
+    fi
+    # The phone's shell counts in 32 bits: the difference is taken here.
+    ms=$(one "screencap $shots/0.raw; a=\$(date +%s%N); $line; b=\$(date +%s%N); screencap $shots/1.raw; echo \$b - \$a" | tail -1)
+    if [[ "$ms" =~ ^[0-9]+\ -\ [0-9]+$ ]]; then ms=$(((ms) / 1000000)); else ms=; fi
+  fi
+  become
+  phone logcat -d -v time -s InputTransport:D > "$T/touches.txt" || true
+  touched=$(python3 "$here/sheet.py" touches "$T/touches.txt" $app)
+  for n in 0 1; do phone exec-out "cat $shots/$n.raw" > "$T/$n.raw"; done
+  alike=$(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") || alike=100
+  told="pulled $((end - from)) px; picture 1 is $alike % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
+}
+# become: what the menu has become, in $now. Still there only in two looks, 2 s apart.
+become() {
+  if look_at && { sleep 2; look_at; }; then now="still there"
+  elif on "$under" > /dev/null; then now=gone
+  else now="another page"; fi
+}
+# shut: an open menu put away for the next one, by its handle, or with KJB itself.
+shut() {
+  [ -z "$place" ] || phone shell input swipe $x ${place%% *} $x $to 1500
+  if see "$words" > /dev/null; then
+    phone shell am force-stop $app; start > /dev/null; sleep 10
+    go "${page[@]}"; see "$under" > /dev/null || true
+  fi
+}
+# look <old|new> <song|player> <kind of pull> <n>: one pull on a menu just opened, in one line; its result goes to the count.
+look() {
+  local result told= rest high tile want=40 by="Android's input" what="$1, $2's menu, $3"
+  case "$3" in finger) by=finger.py ;; *held) [ -z "$screen" ] || by=finger.py; what+=" by $by" ;; esac
+  # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
+  [ "$2" = player ] || want=200
+  if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
+  elif ! opened; then result="NOT DONE, the menu is not open and at rest"; told="the page: $(python3 "$here/page.py" "$T/page.xml" | tr -s ' \n' ' ' | cut -c1-200)"
+  else
+    rest=$place
+    if [ "$3" = slow ] && ! scrolled $want; then result="NOT EQUAL, not dragged"; told="scrolled $far px, not $want"
+    else
+      pull "$3"
+      result=$now
+      # Where Android's log says nothing at all, a picture that moved says that the touches arrived.
+      if [ "$now" != gone ] && [[ "$touched" != "KJB got"* ]] && [[ "$touched" = none* || "$alike" -gt 98 ]]; then
+        result="NOT DONE, no touch reached KJB"
+        [ "$by" != finger.py ] || screen=
+      fi
+      read -r _ high _ tile <<< "$rest"
+      told="the menu is $high px high, its first tile lay at $tile px; $told"
+      if [ "$3" = slow ]; then
+        told="scrolled $far px; $told"
+        [ "$now" != "still there" ] || told+="; its first tile is at ${place##* } px now"
+      fi
+    fi
+  fi
+  echo "LOOK: $what, $4: $result; $told"
+  if on "$words" > /dev/null; then shut; fi
+  # A finger that never arrived is not counted: the same pull again by Android's input.
+  if [ "$by" = finger.py ] && [ -z "$screen" ] && [ "$3" != finger ]; then look "$@"; else echo "$what: $result" >> "$T/results.txt"; fi
+}
+# looks <old|new>: what is left after 20 minutes is named and left out.
+looks() {
+  local kind sheet n many ends=$((SECONDS + 1200)) from_s=$SECONDS
+  phone uninstall $app
+  fresh "$T/$1.apk" "$T/filled"
+  start
+  if await "Skip What's new" || await "Skip What's new"; then phone shell input tap $at; sleep 3
+  else echo "What's new did not come in 2 minutes"; fi
+  for kind in held "not held" swipe slow finger; do
+    case "$kind" in swipe | finger) many=8 ;; *) many=4 ;; esac
+    for sheet in player song; do
+      menu $sheet
+      go "${page[@]}"; see "$under" > /dev/null || true
+      for n in $(seq $many); do
+        if [ "$kind" = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
+        look "$1" $sheet "$kind" $n
+      done
+    done
+  done
+  echo "these looks took $((SECONDS - from_s)) s"
+  touch "$T/looked-$1"
+}
+# print_count <count|accept>: Android's own number for this phone's one user: its fingerprints, or how often it took one.
+print_count() { one dumpsys fingerprint > "$T/prints.txt"; sed -nE "s/.*\"prints\":\[\{\"id\":0,[^}]*\"$1\":([0-9]+).*/\1/p" "$T/prints.txt" | sed -n 1p; }
+# enrol: a PIN, and one fingerprint through Android's own pages, each known by its name; 1 when Android doesn't count that one.
+# The finger is the emulator's own (developer.android.com, emulator console).
+enrol() {
+  local turn page
+  phone shell locksettings set-disabled false
+  phone shell locksettings set-pin $pin
+  phone shell am start -a android.settings.FINGERPRINT_ENROLL
+  for turn in $(seq 20); do
+    sleep 3
+    if [ "$(print_count count)" = 1 ]; then echo "enrolled in $((turn - 1)) turns"; phone shell input keyevent KEYCODE_HOME; return 0; fi
+    page=$(one dumpsys window | sed -nE 's/^ *mCurrentFocus=.* ([^ ]+)\}$/\1/p' | tail -1)
+    echo "enrolling, turn $turn: $page"
+    case "$page" in
+      *ConfirmLock*) phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER ;;
+      *EnrollIntroduction*) if at=$(see "I agree") || at=$(see More); then phone shell input tap $at; else words; fi ;;
+      *FindSensor* | *EnrollEnrolling*) phone emu finger touch 1; sleep 1; phone emu finger remove ;;
+      *) words ;;
+    esac
+  done
+  return 1
+}
+# at_point <old|new> <when>
+at_point() { lock_page > "$T/point.txt"; echo "LOOK: $1 version, $2: the lyrics page $(sed -n 1p "$T/point.txt"), the phone $(locked)"; }
+# by_finger <old|new> <what the finger finds>: the finger, the page 1, 5 and 15 s after, and whether Android took the finger.
+by_finger() {
+  local s was=0 took; took=$(print_count accept)
+  phone emu finger touch 1
+  for s in 1 5 15; do
+    sleep $((s - was)); was=$s
+    at_point "$1" "$2, $s s after the finger"
+    [ $s != 1 ] || phone emu finger remove
+  done
+  echo "   the fingers Android took, before and after: ${took:-not known}, $(print_count accept); KJB $(if plays > /dev/null; then echo plays; else echo "doesn't play"; fi)"
+}
+# unlock: by the PIN, KJB closed, so that none of its pages is in the way.
+unlock() {
+  phone shell am force-stop $app
+  phone shell input keyevent KEYCODE_WAKEUP; phone shell wm dismiss-keyguard; sleep 3
+  lock_page > /dev/null
+  if [ "$(locked)" = locked ]; then phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER; sleep 4; lock_page > /dev/null; fi
+  [ "$(locked)" = unlocked ]
+}
+# finger_looks <old|new>: the finger with the lyrics page in front, once; then three times on the dark phone, whose page went with
+# the light. Android doesn't ask a sensor on the back, as this phone's is, while an app's page lies over the lock screen
+# (KeyguardUpdateMonitor.shouldListenForFingerprint): the first may leave the phone locked.
+finger_looks() {
+  local n
+  unlock || { echo "LOOK: $1 version, the fingerprint: not reached, the PIN did not unlock the phone"; screen; return 0; }
+  lyrics_ready "$1" || return 0
+  phone shell input keyevent KEYCODE_SLEEP; sleep 8
+  phone shell input keyevent KEYCODE_WAKEUP; sleep 5
+  at_point "$1" "locked, the screen on"
+  by_finger "$1" "the page in front"
+  for n in 1 2 3; do
+    phone shell input keyevent KEYCODE_SLEEP; sleep 8
+    at_point "$1" "the phone dark, time $n"
+    by_finger "$1" "the phone dark, time $n"
+  done
+}
+
+ready
+songs
+step "filled by 4.6.0's stores"
+store_test old Fill460Test PHONE_DIR="$T/filled"
+dpi=$(one wm density | grep -oE '[0-9]+' | tail -1)
+size=$(one wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+[ "$size" = 1080x2400 ] || fail "the screen is $size, not 1080x2400"
+phone shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural || true
+# Android then logs each touch it hands to a window (InputTransport.cpp, at once on an emulator's build).
+phone shell setprop log.tag.InputTransportPublisher DEBUG
+one getevent -lp > "$T/devices.txt" || true
+screen=$(python3 "$here/finger.py" find "$T/devices.txt") || screen=
+sleep 5
+echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode); the touch screen: ${screen:-none}"
+: > "$T/results.txt"
+for version in new old; do
+  step "held, quick and slow pulls in the $version version, not judged"
+  looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+done
+step "how often, not judged"
+sort "$T/results.txt" | uniq -c
+python3 "$here/sheet.py" both "$T/results.txt"
+step "the lyrics over the lock screen, unlocked by a fingerprint, not judged"
+pin=1234
+if enrol; then
+  for version in old new; do finger_looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true; done
+else
+  echo "LOOK: the fingerprint: not reached, Android's own pages did not come to an enrolled finger"; screen
+fi
+# Android drops the fingerprints with the PIN.
+phone shell locksettings clear --old $pin || true
+sleep 5
+echo "the PIN and the finger taken away; fingerprints left: $(print_count count || true)"
+[ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
+[ "$(hangs new)" = 0 ] || fail "FINDING: System UI hung with the new version open"
+echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
