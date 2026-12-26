@@ -192,8 +192,8 @@ fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Compo
 }
 
 /**
- * The blurred cover behind a hero: 312 dp from the page's top, wider than the page so its blur has no edge; takes no
- * space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for both: blurred this much,
+ * The blurred cover behind a hero, none on Android 11 ([blurs]): 312 dp from the page's top, wider than the page so its
+ * blur has no edge; takes no space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for both: blurred this much,
  * a cover of the glow's full width would only cost decoding and memory (PW1).
  */
 @Composable

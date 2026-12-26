@@ -142,8 +142,8 @@ class ContrastTest {
 
     /**
      * The lock screen is dark whatever the phone's theme, over the song's cover blurred under an ink scrim (lane LK
-     * review). Its bar's empty track reads 3:1 on the ink band it sits on, whatever the cover, and the coral played part
-     * 3:1 on the track.
+     * review); on Android 11 over the ink alone. Its bar's empty track reads 3:1 on the ink band it sits on, whatever the
+     * cover, and the coral played part 3:1 on the track.
      */
     @Test
     fun `the lock screen's progress bar reads on its band`() {

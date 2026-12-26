@@ -251,14 +251,14 @@ class LockLyricsActivity : ComponentActivity() {
     }
 }
 
-/** Light text on the cover's dark blur, whatever the phone's theme: it sits over the lock screen. */
+/** Light text on the cover's dark blur (on Android 11 on [LockInk] alone), whatever the phone's theme: it sits over the lock screen. */
 internal val LockInk = Color(0xFF0A0A0B)
 internal val LockText = Color(0xFFF7F5FF)
 internal val LockMuted = LockText.copy(alpha = 0.55f)
 
 /**
  * The cover under the lock screen, blurred at this opacity, and the ink over it at [LOCK_SCRIM_ALPHA]: dark enough that
- * the muted words and the lines read 4.5:1 over a white cover (ContrastTest).
+ * the muted words and the lines read 4.5:1 over a white cover (ContrastTest). Android 11 draws no cover: darker still.
  */
 internal const val LOCK_COVER_ALPHA = 0.7f
 internal const val LOCK_SCRIM_ALPHA = 0.75f

@@ -425,7 +425,7 @@ fun FriendArt(song: Song?, color: Color, size: Dp, shape: Shape, modifier: Modif
     }
 }
 
-/** The friend's song glowing behind a card: your cover blurred, or their colour's pattern when you do not have it, and on Android 11, which has no blur. */
+/** The friend's song glowing behind a card: your cover blurred, or their colour's pattern, when you do not have the song or the phone has no blur (Android 11). */
 @Composable
 fun BoxScope.FriendGlow(song: Song?, color: Color, blur: Dp, modifier: Modifier = Modifier) {
     if (song == null || !blurs) {

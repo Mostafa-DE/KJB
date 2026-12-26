@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,7 +84,8 @@ object HuddleGraph {
         // The server's clock is sampled on the clock since boot, which runs on in deep sleep (a Camp reads it there, camp-sync-audit.md 2).
         val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log)
         val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, jitter = Math::random)
-        context.applicationContext.getSystemService(ConnectivityManager::class.java)?.registerDefaultNetworkCallback(
+        hearNetworks(
+            context.applicationContext.getSystemService(ConnectivityManager::class.java),
             object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
                     socket.networkChanged()
@@ -98,6 +100,7 @@ object HuddleGraph {
                     unmetered.value = false
                 }
             },
+            log,
         )
         val history = SqlHuddleLog(OpenHelperSql(StatsGraph.db(context)), log = log).also { campLog = it }
         Huddle(HuddleFiles.of(context), server, BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, history, log, socket, openCamp = { camp?.openCampId() }, photos = photos(context), opens = { it.picture != null }).also { made ->
@@ -131,6 +134,19 @@ object HuddleGraph {
             }
         }
     }.also { huddle = it }
+
+    /** [callback] on [phone]'s network. Some phones on Android 11 now and then refuse one: asked again each minute till it is taken. */
+    private fun hearNetworks(phone: ConnectivityManager?, callback: ConnectivityManager.NetworkCallback, log: (String) -> Unit) {
+        try {
+            phone?.registerDefaultNetworkCallback(callback)
+        } catch (_: SecurityException) {
+            log("huddle: the phone refused the network callback, asked again in a minute")
+            scope.launch(Dispatchers.Main) {
+                delay(60_000)
+                hearNetworks(phone, callback, log)
+            }
+        }
+    }
 
     /**
      * This library's matcher for friends' songs ([CardMatcher.match]), one per process (fx5, item 16): made off the main
