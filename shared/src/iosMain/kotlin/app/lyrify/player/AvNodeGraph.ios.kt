@@ -165,7 +165,7 @@ internal class AvNodeGraph(
             val otherSource = other.source ?: return 0
             otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            if (!rendering(lost = held.ran)) return 0
+            if (!rendering(lost = false)) return 0
             // Two IO buffers on, as a render may run meanwhile.
             (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
@@ -220,7 +220,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun start(): Boolean = rendering(lost = slots.any { it.ran })
+    override fun start(): Boolean = rendering(lost = false)
 
     override fun rest() = engine.pause()
 
