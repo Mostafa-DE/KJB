@@ -784,8 +784,9 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         /**
          * [now] with the backup's books ([restored], matched to this phone): of a book on both, the one played last
          * wins (one never played loses to one played, and a tie keeps the phone's), always with the phone's chapters
-         * and their count past the cap, as a backup has none. The phone's marks stay; the backup's are added for the songs and folders the phone has
-         * no mark for either way. Within [BookState.MAX_BOOKS], those played longest ago left out.
+         * and their count past the cap, as a backup has none. The phone's marks stay; the backup's are added for the
+         * songs and folders the phone has no mark for either way. Within [BookState.MAX_BOOKS], those played longest ago
+         * left out.
          */
         internal fun mergeBooks(now: BookState, restored: BookState): BookState {
             val newer = restored.books.values.mapNotNull { entry ->

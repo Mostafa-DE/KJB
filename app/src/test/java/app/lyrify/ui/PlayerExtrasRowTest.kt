@@ -127,6 +127,7 @@ import java.io.File
 import org.robolectric.shadows.ShadowSystemClock
 import java.io.IOException
 import java.time.Duration
+import java.util.Locale
 import kotlin.io.path.createTempDirectory
 
 /**
@@ -442,6 +443,16 @@ class PlayerExtrasRowTest {
             compose.runOnUiThread { BooksGraph.store(compose.activity).change { it.keeping(0) } }
             compose.waitForIdle()
             compose.onNodeWithText("not shown", substring = true).assertDoesNotExist()
+            // In the phone's own digits.
+            val before = Locale.getDefault()
+            try {
+                Locale.setDefault(Locale.forLanguageTag("ar-EG"))
+                compose.runOnUiThread { BooksGraph.store(compose.activity).change { it.keeping(40) } }
+                compose.waitForIdle()
+                compose.onNodeWithText("\u0664\u0660 more chapters not shown").assertExists()
+            } finally {
+                Locale.setDefault(before)
+            }
         }
     }
 
