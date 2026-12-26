@@ -61,10 +61,10 @@ in an app store.
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
 - Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
   kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
-- When KJB is closed, a notification tells you a friend sent you a song, asks for one again or started a Camp (Join or
-  Not now). Your phone is woken with a message that never says from whom or what, and KJB then fetches what came,
-  locked, from its own server.
-  Three notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off
+- When KJB isn't on your screen, a notification tells you a friend sent you a song, asks for one again or started a Camp
+  (Join or Not now), and, while your own Camp goes on, that a friend asks to join it. Your phone is woken with a
+  message that never says from whom or what, and KJB then fetches what came, locked, from its own server.
+  Three notification channels (Camps, Songs from friends, Sending and receiving songs) can each be turned off
   in your phone's settings.
 
 **Lyrics**
@@ -207,7 +207,7 @@ gets covers from the Cover Art Archive and archive.org.
 | Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, and downloading updates and add-ons from GitHub. Network state also tells Downloads whether a VPN is on | Granted at install |
 | Use the add-ons | So KJB can talk to KJB AI and KJB Downloads. Android grants it only to apps signed with KJB's key | Granted at install |
 | Foreground services, wake lock | Playing music with the screen off; the overnight AI run, the model download and Downloads | Granted at install |
-| Notifications | A friend's song or Camp invite while KJB is closed, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
+| Notifications | A friend's song, Camp invite or ask to join your Camp while KJB isn't on your screen, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
 | Companion device presence | "Start when connected": Android tells KJB when a Bluetooth device you picked connects | Granted at install; does nothing until you pick a device |
 | Run at startup | WorkManager reschedules the AI run, the download and the similar artists' lookups after a restart | Granted at install |
 

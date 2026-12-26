@@ -33,7 +33,10 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
@@ -57,6 +60,12 @@ interface PushNotices {
 
     /** The Camp [campId]'s invite is over (the Camp ended, or Join or Not now was tapped): its notification goes. */
     fun campOver(campId: String)
+
+    /** One more friend asks to join this phone's Camp: one notification for all who ask, alerting again for each. */
+    fun knocked()
+
+    /** No friend asks any more, or KJB is in front, where the Camp asks by itself: that notification goes. */
+    fun knockOver()
 }
 
 /**
@@ -65,8 +74,10 @@ interface PushNotices {
  * KJB then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
  * Huddle ([received]).
  *
- * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
+ * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it, and the Camp's sheet asks for a friend who
+ *   wants to join. A Camp's end takes its invite away always.
  * - Which messages bring one is [noticeOf]'s; the song files ([SongFiles]) are plugged before this part, so [asks] has a WANT's.
+ * - A friend asking to join this phone's own Camp needs no wake-up, as the host's KJB runs then: [knocks] shows it.
  * - The address friends' KJB wakes this phone at is [address]'s.
  *
  * Logs name steps only, never a name, an address or an id.
@@ -88,15 +99,38 @@ class HuddlePush(
 
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
-     * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
-     * front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
+     * before the job runs; to the cancel, as the check may wait on past it for a network that does not answer): friends'
+     * cards, invites and asks to join your Camp show in KJB, without a notification, and one of an ask goes. Each time it
+     * comes to the front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
      */
     fun inFront(): Job {
         fronts.incrementAndGet()
-        return scope.launch {
-            address.check()
-            awaitCancellation()
-        }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
+        notices.knockOver()
+        val check = scope.launch { address.check() }
+        return Job(scope.coroutineContext.job).also {
+            it.invokeOnCompletion {
+                fronts.decrementAndGet()
+                check.cancel()
+            }
+        }
+    }
+
+    /**
+     * Follows the friends asking to join this phone's Camp ([CampView.knocks] of [camp]), as the iPhone's KJB does: shown
+     * as another one asks while KJB is not in front, gone once none does, so also one left by a KJB Android ended.
+     */
+    suspend fun knocks(camp: Flow<CampView>) {
+        var asking = emptySet<String>()
+        camp.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+            if (now.isEmpty()) {
+                notices.knockOver()
+            } else if (fronts.get() == 0 && !asking.containsAll(now)) {
+                notices.knocked()
+                // KJB came to the front on another thread meanwhile.
+                if (fronts.get() > 0) notices.knockOver()
+            }
+            asking = now
+        }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -174,8 +208,9 @@ internal class FirebaseTokens(private val context: Context) : PushTokens {
 
 /**
  * Huddle's notifications on the phone: the three channels ([HuddlePush.CHANNELS], made together so Settings lists them
- * all), a friend's card (opens what you and they sent each other, grouped by friend) and a Camp invite (Join, Not now;
- * gone after [INVITE_SHOWN_MS], as the Library card). Private on the lock screen; nothing without the permission.
+ * all), a friend's card (opens what you and they sent each other, grouped by friend), a Camp invite (Join, Not now;
+ * gone after [INVITE_SHOWN_MS], as the Library card) and friends asking to join your Camp (KJB's own sheet answers, naming
+ * them). Private on the lock screen; nothing without the permission.
  */
 internal class PhoneNotices(private val context: Context) : PushNotices {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -192,8 +227,8 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     .setContentText(notice.song.title)
                     .setCategory(Notification.CATEGORY_SOCIAL)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    // KJB as it opens, its Camp card on Library; no extra, so one PendingIntent serves every invite.
-                    .setContentIntent(PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+                    // Its Camp card is on Library.
+                    .setContentIntent(asItOpens())
                     .addAction(
                         Notification.Action.Builder(
                             null,
@@ -314,6 +349,33 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
 
     override fun campOver(campId: String) = manager.cancel(campId(campId))
 
+    override fun knocked() {
+        if (!notificationsAllowed(context)) return
+        channels(context)
+        val words = context.getString(R.string.camp_notice_knock)
+        manager.notify(
+            KNOCK,
+            Notification.Builder(context, HuddlePush.CAMP.id)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(words)
+                .setStyle(Notification.BigTextStyle().bigText(words))
+                .setCategory(Notification.CATEGORY_SOCIAL)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(asItOpens())
+                .setAutoCancel(true)
+                // Android takes it away even with KJB ended or the phone asleep, where the Camp cannot.
+                .setTimeoutAfter(Camp.ASK_JOIN_MS)
+                .build(),
+        )
+    }
+
+    override fun knockOver() = manager.cancel(KNOCK)
+
+    /** A tap that opens KJB as it opens; no extra, so one PendingIntent serves every Camp notification. */
+    private fun asItOpens(): PendingIntent =
+        PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
     /** The friend [friendId]'s ask for your copy of [song] answered from its notification ([SongAskReceiver]): it goes. */
     fun answered(friendId: String, song: CardSong) = manager.cancel("asked:$friendId:${song.title}".hashCode())
 
@@ -324,10 +386,13 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
         private const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
 
         /**
-         * An invite's tap, KJB as it opens: not 0, the AI's notifications' code. PendingIntents that differ in their extras
+         * [asItOpens]'s code: not 0, the AI's notifications' code. PendingIntents that differ in their extras
          * only are one, so with 0 an invite would open the AI page, or the AI's notification KJB as it opens.
          */
         private const val OPEN_CAMPS = 9
+
+        /** The notification of friends asking to join your Camp. */
+        private val KNOCK = "knock".hashCode()
 
         /** Huddle's three channels, made or kept as they are (the user's own changes stay). */
         fun channels(context: Context) {
