@@ -3544,7 +3544,8 @@ class CampPlayerLayoutTest {
                     measurer = rememberTextMeasurer()
                     style = MaterialTheme.typography.labelLarge
                     density = LocalDensity.current
-                    Box(Modifier.width(360.dp).testTag(BAND)) {
+                    // With room for the bubble under the band, else the window cuts it off.
+                    Box(Modifier.size(360.dp, 240.dp)) {
                         CampBand(sharedWords("camp_yours"), CampSync.Live(3), sharedWords("camp_control_you"), "", faces(0) + listOf(long, arabic, guitars, kit), onClose = {}, onSettings = {}, onMembers = {}, note = shown)
                     }
                 }
@@ -3589,11 +3590,16 @@ class CampPlayerLayoutTest {
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
             // What the bubble draws: the cut name, never the whole words that end before what they did.
             fun drawn(note: CampNote): Bitmap {
-                bubble(note)
+                compose.runOnIdle { shown = IndexedValue(shown!!.index + 1, note) }
+                compose.waitForIdle()
+                compose.mainClock.advanceTimeBy(1_000)
                 return compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).captureToImage().asAndroidBitmap()
             }
+            // Held while it shows: left to run, it has faded by the time the clock is idle.
+            compose.mainClock.autoAdvance = false
             val skips = listOf(long, kit).map { note(CampMoment.Moved("camp-1", it.key, CampAction.NEXT)) }
-            assertEquals("right to left $rtl", listOf(false, true), skips.map { drawn(it).sameAs(drawn(it.copy(name = null))) })
+            assertEquals("right to left $rtl, the bubble's own words", listOf(false, true), skips.map { drawn(it).sameAs(drawn(it.copy(name = null))) })
+            compose.mainClock.autoAdvance = true
         }
     }
 
