@@ -764,8 +764,8 @@ class ReorderHandleTest {
             repeat(4) { step { move(-0.1f) } }
             if (!still) step {
                 root.performTouchInput {
-                    moveBy(Offset(0f, -QUEUE_ROW.toPx() / 2))
-                    moveBy(Offset(0f, QUEUE_ROW.toPx() / 2))
+                    moveBy(Offset(0f, -QUEUE_ROW.toPx() / 2), delayMillis = 0)
+                    moveBy(Offset(0f, QUEUE_ROW.toPx() / 2), delayMillis = 0)
                 }
             }
             step { list().performScrollToIndex(48) }
