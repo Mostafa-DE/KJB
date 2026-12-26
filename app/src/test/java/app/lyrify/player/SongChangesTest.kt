@@ -33,7 +33,6 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.session.SessionToken
-import app.lyrify.Lyrify
 import app.lyrify.data.SharedWrites
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryReader
@@ -148,8 +147,8 @@ class SongChangesTest {
         LibraryGraph.putRepository(null)
         connection.set(PlayerGraph, null)
         coreOf.set(PlayerGraph, null)
-        // What follows the settings and the library for as long as the process lives would keep every test's application, library, queues and players.
-        listOf(Lyrify.background, graphScope.get(PlayerGraph) as CoroutineScope).forEach { it.coroutineContext.cancelChildren() }
+        // What follows the library for as long as the process lives would keep every test's library, queues and players.
+        (graphScope.get(PlayerGraph) as CoroutineScope).coroutineContext.cancelChildren()
         shadowOf(Looper.getMainLooper()).idle()
         Sent.clear()
         Sent.queue = emptyList()
