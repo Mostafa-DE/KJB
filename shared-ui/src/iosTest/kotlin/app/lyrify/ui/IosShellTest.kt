@@ -480,6 +480,58 @@ class IosShellTest {
     }
 
     @Test
+    fun probeBackAsTheOldWaitEndedAnswersNothingAndTheNextOneInSightClosesTheSheet() = runComposeUiTest {
+        // Back whole at once, as the Escape key sends it: a finger's swipe closes no sheet on the iPhone (Compose 1.13.0), but is its sheet's too.
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
+        val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val graph = object : UiGraph by offline {
+            override val library = songs
+        }
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        openedInvite.value = inviteLink("Rook")
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
+                IosApp()
+            }
+        }
+        val sheet = hasText("Rook invites you to Huddle")
+        val card = hasText("Your music")
+        fun shown(what: SemanticsMatcher) = onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+        waitFor(sheet)
+        mainClock.autoAdvance = false
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        songs.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        tourWaits("the tour never came") { shown(card) }
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came before the tour stays") { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the sheet")
+        openedInvite.value = inviteLink("Rook")
+        tourWaits("no sheet over the tour") { shown(sheet) }
+        // PROBE: where the sheet stands as the old wait ended, and what one Back does there.
+        val early = onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top
+        val edge = onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom
+        println("PROBE the old wait ends: on the screen by boundsInRoot ${shown(sheet and onScreen)}, bounds ${onNode(sheet).fetchSemanticsNode().boundsInRoot}, handle at $early, the screen ends at $edge")
+        assertTrue(shown(sheet and onScreen), "PROBE: the old wait did not end here")
+        assertTrue(early - 9.dp >= edge, "PROBE: the card is in sight already, its handle at $early, the screen ends at $edge")
+        runOnUiThread { back.backCompleted() }
+        untilInSight {}
+        mainClock.advanceTimeBy(2_000)
+        assertEquals(true to true, shown(sheet) to shown(card), "PROBE: the sheet and the tour's card after the early Back")
+        println("PROBE after the early Back the sheet and the tour's card are still there")
+        fun handle() = onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top
+        val from = handle()
+        runOnUiThread { back.backCompleted() }
+        tourWaits("the sheet that came after the tour stays", { "(its handle at $from as Back came and at ${handle()} now, the screen ends at ${onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom}, the tour's card there: ${shown(card)})" }) { !shown(sheet) }
+        assertTrue(shown(card), "Back skipped the tour under the later sheet")
+        runOnUiThread { back.backCompleted() }
+        tourWaits("Back does not skip the tour") { !shown(card) }
+        mainClock.autoAdvance = true
+    }
+
+    @Test
     fun backOverTheTourIsAnInvitesSheetsBeforeTheToursWhicheverCameFirst() = runComposeUiTest {
         // Back whole at once, as the Escape key sends it: a finger's swipe closes no sheet on the iPhone (Compose 1.13.0), but is its sheet's too.
         own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
