@@ -7464,21 +7464,72 @@ class CampTest {
     }
 
     @Test
-    fun `a named member's dedicated song still waiting is placed by no one at a new host only where its list does not name them`() = runTest {
-        for (listedAs in listOf("s-kit", null)) {
-            val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true))
-            val kit = net["kit"]
-            kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+    fun `a named member's dedicated song lost at both hosts is said not added though the song by no one is in at the new host`() = runTest {
+        val net = camped(listOf("rook", "kit", "auk"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren") { huddle -> huddle.copy(friends = huddle.friends.map { friend -> if (friend.name == "auk") friend.copy(self = null) else friend }) } })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        listOf(kit, auk).forEach { it.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin")) }
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+        assertTrue(auk.camp.add(listOf(tinSong)))
+        wait(1_000)
+        // To Wren, then to Rook.
+        kit.link.signalsLost[CampSignalType.ADD] = 2
+        assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-rook", "for you")))
+        wait(1_000)
+        assertEquals(1, kit.link.signalsLost[CampSignalType.ADD])
+        wren.link.online = false
+        wait(Camp.HAND_OVER_MS + 5_000)
+        assertEquals(CampPhase.HOSTING to "f-rook", net["rook"].view.phase to kit.view.hostId)
+        assertEquals(0, kit.link.signalsLost[CampSignalType.ADD], "Kit's song went to Rook, and was lost")
+        assertEquals(true to listOf<String?>(null), kit.view.state!!.let { state -> state.members.any { it.self == "s-kit" } to state.next.filter { it.hash == "h-tin" }.map { it.by } }, "Kit named, Auk's song by no one")
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(tin)), kit.said.filterIsInstance<CampSaid.NotAdded>())
+    }
+
+    @Test
+    fun `a named member's dedicated song still waiting is placed by no one at a new host whose list does not name them`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true))
+        val kit = net["kit"]
+        val note = CampDedication("s-auk", "for you")
+        kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+        assertTrue(kit.camp.add(listOf(tinSong), note))
+        wait(1_000)
+        // Handed to Kit straight: a member who takes over lists no one without a self.
+        val listed = kit.view.state!!
+        val first = listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = null) else it })
+        val rook = net.friend("kit", "rook")
+        kit.camp.received(rook, first)
+        assertEquals(listOf<CampDedication?>(note), net.signals(CampSignalType.ADD, "rook").map { (it.message as Message.CampSignal).dedication }, "Kit's song goes to Rook")
+        kit.camp.received(rook, first.copy(seq = first.seq + 1, next = listOf(CampSong(tin, "h-tin")) + first.next))
+        assertEquals("f-rook", kit.view.hostId)
+        assertTrue(kit.camp.add(listOf(copperMoon), CampDedication("s-auk", "and this")), "Kit may dedicate again, the first one placed")
+    }
+
+    @Test
+    fun `a member's lost dedication of their own song playing at a new host is said not added whether they saw it play before or not`() = runTest {
+        for (seen in listOf(true, false)) {
+            val net = camped(listOf("rook", "auk", "kit"), CampSettings(membersAdd = true))
+            val (wren, kit, rook) = listOf("wren", "kit", "rook").map { net[it] }
+            // It plays till past the test's end.
+            val long = tin.copy(durationMs = 600_000)
+            kit.player.songs = mapOf(tinSong.path to CampSong(long, "h-tin"))
+            wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+            if (!seen) wren.link.failStates["f-kit"] = 100
+            assertTrue(kit.camp.add(listOf(tinSong)))
+            wait(1_000)
+            wren.camp.control(CampAction.NEXT)
+            wait(1_000)
+            assertEquals(listOf("h-tin" to "s-kit", seen), listOf(rook.view.state!!.let { it.hash to it.by }, kit.view.state!!.hash == "h-tin"))
+            // The dedication is lost to Wren, then to Rook.
+            kit.link.signalsLost[CampSignalType.ADD] = 2
             assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-auk", "for you")))
             wait(1_000)
-            // Handed to Kit straight: a member who takes over lists no one without a self.
-            val listed = kit.view.state!!
-            val first = listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = listedAs) else it })
-            val rook = net.friend("kit", "rook")
-            kit.camp.received(rook, first)
-            kit.camp.received(rook, first.copy(seq = first.seq + 1, next = listOf(CampSong(tin, "h-tin")) + first.next))
-            assertEquals("f-rook", kit.view.hostId)
-            assertEquals(listedAs == null, kit.camp.add(listOf(copperMoon), CampDedication("s-auk", "and this")), "Kit may dedicate again, the first one placed: listed as $listedAs")
+            wren.link.online = false
+            wait(Camp.HAND_OVER_MS + 5_000)
+            assertEquals(CampPhase.HOSTING to "f-rook", rook.view.phase to kit.view.hostId)
+            assertEquals(0, kit.link.signalsLost[CampSignalType.ADD], "it went to Rook, and was lost: seen $seen")
+            assertEquals(Triple("h-tin", "s-kit", null), kit.view.state!!.let { Triple(it.hash, it.by, it.dedication) })
+            wait(Camp.UNPLACED_MS + 2_000)
+            assertEquals(listOf(CampSaid.NotAdded(long)), kit.said.filterIsInstance<CampSaid.NotAdded>(), "seen $seen")
         }
     }
 
