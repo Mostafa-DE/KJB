@@ -324,9 +324,11 @@ class LibrarySmoothnessTest {
             assertEquals("$now: the note cut", noteCut, layout(words).isLineEllipsized(0))
             if (noteCut) assertEquals("$now: the note cut before the artist was gone", 0, layout(song.artist!!).size.width)
             val length = layout("3:20")
-            assertTrue("$now: the length cut", length.size.width + 0.5f >= length.multiParagraph.maxIntrinsicWidth)
+            assertTrue("$now: the length is whole", length.size.width + 0.5f >= length.multiParagraph.maxIntrinsicWidth)
             val image = compose.onRoot().captureToImage().asAndroidBitmap()
-            val row = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true).getBoundsInRoot()
+            val node = compose.onNodeWithContentDescription("Kit made-up song 1, ", substring = true)
+            assertEquals("Kit made-up song 1, ${song.artist}, ${sharedWords("lib_mark_synced")}, ${sharedWords("lib_favourite")}, $plays, 3 minutes 20 seconds", node.fetchSemanticsNode().config[SemanticsProperties.ContentDescription].single())
+            val row = node.getBoundsInRoot()
             val coral = coralPixels(image, row, heart)
             assertTrue("$now: the heart drawn", coral.isNotEmpty())
             val size = coral.maxOf { it.first } - coral.minOf { it.first } to coral.maxOf { it.second } - coral.minOf { it.second }
@@ -368,8 +370,8 @@ class LibrarySmoothnessTest {
     @Test
     fun aSongFavouritedWhileItsListIsOpenGetsItsHeartAndLosesItWhenUnfavourited() {
         val favourites = LibraryGraph.favourites(compose.activity)
-        val had = runBlocking { favourites.songs.first() }.any { it.path == songs[1].path }
-        assertTrue(runBlocking { favourites.setSongs(listOf(songs[1].ref), false) })
+        val had = runBlocking { favourites.songs.first() }.map { it.path }
+        assertTrue(runBlocking { favourites.setSongs(listOf(songs[0].ref, songs[1].ref), false) })
         try {
             compose.setContent {
                 Shell(remember { mutableStateOf(LedgerState()) }) {
@@ -385,7 +387,7 @@ class LibrarySmoothnessTest {
             assertTrue(runBlocking { favourites.setSongs(listOf(songs[1].ref), false) })
             compose.waitUntil(10_000) { favouriteRows()["Kit made-up song 2"] == false }
         } finally {
-            runBlocking { favourites.setSongs(listOf(songs[1].ref), had) }
+            runBlocking { songs.take(2).forEach { favourites.setSongs(listOf(it.ref), it.path in had) } }
         }
     }
 
