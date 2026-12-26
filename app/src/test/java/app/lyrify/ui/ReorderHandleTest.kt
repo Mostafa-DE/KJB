@@ -768,7 +768,7 @@ class ReorderHandleTest {
                     moveBy(Offset(0f, QUEUE_ROW.toPx() / 2))
                 }
             }
-            step { list().performScrollToIndex(47) }
+            step { list().performScrollToIndex(48) }
             val tops = (0..12).map {
                 step { if (it > 0) move(-0.1f) }
                 handle(title).fetchSemanticsNode().positionInRoot.y
