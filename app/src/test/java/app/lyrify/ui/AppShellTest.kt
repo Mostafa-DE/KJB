@@ -1867,10 +1867,10 @@ class AppShellTest {
         assertEquals(emptyList<String>(), closing(more, pulls))
     }
 
-    /** The open sheet's handle: nothing for TalkBack to read or do, its strip 22 dp high, and a tap anywhere on it does nothing. */
+    /** The open sheet's handle: nothing for TalkBack to read or do, its strip 22 dp high and no reach above the card, and a tap anywhere on it does nothing. */
     private fun theHandleOnlyDrags() {
         val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG), useUnmergedTree = true)
-        assertEquals(listOf(SemanticsProperties.TestTag.name), handle.fetchSemanticsNode().config.map { it.key.name })
+        assertEquals(listOf("BackgroundColor", "Shape", "TestTag"), handle.fetchSemanticsNode().config.map { it.key.name }.sorted())
         val bounds = handle.fetchSemanticsNode().boundsInRoot
         assertEquals("36 x 4 dp", px(36f) to px(4f), bounds.width to bounds.height)
         assertEquals("to the content", px(13f), compose.onNode(sheetContent).fetchSemanticsNode().positionInRoot.y - bounds.top, 1f)
@@ -1882,6 +1882,17 @@ class AppShellTest {
             assertTrue("a tap $strip dp down", said(closeSheet))
             assertEquals(bounds, handle.fetchSemanticsNode().boundsInRoot)
             assertEquals(before, checkNotNull(newestNavigator).state)
+        }
+        // Compose widens a small touch area to 48 dp, where nothing else is hit.
+        for (above in listOf(1f, 6f, 12f)) {
+            compose.onNode(closeSheet).performTouchInput { down(Offset(centerX, bounds.top - (9 + above).dp.toPx())) }
+            repeat(10) {
+                compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
+                compose.waitForIdle()
+            }
+            assertEquals("a finger from $above dp above the card", bounds, handle.fetchSemanticsNode().boundsInRoot)
+            compose.onNode(closeSheet).performTouchInput { cancel() }
+            compose.waitForIdle()
         }
         // TalkBack's way to close it.
         assertNotNull(compose.onNode(closeSheet).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
