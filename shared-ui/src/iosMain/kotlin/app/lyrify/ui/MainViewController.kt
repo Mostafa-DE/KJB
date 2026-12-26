@@ -276,7 +276,7 @@ private fun IosShell(settings: Settings) {
                             Column {
                                 CampBars()
                                 NowBar(
-                                    shows = bar,
+                                    shows = if (top is Page.Huddle || top is Page.HuddleThread) NowBarShows.Hidden else bar,
                                     ledger = ledger.value,
                                     other = null,
                                     onOpen = openBar,
