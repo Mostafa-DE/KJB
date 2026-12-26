@@ -1095,14 +1095,56 @@ class AppShellTest {
         compose.waitForIdle()
     }
 
+    private fun picture(): List<Color> = compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
+
+    /** How far this picture is from [other], all colours of its points together. */
+    private fun List<Color>.awayFrom(other: List<Color>): Double = zip(other).sumOf { (one, two) -> (abs(one.red - two.red) + abs(one.green - two.green) + abs(one.blue - two.blue)).toDouble() }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageOfTheRealShellSwipedRightAfterItWasOpenedIsNeverCoveredByThePlayer() {
+        showShellPlaying()
+        val nav = checkNotNull(newestNavigator)
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        val player = picture()
+        compose.runOnUiThread { nav.open(Page.Artist("Wren")) }
+        compose.waitForIdle()
+        val page = picture()
+        halfABackSwipe()
+        val held = picture()
+        compose.runOnUiThread { back.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { nav.open(Page.Artist("Wren")) }
+        val opening = List(20) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(page)
+        }
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        val away = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(held)
+        }
+        val whole = player.awayFrom(held)
+        assertTrue("the page is whole as the swipe begins, of $opening", opening.last() < whole / 20)
+        assertEquals("frames that show the player over the page, of $away, the player alone at $whole", emptyList<Double>(), away.filter { it > whole / 5 })
+        assertTrue("the last frame is the held page, of $away", away.last() < whole / 100)
+    }
+
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test
     fun aPageSwipedOffThePlayerOfTheRealShellRestsWhileHeldAndFadesNeverToBeDrawnAgain() {
-        fun look() = compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
         showShellPlaying()
         compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
         compose.waitForIdle()
-        val player = look()
+        val player = picture()
         compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
         compose.waitForIdle()
         assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
@@ -1110,11 +1152,11 @@ class AppShellTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         val frames = List(45) {
             compose.mainClock.advanceTimeByFrame()
-            look()
+            picture()
         }
         assertEquals(listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
         // How far each frame is from the player alone, as it was before the page.
-        val away = frames.map { frame -> frame.zip(player).sumOf { (one, other) -> (abs(one.red - other.red) + abs(one.green - other.green) + abs(one.blue - other.blue)).toDouble() } }
+        val away = frames.map { it.awayFrom(player) }
         assertTrue("the last frame is the player alone, of $away", away.last() < away.first() / 20)
         assertEquals("frames that draw more of the page again, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it] - away[it - 1] > away.first() / 20 })
         assertEquals("frames that cut the page, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it - 1] - away[it] > away.first() / 5 })

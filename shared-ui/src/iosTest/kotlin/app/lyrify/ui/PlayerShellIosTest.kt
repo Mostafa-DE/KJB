@@ -727,6 +727,7 @@ class PlayerShellIosTest {
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         waitForViews(player = false, lyrics = false, at = "the artist")
         val arrow = onNode(back).fetchSemanticsNode().boundsInRoot.center
+        val tab = onNode(hasContentDescription("Library") and isSelectable()).fetchSemanticsNode().boundsInRoot.center
         mainClock.autoAdvance = false
         runOnUiThread {
             edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
@@ -736,10 +737,12 @@ class PlayerShellIosTest {
         runWithoutImplicitWait {
             assertEquals(listOf(1, 1), listOf(drawn(hasContentDescription("Back")), drawn(playerView)), "the page still fades: it and the player are drawn")
             assertEquals(listOf(false, true), listOf(said(back), said(playerView)), "the player is said, the page is not")
-            onRoot().performTouchInput { click(arrow) }
         }
-        mainClock.advanceTimeByFrame()
-        assertEquals(listOf(FullScreen.Player), nav().state.views, "a tap on the page's Back")
+        for ((what, at) in listOf("Back" to arrow, "the dock" to tab)) {
+            runWithoutImplicitWait { onRoot().performTouchInput { click(at) } }
+            mainClock.advanceTimeByFrame()
+            assertEquals(listOf(FullScreen.Player), nav().state.views, "a tap on the page's $what")
+        }
         mainClock.autoAdvance = true
         waitForViews(player = true, lyrics = false, at = "the page gone")
         assertEquals(listOf(true, false), viewsSaid(), "the page gone")

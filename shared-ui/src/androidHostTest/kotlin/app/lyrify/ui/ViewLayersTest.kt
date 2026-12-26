@@ -46,7 +46,8 @@ import org.robolectric.annotation.GraphicsMode
  * The shell's layers, put together as the phones' shells do but with plain colours for content and no app behind them: a
  * back swipe from a page to the player it was opened from, asked by where each is drawn, frame by frame. Every colour is
  * its own: the player red with an orange cover and a white mark on it, the page blue (an album's darker), the library
- * black, the bar green. The clock and the main thread's queue are the test's own, so a frame is drawn before it is looked at.
+ * black, the bar green. The clock and the main thread's queue are the test's own and
+ * go 16 ms on with each frame; [look] draws the window as it stands then.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -202,6 +203,7 @@ class ViewLayersTest {
         // The shell has not heard of the page yet: the swipe is the player's, which closes, so nothing is held.
         moving(1) { nav.open(Page.Artist("Wren")) }
         assertEquals("begun 1 frame after it was opened", page, moving { halfABackSwipe() }.last())
+        assertEquals("nothing is held", null, swipe.taking)
         // Before it is drawn at all, on its way, then whole with the player still leaving.
         listOf(2, 5, 12, 20).forEach { frames ->
             rested { giveUp() }
@@ -209,7 +211,7 @@ class ViewLayersTest {
             moving(frames) { nav.open(Page.Artist("Wren")) }
             val swiped = moving { halfABackSwipe() }
             assertEquals("begun $frames frames after it was opened", held, swiped.last())
-            assertEquals("begun $frames frames after it was opened, its bar lies over the player", setOf(255), swiped.map { it.onBar }.toSet())
+            assertEquals("begun $frames frames after it was opened, once whole it and its bar lie over the player", setOf(255 to 255), swiped.dropWhile { it.page < 255 }.map { it.page to it.onBar }.toSet())
             assertEquals("begun $frames frames after it was opened, once whole it hides the player's cover", setOf(held.covers), swiped.filter { it.page == 255 }.map { it.covers }.toSet())
         }
     }
@@ -294,6 +296,43 @@ class ViewLayersTest {
         assertFadesOffThePlayer(gone.take(gone.indexOfFirst { it.page == 0 } + 1))
         assertEquals("then only the player is drawn", setOf(WHOLE), gone.map { it.player }.toSet())
         assertEquals("the swipe is over", null, swipe.taking)
+    }
+
+    @Test
+    fun whatIsOpenedMeanwhileThePageTheAppIsOnIsDrawnOnceTheSwipeIsOver() {
+        val page = pageFromThePlayer()
+        val onIt = listOf(Page.Artist("Wren"))
+        // By a second finger on the held page's dock or one of its rows, or by a notification.
+        val moves = listOf<Pair<String, () -> Unit>>("a tab" to { nav.select(DockTab.PLAYLISTS) }, "an album" to { nav.open(Page.Album("Tide")) }, "a notification's page" to { nav.open(Page.ForYou) })
+        moves.forEachIndexed { at, (what, open) ->
+            moving { halfABackSwipe() }
+            moving(5, open)
+            assertEquals("$what opened, let go: Back goes from it to the page", page, rested { letGo() })
+            assertEquals("$what opened, let go", onIt to emptyList<FullScreen>(), nav.state.pages to nav.state.views)
+            rested { tap(ROW) }
+            assertEquals("$what opened, let go: the page takes taps", at + 1, rowTaps)
+            val asked = rested(open)
+            rested { letGo() }
+            moving { halfABackSwipe() }
+            moving(5, open)
+            assertEquals("$what opened, given up", asked, rested { giveUp() })
+            assertEquals("$what closed again", page, rested { letGo() })
+        }
+        moving(5) { letGo() }
+        assertEquals("the page opened again as it fades", page, rested { nav.open(Page.Artist("Wren")) })
+        assertEquals("the page opened again as it fades", onIt, nav.state.pages)
+    }
+
+    @Test
+    fun letGoWhileThePlayerIsStillOnItsWayBackItNeverGoesDownAgain() {
+        pageFromThePlayer()
+        rested { letGo() }
+        moving(5) { nav.open(Page.Artist("Wren")) }
+        val back = moving { letGo() }
+        assertEquals("the player alone", 0 to WHOLE, back.last().let { it.page to it.player })
+        assertEquals("the swipe is over", null, swipe.taking)
+        val tops = back.mapNotNull { it.player?.get(1) }
+        assertTrue("the player's top only rises: $tops", tops.zipWithNext().all { (one, next) -> next <= one })
     }
 
     @Test
