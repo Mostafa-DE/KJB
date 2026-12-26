@@ -1115,6 +1115,44 @@ class ReorderHandleTest {
         assertEquals(listOf(1L, 3L, 4L, 2L, 5L, 6L), ids())
     }
 
+    /** A member's Camp queue of [songs] pulled 240 dp by Add a song, which the host takes away under the finger ([taken], given where the sheet stood and stands), closes as it lifts. */
+    private fun closesByAddASongTakenAway(songs: Int, taken: (Float?, Float?) -> Unit = { _, _ -> }) {
+        var open by mutableStateOf(true)
+        campQueue(host = false, next = (2..songs).toList()) { if (open) CampSheetsHost(CampSheet.Queue) { open = false } }
+        val view = HuddleGraph.camp(compose.activity).view.value
+        fun adds(may: Boolean) = camp(view.copy(state = checkNotNull(view.state).copy(membersAdd = may)))
+        fun top() = compose.onAllNodesWithTag(SHEET_HANDLE_TAG).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y
+        adds(true)
+        settle()
+        val add = compose.onNodeWithText(sharedWords("camp_add_song")).fetchSemanticsNode().boundsInRoot.center.y
+        val scrim = compose.onNodeWithContentDescription("Close sheet")
+        if (songs > 10) compose.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        scrim.performTouchInput { down(Offset(centerX, add)) }
+        repeat(30) {
+            scrim.performTouchInput { moveBy(Offset(0f, 8.dp.toPx())) }
+            compose.waitForIdle()
+        }
+        val pulled = top()
+        adds(false)
+        settle()
+        compose.onNodeWithText(sharedWords("camp_add_song")).assertDoesNotExist()
+        taken(pulled, top())
+        scrim.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        settle()
+        compose.mainClock.advanceTimeBy(2_000)
+        settle()
+        assertEquals("closed", false to null, open to top())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aCampQueueScrolledDownPulledByAddASongThatIsTakenAwayMeanwhileCloses() = closesByAddASongTakenAway(songs = 40) { pulled, now -> assertEquals("under the finger till it lifts", pulled, now) }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortCampQueuePulledByAddASongThatIsTakenAwayMeanwhileCloses() = closesByAddASongTakenAway(songs = 3)
+
     @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
         campQueue(host = true, count = 60)

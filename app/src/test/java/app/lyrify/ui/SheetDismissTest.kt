@@ -483,6 +483,7 @@ class SheetDismissTest {
         // At work it has no handle to find: the strip's middle is 13 dp over the content.
         pull(at = { topCenter - Offset(0f, 13.dp.toPx()) })
         assertEquals("by its strip", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        // A control: a sheet at work goes back up whatever the lift was.
         pull(up = 2)
         assertEquals("1 dp up as it lifts", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
 
@@ -526,7 +527,10 @@ class SheetDismissTest {
         }
         say()
         compose.onNodeWithText("Kept").performTouchInput { swipeRight() }
-        compose.waitUntil("the message stays", 1_000) { !kept() }
+        // By the test's clock, and before the 3 s it would leave by itself after.
+        val by = compose.mainClock.currentTime + 2_500
+        while (kept() && compose.mainClock.currentTime < by) compose.mainClock.advanceTimeByFrame()
+        assertFalse("the message stays", kept())
         assertEquals(Triple(0, rest, 300), Triple(away, handleTop(), scroll.value))
         say()
         val message = compose.onNodeWithText("Kept")
@@ -543,16 +547,20 @@ class SheetDismissTest {
         scope.cancel()
     }
 
-    @Test
-    fun aSecondFingerOnTheFooterDoesNotAddItsWayToTheFirstOnes() {
-        val scroll = ScrollState(0)
-        showScrolled(ToastState(), scroll) {}
+    /** A sheet scrolled by [scroll] with a message on it, one finger on its [first] and one on its footer both moved 80 dp down: it goes no further than one of them. */
+    private fun goesWithOneFingerOf(first: String, scroll: Int) {
+        val toasts = ToastState()
+        showScrolled(toasts, ScrollState(scroll)) {}
+        val scope = CoroutineScope(Dispatchers.Main)
+        compose.runOnUiThread { scope.launch { toasts.show("Kept") } }
+        compose.waitUntil("the message shows", 10_000) { compose.onAllNodesWithText("Kept").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
         val rest = handleTop()
         val scrim = compose.onNodeWithContentDescription("Close sheet")
-        val footer = compose.onNodeWithText("Done").fetchSemanticsNode().boundsInRoot.center.y
+        fun middle(of: String) = compose.onNodeWithText(of).fetchSemanticsNode().boundsInRoot.center.y
+        val fingers = listOf(if (first == "Notes") rest + with(compose.density) { 60.dp.toPx() } else middle(first), middle("Done"))
         scrim.performTouchInput {
-            down(0, Offset(centerX, rest + 60.dp.toPx()))
-            down(1, Offset(centerX, footer))
+            fingers.forEachIndexed { finger, y -> down(finger, Offset(centerX, y)) }
         }
         repeat(10) {
             scrim.performTouchInput {
@@ -564,7 +572,14 @@ class SheetDismissTest {
         }
         val went = with(compose.density) { (handleTop() - rest).toDp().value }
         assertTrue("$went dp", went in 40f..80f)
+        scope.cancel()
     }
+
+    @Test
+    fun aSecondFingerOnTheFooterDoesNotAddItsWayToTheFirstOnes() = goesWithOneFingerOf("Notes", scroll = 0)
+
+    @Test
+    fun aFingerOnAMessageAndOneOnTheFooterDoNotAddUpOnASheetScrolledDown() = goesWithOneFingerOf("Kept", scroll = 300)
 
     @Test
     fun aSheetThatCannotBePutAwayFlickedDownAsItRisesIsNotLeftUnseen() {

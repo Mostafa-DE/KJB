@@ -271,7 +271,7 @@ class ComponentsIosTest {
         val lifts = listOf(0L, 100L).flatMap { still -> listOf(0.5f, 1f, 1.9f).flatMap { up -> listOf(1, 2, 5).map { Triple(still, up, it) } } } + Triple(100L, 2.1f, 5) + Triple(100L, 6f, 3)
         val closed = lifts.mapIndexed { n, (still, up, moves) ->
             open = n + 1
-            waitForIdle()
+            waitUntil("the message shows", 10_000) { onAllNodes(hasText("Kept")).fetchSemanticsNodes().isNotEmpty() }
             pullBy(grip(), from, List(20) { 8 * density.density }, back = List(moves) { -up * density.density / moves }) { mainClock.advanceTimeBy(still) }
             lifts[n] to (open == 0)
         }
@@ -289,6 +289,28 @@ class ComponentsIosTest {
 
     @Test
     fun `a lift that goes up less than 2 dp closes a sheet by a message`() = closesByALiftThatGoesUpLessThan2Dp(200, { onNodeWithText("Kept") })
+
+    @Test
+    fun `a sheet scrolled down closes by a message that leaves under the finger`() = runComposeUiTest {
+        var away = 0
+        val toasts = ToastState()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, scroll = rememberScrollState(200)) { BasicText("Notes", Modifier.height(2_000.dp)) } }
+            }
+            LaunchedEffect(Unit) { toasts.show("Kept") }
+        }
+        waitUntil("the message shows", 10_000) { onAllNodes(hasText("Kept")).fetchSemanticsNodes().isNotEmpty() }
+        val at = onNodeWithText("Kept").fetchSemanticsNode().boundsInRoot.center
+        pullBy(onNodeWithContentDescription("Close sheet"), { at }, List(20) { 8 * density.density }) {
+            mainClock.advanceTimeBy(3_300)
+            waitForIdle()
+            mainClock.advanceTimeBy(200)
+            onNodeWithText("Kept").assertDoesNotExist()
+            assertEquals(0, away, "before the lift")
+        }
+        assertEquals(1, away)
+    }
 
     @Test
     fun `a sheet at work pulled by its strip follows the finger and goes back up unanswered`() = runComposeUiTest {
