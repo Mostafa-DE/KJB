@@ -319,8 +319,8 @@ private fun release(app: Context, tree: String) {
 
 /**
  * The restore sheet: the summary (when the backup was made, a check box per section with what it holds, the parts a
- * newer KJB made, the songs not on this phone, what merges and what replaces, and that Undo history isn't included),
- * then Restore; then, after the restore, one summary of what came back (each part with its count), the songs not found
+ * newer KJB made, the songs not on this phone, what merges and what replaces, and that past Camps and Undo history
+ * aren't included), then Restore; then, after the restore, one summary of what came back (each part with its count), the songs not found
  * on this phone, the tones whose files aren't here, the devices to pick again, the parts that failed and the places and
  * bookmarks the limits left out. Shows nothing otherwise.
  */

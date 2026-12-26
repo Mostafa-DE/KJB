@@ -260,14 +260,14 @@ sealed interface BackupRead {
 }
 
 /**
- * The backup zip (spec "Backup and restore"; user feedback 2026-11-11, point 23: everything KJB knows, so a new phone
- * shows KJB exactly as the old one did): `manifest.json` (the format version, the KJB version and when it was made,
+ * The backup zip (spec "Backup and restore"; user feedback 2026-11-11, point 23: everything KJB knows but past Camps, so
+ * a new phone shows the rest as the old one did): `manifest.json` (the format version, the KJB version and when it was made,
  * nothing about the phone, and each section with its version), `songs.json` (every song a section names, with its path
  * below the storage root, title, artist, album, length and size, so another phone can find it), then one JSON file per
  * [Section]: the stores' own stored forms where they name songs by path only, else the backup's own form
  * ([SectionJson]). Never in it: the songs and their `.lrc` files (they move with the Music folder), the AI models,
  * caches, Covers & tags' Undo copies, MediaStore ids, Bluetooth addresses and Start when connected's links, the
- * automatic backup's folder.
+ * automatic backup's folder, the Camp log (a Camp's queue still in the queues goes with them).
  *
  * Format 2 added the paths below the root and sizes, the queue playing, Repeat, the speeds and the part repeating, the
  * AI switch, and the tones, Duplicates, Covers & tags, names kept apart and recent searches sections, all as new keys or

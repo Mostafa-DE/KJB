@@ -77,9 +77,9 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 
 /**
- * The user's case (feedback 2026-11-11, point 23): everything KJB knows is backed up on the old phone, the Music folder
- * is copied to a new phone, and the backup restored there shows KJB exactly as it was. On the new phone every MediaStore
- * id differs and the songs sit under another storage root, one in another folder, one with other tags. Made-up names only.
+ * The user's case (feedback 2026-11-11, point 23): everything KJB knows but past Camps is backed up on the old phone,
+ * the Music folder is copied to a new phone, and the backup restored there shows it as it was. On the new phone every
+ * MediaStore id differs and the songs sit under another storage root, one in another folder, one with other tags. Made-up names only.
  */
 class BackupNewPhoneTest {
     // The old phone

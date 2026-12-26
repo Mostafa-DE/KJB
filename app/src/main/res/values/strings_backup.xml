@@ -15,11 +15,12 @@
     <string name="m3u_exported_some">%1$s of %2$s playlists exported</string>
     <string name="m3u_no_playlists">No playlists to export</string>
 
-    <!-- Backup and restore (B2, ui/BackupScreens.kt and backup/). Labels are three words or fewer; sentences only in the sheet. -->
+    <!-- Backup and restore (B2, ui/BackupScreens.kt and backup/). Labels are three words or fewer; sentences only in the sheet and on Settings, Backup. -->
     <string name="backup_saved">Backup saved</string>
     <string name="backup_not_saved">Backup not saved</string>
     <string name="backup_unreadable">Couldn\'t read this backup</string>
     <string name="backup_folder_refused">Folder not usable</string>
+    <string name="backup_camps_line">Backups don\'t include your past Camps.</string>
     <string name="backup_auto_lost">Automatic backup is off: KJB can\'t reach its folder any more. Turn it on to pick a folder.</string>
     <string name="backup_lost_title">Some of your data could not be read</string>
     <string name="backup_lost_line">Older backups are being kept. Restore from a backup to get it back, or start fresh.</string>
@@ -56,7 +57,7 @@
         <item quantity="other">And %1$s own presets</item>
     </plurals>
     <string name="restore_merge">Settings, Downloads\' settings, Repeat and the equalizer replace yours. Everything else is added to what\'s on your phone. On a phone with no queue playing, the one that was playing comes back at its song and second.</string>
-    <string name="restore_undo">Undo history from Covers &amp; tags isn\'t included.</string>
+    <string name="restore_undo">Past Camps and the Undo history from Covers &amp; tags aren\'t included.</string>
     <string name="restore_too_new">%1$s skipped: a newer KJB made this part.</string>
     <plurals name="restore_unknown">
         <item quantity="one">%1$s other part is from a newer KJB, so it\'s skipped.</item>

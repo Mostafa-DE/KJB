@@ -521,6 +521,17 @@ class SheetDismissTest {
         assertPutAway("content", text(R.string.restore_done))
     }
 
+    /** The backup here has no Covers & tags part: the line shows with every backup. */
+    @Test(timeout = 120_000)
+    fun theRestoreSheetSaysPastCampsAndUndoHistoryAreNotIncludedBeforeAndAfterARestore() {
+        val left = "Past Camps and the Undo history from Covers & tags aren't included."
+        restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists)).invoke()
+        compose.onNodeWithText(left).assertIsDisplayed()
+        tap(text(R.string.restore_button))
+        waitFor("what came back") { compose.sheetShows(text(R.string.restore_done)) }
+        compose.onNodeWithText(left).assertIsDisplayed()
+    }
+
     @Test(timeout = 120_000)
     fun aRestoreAWrongPassphraseStoppedIsPutAwayAgain() {
         // Named as locked, and nothing opens it.
