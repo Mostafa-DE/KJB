@@ -7098,7 +7098,7 @@ class SongFilesTest {
     // KJB or the battery going during a save. Made-up names only.
 
     /** The phone's own save into the kjb folder of a volume in [folder], [syncDir] in place of the storage's, [scan] of the library's. */
-    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, scan: (File) -> Unit = {}, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir, scan = { scan(it) })
+    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, scan: (File) -> Unit = {}, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir, scan = { scan(it) }, log = {})
 
     /** KJB's process gone in the middle of a save: nothing after it runs. */
     private class Killed : Error("killed")

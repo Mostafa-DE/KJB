@@ -169,6 +169,7 @@ internal class PhoneFiles(
         }
         LibraryGraph.repository(context).refresh()
     },
+    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
 ) : FilePhone {
     private val hasher = ContentHasher()
 
@@ -206,7 +207,7 @@ internal class PhoneFiles(
             }
             sync(folder)
         } catch (e: IOException) {
-            Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
+            log("song file: not saved (${e.javaClass.simpleName})")
             if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
             return@withContext null
         } finally {
@@ -225,7 +226,7 @@ internal class PhoneFiles(
     private fun sync(folder: File) = try {
         syncDir(folder)
     } catch (e: IOException) {
-        Log.w(LOG_TAG, "song file: its folder not synced (${e.javaClass.simpleName})")
+        log("song file: its folder not synced (${e.javaClass.simpleName})")
     }
 
     /**
@@ -250,7 +251,7 @@ internal class PhoneFiles(
                         Files.move(hidden.toPath(), song.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                         song.also { sync(hidden.parentFile!!) }
                     } catch (e: IOException) {
-                        Log.w(LOG_TAG, "song file: not moved back (${e.javaClass.simpleName})")
+                        log("song file: not moved back (${e.javaClass.simpleName})")
                         null
                     }
                 }
