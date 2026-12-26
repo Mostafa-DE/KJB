@@ -7166,7 +7166,9 @@ class CampTest {
         // Never through a profile today (Huddle sets who they are once): a record that says otherwise later renames no one.
         net.change("wren", kitIs("s-other"))
         assertTrue(kit.camp.react("👏"))
+        assertTrue(kit.camp.cue("solo"))
         wait(1_500)
+        for (name in listOf("wren", "auk")) assertEquals(listOf("s-kit" to "riff", "s-kit" to "solo"), net.moments<CampMoment.Said>(name).map { it.self to it.code }, name)
         val expected = listOf(null to "❤️", "s-kit" to "🔥", "s-kit" to "👏")
         assertEquals(expected, auk.shown.map { it.self to it.emoji })
         assertEquals(expected, net["wren"].shown.map { it.self to it.emoji })
