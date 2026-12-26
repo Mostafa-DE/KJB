@@ -628,11 +628,6 @@ private class RestedPull(private val sheet: SheetState, private val tremble: Flo
         }
     }
 
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        follow()
-        return Offset.Zero
-    }
-
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
         follow()
         return Offset.Zero

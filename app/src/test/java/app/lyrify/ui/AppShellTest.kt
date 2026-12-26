@@ -1838,6 +1838,7 @@ class AppShellTest {
             "a third, 20 px up, still" to Pull(third, back = 20f),
             "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f)),
             "a third, all of it up again, still" to Pull(third, back = third),
+            "a third left of a scroll, 20 px up, still" to Pull(third, back = 20f, scrolled = 144f),
         )
         assertEquals(emptyList<String>(), closing(more, pulls))
     }
