@@ -643,8 +643,7 @@ fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = tru
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite, dedication = state.dedication) }) + state.next }.orEmpty()
     val entries = songs.associateBy { it.first.id }
     val rows = if (queue != null) {
-        // The song playing first, even under a song a drag put above it before it came to play.
-        reorder.shown(queue).sortedByDescending { it.uid == playing }.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite, dedication = entry.dedication), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
+        queue.items.mapNotNull { item -> entries[item.uid]?.let { (entry, ref) -> campQueueRow(CampSong(entry.card, entry.hash.orEmpty(), entry.by, entry.favourite, dedication = entry.dedication), view, huddle, now = item.uid == playing, ref?.let { ui?.library?.song(it.path) }, item) } }
     } else {
         timeline.mapIndexed { at, next ->
             val local = (matcher?.match(next.song) as? Match.Found)?.song
@@ -967,7 +966,7 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
  * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3), then who it is
  * for (4.5). On the host's
  * Camp queue each row is a queue's row (v4.3): the next songs start with their [handle], which moves a song through
- * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its row)
+ * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its place in [rows])
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
  * title one line too. A next song's tap plays it now on the Camp's timeline too, for a member who controls (pk1). Add a
  * song while this phone may add ([onAdd]), and [end] under the last song (a host's Camp that ran out, tl3), which then shows
@@ -1016,8 +1015,11 @@ fun CampQueueSheet(
         LazyColumn(Modifier.weight(1f, fill = false), state = list, contentPadding = PaddingValues(bottom = if (toasts) toastRoom() - SHEET_END else 0.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             item { Text(stringResource(Res.string.camp_queue_title), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 8.dp).semantics { heading() }) }
             item { Text(text, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) }
+            // The order a drag shows is read here, so it is laid out in the frame of the held row's offset. The song playing
+            // first, even under a song a drag put above it before it came to play.
+            val shown = reorder?.order?.let { order -> rows.associateBy { it.item?.uid }.let { of -> order.mapNotNull { of[it.uid] } }.sortedByDescending { it.now } } ?: rows
             // Keyed by the song in the host's queue, so a held row keeps its handle's drag as it passes others.
-            itemsIndexed(rows, key = { at, row -> row.item?.uid ?: at }) { at, row ->
+            itemsIndexed(shown, key = { at, row -> row.item?.uid ?: at }) { at, row ->
                 // "added by Wren · For Auk" (4.5, design 3.2).
                 val added = listOfNotNull(
                     if (row.you) stringResource(Res.string.camp_added_by_you) else row.by?.let { stringResource(Res.string.camp_added_by, it) },
@@ -1048,7 +1050,7 @@ fun CampQueueSheet(
                             if (item != null && !row.now && onMove != null) {
                                 customActions = listOfNotNull(
                                     CustomAccessibilityAction(moveUp) { onMove(item, -1); true }.takeIf { at > 1 },
-                                    CustomAccessibilityAction(moveDown) { onMove(item, 1); true }.takeIf { at < rows.lastIndex },
+                                    CustomAccessibilityAction(moveDown) { onMove(item, 1); true }.takeIf { at < shown.lastIndex },
                                 )
                             }
                         }
@@ -1068,7 +1070,7 @@ fun CampQueueSheet(
                             .weight(1f)
                             .then(
                                 if (!row.now && onPlay != null) {
-                                    Modifier.clickable(onClickLabel = stringResource(Res.string.camp_play_row, row.song.title), role = Role.Button) { onPlay(at) }
+                                    Modifier.clickable(onClickLabel = stringResource(Res.string.camp_play_row, row.song.title), role = Role.Button) { onPlay(if (item != null) rows.indexOf(row) else at) }
                                 } else {
                                     Modifier
                                 },

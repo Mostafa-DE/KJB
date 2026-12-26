@@ -1307,6 +1307,20 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aTapOnACampQueueSongWhileAnotherIsHeldPlaysTheSongTapped() {
+        campQueue(host = true)
+        // Lantern Moss 3 held under Lantern Moss 4, which shows in its place.
+        handle("Lantern Moss 3").performTouchInput {
+            down(center)
+            repeat(15) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+        }
+        settle()
+        compose.onNodeWithText("Lantern Moss 4").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(listOf(4L, 5L, 6L), ids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun aCampQueueTakeOutOnASongDraggedAboveTheOneThatCameToPlayTakesThatSongOut() {
         campQueue(host = true)
         val takeOut = { title: String -> compose.onNodeWithContentDescription(sharedWords("camp_take_out", title)) }
