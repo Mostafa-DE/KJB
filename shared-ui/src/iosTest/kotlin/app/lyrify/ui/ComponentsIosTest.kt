@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -235,6 +236,21 @@ class ComponentsIosTest {
     @Test
     fun `a sheet pulled by its handle and held still goes by them too`() = runComposeUiTest {
         closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }, rests, { mainClock.advanceTimeBy(100) }) { center }
+    }
+
+    @Test
+    fun `a sheet scrolled down closes by its footer pulled and held still`() = runComposeUiTest {
+        var away = 0
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    LyrifySheet(onDismiss = { away++ }, scroll = rememberScrollState(200), footer = { BasicText("Done", Modifier.height(48.dp)) }) { BasicText("Notes", Modifier.height(2_000.dp)) }
+                }
+            }
+        }
+        waitForIdle()
+        pullBy(onNodeWithText("Done"), { center }, List(20) { 8 * density.density }) { mainClock.advanceTimeBy(100) }
+        assertEquals(1, away)
     }
 
     @Test
