@@ -244,8 +244,9 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
     suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
         // The stamps after now (the backup's phone ran ahead, or this one's clock was set back) come in from now on, one
         // apart and in their order, so what is played here later is the later one. Never 0, which reads as never played.
+        // The queues' and the books' together: an Opened file queue goes on where it or its book played last.
         val from = now.coerceAtLeast(1)
-        val moved = contents.books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt }
+        val moved = (contents.queues?.queues.orEmpty().map { it.updatedAt } + contents.books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt })
             .filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
         val ready = chosen(chosen).map { it to prepare(it, moved) }
         val restored = mutableListOf<Section>()
@@ -363,7 +364,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             )
         }
         Section.QUEUES -> checkNotNull(contents.queues).let { book ->
-            val queues = book.queues.mapNotNull(::matched)
+            val queues = book.queues.mapNotNull(::matched).map { it.copy(updatedAt = moved[it.updatedAt] ?: it.updatedAt) }
             val ids = queues.map { it.id }.toSet()
             Prepared.Queues(book.copy(queues = queues, currentId = book.currentId?.takeIf { it in ids }, recent = book.recent.filter { it in ids }, saved = book.saved.filter { it in ids }, pinned = book.pinned.filter { it in ids }), contents.repeat)
         }
