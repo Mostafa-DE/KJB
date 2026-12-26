@@ -218,7 +218,7 @@ class PlayerViewTest {
     }
 
     @Test
-    @Config(sdk = [30, 32, 34, 36])
+    @Config(sdk = [30, 32, 33, 34, 36])
     fun theLockScreensLyricsStayWhileThePhoneIsLockedAndCloseOnceItIsUnlocked() {
         val app = compose.activity.application
         grantAsAtInstall(app)
@@ -231,21 +231,20 @@ class PlayerViewTest {
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse("closed while the phone is locked", lock.get().isFinishing)
-        // The lock screen is an app of its own (SystemUI) and says that the phone is unlocked. Below Android 13 a receiver
-        // that isn't exported asks it for a permission of KJB's; from 13 on its flag counts, which Robolectric ignores.
+        // Below Android 13 a receiver that isn't exported asks the lock screen for a permission of KJB's; from 13 on its
+        // flag counts, which Robolectric ignores.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val exported = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }.map { it.flags and Context.RECEIVER_EXPORTED != 0 }
-            assertEquals("the lock screen's word does not reach the page", listOf(true), exported)
+            assertEquals("not exported: from Android 13 on the lock screen's word is kept from the page", listOf(true), exported)
         }
-        shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = SYSTEM_UI; applicationInfo = ApplicationInfo().apply { packageName = SYSTEM_UI } })
-        app.createPackageContext(SYSTEM_UI, 0).sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        lockScreenSaysUnlocked()
         shadowOf(Looper.getMainLooper()).idle()
-        assertTrue("still there once the phone is unlocked", lock.get().isFinishing)
+        assertTrue("the lock screen said that the phone is unlocked, and the page is still there", lock.get().isFinishing)
         lock.pause().stop().destroy()
     }
 
     @Test
-    @Config(sdk = [30, 36], shadows = [UnlockedOnceAsked::class])
+    @Config(sdk = [30, 32, 34, 36], shadows = [UnlockedOnceAsked::class])
     fun theLockScreensLyricsCloseWhenThePhoneIsUnlockedWhileTheyOpen() {
         val app = compose.activity.application
         grantAsAtInstall(app)
@@ -257,6 +256,7 @@ class PlayerViewTest {
         assertFalse("the phone was never unlocked", keyguard.isKeyguardLocked)
         assertTrue("still there though the phone was unlocked as it opened", lock.get().isFinishing)
         lock.destroy()
+        assertFalse("closed, and its receiver is still registered", shadowOf(app).registeredReceivers.any { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) })
     }
 
     @Test
@@ -1514,7 +1514,6 @@ class PlayerViewTest {
     private companion object {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
-        const val SYSTEM_UI = "com.android.systemui"
         const val FIELD = "field"
         const val BAR = "bar"
         /** Each test on [over] ends within this or fails, never holding the build. */
@@ -1529,6 +1528,14 @@ class PlayerViewTest {
     }
 }
 
+/** Android's lock screen says that the phone is unlocked: SystemUI, an app of its own. */
+private fun lockScreenSaysUnlocked() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val systemUi = "com.android.systemui"
+    shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = systemUi; applicationInfo = ApplicationInfo().apply { packageName = systemUi } })
+    app.createPackageContext(systemUi, 0).sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+}
+
 /** A phone unlocked right after it was asked and said that it is locked: Android's word of it reaches only who listens by then. */
 @Implements(KeyguardManager::class)
 class UnlockedOnceAsked : ShadowKeyguardManager() {
@@ -1536,7 +1543,7 @@ class UnlockedOnceAsked : ShadowKeyguardManager() {
     public override fun isKeyguardLocked(): Boolean = super.isKeyguardLocked().also { locked ->
         if (locked) {
             setKeyguardLocked(false)
-            ApplicationProvider.getApplicationContext<Application>().sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+            lockScreenSaysUnlocked()
         }
     }
 }
