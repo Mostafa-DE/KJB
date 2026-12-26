@@ -22,6 +22,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.doubleClick
@@ -315,6 +316,10 @@ class LibraryIosTest {
             waitForIdle()
             assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
             assertEquals("F", onNodeWithContentDescription("Jump to a letter").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+            // Among the rows just added, the last letter it knows.
+            state.requestScrollToItem(200)
+            waitForIdle()
+            assertEquals("M", onNodeWithContentDescription("Jump to a letter").fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
         } finally {
             held.complete(Unit)
         }

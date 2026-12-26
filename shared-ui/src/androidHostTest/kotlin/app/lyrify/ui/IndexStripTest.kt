@@ -196,6 +196,15 @@ class IndexStripTest {
     }
 
     @Test
+    fun `an item below the rows has no stop, but rows just added at their end keep the last one`() {
+        val index = named(listOf("Auk", "Kit", "Wren"), headed = false)
+        val last = index.stops.indexOfFirst { it.mark == StopMark.Letter("W") }
+        assertEquals(listOf(last, -1, -1), listOf(2, 3, 4).map(index::stop))
+        assertEquals(listOf(last, last, last, -1, -1), listOf(2, 3, 4, 5, 6).map(index.withAdded(2)::stop))
+        assertEquals(-1, index.withAdded(2).stop(-1))
+    }
+
+    @Test
     fun `the strip sits at the screen's edge, clear only of the bar with three buttons and of a cutout`() {
         // Back's gesture edge is no longer one of them: the strip sits on it and keeps Back off itself (fx2).
         assertEquals(0, stripEnd(bars = 0, cutout = 0))

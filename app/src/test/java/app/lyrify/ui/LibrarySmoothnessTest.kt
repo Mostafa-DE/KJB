@@ -40,6 +40,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -1893,6 +1894,21 @@ class LibrarySmoothnessTest {
         compose.waitUntil("M's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("M 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
         compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(26f) }
         compose.waitUntil("Z's first folder shows", 10_000) { compose.onAllNodes(onScreen and hasContentDescription("Z 1, 1 song")).fetchSemanticsNodes().isNotEmpty() }
+    }
+
+    @Test
+    fun theSongsInNoFolderUnderTheFoldersHaveNoFoldersLetter() {
+        val foldered = ('A'..'Z').flatMap { letter -> (1..4).map { n -> songs.first().copy(ref = SongRef("/storage/emulated/0/$letter $n/Tide.mp3"), folder = "$letter $n/") } }
+        val rows = foldersTab(foldered + (1..30).map { loose(made("Kit made-up song $it")) })
+        val strip = onScreen and hasContentDescription(sharedWords("index_strip"))
+        fun says() = compose.onNode(strip).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription)
+        compose.waitUntil(10_000) { compose.onAllNodes(strip).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNode(strip).performSemanticsAction(SemanticsActions.SetProgress) { it(25f) }
+        compose.waitUntil("Y's first folder is the top row", 10_000) { says() == "Y" }
+        repeat(3) { compose.onRoot().performTouchInput { swipeUp() } }
+        compose.waitForIdle()
+        assertEquals("only songs in no folder show", emptyList<String>(), rows().filterNot { it.startsWith("Kit made-up song") })
+        assertNull(says())
     }
 
     @Test

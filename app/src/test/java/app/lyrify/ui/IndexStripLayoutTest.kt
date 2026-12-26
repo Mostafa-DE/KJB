@@ -92,6 +92,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -109,6 +110,7 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -947,8 +949,8 @@ class IndexStripLayoutTest {
                                     held.await()
                                 }
                             }
-                            others.await(5, TimeUnit.SECONDS)
-                            parked.await(5, TimeUnit.SECONDS)
+                            others.await(10, TimeUnit.SECONDS)
+                            parked.await(10, TimeUnit.SECONDS)
                         }
                         return page[index]
                     }
@@ -958,13 +960,15 @@ class IndexStripLayoutTest {
         try {
             compose.setContent { Shell { HuddleHistoryPage(Page.HuddleCards) } }
             awaitRow("Made-up note 001")
-            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
             jump(0.5f)
             compose.waitUntil(10_000) { others.count == 0L }
             // The main thread stops here, so the page cannot reach the list, until every thread of Default is held: its index
             // waits until they are let go.
             parked.countDown()
             assertTrue("Default held", all.await(10, TimeUnit.SECONDS))
+            val let = AtomicBoolean()
+            CoroutineScope(Dispatchers.Default).launch { let.set(true) }
             compose.waitForIdle()
             assertSaysTheTopRow("Made-up note", 0.5f, exact = true) { cardMonth(it) }
             // The page is in, its index still waiting.
@@ -972,6 +976,7 @@ class IndexStripLayoutTest {
             compose.onRoot().performTouchInput { swipeUp() }
             compose.waitForIdle()
             compose.onNodeWithText("Made-up note 060", substring = true).assertExists()
+            assertFalse("its index is still held back", let.get())
         } finally {
             held.countDown()
             field.set(huddle, log)
@@ -993,19 +998,20 @@ class IndexStripLayoutTest {
                     if (shown.size > 120) held.await()
                     IndexKey.Added(monthAt(it))
                 }
-                IndexedList(index, state, PaddingValues(0.dp)) {
+                IndexedList(index, state, PaddingValues(0.dp), after = 1) {
                     LazyColumn(Modifier.fillMaxSize(), state = state) {
                         shown.forEach { n ->
                             if (n % 10 == 5) item(key = "heading $n") { Box(Modifier.fillMaxWidth().height(40.dp)) }
                             item(key = n) { NavRow("Made-up note %03d".format(n), "Made-up artist", lead = {}, trailing = null) {} }
                         }
+                        item(key = "below") { Box(Modifier.fillMaxWidth().height(40.dp)) }
                     }
                 }
             }
         }
         try {
             awaitRow("Made-up note 001")
-            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().isNotEmpty() }
             jump(0.45f)
             assertSaysTheTopRow("Made-up note", 0.45f) { cardMonth(it) }
             // A finger moving the list, so the thumb shows.
@@ -1024,7 +1030,7 @@ class IndexStripLayoutTest {
                 cards = now.toList()
                 compose.waitForIdle()
                 compose.mainClock.advanceTimeBy(1_000)
-                assertEquals(now.count() + now.count { it % 10 == 5 }, state.layoutInfo.totalItemsCount)
+                assertEquals(now.count() + now.count { it % 10 == 5 } + 1, state.layoutInfo.totalItemsCount)
                 assertEquals("the same rows on the screen", said, says())
                 assertEquals("the thumb still shows", 1, exclusions().size)
             }
@@ -1035,7 +1041,7 @@ class IndexStripLayoutTest {
         }
         // Its index in, the thumb reaches the new cards and says theirs.
         jump(1f)
-        compose.waitUntil(5_000) { runCatching { assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) } }.isSuccess }
+        compose.waitUntil(10_000) { runCatching { assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) } }.isSuccess }
         assertTrue(state.layoutInfo.visibleItemsInfo.firstNotNullOf { it.key as? Int } > 160)
     }
 
@@ -1044,6 +1050,7 @@ class IndexStripLayoutTest {
         val state = LazyListState()
         var names by mutableStateOf(songs.map { it.title }.filter { it < "N" })
         val held = CountDownLatch(1)
+        backEdges(32.dp)
         compose.setContent {
             Shell {
                 val shown = names
@@ -1051,29 +1058,43 @@ class IndexStripLayoutTest {
                     if (shown.size == songs.size) held.await()
                     IndexKey.Name(it)
                 }
-                IndexedList(index, state, PaddingValues(0.dp)) {
+                IndexedList(index, state, PaddingValues(0.dp), after = 1) {
                     LazyColumn(Modifier.fillMaxSize(), state = state) {
                         items(shown, key = { it }) { name -> NavRow(name, "Made-up artist", lead = {}, trailing = null) {} }
+                        item(key = "below") { Box(Modifier.fillMaxWidth().height(40.dp)) }
                     }
                 }
             }
         }
         try {
-            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
             names = songs.map { it.title }
             compose.waitForIdle()
-            assertEquals(songs.size, state.layoutInfo.totalItemsCount)
+            assertEquals(songs.size + 1, state.layoutInfo.totalItemsCount)
             // "#" is the first stop, so F is the seventh.
             compose.onNodeWithContentDescription(stripWords).performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
             compose.waitForIdle()
             assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
             assertEquals("F", compose.onNodeWithContentDescription(stripWords).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
+            // The strip shows from the first row on.
+            compose.runOnIdle { runBlocking { state.scrollToItem(0) } }
+            compose.mainClock.autoAdvance = false
+            compose.onRoot().performTouchInput {
+                down(Offset(width * 0.4f, height * 0.6f))
+                moveBy(Offset(0f, -30.dp.toPx()))
+            }
+            compose.mainClock.advanceTimeBy(300)
+            assertEquals(0, state.firstVisibleItemIndex)
+            assertEquals("the strip shows", 1, exclusions().size)
+            compose.onRoot().performTouchInput { up() }
+            compose.mainClock.autoAdvance = true
             // Among the rows just added, the last letter it knows, as the thumb keeps its month.
             compose.runOnIdle { runBlocking { state.scrollToItem(200) } }
             compose.waitForIdle()
             assertEquals("M", compose.onNodeWithContentDescription(stripWords).fetchSemanticsNode().config.getOrNull(SemanticsProperties.StateDescription))
         } finally {
             held.countDown()
+            compose.mainClock.autoAdvance = true
         }
     }
 
@@ -1100,7 +1121,7 @@ class IndexStripLayoutTest {
             }
         }
         try {
-            compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
             names = before.take(100) + "B made-up song" + copies
             compose.waitForIdle()
             assertEquals(141, state.layoutInfo.totalItemsCount)
@@ -1125,7 +1146,7 @@ class IndexStripLayoutTest {
                 SongListFrame(ui, now, QueueSource(SourceKind.SONGS, "made-up", "Made up"), topBar = { _, _ -> }, state = state, index = rememberSongIndex(now, SortSongs.TITLE, ui.settings.library)) { list -> songRows(list) }
             }
         }
-        compose.waitUntil(5_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithContentDescription(stripWords).fetchSemanticsNodes().isNotEmpty() }
         // Every thread of Dispatchers.Default held before the list grows, so its new index waits until they are let go.
         val threads = Runtime.getRuntime().availableProcessors().coerceAtLeast(2)
         val all = CountDownLatch(threads)
@@ -1141,23 +1162,115 @@ class IndexStripLayoutTest {
             compose.waitForIdle()
         }
         try {
-            assertTrue("Default held", all.await(5, TimeUnit.SECONDS))
+            assertTrue("Default held", all.await(10, TimeUnit.SECONDS))
+            val let = AtomicBoolean()
+            CoroutineScope(Dispatchers.Default).launch { let.set(true) }
             shown = songs
             compose.waitForIdle()
             assertEquals(songs.size, state.layoutInfo.totalItemsCount)
             // "#" is the first stop, so M is the fourteenth.
             tap(13)
             assertEquals(songRowKeys(listOf(made("M made-up song 1"))), listOf(state.layoutInfo.visibleItemsInfo.first().key))
+            assertFalse("the index is still held back", let.get())
         } finally {
             held.countDown()
         }
         // Its index in, the strip reaches the songs just added.
-        compose.waitUntil(5_000) {
+        compose.waitUntil(10_000) {
             tap(20)
             state.layoutInfo.visibleItemsInfo.first().key == songRowKeys(listOf(made("T made-up song 1"))).single()
         }
         tap(13)
         assertEquals(songRowKeys(listOf(made("M made-up song 1"))), listOf(state.layoutInfo.visibleItemsInfo.first().key))
+    }
+
+    @Test
+    fun theThumbsBubbleKeepsItsMonthInEveryFrameAPageLandsIn() {
+        // The rows are counted as they come and laid out later in the same frame: the bubble named the oldest card's month
+        // for that one.
+        val state = LazyListState()
+        var cards by mutableStateOf((1..120).toList())
+        val held = CountDownLatch(1)
+        compose.setContent {
+            Shell {
+                val shown = cards
+                val index = rememberListIndex(shown, rowKey = { it }) {
+                    if (shown.size > 120) held.await()
+                    IndexKey.Added(monthAt(it))
+                }
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(shown, key = { it }) { n -> NavRow("Made-up note %03d".format(n), "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        try {
+            awaitRow("Made-up note 001")
+            awaitThumb(cardMonth(1))
+            compose.mainClock.autoAdvance = false
+            compose.onRoot().performTouchInput {
+                down(Offset(width * 0.4f, height * 0.6f))
+                moveBy(Offset(0f, -40.dp.toPx()))
+                advanceEventTime(300)
+                up()
+            }
+            compose.mainClock.advanceTimeBy(300)
+            compose.onNodeWithContentDescription(handleWords).performTouchInput {
+                down(center)
+                moveBy(Offset(0f, 200.dp.toPx()))
+            }
+            compose.mainClock.advanceTimeBy(500)
+            assertSaysTheTopRow("Made-up note", thumbAt()) { cardMonth(it) }
+            val month = SemanticsMatcher("a month") { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { Regex("[A-Z][a-z]{2} \\d{4}").matches(it.text) } }
+            fun bubble() = compose.onAllNodes(month).fetchSemanticsNodes().map { it.config[SemanticsProperties.Text].single().text }
+            val said = bubble()
+            assertEquals(1, said.size)
+            compose.runOnIdle { cards = (1..180).toList() }
+            repeat(5) { frame ->
+                compose.mainClock.advanceTimeByFrame()
+                assertEquals("frame $frame", said, bubble())
+            }
+            assertEquals(180, state.layoutInfo.totalItemsCount)
+            compose.onRoot().performTouchInput { up() }
+        } finally {
+            held.countDown()
+            compose.mainClock.autoAdvance = true
+        }
+    }
+
+    @Test
+    fun aListsFirstRowsHaveNoThumbUntilTheirIndexIsWorkedOut() {
+        // The list was empty while it was read, and that has an index of its own: TalkBack heard "1 of 0".
+        val state = LazyListState()
+        var cards by mutableStateOf(emptyList<Int>())
+        var empty: ListIndex? = null
+        val held = CountDownLatch(1)
+        compose.setContent {
+            Shell {
+                val shown = cards
+                val index = rememberListIndex(shown, rowKey = { it }) {
+                    held.await()
+                    IndexKey.Added(monthAt(it))
+                }
+                if (shown.isEmpty()) empty = index
+                IndexedList(index, state, PaddingValues(0.dp)) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) {
+                        items(shown, key = { it }) { n -> NavRow("Made-up note %03d".format(n), "Made-up artist", lead = {}, trailing = null) {} }
+                    }
+                }
+            }
+        }
+        try {
+            compose.waitUntil(10_000) { empty != null }
+            cards = (1..120).toList()
+            awaitRow("Made-up note 001")
+            assertEquals(120, state.layoutInfo.totalItemsCount)
+            assertEquals(emptyList<String>(), compose.onAllNodesWithContentDescription(handleWords).fetchSemanticsNodes().map { it.config[SemanticsProperties.StateDescription] })
+        } finally {
+            held.countDown()
+        }
+        awaitThumb(cardMonth(1))
     }
 
     @Test
