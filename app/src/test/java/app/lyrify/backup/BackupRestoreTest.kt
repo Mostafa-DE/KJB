@@ -5,6 +5,7 @@ import app.lyrify.audio.EqProfiles
 import app.lyrify.audio.EqSound
 import app.lyrify.audio.OutputKey
 import app.lyrify.audio.OutputKind
+import app.lyrify.backup.BackupFixtures.RESTORED_AT
 import app.lyrify.backup.BackupFixtures.T0
 import app.lyrify.backup.BackupFixtures.bell
 import app.lyrify.backup.BackupFixtures.contents
@@ -24,14 +25,18 @@ import app.lyrify.books.BookEntry
 import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
+import app.lyrify.books.BooksJson
 import app.lyrify.books.Chapter
+import app.lyrify.books.continueBook
 import app.lyrify.books.folderBookId
+import app.lyrify.books.openedAsBook
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.downloads.DownloadsMemory
 import app.lyrify.library.CollectionKind
 import app.lyrify.library.FavouriteCollection
+import app.lyrify.library.Library
 import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
@@ -43,12 +48,16 @@ import app.lyrify.tags.FileMark
 import app.lyrify.tones.TonesState
 import app.lyrify.library.song
 import app.lyrify.player.Bookmark
+import app.lyrify.player.PlaybackPlace
+import app.lyrify.player.PlayerCore
 import app.lyrify.player.Queue
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueItem
 import app.lyrify.player.QueueSource
+import app.lyrify.player.QueueStorage
 import app.lyrify.player.SongState
 import app.lyrify.player.SourceKind
+import app.lyrify.player.withPlace
 import app.lyrify.settings.BackupSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.NavSettings
@@ -57,7 +66,10 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsSection
 import app.lyrify.stats.FakePlayLog
 import app.lyrify.stats.LoggedPlay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -78,7 +90,7 @@ class BackupRestoreTest {
     private fun plan(library: List<Song> = BackupFixtures.library, contents: BackupContents = contents()) = RestorePlan(contents, library)
 
     private fun restore(stores: MemoryStores, library: List<Song> = BackupFixtures.library, chosen: Set<Section> = all): RestoreResult =
-        runBlocking { plan(library).apply(chosen, stores, newId) }
+        runBlocking { plan(library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
     // Each section on an empty phone
 
@@ -469,6 +481,125 @@ class BackupRestoreTest {
         assertEquals(mine, stores.books)
     }
 
+    // A backup of a phone whose clock ran ahead
+
+    /** The Salt Archive 10 minutes in, not finished, last played [at]. */
+    private fun archiveAt(at: Long) = BackupFixtures.booksKept.books.getValue(archive.path).copy(place = BookPlace(0, 600_000), partPath = archive.path, finished = false, lastPlayedAt = at)
+
+    private val keeperKept = BackupFixtures.booksKept.books.getValue(keeperId)
+
+    private fun backupOf(vararg books: BookEntry, queues: QueueBook? = null) =
+        contents(BackupFixtures.zip(BackupSnapshot(queues = queues, books = BookState(books.associateBy { it.id }))))
+
+    private val shelf = Library.of(BackupFixtures.library, Settings())
+    private val archiveBook = checkNotNull(shelf.bookOf(archive.path))
+    private val keeperBook = checkNotNull(shelf.bookOf(keeperOne.path))
+
+    /** The Salt Archive's file opened from another app, left 5 minutes in [at]. */
+    private fun openedAt(at: Long) = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at)
+
+    @Test
+    fun `an Opened file queue left after the restore goes on at its own place, though the backup's book is stamped far ahead`() {
+        val stores = MemoryStores()
+
+        runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(300_000L, openedAt(T0 + 200).openedAsBook(shelf, stores.books, { null }, now = T0 + 300)!!.book.current!!.positionMs)
+    }
+
+    @Test
+    fun `Continue names the book played after the restore, not the backup's stamped far ahead`() {
+        val stores = MemoryStores()
+
+        runBlocking { plan(contents = backupOf(archiveAt(FAR), keeperKept)).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(archiveBook, continueBook(shelf.books, stores.books))
+        assertEquals(keeperBook, continueBook(shelf.books, stores.books.withPlace(keeperBook, BookPlace(0, 5_000), now = T0 + 200)))
+    }
+
+    @Test
+    fun `stamps after the restore come in from its time on, one apart and in their order, and those before it stay`() {
+        val stores = MemoryStores()
+        val shelfOf = listOf(FAR + 5, T0 + 100, T0 + 8, FAR).mapIndexed { i, at -> "${VOLUME_PHONE}Audiobooks/Quiet Shelf $i.m4b".let { BookEntry(it, "Quiet Shelf $i", parts = listOf(it), lastPlayedAt = at) } }
+        val songs = shelfOf.map { song(it.id.removePrefix(VOLUME_PHONE), title = it.title) }
+
+        val backup = contents(BackupFixtures.zip(BackupSnapshot(books = BookState(shelfOf.associateBy { it.id })), songs))
+        runBlocking { RestorePlan(backup, songs).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(listOf(T0 + 102, T0 + 100, T0 + 8, T0 + 101), shelfOf.map { stores.books.books.getValue(it.id).lastPlayedAt })
+    }
+
+    @Test
+    fun `a backup's book played before the restore keeps its time, so it wins over an older place here though another book ran ahead`() {
+        val stores = MemoryStores(books = BookState(mapOf(archive.path to archiveAt(T0 + 40).copy(place = BookPlace(0, 60_000)))))
+
+        runBlocking { plan(contents = backupOf(archiveAt(T0 + 50), keeperKept.copy(lastPlayedAt = FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(BookPlace(0, 600_000), stores.books.placeOf(archiveBook))
+        assertEquals(T0 + 50, stores.books.entryOf(archiveBook)?.lastPlayedAt)
+    }
+
+    @Test
+    fun `a restore with this phone's clock at the epoch keeps every played time, in its order, after a restart`() {
+        val stores = MemoryStores()
+
+        runBlocking { plan(contents = backupOf(archiveAt(T0 + 7), keeperKept)).apply(setOf(Section.BOOKS), stores, newId, now = 0) }
+
+        // books.json takes a time of 0 or less for never played.
+        val restarted = checkNotNull(BooksJson.decode(BooksJson.encode(stores.books)))
+        assertEquals(listOf<Long?>(1, 2), listOf(archiveBook, keeperBook).map { restarted.entryOf(it)?.lastPlayedAt })
+    }
+
+    @Test
+    fun `a restore goes by this phone's clock`() {
+        val stores = MemoryStores()
+        val before = System.currentTimeMillis()
+
+        runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId) }
+
+        val played = checkNotNull(stores.books.entryOf(archiveBook)?.lastPlayedAt)
+        assertTrue("played at $played", played in before..System.currentTimeMillis())
+    }
+
+    @Test
+    fun `of an Opened file queue and its book in one backup, both stamped far ahead, the one heard last is where it goes on`() {
+        fun goesOn(book: Long, queue: Long): Long {
+            val stores = MemoryStores()
+            runBlocking { plan(contents = backupOf(archiveAt(book), queues = openedAt(queue))).apply(setOf(Section.QUEUES, Section.BOOKS), stores, newId, now = T0 + 100) }
+            return stores.queues.openedAsBook(shelf, stores.books, { null }, now = T0 + 200)!!.book.current!!.positionMs
+        }
+
+        assertEquals(600_000L, goesOn(book = FAR + 10, queue = FAR))
+        assertEquals(300_000L, goesOn(book = FAR, queue = FAR + 10))
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the queue a restore plays again keeps the place this phone plays it to over a restart, though its backup is stamped far ahead`() = runTest {
+        val stores = MemoryStores()
+        val ahead = BackupFixtures.queues.copy(queues = BackupFixtures.queues.queues.map { it.copy(updatedAt = FAR) })
+        plan(contents = backupOf(queues = ahead)).apply(setOf(Section.QUEUES), stores, newId, now = T0 + 100)
+        var kept: PlaybackPlace? = null
+        val files = object : QueueStorage {
+            override suspend fun load(): Pair<QueueBook, Repeat> = withPlace(stores.queues, kept) to Repeat.OFF
+
+            override suspend fun saveBook(book: QueueBook): Boolean = stores.updateQueues { book }
+
+            override suspend fun savePlace(place: PlaybackPlace) {
+                kept = place
+            }
+        }
+
+        val core = PlayerCore(files, backgroundScope, wall = { T0 + 200 })
+        runCurrent()
+        core.savePlace(core.book.value.current!!.current!!.uid, 90_000)
+        runCurrent()
+        val restarted = PlayerCore(files, backgroundScope, wall = { T0 + 300 })
+        runCurrent()
+
+        assertEquals(90_000L, restarted.book.value.current!!.positionMs)
+    }
+
     // Twice
 
     @Test
@@ -572,6 +703,9 @@ class BackupRestoreTest {
 
     private companion object {
         const val VOLUME_PHONE: String = "/storage/emulated/0/"
+
+        /** The year 2100, as a phone with a wrong clock stamps. */
+        const val FAR: Long = 4_102_444_800_000L
     }
 
     private fun moved(song: Song) = BackupFixtures.moved(song, "/storage/1A2B-3C4D/Other/Low Water.flac", 239_000)
