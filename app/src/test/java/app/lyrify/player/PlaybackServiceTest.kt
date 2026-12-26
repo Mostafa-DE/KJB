@@ -2,9 +2,11 @@ package app.lyrify.player
 
 import android.content.Context
 import android.content.Intent
+import android.media.AudioTrack
 import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
+import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
@@ -40,6 +42,9 @@ import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
+import org.robolectric.annotation.RealObject
+import org.robolectric.shadow.api.Shadow
+import org.robolectric.shadows.ShadowAudioTrack
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -48,7 +53,7 @@ import java.time.Duration
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class], instrumentedPackages = ["androidx.media3.datasource"])
+@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class, PlaybackServiceTest.Track::class], instrumentedPackages = ["androidx.media3.datasource"])
 class PlaybackServiceTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -208,7 +213,8 @@ class PlaybackServiceTest {
 
     private fun waitFor(what: String, done: () -> Boolean) {
         passUntil(done)
-        assertTrue("waited 30 s for $what", done())
+        val stands = if (::service.isInitialized) player.run { "state $playbackState, play $playWhenReady, held back by $playbackSuppressionReason, at $currentPosition, read to $bufferedPosition, loading $isLoading, error ${playerError?.errorCodeName}" } else "no service yet"
+        assertTrue("waited 30 s for $what: $stands", done())
     }
 
     /** The phone's storage, which a computer has none of: ExoPlayer reads a song there from [files], by its name. */
@@ -220,6 +226,62 @@ class PlaybackServiceTest {
             @JvmStatic
             @Implementation
             fun openLocalFile(uri: Uri) = RandomAccessFile(File(files, uri.lastPathSegment!!), "r")
+        }
+    }
+
+    /**
+     * The phone's audio track, played by the phone's clock. Robolectric's own counts sound as played once it is written: with
+     * a song read only after Play, the player is at once at the end of what was read and stands there, Media3's alone too.
+     */
+    @Implements(AudioTrack::class)
+    class Track : ShadowAudioTrack() {
+        @RealObject
+        lateinit var track: AudioTrack
+        private var written = 0L
+        private var played = 0L
+        private var since = 0L
+        private var playing = false
+
+        @Implementation
+        @Synchronized
+        override fun getPlaybackHeadPosition(): Int {
+            val now = SystemClock.elapsedRealtime()
+            if (playing) played = minOf(written, played + (now - since) * track.sampleRate / 1_000)
+            since = now
+            return played.toInt()
+        }
+
+        @Implementation
+        @Synchronized
+        override fun native_write_native_bytes(audioData: ByteBuffer, positionInBytes: Int, sizeInBytes: Int, format: Int, blocking: Boolean): Int {
+            val frame = track.format.frameSizeInBytes
+            val taken = minOf((sizeInBytes / frame).toLong(), track.bufferSizeInFrames - (written - getPlaybackHeadPosition())).coerceAtLeast(0)
+            written += taken
+            return super.native_write_native_bytes(audioData, positionInBytes, (taken * frame).toInt(), format, blocking)
+        }
+
+        @Implementation
+        @Synchronized
+        override fun play() {
+            getPlaybackHeadPosition()
+            playing = true
+            super.play()
+        }
+
+        @Implementation
+        @Synchronized
+        fun pause() {
+            getPlaybackHeadPosition()
+            playing = false
+            Shadow.directlyOn<Any?, AudioTrack>(track, AudioTrack::class.java, "pause")
+        }
+
+        @Implementation
+        @Synchronized
+        override fun flush() {
+            written = 0
+            played = 0
+            super.flush()
         }
     }
 
