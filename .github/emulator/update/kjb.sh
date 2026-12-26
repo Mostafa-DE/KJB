@@ -8,21 +8,25 @@ one() { phone shell "$@" | tr -d '\r'; }
 screen() {
   { one dumpsys power; one dumpsys window; } 2>&1 | grep -oE 'mWakefulness=[A-Za-z]+|mCurrentFocus=.*|mFocusedApp=.*' | sort -u | cut -c1-200 | sed 's/^/screen: /' || true
 }
+last_words() {
+  echo "-- KJB's and Android's last words"
+  phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
+}
 # However it ends early: the step, the command, and the last KJB and Android said. All of it is made up.
 stopped() {
   local code=$?
   if [ "$code" != 0 ]; then
     [ -n "$said_why" ] || echo "RED at \"$now_at\": exit $code of $last, its own words above"
     screen
-    echo "-- KJB's and Android's last words"
-    phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
+    last_words
     echo "-- the emulator"; tail -5 "$T/emulator.log" || true
   fi
   phone emu kill || true
 }
 now_at=start; last=; said_why=
 set -E
-trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+# A command that fails inside phone or one is named with the lines that called it.
+trap 'last="$BASH_COMMAND (line $LINENO, called from ${BASH_LINENO[*]})"' ERR
 trap stopped EXIT
 
 # reach [root]: till the phone answers as root, which is asked for each time with "root". Its side of the line is closed for
