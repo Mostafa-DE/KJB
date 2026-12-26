@@ -193,8 +193,8 @@ fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Compo
 
 /**
  * The blurred cover behind a hero, none on Android 11 ([blurs]): 312 dp from the page's top, wider than the page so its
- * blur has no edge; takes no space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for both: blurred this much,
- * a cover of the glow's full width would only cost decoding and memory (PW1).
+ * blur has no edge; takes no space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for
+ * both: blurred this much, a cover of the glow's full width would only cost decoding and memory (PW1).
  */
 @Composable
 private fun HeroGlow(cover: SongArt) {
@@ -538,7 +538,7 @@ fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
 /** The side of a hero's art. */
 val HERO = 200.dp
 
-/** The hero's glow (.abg): 312 dp tall, its blurred cover at 150% and 62%; the page's top bar it starts under. */
+/** The hero's glow (.abg), none on Android 11: 312 dp tall, its blurred cover at 150% and 62%; the page's top bar it starts under. */
 private val GLOW_HEIGHT = 312.dp
 private const val GLOW_SCALE = 1.5f
 private const val GLOW_ALPHA = 0.62f

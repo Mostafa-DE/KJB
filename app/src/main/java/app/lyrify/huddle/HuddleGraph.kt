@@ -136,14 +136,15 @@ object HuddleGraph {
     }.also { huddle = it }
 
     /** [callback] on [phone]'s network. Some phones on Android 11 now and then refuse one: asked again each minute till it is taken. */
-    private fun hearNetworks(phone: ConnectivityManager?, callback: ConnectivityManager.NetworkCallback, log: (String) -> Unit) {
+    private fun hearNetworks(phone: ConnectivityManager?, callback: ConnectivityManager.NetworkCallback, log: (String) -> Unit, refused: Boolean = false) {
         try {
             phone?.registerDefaultNetworkCallback(callback)
+            if (refused) log("huddle: the phone took the network callback")
         } catch (_: SecurityException) {
-            log("huddle: the phone refused the network callback, asked again in a minute")
+            if (!refused) log("huddle: the phone refused the network callback, asked again each minute")
             scope.launch(Dispatchers.Main) {
                 delay(60_000)
-                hearNetworks(phone, callback, log)
+                hearNetworks(phone, callback, log, refused = true)
             }
         }
     }
