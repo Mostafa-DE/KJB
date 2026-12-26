@@ -128,7 +128,7 @@ class IosHuddleGraph(
     val folder: Path,
     documents: Path,
     library: IosLibraryGraph,
-    settings: Flow<Settings>,
+    private val settings: Flow<Settings>,
     /** The favourite songs. */
     favourites: Flow<List<SongRef>>,
     host: String,
@@ -441,6 +441,11 @@ class IosHuddleGraph(
         val tokens = SwiftTokens(firebase).also { this.tokens = it }
         val address = PushAddress(huddle, tokens, scope, log).also { this.address = it }
         scope.launch { address.keep() }
+    }
+
+    /** What the notification extension reads kept in [keys] as the friends and settings change ([keepNotifyKeys]). */
+    fun keepNotify(keys: NotifyKeys) {
+        scope.launch { keepNotifyKeys(huddle.state, settings.map { it.huddle }, keys, log) }
     }
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
@@ -876,10 +881,14 @@ private fun backgroundTask(expired: () -> Unit): () -> Unit {
 
 /**
  * Huddle started as KJB launches (KJBApp.swift), off the main thread as Android's MainActivity starts its graph. Swift's
- * [firebase] starts only once there is a friend.
+ * [firebase] starts only once there is a friend; [keys] is written at each launch ([IosHuddleGraph.keepNotify]).
  */
-fun startHuddle(firebase: SwiftFirebase) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph().keepAddress(firebase) }
+fun startHuddle(firebase: SwiftFirebase, keys: NotifyKeys) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+        val graph = IosHuddleGraph.graph()
+        graph.keepNotify(keys)
+        graph.keepAddress(firebase)
+    }
 }
 
 /**

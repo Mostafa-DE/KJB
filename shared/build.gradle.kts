@@ -129,8 +129,8 @@ tasks.withType<Test>().configureEach {
     // SharedSourceRulesTest reads this module's, :shared-ui's and the iPhone app's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir("src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("sharedSources")
     inputs.dir("../shared-ui/src").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("uiSources")
-    // And the iPhone app's Swift, privacy manifest and purpose strings.
-    inputs.files(fileTree("../iosApp/Sources"), "../iosApp/project.yml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosApp")
+    // And the iPhone app's Swift, privacy manifests, entitlements and purpose strings, with its notification extension's; NotifyGoldenTest reads that one's messages, and Android's words for them.
+    inputs.files(fileTree("../iosApp/Sources"), fileTree("../iosApp/Notify"), "../iosApp/NotifyTests/messages.json", fileTree("../iosApp") { include("*.entitlements") }, "../app/src/main/res/values/strings_huddle.xml", "../iosApp/project.yml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosApp")
     // WorkflowRulesTest reads the repo's workflows, and a Codemagic fallback's file if one is ever added.
     inputs.files(fileTree("../.github/workflows"), "../codemagic.yaml").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("workflows")
     // LyricsIndexStatementsTest reads the app's lyrics index statements.

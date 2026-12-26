@@ -128,6 +128,16 @@ class TestHostTest {
         assertTrue("ios.yml archives Release", " -configuration Release " in archive)
     }
 
+    @Test
+    fun `the iPhone's notification extension has KJB's own server in each build and stops on any other`() {
+        val target = project.substringAfter("\n  KJBNotify:\n").substringBefore("\n  KJBNotifyTests:")
+        assertEquals("Debug, then Release", none + live, hosts(target))
+        assertEquals(live, hosts(target.substringAfter("\n      configs:\n        Release:\n", "")))
+        assertTrue("\n        KJBHuddleHost: \$(KJB_HUDDLE_HOST)\n" in target)
+        fun script(of: String) = of.substringAfter("      - name: Huddle's server\n").substringBefore("esac").lines().filterNot { it.trim().startsWith("#") }
+        assertEquals(script(project), script(target))
+    }
+
     private fun hosts(settings: String) = values("KJB_HUDDLE_(?:HOST|DOMAIN)", settings)
 
     private fun entitlements(settings: String) = values("CODE_SIGN_ENTITLEMENTS", settings)
