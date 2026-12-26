@@ -10442,10 +10442,12 @@ class CampTest {
             val host = net["wren"]
             val kit = net["kit"]
             host.player.now = playing
-            assertTrue(host.camp.start(listOf("f-moss"), CampSettings(join = CampJoin.ASK)))
+            assertTrue(host.camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
             runCurrent()
-            assertTrue(net["moss"].camp.join(camp(net)))
-            assertTrue(kit.camp.join(camp(net)))
+            for (phone in listOf(net["moss"], kit)) assertTrue(phone.camp.join(camp(net)))
+            runCurrent()
+            // Moss is let in, and so hears the ended state too.
+            host.camp.letIn("f-moss", true)
             wait(5_000)
             assertEquals(CampPhase.JOINING, kit.view.phase)
             kit.link.online = false
