@@ -1596,7 +1596,7 @@ fun CampAnswerSheets(view: CampView) {
     }
     if (trash?.open != null) return
     val state = view.state
-    // Once the host's copy is saved (spec 2.6), not while it arrives or a full disk only streams it (kjbfile://).
+    // Once the host's copy is saved (spec 2.6), not while it arrives or a full disk only streams it (kjbfile://; on the iPhone that is no room).
     val hash = view.duplicates.keys.firstOrNull { it !in later && camp.files.playable(it)?.path?.startsWith("$SONG_FILE_SCHEME://") == false } ?: return
     val other = view.duplicates.getValue(hash)
     val title = state?.let { listOfNotNull(it.song?.takeIf { _ -> it.hash == hash }) + it.next.filter { next -> next.hash == hash }.map { next -> next.song } }?.firstOrNull()?.title

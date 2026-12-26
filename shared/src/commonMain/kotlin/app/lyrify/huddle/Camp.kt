@@ -1554,7 +1554,8 @@ interface CampFiles {
  * - A song a member lacks is asked for (NEED) when it plays or is next, if the host sends songs, again while no card of it
  *   comes ([NEEDS_MAX] times at most, each host), a repeat as the same card, its file uploaded anew only when the server
  *   soon lets it go ([CampFiles.cardAgain]); a Camp song's file comes through [files], kept, or as a temporary copy when
- *   the host or the member keeps none (fx14), or streamed when the disk is full.
+ *   the host or the member keeps none (fx14), or streamed when the disk is full (on the iPhone a full
+ *   disk is no room for it, [FilePhone.playsArriving]).
  * - Reactions (4.3, rx1, [react]): each floats on its own phone at once; a member's go to the host, at level 3 only
  *   ([Message.CampReact]), and the host's states carry everyone's to the members at level 3, never to one on 4.2. Never
  *   kept: shown only on a Camp screen open then ([reactions]).
@@ -3554,7 +3555,7 @@ class Camp(
             is Message.Share -> message.card.file?.takeIf { it.campId != null && it.campId == _view.value.campId && _view.value.phase in LIVE }?.let { file ->
                 // A member's song kept as the host lets it (known from its first state) and it answered (its last answer till
                 // then), else a temporary copy (fx14); a host keeps a member's song it lacks. Only on a disk with room: else
-                // it streams (fx12).
+                // it streams (fx12), or on the iPhone ends as no room ([FilePhone.playsArriving]).
                 val v = _view.value
                 val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep == true && (v.keep ?: keeps())
                 val how = if (!files.room(file.size)) CampFetch.STREAM else if (kept) CampFetch.KEEP else CampFetch.TEMPORARY
@@ -4706,8 +4707,8 @@ class Camp(
 
     /**
      * A card for a song this member lacks: no more asks, its file comes from here on ([CampFiles.fetch]), from the host or
-     * one before it. One without a file, from the host alone: a song whose ending KJB doesn't send comes as its card, each
-     * time it is asked for, with the library's length where the state has the player's.
+     * one before it. One without a file, from the host alone: a host on an older KJB sends a song whose ending KJB doesn't
+     * send as its card, each time it is asked for, with the library's length where the state has the player's.
      */
     private suspend fun cardCame(friend: Friend, card: Card) {
         val v = _view.value

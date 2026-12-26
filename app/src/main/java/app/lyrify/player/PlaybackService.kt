@@ -498,7 +498,10 @@ class PlaybackService : MediaLibraryService() {
             if (!playing && !engine.playWhenReady) core.flush()
         }
 
-        override fun onSeeked(fromMs: Long, toMs: Long) = tracker.seeked(fromMs, toMs)
+        override fun onSeeked(fromMs: Long, toMs: Long) {
+            // The engine names no new song when the same one goes on again after its end (the queue parked at its one song, a live Camp's follower): a play of its own.
+            if (tracker.idle) engine.loaded.getOrNull(engine.index)?.let { onSongStarted(it, lap = true, natural = false) } else tracker.seeked(fromMs, toMs)
+        }
 
         /** The queue ended with Repeat off: KJB waits at its first song, paused; a live Camp's follower goes on from there ([parkAtEnd]). */
         override fun onEnded() {

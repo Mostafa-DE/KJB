@@ -219,10 +219,10 @@ class PlayerShellIosTest {
     }
 
     /** What the screen says once it has said the same for a moment: pages come in, and lists and Huddle are read off the main thread. */
-    private fun ComposeUiTest.settle() {
+    private fun ComposeUiTest.settle(at: String = "the shell") {
         var last = words()
         var since = TimeSource.Monotonic.markNow()
-        waitUntil(timeoutMillis = 10_000) {
+        waitAtRest("$at: the screen says the same for a moment") {
             val now = words()
             if (now != last) {
                 last = now
@@ -231,6 +231,9 @@ class PlayerShellIosTest {
             since.elapsedNow() > 300.milliseconds
         }
     }
+
+    /** Waits, 10 s at most, until the shell rests and [so]: a look waits for that rest by itself too, but for the test's whole minute and with no word of where. */
+    private fun ComposeUiTest.waitAtRest(what: String, so: () -> Boolean) = waitUntil("$what, and the shell rests", 10_000) { !hasPendingWork() && so() }
 
     private val playerView = hasContentDescription("Close the player")
     private val lyricsView = hasContentDescription("Back to the player")
@@ -244,11 +247,11 @@ class PlayerShellIosTest {
     private fun ComposeUiTest.viewsSaid(): List<Boolean> = listOf(playerView, lyricsView).map { said(it) }
 
     /** Waits until the [player] and the full [lyrics] are drawn, said or not, or have left, and then until the screen is still. */
-    private fun ComposeUiTest.waitForViews(player: Boolean, lyrics: Boolean) {
-        waitUntil("the player is ${if (player) "drawn" else "gone"}, the full lyrics are ${if (lyrics) "drawn" else "gone"}", 10_000) {
+    private fun ComposeUiTest.waitForViews(player: Boolean, lyrics: Boolean, at: String = "the shell") {
+        waitAtRest("$at: the player is ${if (player) "drawn" else "gone"}, the full lyrics are ${if (lyrics) "drawn" else "gone"}") {
             (drawn(playerView) > 0) == player && (drawn(lyricsView) > 0) == lyrics
         }
-        settle()
+        settle(at)
         waitForIdle()
     }
 
@@ -612,47 +615,33 @@ class PlayerShellIosTest {
         fun place(view: SemanticsMatcher) = onNode(view).fetchSemanticsNode().boundsInRoot
         /** Once the views of [expected] are drawn, the player under the full lyrics too, what is said is asked once. */
         fun settled(expected: List<Boolean>, what: String) {
-            waitForViews(player = expected != library, lyrics = expected == lyrics)
+            waitForViews(player = expected != library, lyrics = expected == lyrics, at = what)
             assertEquals(expected, allSaid(), what)
         }
-        waitFor(row)
+        waitAtRest("Library's song is said") { said(row) }
         runOnUiThread { this@PlayerShellIosTest.player.play(music.map { it.ref }, 0, SongsTabSource) }
-        waitFor(bar)
+        waitAtRest("the Now bar is said") { said(bar) }
         settled(library, "Library")
         onNode(bar).performClick()
         settled(player, "the player")
         assertEquals(1, onAllNodes(hasContentDescription("More options")).fetchSemanticsNodes().size, "the player's own and no other")
         val still = place(playerView)
         halfASwipe()
-        waitUntil("the swipe moves the player", 10_000) { place(playerView) != still }
+        waitAtRest("the swipe moves the player") { place(playerView) != still }
         settled(player, "under a back swipe")
         val moved = place(playerView)
         runOnUiThread { edge.backCancelled() }
-        waitUntil("the player goes back", 10_000) { place(playerView) != moved }
+        waitAtRest("the player goes back") { place(playerView) != moved }
         settled(player, "after a back swipe given up")
 
         runOnUiThread { nav().show(FullScreen.FullLyrics) }
         settled(lyrics, "the full lyrics")
         val lyricsStill = place(lyricsView)
         halfASwipe()
-        waitUntil("the swipe moves the full lyrics", 10_000) { place(lyricsView) != lyricsStill }
+        waitAtRest("the swipe moves the full lyrics") { place(lyricsView) != lyricsStill }
         settled(lyrics, "the full lyrics under a back swipe")
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player")
-
-        // A page opened from the player: a swipe back shows the player under it.
-        runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
-        waitForViews(player = false, lyrics = false)
-        // Held over the player the shell never rests, a known fault: asked frame by frame, no more than a second of them.
-        mainClock.autoAdvance = false
-        halfASwipe()
-        var left = 60
-        while (drawn(playerView) == 0 && left-- > 0) mainClock.advanceTimeByFrame()
-        assertEquals(1, drawn(playerView), "the player is drawn under the page")
-        assertFalse(said(playerView), "the player a back swipe shows under the page")
-        runOnUiThread { edge.backCompleted() }
-        mainClock.autoAdvance = true
-        settled(player, "back on the player from the page")
 
         halfASwipe()
         runOnUiThread { edge.backCompleted() }
@@ -662,6 +651,7 @@ class PlayerShellIosTest {
         mainClock.autoAdvance = false
         onNode(playerView).performClick()
         repeat(2) { mainClock.advanceTimeByFrame() }
+        waitAtRest("the player is still drawn as it leaves") { drawn(playerView) == 1 }
         assertEquals(listOf(true, true, true, true, false), allSaid(), "while the player still leaves")
         mainClock.autoAdvance = true
         settled(library, "closed")

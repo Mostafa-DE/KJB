@@ -236,7 +236,7 @@ sealed interface CopyState {
     /** Asked, and their phone has not answered yet. */
     data object Asked : CopyState
 
-    /** Not on their phone either. */
+    /** Not on their phone either, or their copy can't go. */
     data object NotHere : CopyState
 
     /** Their Not now, with Song requests from friends on Ask me on their phone (fx13). */
