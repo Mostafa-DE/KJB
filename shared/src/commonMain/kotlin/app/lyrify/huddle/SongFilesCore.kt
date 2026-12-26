@@ -425,10 +425,11 @@ class SongFiles(
     /**
      * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
      * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5). None for a song saved
-     * and deleted since ([gone]): nothing of it is being added, and its friend's copy can be asked for again.
+     * and deleted since ([gone]; a saved card a Camp holds, but one [IncomingFile.had], had its file gone when [fetch] took
+     * it): nothing of it is being added, and its friend's copy can be asked for again.
      */
     override val cards: StateFlow<Map<String, IncomingFile>> = combine(_incoming, gone) { all, gone ->
-        all.filterValues { it.stage != FileStage.SAVED || it.temporary || it.fileId !in gone }.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
+        all.filterValues { row -> row.card?.let { it.stage != FileStage.SAVED || it.had } ?: (row.stage != FileStage.SAVED || row.temporary || row.fileId !in gone) }.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
@@ -1706,7 +1707,7 @@ class SongFiles(
         }
     }
 
-    /** The library was read again: each saved song is looked for on the disk anew, so [cards] drops one deleted since. */
+    /** The library's matcher was made again (a library read, an answer, a song saved): each saved song is looked for on the disk anew, so [cards] drops one deleted since. */
     fun lookAgain() = _incoming.value.values.filter { it.stage == FileStage.SAVED }.forEach(::look)
 
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
@@ -2181,6 +2182,8 @@ class SongFiles(
         wasRead.complete(Unit)
         // A song under way says what is here on disk, whatever this write was (Grok review): the book keeps no count.
         _incoming.value = book.incoming.associate { entry -> entry.fileId to (arrivals[entry.fileId]?.takeIf { entry.stage in UNDER_WAY }?.let { entry.copy(got = maxOf(entry.got, it.count)) } ?: entry) }
+        // Saved again, a song is on its card at once, not only after its next look.
+        gone.update { ids -> ids.filterTo(HashSet()) { _incoming.value[it]?.stage == FileStage.SAVED } }
         // A saved row looked for on disk now, so [playable] has its answer when asked: a new one, or one not there last time
         // and written now (saved again, council), never on each write of another row (Grok review).
         val rows = book.incoming.mapTo(HashSet()) { it.fileId }

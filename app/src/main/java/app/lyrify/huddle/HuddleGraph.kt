@@ -134,7 +134,7 @@ object HuddleGraph {
      * This library's matcher for friends' songs ([CardMatcher.match]), one per process (fx5, item 16): made off the main
      * thread as the library is read, as KJB Downloads' saved card songs or answers change and as a friend's song file is
      * saved (fx8) ([cardMatchers]), so a sheet or page opened after the first has it on its first frame; null until then.
-     * Downloads' list is read here once.
+     * Downloads' list is read here once. With each one the saved song files are looked for anew ([SongFiles.lookAgain]).
      */
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {

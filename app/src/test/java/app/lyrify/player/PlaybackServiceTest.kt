@@ -95,9 +95,15 @@ class PlaybackServiceTest {
     private fun finished() = told.filterIsInstance<PlayEvent.Ended>().filter { it.how == PlayEnd.FINISHED }.map { it.playId to it.song.path }
 
     @Test
-    fun `a queue of one song played twice is two plays`() {
+    fun `a queue of one song played twice is two plays`() = twice(crossfade = 0)
+
+    @Test
+    fun `a queue of one song played twice with Crossfade on is two plays`() = twice(crossfade = 5)
+
+    private fun twice(crossfade: Int) {
         val lantern = silence("Paper Lantern")
         queued(lantern)
+        service.get().playbackEngine.setCrossfade(crossfade)
         player.seekTo(5_000)
         pass(500)
         assertEquals("a seek inside the song playing is no play of its own", 1 to 0, told.count { it is PlayEvent.Seeked } to told.count { it is PlayEvent.Started })
@@ -116,9 +122,11 @@ class PlaybackServiceTest {
 
     @Test
     fun `a queue of two songs played to its end is a play of each, and the first waits to be another`() {
-        val songs = listOf(silence("Paper Lantern"), silence("Tide Bell"))
+        val songs = listOf(silence("Paper Lantern", seconds = 3), silence("Tide Bell", seconds = 3))
         queued(*songs.toTypedArray())
         player.play()
+        passUntil { finished().isNotEmpty() }
+        assertEquals("finished first", songs.take(1).map { it.path }, finished().map { it.second })
         passUntil { finished().size == 2 && !player.playWhenReady }
         assertEquals(songs.map { it.path }, finished().map { it.second })
         assertEquals("started since the first", listOf(songs[1].path, songs[0].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
@@ -162,7 +170,7 @@ class PlaybackServiceTest {
         pass(500)
 
         assertEquals("said", emptyList<ExtrasSaid>(), said)
-        assertTrue("from $before to ${player.currentPosition}", player.currentPosition >= before)
+        assertTrue("from $before to ${player.currentPosition}", player.currentPosition in before until LEFT_MS)
         assertEquals("jumps the play counter heard of", 0, told.count { it is PlayEvent.Seeked })
         assertTrue("places it heard of: $told", told.filterIsInstance<PlayEvent.Position>().all { it.positionMs >= before })
         assertEquals("a place kept for it", setOf(moved.path), extras.state.value.places.keys)
