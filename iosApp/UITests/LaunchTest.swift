@@ -118,8 +118,17 @@ final class LaunchTest: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any)["Playback"].waitForExistence(timeout: 30))
         let theme = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme'")).firstMatch
         for _ in 0..<6 where !(theme.exists && theme.isHittable) { app.swipeUp() }
-        theme.tap()
         let dark = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Dark'")).firstMatch
+        // A list springing back from its end, even by its last pixel, takes the tap for itself (Compose), so the row is tapped
+        // once two looks find it in one place. Dark isn't there yet: the wait for it keeps the looks a second apart.
+        var place = CGRect.null
+        let rest = Date(timeIntervalSinceNow: 30)
+        while theme.frame != place && Date() < rest {
+            place = theme.frame
+            _ = dark.waitForExistence(timeout: 1)
+        }
+        XCTAssertEqual(theme.frame, place, "the list is at rest")
+        theme.tap()
         XCTAssertTrue(dark.waitForExistence(timeout: 30))
         dark.tap()
         let chosen = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Theme' AND label CONTAINS 'Dark'")).firstMatch
