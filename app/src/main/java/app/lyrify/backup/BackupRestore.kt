@@ -242,12 +242,13 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * `plays.db` holds with the plays. [now]: this phone's time. The log gets section names and counts only.
      */
     suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
-        // The stamps after now (the backup's phone ran ahead, or this one's clock was set back) come in from now on, one
-        // apart and in their order, so what is played here later is the later one. Never 0, which reads as never played.
+        // The stamps at or after now (the backup's phone ran ahead) come in from now on, one apart and in their order, so
+        // what is played here later is the later one. On a phone with a later stamp of its own (its clock was set back)
+        // they come in just after that one instead, still later than all it has. So never 0, which reads as never played.
         // The queues' and the books' together: an Opened file queue goes on where it or its book played last.
-        val from = now.coerceAtLeast(1)
-        val moved = (contents.queues?.queues.orEmpty().map { it.updatedAt } + contents.books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt })
-            .filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
+        fun stamps(queues: QueueBook?, books: BookState?) = queues?.queues.orEmpty().map { it.updatedAt } + books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt }
+        val from = maxOf(now, (stamps(stores.queues(), stores.books()).maxOrNull() ?: 0) + 1)
+        val moved = stamps(contents.queues, contents.books).filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
         val ready = chosen(chosen).map { it to prepare(it, moved) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
