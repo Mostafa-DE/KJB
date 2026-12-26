@@ -27,6 +27,7 @@ import android.provider.MediaStore
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
@@ -74,6 +75,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.CountDownLatch
 import kotlin.random.Random
 
 /**
@@ -744,9 +746,9 @@ class SongChangesTest {
      * Media3 posts the notification once for each change its controller hears (counted here on another controller: changes of
      * the player that wait together reach them as one, the last state in it), [more] for new buttons and
      * for a cover read late; KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
-     * shows something new ([NotificationRepost]).
+     * shows something new ([NotificationRepost]). What the player brings for the tap named [late] comes between those two.
      */
-    private fun taps(queued: Int) {
+    private fun taps(queued: Int, late: String? = null) {
         queued(queued)
         reachable()
         val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
@@ -765,7 +767,19 @@ class SongChangesTest {
             Sent.clear()
             changes = 0
             val song = marked()
+            val go = CountDownLatch(1)
+            if (what == late) {
+                val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
+                Handler((playing as ExoPlayer).playbackLooper).post { go.await() }
+            }
             act()
+            if (what == late) {
+                repeat(4) { pass(500) }
+                val before = changes
+                go.countDown()
+                // Two seconds of the phone's at most until the wait gives up: well before KJB's second post.
+                waitFor("$what: what the player held back", step = 1) { changes > before }
+            }
             repeat(20) { pass(500) }
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
@@ -785,6 +799,12 @@ class SongChangesTest {
         posts("Next", details = 2, more = 2, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
+
+    @Test
+    fun `a Play the player takes up only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Play")
+
+    @Test
+    fun `a Next whose song is ready only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Next")
 
     @Test
     fun `a Next just before KJB posts the notification for the last time has it posted twice more too`() {

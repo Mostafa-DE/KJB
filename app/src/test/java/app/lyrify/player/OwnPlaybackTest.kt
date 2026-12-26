@@ -525,6 +525,29 @@ class OwnPlaybackTest {
     }
 
     @Test
+    fun `an update that shows nothing new after the first post puts off the second one only`() = runTest {
+        var posts = 0
+        val repost = NotificationRepost(backgroundScope) { posts++ }
+        repost.posted()
+        advanceTimeBy(REPOST_QUIET_MS + 100)
+        runCurrent()
+        assertEquals("the first post", 1, posts)
+
+        // A song ready only seconds after its Next.
+        advanceTimeBy(1_000)
+        repost.posted(news = false)
+        advanceTimeBy(REPOST_AGAIN_MS - 100)
+        runCurrent()
+        assertEquals("the second post, put off", 1, posts)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals("the second post", 2, posts)
+        advanceTimeBy(10 * REPOST_AGAIN_MS)
+        runCurrent()
+        assertEquals("no third post", 2, posts)
+    }
+
+    @Test
     fun `the notification is posted once more once its updates stop and again a while later, and its own posts start no other wait`() = runTest {
         var posts = 0
         lateinit var repost: NotificationRepost
