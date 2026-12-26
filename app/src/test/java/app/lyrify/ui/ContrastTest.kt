@@ -368,9 +368,10 @@ class ContrastTest {
         // The dim under a page or a view while another goes over it.
         "AppShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         "AndroidShell.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
+        "MainViewController.kt" to Regex("drawRect\\(Color\\.Black, alpha = "),
         // The fades at a list's edges: masks (DstIn), never drawn.
-        "LyricsViews.kt" to Regex("BlendMode\\.DstIn"),
-        "PlayerScreen.kt" to Regex("BlendMode\\.DstIn"),
+        "LyricsLines.kt" to Regex("BlendMode\\.DstIn"),
+        "PlayerCover.kt" to Regex("BlendMode\\.DstIn"),
         // The switch's knob, on the outline or the coral track (the pairs test checks it).
         "Controls.kt" to Regex("val knob = if \\(checked && LocalDarkTheme\\.current\\) brand\\.onHighlight else Color\\.White"),
         // The play icon on the queue's cover shade, the same dark in both themes.

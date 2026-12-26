@@ -199,11 +199,10 @@ class CoverSwipeTest {
 
     @Test
     fun `the backdrop's cross-fade is a snap for a song whose small cover is in memory, and the shell reads them ahead`() {
-        // Compose's cross-fade, from song to song, decided as the song changes: CoversAheadDeviceTest draws both cases.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        assertTrue(player.contains("animationSpec = if (context.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null) snap() else tween("))
-        // Read ahead from the shell, the player open or not (the Now bar is not drawn under the player).
-        assertTrue(player.contains("coversAhead(it, versions)"))
+        // Compose's cross-fade, from song to song, decided as the song changes: PlayerViewTest draws both cases.
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().contains("animationSpec = if (coverPort.backdropReady(art)) snap() else tween("))
+        assertTrue(File("src/main/java/app/lyrify/ui/AndroidChrome.kt").readText().contains("fun backdropReady(art: SongArt): Boolean = LocalContext.current.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null"))
+        // Read ahead from the shell, the player open or not (the Now bar is not drawn under the player): PlayerViewTest draws it.
         assertTrue("PrewarmCover" !in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/NowBar.kt").readText())
     }
 
@@ -268,7 +267,7 @@ class CoverSwipeTest {
     fun `in a book the swipe goes by chapter, as the player's chapter buttons do`() {
         // Unit tests run in the module's folder.
         // Read with its line breaks and indents as single spaces, so the player's nesting does not matter.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().replace(Regex("\\s+"), " ")
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText().replace(Regex("\\s+"), " ")
         // Changed on purpose (lane A4): in a Camp the swipe goes where the Camp says first (steer), else as before.
         assertTrue(player.contains("steer != null -> steer(CampAction.NEXT, null) bookNow != null -> chapterStep(connection, ui, bookNow, forward = true) else -> connection.next()"))
         assertTrue(player.contains("steer != null -> steer(CampAction.PREVIOUS, null) bookNow != null -> chapterStep(connection, ui, bookNow, forward = false) else -> connection.previous()"))

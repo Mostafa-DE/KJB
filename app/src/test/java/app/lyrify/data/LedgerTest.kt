@@ -3,6 +3,7 @@ package app.lyrify.data
 import app.lyrify.lyrics.Candidate
 import app.lyrify.lyrics.LOOKUP_REV
 import app.lyrify.lyrics.LocalTrack
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
@@ -11,6 +12,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -377,6 +379,20 @@ class LedgerTest {
         var failures = 2
         assertTrue(writeWithRetries(onFailure = {}) { if (failures-- > 0) throw IOException("busy") })
         assertEquals(300L, testScheduler.currentTime)
+    }
+
+    @Test
+    fun `a ledger write that is cancelled is not tried again and is no failure`() = thrownOnAtOnce(CancellationException("gone"))
+
+    @Test
+    fun `a bug in a ledger write is not tried again and is no failure`() = thrownOnAtOnce(IllegalStateException("a bug"))
+
+    private fun thrownOnAtOnce(thrown: Exception) = runTest {
+        var writes = 0
+        val failures = mutableListOf<IOException>()
+        assertSame(thrown, runCatching { writeWithRetries(onFailure = { failures += it }) { writes++; throw thrown } }.exceptionOrNull())
+        assertEquals(1, writes)
+        assertEquals(emptyList<IOException>(), failures)
     }
 
     // Stored form

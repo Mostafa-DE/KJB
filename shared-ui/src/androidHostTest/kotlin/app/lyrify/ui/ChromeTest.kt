@@ -9,12 +9,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
@@ -22,30 +26,44 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.lyrify.audio.OutputKey
+import app.lyrify.books.Book
 import app.lyrify.books.BookStore
+import app.lyrify.books.ChapterReader
+import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.NoSongFiles
+import app.lyrify.library.Deleted
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.NoFavourites
+import app.lyrify.library.Playlist
 import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.search.NoLyricsSearch
 import app.lyrify.library.search.RecentSearches
+import app.lyrify.lyrics.LocalTrack
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.Queue
+import app.lyrify.player.Undo
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.NavSettings
@@ -57,13 +75,19 @@ import app.lyrify.sharedui.nav_downloads
 import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import java.io.File
+import java.lang.reflect.Proxy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -148,6 +172,277 @@ class ChromeTest {
         toasts.current?.dismiss()
         runCurrent()
         assertNull(toasts.current)
+    }
+
+    // Toasts: one that holds its place, as an iPhone's refused Play
+
+    private val refusal = Toast("Can't play now.", holds = true)
+
+    @Test
+    fun `a message that comes while one holds its place waits and is shown once that one has gone`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val refused = async { toasts.show(refusal) }
+            runCurrent()
+            val next = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(refused.isActive && next.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertFalse(refused.await())
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, next.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `of the messages that wait the newest is shown and the others' callers go as if replaced on screen`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val plain = async { toasts.show("Shuffle on") }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        assertFalse(plain.isActive)
+        advanceTimeBy(10_000)
+        val newest = async { toasts.show("Lyrics saved") }
+        runCurrent()
+        // Never on screen: what its Undo needs stays a message's whole time from here.
+        advanceTimeBy(5_999)
+        assertTrue(undo.isActive)
+        advanceTimeBy(2)
+        assertFalse(undo.isActive)
+        assertFalse(undo.await())
+        toasts.current?.dismiss()
+        runCurrent()
+        assertEquals("Lyrics saved", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newest.await())
+    }
+
+    @Test
+    fun `a waited message's Undo has its whole time from when it is shown`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        advanceTimeBy(6_000)
+        toasts.current?.dismiss()
+        advanceTimeBy(1_000)
+        val newer = async { toasts.show("Shuffle on") }
+        advanceTimeBy(4_900)
+        assertTrue(undo.isActive)
+        advanceTimeBy(200)
+        assertFalse(undo.isActive)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `a second refusal takes the first one's place and what waits still waits`() = runTest {
+        val toasts = ToastState()
+        val first = async { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show("Your last queue is in Recent") }
+        runCurrent()
+        val second = async { toasts.show(refusal) }
+        runCurrent()
+        assertFalse(first.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertFalse(second.isActive)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(waits.await())
+    }
+
+    @Test
+    fun `a message already up gives way to one that holds its place and comes back once with its action`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val up = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            runCurrent()
+            launch { toasts.show(refusal) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(up.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, up.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message put behind one that holds its place makes way for a newer one`() = runTest {
+        val toasts = ToastState()
+        val up = async { toasts.show("Your last queue is in Recent") }
+        runCurrent()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        assertTrue(up.isActive)
+        val newer = async { toasts.show("Your Camp is on") }
+        runCurrent()
+        assertFalse(up.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertEquals("Your Camp is on", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `a waiting message whose caller went away is never shown and the screen's end lets one go`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val gone = async { toasts.show("Tone deleted") }
+        runCurrent()
+        gone.cancel()
+        runCurrent()
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show(Toast("Saved", action = "Undo")) }
+        runCurrent()
+        toasts.end()
+        assertEquals(false, withTimeoutOrNull(1_000) { waits.await() })
+        assertNull(toasts.current)
+    }
+
+    /** On the main thread a caller goes on within the call that ends its message, so before [ToastState.end] has let the next go. */
+    @Test
+    fun `the screen's end lets the message on it and the waiting one go where callers go on at once`() {
+        val toasts = ToastState()
+        val callers = CoroutineScope(Dispatchers.Unconfined)
+        val refused = callers.async { toasts.show(refusal) }
+        val waits = callers.async { toasts.show("Your Camp is on") }
+        assertEquals(refusal, toasts.current?.toast)
+
+        toasts.end()
+
+        assertFalse(refused.isActive)
+        assertFalse(waits.isActive)
+        assertNull(toasts.current)
+    }
+
+    /** What a [ToastSlot] shows of [toasts], its clock moved by the test alone; the scope for their callers. */
+    private fun slot(toasts: ToastState): CoroutineScope {
+        lateinit var callers: CoroutineScope
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            callers = rememberCoroutineScope()
+            LyrifyTheme { Box { ToastSlot(state = toasts) } }
+        }
+        compose.waitForIdle()
+        return callers
+    }
+
+    @Test
+    fun `a message whose time ends as it fades behind a refusal comes back for its whole time, as one put behind sooner`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (shownFor in listOf(2_000L, 2_950L)) {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(shownFor)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.mainClock.advanceTimeBy(3_000)
+            assertEquals("back after $shownFor ms", "Your last queue is in Recent", toasts.current?.toast?.text)
+            compose.onNodeWithText("Your last queue is in Recent").assertExists()
+            compose.mainClock.advanceTimeBy(2_400)
+            assertTrue("its whole time after $shownFor ms", hint.isActive)
+            compose.mainClock.advanceTimeBy(600)
+            assertFalse("once after $shownFor ms", hint.isActive)
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message whose refusal goes while it still fades has its whole time again and then goes`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        val hint = callers.async { toasts.show("Your last queue is in Recent") }
+        compose.mainClock.advanceTimeBy(2_950)
+        callers.launch { toasts.show(refusal) }
+        // Past the hint's first time, within its fade.
+        compose.mainClock.advanceTimeBy(112)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        compose.mainClock.advanceTimeBy(2_800)
+        assertTrue(hint.isActive)
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(hint.isActive)
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `a message sent away as it fades behind a refusal still comes back, and its action tapped there acts`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (action in listOf(SemanticsActions.Dismiss, SemanticsActions.OnClick)) {
+            val up = callers.async { toasts.show(Toast("Song moved to trash", action = "Undo")) }
+            compose.mainClock.advanceTimeBy(1_000)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(48)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.onNodeWithText(if (action == SemanticsActions.OnClick) "Undo" else "Song moved to trash").performSemanticsAction(action)
+            compose.mainClock.advanceTimeBy(3_500)
+            if (action == SemanticsActions.OnClick) {
+                assertTrue(up.getCompleted())
+            } else {
+                assertEquals("Song moved to trash", toasts.current?.toast?.text)
+                toasts.current?.dismiss()
+                compose.mainClock.advanceTimeBy(500)
+                assertFalse(up.getCompleted())
+            }
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message swiped away as it fades behind a refusal comes back too`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        fun swiped(): Deferred<Boolean> {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithText("Your last queue is in Recent").performTouchInput { swipeRight() }
+            return hint
+        }
+        // With no refusal: how long it slides once the finger is up, till it is gone.
+        val alone = swiped()
+        var slides = 0L
+        while (alone.isActive && slides < 1_000) {
+            compose.mainClock.advanceTimeByFrame()
+            slides += 16
+        }
+        assertTrue("it slides $slides ms", slides in 64..<1_000)
+        assertNull(toasts.current)
+        compose.mainClock.advanceTimeBy(500)
+
+        swiped()
+        compose.mainClock.advanceTimeBy(slides - 48)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        callers.launch { toasts.show(refusal) }
+        // Its slide ends within its fade.
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(refusal, toasts.current?.toast)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
     }
 
     // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
@@ -268,14 +563,30 @@ class ChromeTest {
     @Test
     fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
         val toasts = ToastState()
-        val shell = Any()
-        val sheet = Any()
+        val shell = mutableStateOf(LayerPlace.TOP)
+        val recap = mutableStateOf(LayerPlace.TOP)
         toasts.register(shell)
         assertTrue(toasts.showsIn(shell))
-        toasts.register(sheet)
+        toasts.register(recap)
         assertFalse(toasts.showsIn(shell))
+        assertTrue(toasts.showsIn(recap))
+        // The player under it, brought back by Android, comes last.
+        val player = mutableStateOf(LayerPlace.COVERED)
+        toasts.register(player)
+        assertEquals("a view covers the newest", listOf(false, true, false), listOf(shell, recap, player).map(toasts::showsIn))
+        val sheet = mutableStateOf(LayerPlace.WINDOW)
+        toasts.register(sheet)
         assertTrue(toasts.showsIn(sheet))
+        val view = mutableStateOf(LayerPlace.TOP)
+        toasts.register(view)
+        assertEquals("a view opens under the sheet", listOf(false, false, false, true, false), listOf(shell, recap, player, sheet, view).map(toasts::showsIn))
+        toasts.unregister(view)
         toasts.unregister(sheet)
+        assertTrue(toasts.showsIn(recap))
+        toasts.unregister(recap)
+        player.value = LayerPlace.TOP
+        assertTrue("the view over the player closed", toasts.showsIn(player))
+        toasts.unregister(player)
         assertTrue(toasts.showsIn(shell))
         toasts.unregister(shell)
         assertFalse(toasts.showsIn(shell))
@@ -394,6 +705,23 @@ class ChromeTest {
     }
 
     @Test
+    fun `a collection's head glows with the backdrop's small cover, at its version in this process`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        try {
+            compose.setContent { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+            covers.versions.value = mapOf("/music/Wren.mp3" to 3, "/music/Auk.mp3" to 4)
+            compose.waitForIdle()
+            assertEquals("a collection's head glows with the backdrop's small cover, at its version in this process", SongArt("/music/Wren.mp3", 7, 3) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
     fun `a friend's song glows behind their card from the app's covers, asked as the backdrop at its version`() {
         val old = appCovers
         val covers = FakeCovers()
@@ -482,6 +810,30 @@ class ChromeTest {
     }
 
     @Test
+    fun `the iPhone's Settings ask whether notifications were refused, and Turn on opens KJB's notifications in the phone's settings`() {
+        // iOS's own answer and the way out of KJB end a test binary, so this wiring is read here.
+        val ui = File("src/iosMain/kotlin/app/lyrify/ui")
+        assertTrue("is Page.Settings -> { { IosSettingsScreen(it, page.section) } }" in File(ui, "MainViewController.kt").readText())
+        val settings = File(ui, "IosTools.kt").readText().substringAfter("internal fun IosSettingsScreen(").substringBefore("\n}\n")
+        assertTrue(settings, "onTurnOn: () -> Unit = ::openNoticeSettings)" in settings)
+        assertTrue(settings, "graph.noticesRefused()" in settings && "noticesUndecided" !in settings)
+        val graph = File(ui, "UiGraph.ios.kt").readText()
+        assertTrue("override suspend fun noticesRefused(): Boolean = refused(noticesStatus())" in graph)
+        assertTrue("noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine {" in graph)
+        val opens = File(ui, "AddMusic.ios.kt").readText().substringAfter("internal fun openNoticeSettings() {").substringBefore("\n}\n")
+        assertTrue(opens, "UIApplicationOpenNotificationSettingsURLString" in opens && "{ opened -> if (!opened) openSettings() }" in opens)
+    }
+
+    @Test
+    fun `the iPhone's photo picker tells the sheet it reads a photo, through the reads PhotosIosTest tests`() {
+        // A test binary has no window to open the picker over, so its one line of wiring is read here.
+        val picker = File("src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").readText().substringAfter("internal actual fun rememberPhotoPicker(").substringBefore("\n}\n")
+        assertTrue(picker, "val read = rememberPhotoReads(px, onReading, onPicked)" in picker && "PhotoPick(read)" in picker)
+        val sheet = File("src/commonMain/kotlin/app/lyrify/ui/HuddleProfile.kt").readText()
+        assertTrue("{ px, onReading, onPicked -> rememberPhotoPicker(px, onReading, onPicked) }" in sheet)
+    }
+
+    @Test
     fun `a graph provided above a screen overrides the app's, and the shared helpers read its settings`() {
         val graph = FakeGraph()
         var read: UiGraph? = null
@@ -528,6 +880,50 @@ class ChromeTest {
             assertEquals("$stores", if (stores) listOf(SongRef("/music/Kit.mp3")) else emptyList(), graph.hearts.value)
             runCatching { compose.waitUntil { heart?.first == stores } }
             assertEquals("$stores", stores, heart?.first)
+        }
+    }
+
+    @Test
+    fun `a heart that shows off after a failed read offers no Undo on a song that is a favourite already`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(true, false).forEach { readAtTheTap ->
+            val kept = FakeGraph(readable = readAtTheTap).also { it.hearts.value = listOf(kit) }
+            var reads = 0
+            val graph = object : UiGraph by kept {
+                override val favourites = object : FavouritesPort by kept.favourites {
+                    // The player's own read failed and waits for its next try.
+                    override val songs: Flow<List<SongRef>> = flow { if (reads++ == 0 || !readAtTheTap) emit(emptyList()).also { awaitCancellation() } else emitAll(kept.hearts) }
+                }
+            }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.runOnIdle {
+                assertEquals("$readAtTheTap", false, heart?.first)
+                heart?.second?.invoke()
+            }
+            compose.waitUntil("the heart is said", 5_000) { toasts.current != null }
+            assertEquals("$readAtTheTap", Toast("Added to Favourites", glyph(Glyph.FAVORITE)), toasts.current?.toast)
+            assertTrue("$readAtTheTap", kit in kept.hearts.value)
+        }
+    }
+
+    @Test
+    fun `Undo turns a song's heart back, one taken off also when nothing could be read right before`() {
+        val kit = SongRef("/music/Kit.mp3")
+        listOf(false to true, true to true, true to false).forEach { (was, readable) ->
+            val case = "a favourite $was, read $readable"
+            val graph = FakeGraph(readable = readable).also { if (was) it.hearts.value = listOf(kit) }
+            val toasts = ToastState()
+            var heart: Pair<Boolean, () -> Unit>? = null
+            compose.runOnUiThread { compose.activity.setContent { CompositionLocalProvider(LocalUiGraph provides graph, LocalToasts provides toasts) { heart = rememberHeart(kit) } } }
+            compose.waitUntil(case, 5_000) { heart?.first == was }
+            compose.runOnIdle { heart?.second?.invoke() }
+            compose.waitUntil(case, 5_000) { toasts.current != null }
+            assertEquals(case, Toast(if (was) "Removed from Favourites" else "Added to Favourites", glyph(Glyph.FAVORITE), action = "Undo"), toasts.current?.toast)
+            assertEquals(case, !was, kit in graph.hearts.value)
+            compose.runOnIdle { toasts.current?.dismiss(acted = true) }
+            compose.waitUntil(case, 5_000) { toasts.current == null && (kit in graph.hearts.value) == was }
         }
     }
 
@@ -628,15 +1024,16 @@ class ChromeTest {
         assertEquals(0.92f, pressScale(0.92f, reduced = false))
     }
 
-    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither. */
-    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false) : UiGraph {
+    /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither; with [readable] false playlists.json can't be read. */
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
             insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
-            books = false, newPlaylists = false, backupFiles = false, mediaService = false, phoneAccess = false, crashReports = false,
+            books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
+            lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false,
         )
 
         override val settings = object : SettingsStore {
@@ -645,7 +1042,9 @@ class ChromeTest {
             override suspend fun update(change: (Settings) -> Settings): Boolean = stores.also { if (it) now.value = change(now.value) }
         }
         override val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
-        override val playlists: PlaylistStore get() = error("ChromeTest shows no playlists")
+        override val playlists = Proxy.newProxyInstance(PlaylistStore::class.java.classLoader, arrayOf(PlaylistStore::class.java)) { _, method, _ ->
+            if (method.name == "stored") PlaylistsState(favouriteSongs = hearts.value).takeIf { readable } else error("ChromeTest shows no playlists")
+        } as PlaylistStore
         override val plays = NoPlays
         override val playsWritten = MutableStateFlow(0)
         override val recentSearches: RecentSearches get() = error("ChromeTest searches nothing")
@@ -665,25 +1064,25 @@ class ChromeTest {
         override val shareSheet: ShareSheet get() = error("ChromeTest shares nothing")
 
         override fun copyText(label: String, text: String): Boolean = error("ChromeTest copies nothing")
+        override fun plays(ending: String): Boolean = error("ChromeTest plays nothing")
         override val cardMatcher = MutableStateFlow<CardMatcher?>(null)
         override val songFiles = NoSongFiles
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
+        override suspend fun noticesRefused(): Boolean = false
+
+        @Composable
+        override fun rememberNoticeAsk(): () -> Unit = error("ChromeTest asks to notify of nothing")
         override val player: PlayerUiPort get() = error("ChromeTest plays nothing")
         override val extras: PlayerExtras get() = error("ChromeTest plays nothing")
         override val books: BookStore get() = error("ChromeTest reads no books")
         override val output = MutableStateFlow(OutputKey.SPEAKER)
 
-        @Composable
-        override fun rememberTrashSheets(onActed: () -> Unit): TrashSheets = error("ChromeTest trashes nothing")
+        override val songTools: SongTools? get() = error("ChromeTest opens no song sheet")
+        override val deleteSongs: (suspend (List<Song>) -> Deleted?)? get() = error("ChromeTest opens no song sheet")
 
-        @Composable
-        override fun SongSheetsSlot(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit) = error("ChromeTest opens no song sheet")
-
-        @Composable
-        override fun SelectionSlot(selection: SongSelection, list: List<Song>, loaded: Boolean, ui: LibraryUi, sheets: SongSheets, onChange: (SongSelection) -> Unit) =
-            error("ChromeTest selects nothing")
+        override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = error("ChromeTest shares nothing")
 
         @Composable
         override fun RecapCard(month: YearMonth, modifier: Modifier) = error("ChromeTest shows no recap")
@@ -692,10 +1091,55 @@ class ChromeTest {
         override fun SameNamesLine(tab: LibraryTab, library: Library, modifier: Modifier) = error("ChromeTest shows no names")
 
         @Composable
+        override fun rememberArtistEdits(library: Library, name: String): ArtistEdits = error("ChromeTest shows no artist")
+
+        override fun openAlbumCoversTags(song: Song, nav: Navigator) = error("ChromeTest shows no album")
+
+        @Composable
         override fun rememberOtherAppIcon(packageName: String, size: Dp): ImageBitmap? = error("ChromeTest shows no other app")
 
         @Composable
         override fun rememberWhyThis(ui: PlayerUi): WhyThis = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SelectableLyrics(
+            lines: List<String>,
+            style: TextStyle,
+            align: TextAlign,
+            gap: Dp,
+            padding: PaddingValues,
+            ui: PlayerUi,
+            entry: LedgerEntry?,
+            quote: MutableState<Quote?>,
+            enabled: Boolean,
+            fade: Boolean,
+            held: HeldLine?,
+            onDone: (() -> Unit)?,
+        ) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberSongLyrics(path: String, entries: Map<String, LedgerEntry>, book: Boolean?): PanelLyrics? = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun LyricsSearchSheet(track: LocalTrack, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun QuoteSheet(quote: Quote, onDismiss: () -> Unit) = error("ChromeTest shows no lyrics")
+
+        @Composable
+        override fun rememberReason(song: Song, after: Song?): String? = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun SmartShuffleCard() = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayCard(queue: Queue) = error("ChromeTest suggests nothing")
+
+        @Composable
+        override fun AutoplayMessage(ui: PlayerUi?) = error("ChromeTest suggests nothing")
 
         override suspend fun smartShuffleOneIn(): Int = error("ChromeTest shuffles nothing")
 
@@ -711,16 +1155,25 @@ class ChromeTest {
         @Composable
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
-        @Composable
-        override fun BooksTab(library: Library, padding: PaddingValues, reselect: Int, head: LibraryHead?) = error("ChromeTest shows no Library")
+        override fun readChapters(book: Book) = error("ChromeTest shows no Library")
+        override val chapterReader: ChapterReader get() = error("ChromeTest reads no books")
 
         @Composable
         override fun rememberPlaylistFileRows(): @Composable (close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
 
         @Composable
+        override fun rememberPlaylistExportRow(): @Composable (playlist: Playlist, close: () -> Unit) -> Unit = error("ChromeTest shows no Library")
+
+        @Composable
         override fun LibraryUnavailable(state: LibraryState, modifier: Modifier) = error("ChromeTest shows no Library")
 
         override fun answerDownload(song: CardSong, path: String, yes: Boolean) = error("ChromeTest answers nothing")
+
+        override fun songOpened(path: String) = error("ChromeTest opens no song")
+
+        override fun playOn(): Boolean = error("ChromeTest plays nothing")
+
+        override val outputButton: (@Composable (Modifier, Color) -> Unit)? get() = error("ChromeTest plays nothing")
     }
 
     private class FakeCovers : CoverPort {
@@ -731,6 +1184,12 @@ class ChromeTest {
         override fun Cover(model: Any, at: CoverAt, modifier: Modifier) {
             drawn += model to at
         }
+
+        @Composable
+        override fun backdropReady(art: SongArt): Boolean = false
+
+        @Composable
+        override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = error("ChromeTest plays nothing")
     }
 
     /** A phone whose accessibility timeout is [answer], given a message's own time and whether it has controls; it always has text. */

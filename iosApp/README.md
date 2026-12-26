@@ -5,6 +5,8 @@ the entitlements. The screen is Kotlin: `:shared-ui`'s `MainViewController`, lin
 Nothing here builds without a Mac: GitHub Actions builds it (`.github/workflows/ios-test.yml` and `ios.yml`), and
 lyrify-bench handoff/ios/design.md 10.1 has the pipeline.
 
+A Debug build, as Xcode runs it, has no Huddle: it names a server that does not exist (`project.yml`).
+
 ## The icon
 
 `Assets.xcassets/AppIcon.appiconset/AppIcon.png` is the Android app's launcher icon as it ships
@@ -22,12 +24,12 @@ warning, so a green run does not prove it), and the build job printed its lowest
 The sign job runs only when the repository variable `IOS_SIGNING` is `on`, so the steps below come first; without
 that gate, GitHub would make an unprotected `testflight` environment on the first run.
 
-1. Protect `main`, `ios/spike` and `ios/*`, and the `ios-*` tags.
+1. Protect `main` and `ios/spike`, and the `ios-*` tags.
 2. Make the `testflight` environment: the owner as required reviewer, deployment branches `main` and `ios/spike` and
    tags `ios-*`, then its secrets: `ASC_ISSUER_ID`, `ASC_KEY_ID`, `ASC_PRIVATE_KEY`, `IOS_CERT_PRIVATE_KEY` and
    `FIREBASE_IOS_CONFIG`.
-3. Commit `iosApp/Package.resolved` from the first build's job summary. With signing on, the build refuses to resolve
-   packages that no committed file pins.
+3. `iosApp/Package.resolved` pins the Swift packages. For another Firebase version, delete it and commit the one from the
+   next build's job summary. With signing on, the build refuses to resolve packages that no committed file pins.
 4. Check that the runner's `python3` is still 3.15 (the sign job's hash-pinned wheels are built for it).
 5. Set the repository variable `IOS_NONEXEMPT_ENCRYPTION` (and `IOS_EXPORT_COMPLIANCE_CODE` if App Store Connect gave
    one) and, last, `IOS_SIGNING=on`.

@@ -54,6 +54,7 @@ import app.lyrify.settings.Settings
 import app.lyrify.settings.SongList
 import app.lyrify.settings.SortSongs
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.add_title
 import app.lyrify.sharedui.lib_built_for_you
 import app.lyrify.sharedui.lib_new_playlist
 import app.lyrify.sharedui.lib_no_songs
@@ -66,6 +67,7 @@ import app.lyrify.sharedui.lib_queues_count
 import app.lyrify.sharedui.lib_show
 import app.lyrify.sharedui.lib_show_all
 import app.lyrify.sharedui.lib_songs
+import app.lyrify.sharedui.lib_sort
 import app.lyrify.sharedui.lib_sort_filter
 import app.lyrify.sharedui.lib_tab_hold
 import app.lyrify.sharedui.lib_your_playlists
@@ -78,6 +80,7 @@ import app.lyrify.sharedui.library_tab_playlists
 import app.lyrify.sharedui.library_tab_songs
 import app.lyrify.sharedui.menu_more
 import app.lyrify.sharedui.nav_attention
+import app.lyrify.sharedui.songs_empty_folder
 import app.lyrify.sharedui.songs_empty_title
 import app.lyrify.sharedui.songs_no_match
 import app.lyrify.sharedui.songs_title
@@ -105,7 +108,9 @@ import org.jetbrains.compose.resources.stringResource
  * Songs, Playlists, Albums, Artists, Folders and Genres, as pages that follow the finger left and right ([TabsFrame]):
  * each keeps its list and its place while another shows. Library's icon opens it on the tab it opens on
  * ([libraryOpensOn]: the first in the order, or the one chosen by holding it, "Open here first"); tapping it again there
- * goes to the top of its list. While the bar leaves Search or Tools off, their buttons sit in its top bar ([OffBarButtons]).
+ * goes to the top of its list. While the bar leaves Search or Tools off, the buttons of those the phone has sit in its top
+ * bar ([OffBarButtons]).
+ * [onAddMusic] opens Add music, from the "⋯" on every tab and from an empty library: the iPhone's, null on Android.
  * The marks are the tour's, Android's to pass: on the tabs, on each of those buttons, and on a song's row, which a tap plays.
  */
 @Composable
@@ -113,6 +118,7 @@ fun LibraryPage(
     tabsMark: Modifier = Modifier,
     barMark: (DockTab) -> Modifier = { Modifier },
     songMark: @Composable (title: String, onTap: () -> Unit) -> Modifier = { _, _ -> Modifier },
+    onAddMusic: (() -> Unit)? = null,
 ) {
     val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
@@ -124,7 +130,7 @@ fun LibraryPage(
     val head = rememberLibraryHead(ui.settings, opensOn)
     val reselect = nav.state.reselectsOf(DockTab.LIBRARY)
     val sheets = rememberSongSheets()
-    // The Playlists tab's "⋯" rows (B1).
+    // The rows only the Playlists tab's "⋯" has (B1).
     val fileRows = if (graph.features.backupFiles) graph.rememberPlaylistFileRows() else null
     val pager = rememberTabPager(tabs, tabs.indexOf(tab)) { at -> tabs.getOrNull(at)?.let { pickLibraryTabAt(nav, it, opensOn) } }
     // A kept tab that is the one Library opens on (the tour's Songs, "Open here first" on the tab shown) is forgotten,
@@ -135,7 +141,7 @@ fun LibraryPage(
     val topBar: @Composable (Boolean, GlassBackdrop) -> Unit = { under, backdrop ->
         Column {
             MainTopBar(DockTab.LIBRARY, under, backdrop, actions = {
-                if (pager.current == LibraryTab.PLAYLISTS) PlaylistsMenu(sheets, fileRows)
+                LibraryMenu(sheets, fileRows, playlists = pager.current == LibraryTab.PLAYLISTS, onAddMusic)
                 OffBarButtons(dock, barMark, nav::select)
             })
             TopBand(under, backdrop) { PagerTabs(pager, labels, tabsMark, hold) }
@@ -147,22 +153,22 @@ fun LibraryPage(
     } else {
         TabsFrame(pager, topBar) { shown ->
             when (shown) {
-                LibraryTab.SONGS -> SongsTab(ui, library, head, reselect, topBar, songMark)
+                LibraryTab.SONGS -> SongsTab(ui, library, head, reselect, topBar, songMark, onAddMusic)
+                LibraryTab.FOLDERS -> FoldersTab(ui, library, head, reselect, topBar)
                 else -> PageFrame(topBar = topBar) { padding ->
                     when (shown) {
                         LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)
                         LibraryTab.ALBUMS -> AlbumsTab(ui, library, head, padding, reselect)
                         LibraryTab.ARTISTS -> ArtistsTab(ui, library, head, padding, reselect)
-                        LibraryTab.FOLDERS -> FoldersTab(library, head, padding, reselect)
                         LibraryTab.GENRES -> GenresTab(library, head, padding, reselect)
-                        LibraryTab.BOOKS -> graph.BooksTab(library, padding, reselect, head)
-                        LibraryTab.SONGS -> Unit
+                        LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true, head)
+                        LibraryTab.SONGS, LibraryTab.FOLDERS -> Unit
                     }
                 }
             }
         }
     }
-    graph.SongSheetsSlot(sheets, ui) {}
+    SongSheetsHost(sheets, ui)
 }
 
 /**
@@ -191,16 +197,16 @@ private fun rememberLibraryHead(settings: Settings, opensOn: LibraryTab): Librar
     }.value
 }
 
-/** Whether Library shows [tab] now: the Books tab only while the library holds a book. */
-fun libraryTabShows(tab: LibraryTab, library: Library?): Boolean = tab != LibraryTab.BOOKS || library?.books?.isNotEmpty() == true
+/** Whether Library shows [tab] now: the Books tab only on a phone with [books], while the library holds one. */
+fun libraryTabShows(tab: LibraryTab, library: Library?, books: Boolean): Boolean = tab != LibraryTab.BOOKS || books && library?.books?.isNotEmpty() == true
 
 /** Library's tabs as it shows them: those shown in [settings]' order that [library] has (Books only with a book, on a phone with [books]); Songs at least. */
 fun shownLibraryTabs(settings: LibrarySettings, library: Library?, books: Boolean): List<LibraryTab> =
-    settings.tabs.filter { it.shown && (books || it.tab != LibraryTab.BOOKS) && libraryTabShows(it.tab, library) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
+    settings.tabs.filter { it.shown && libraryTabShows(it.tab, library, books) }.map { it.tab }.ifEmpty { listOf(LibraryTab.SONGS) }
 
 /**
- * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯",
- * under its own top bar. Tapping Playlists again goes to the top of the list.
+ * Playlists, the second tab, at its root: the same list as Library's Playlists tab ([PlaylistsTab]) and the same "⋯" but
+ * for Library's Add music, under its own top bar. Tapping Playlists again goes to the top of the list.
  */
 @Composable
 fun PlaylistsPage() {
@@ -212,23 +218,24 @@ fun PlaylistsPage() {
     val library = ui.library
     PageFrame(
         topBar = { under, backdrop ->
-            MainTopBar(DockTab.PLAYLISTS, under, backdrop, actions = { PlaylistsMenu(sheets, fileRows) })
+            MainTopBar(DockTab.PLAYLISTS, under, backdrop, actions = { LibraryMenu(sheets, fileRows) })
         },
     ) { padding ->
         FadeThrough(library, Modifier.fillMaxSize(), kind = { it == null }) { shown ->
             if (shown == null) graph.LibraryUnavailable(ui.state, Modifier.padding(padding)) else PlaylistsTab(ui, shown, padding, nav.state.reselectsOf(DockTab.PLAYLISTS), sheets, inLibrary = false, head = null)
         }
     }
-    graph.SongSheetsSlot(sheets, ui) {}
+    SongSheetsHost(sheets, ui)
 }
 
 /**
- * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]), so both, and Settings in
- * Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour points at them by [mark].
+ * Library's top bar buttons for Search and Tools while the bar leaves them off ([offBar]) and the phone has them, so both,
+ * and Settings in Tools, stay in reach; Tools' button carries its dot, and TalkBack hears it as on the bar. The tour
+ * points at them by [mark].
  */
 @Composable
 private fun OffBarButtons(bar: DockBar, mark: (DockTab) -> Modifier, onSelect: (DockTab) -> Unit) {
-    offBar(bar.items).forEach { tab ->
+    offBar(bar.items).filter(LocalUiGraph.current.features::offers).forEach { tab ->
         val dot = tab == DockTab.TOOLS && bar.toolsDot
         val name = dockItemName(stringResource(tab.label), if (dot) stringResource(Res.string.nav_attention) else null)
         Box(mark(tab)) {
@@ -264,29 +271,39 @@ private fun rememberOpenHereFirst(tabs: List<LibraryTab>, opensOn: LibraryTab): 
     }
 }
 
-/** The Playlists list's "⋯": New playlist, then [fileRows], Export all and Import (B1), where the phone has them. */
+/**
+ * The "⋯" over Library and Playlists: [onAddMusic]'s Add music, then over the list of [playlists] New playlist and
+ * [fileRows], Export all and Import (B1), each where the phone has it. None with no row in it.
+ */
 @Composable
-private fun PlaylistsMenu(sheets: SongSheets, fileRows: (@Composable (close: () -> Unit) -> Unit)?) {
-    val features = LocalUiGraph.current.features
-    if (!features.newPlaylists && fileRows == null) return
+private fun LibraryMenu(sheets: SongSheets, fileRows: (@Composable (close: () -> Unit) -> Unit)?, playlists: Boolean = true, onAddMusic: (() -> Unit)? = null) {
+    val newPlaylist = playlists && LocalUiGraph.current.features.newPlaylists
+    val files = fileRows?.takeIf { playlists }
+    if (!newPlaylist && files == null && onAddMusic == null) return
     var menu by remember { mutableStateOf(false) }
     Box {
         ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.menu_more), { menu = true })
         LyrifyMenu(expanded = menu, onDismiss = { menu = false }) {
-            if (features.newPlaylists) {
+            if (onAddMusic != null) {
+                MenuRow(stringResource(Res.string.add_title), glyph(Glyph.LIBRARY_MUSIC), onClick = {
+                    menu = false
+                    onAddMusic()
+                })
+            }
+            if (newPlaylist) {
                 MenuRow(stringResource(Res.string.lib_new_playlist), glyph(Glyph.PLAYLIST_ADD), onClick = {
                     menu = false
                     sheets.show(OpenSheet.NewPlaylist(emptyList()))
                 })
             }
-            fileRows?.invoke { menu = false }
+            files?.invoke { menu = false }
         }
     }
 }
 
 /** Songs: every song in the chosen order and "Show" filter, with headings; the sort and filter sheet from the chip. */
 @Composable
-private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit, songMark: @Composable (String, () -> Unit) -> Modifier) {
+private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, reselect: Int, topBar: @Composable (Boolean, GlassBackdrop) -> Unit, songMark: @Composable (String, () -> Unit) -> Modifier, onAddMusic: (() -> Unit)?) {
     val settings = ui.settings.library
     val change = rememberSettingsChange()
     val plays = rememberPlays(settings.songSort.needsPlays)
@@ -298,7 +315,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
     // dock destination or a page, or under a full-screen view (the player, Companion Now), a ledger write (one per song a
     // sweep looks up) sorts nothing, and the list it had stays until one catch-up sort as it shows again, none when
     // nothing changed meanwhile (the same inputs, told apart by identity: comparing a ledger by its entries would cost
-    // the main thread on every write while Library shows). Its focus, Back and TalkBack follow the page layer as before.
+    // the main thread on every write while Library shows). Its focus and Back follow the page layer as before, and the
+    // shell keeps it from TalkBack under a full-screen view.
     // The ledger is read only under a "Show" filter, here and not by the tab, and a write filters the library's sort
     // kept from before ([songsTab]): it sorts nothing, and leaves the list as it was unless its songs changed (area
     // council u4). That sort is made before any write is read, so a sweep's writes never restart it, and kept by what
@@ -360,7 +378,14 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         if (listed != null && songs.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 if (library.songs.isEmpty()) {
-                    EmptyState(EmptyArt.Glyph, stringResource(Res.string.songs_empty_title), rowMotion(reduced), text = stringResource(Res.string.lib_no_songs))
+                    EmptyState(
+                        EmptyArt.Glyph,
+                        stringResource(Res.string.songs_empty_title),
+                        rowMotion(reduced),
+                        text = stringResource(if (graph.features.otherPlayers) Res.string.lib_no_songs else Res.string.songs_empty_folder),
+                        action = if (onAddMusic != null) stringResource(Res.string.add_title) else null,
+                        onAction = { onAddMusic?.invoke() },
+                    )
                 } else {
                     EmptyState(
                         EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)),
@@ -378,31 +403,34 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
         }
     }
     if (sorting) {
+        val filters = graph.features.lyricsLookup
         // Counted off the main thread on each ledger write while the sheet is open, each told apart by which ledger it is.
-        val counts by produceState<Map<LyricsFilter, Int>?>(null, library) {
-            snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
+        val counts by produceState<Map<LyricsFilter, Int>?>(if (filters) null else emptyMap(), library) {
+            if (filters) snapshotFlow { Kept(ui.ledger) }.collectLatest { kept -> value = withContext(Dispatchers.Default) { filterCounts(library.songs) { kept.value.entries[it.path]?.status } } }
         }
         // Opened once counted, a few milliseconds: no chip widens as its count comes while the sheet slides in (council
         // round 3).
         val counted = counts ?: return
         SortSheet(
-            title = stringResource(Res.string.lib_sort_filter),
+            title = stringResource(if (filters) Res.string.lib_sort_filter else Res.string.lib_sort),
             options = songSorts().map { it to stringResource(it.words) },
             selected = settings.songSort,
             onSelect = { sort -> change { if (sort == it.library.songSort) it else it.copy(library = it.library.copy(songSort = sort, songReversed = false)) } },
             onDismiss = { sorting = false },
         ) {
             SortWayChips(settings.songSort.ways, settings.songReversed) { reversed -> change { it.copy(library = it.library.copy(songSort = it.library.shownWith(graph.features).songSort, songReversed = reversed)) } }
-            SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                LyricsFilter.entries.forEach { filter ->
-                    LyrifyChip(
-                        selected = settings.songFilter == filter,
-                        onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
-                        role = Role.RadioButton,
-                        count = counted[filter],
-                    ) {
-                        Text(stringResource(filter.words), maxLines = 1)
+            if (filters) {
+                SectionTitle(stringResource(Res.string.lib_show), Modifier.padding(top = 16.dp, bottom = 8.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LyricsFilter.entries.forEach { filter ->
+                        LyrifyChip(
+                            selected = settings.songFilter == filter,
+                            onClick = { change { it.copy(library = it.library.copy(songFilter = filter)) } },
+                            role = Role.RadioButton,
+                            count = counted[filter],
+                        ) {
+                            Text(stringResource(filter.words), maxLines = 1)
+                        }
                     }
                 }
             }
@@ -413,7 +441,8 @@ private fun SongsTab(ui: LibraryUi, library: Library, head: LibraryHead?, resele
 /**
  * Playlists, in Library's Playlists tab and on the Playlists tab's root: the pinned Queues row ("4 queues"), Built for
  * you (Favourites, the Weekly mix while it is on, On Repeat, Most played, Recently played, Recently added, Not played),
- * then the user's playlists by name and New playlist.
+ * then the user's playlists by name and New playlist; Queues, the mixes, the lists by plays and New playlist only where
+ * [UiFeatures] has them.
  */
 @Composable
 private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues, reselect: Int, sheets: SongSheets, inLibrary: Boolean, head: LibraryHead?) {
@@ -435,21 +464,21 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     // Counted again on each play logged and as the day turns, each over the period its list was left on.
     val written by remember(graph) { graph.playsWritten }.collectAsState()
     val today = rememberToday()
+    val features = graph.features
     // Null until read, so no row reads 0 first.
     val most by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = mostPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        if (features.playCounts) value = mostPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.MOST_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
     }
     val played by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = recentlyPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
+        if (features.playCounts) value = recentlyPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size
     }
     // Off the main thread: over all time each may be the whole library.
     val added by produceState<Int?>(null, library, ui.settings.library, today) {
         value = withContext(Dispatchers.Default) { recentlyAdded(library, sinceOf(ui.settings.library.periodOf(SongList.RECENTLY_ADDED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
     }
     val unplayed by produceState<Int?>(null, library, written, ui.settings.library, today) {
-        value = withContext(Dispatchers.Default) { notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
+        if (features.playCounts) value = withContext(Dispatchers.Default) { notPlayed(graph.plays, library, sinceOf(ui.settings.library.periodOf(SongList.NOT_PLAYED), Clock.System.now().toEpochMilliseconds(), TimeZone.currentSystemDefault())).size }
     }
-    val features = graph.features
     val weekly = if (features.suggestions && ui.settings.suggestions.weeklyMix) graph.rememberWeeklyLine(library, ui.settings.suggestions) else null
     val repeat = if (features.suggestions) graph.rememberOnRepeatLine(library) else null
     val queues by remember(playback) { playback.queues }.collectAsStateWithLifecycle()
@@ -461,7 +490,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
     ReselectToTop(reselect) { state.animateScrollToItem(0) }
     val reduced = LocalReducedMotion.current
     // New playlist comes after the playlists the strip goes by.
-    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = 1) {
+    IndexedList(rememberListIndex(playlists) { IndexKey.Name(it.first.name) }, state, padding, after = if (features.newPlaylists) 1 else 0) {
         LazyColumn(state = state, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 16.dp)) {
             val (favourites, songs) = listed ?: return@LazyColumn
             if (inLibrary) {
@@ -476,7 +505,7 @@ private fun PlaylistsTab(ui: LibraryUi, library: Library, padding: PaddingValues
                     ListHeader(count, pluralStringResource(Res.plurals.lib_noun_playlists, count), { playback.shuffle(songs.map { it.ref }, source) }, { playback.play(songs.map { it.ref }, 0, source) }, songs = songs.size)
                 }
             }
-            item(key = "queues", contentType = "row") {
+            if (features.player) item(key = "queues", contentType = "row") {
                 NavRow(stringResource(Res.string.lib_queues), queuesCount(queues)?.let { pluralStringResource(Res.plurals.lib_queues_count, it, plainNumber(it.toLong())) }, rowMotion(reduced), lead = { Tile(glyph(Glyph.QUEUES), brand.highlightContainer, brand.onHighlightContainer) }) {
                     nav.open(Page.Queues)
                 }

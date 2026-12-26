@@ -63,10 +63,12 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
@@ -110,6 +112,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -121,6 +124,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.kjb_default_cover
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -553,24 +557,28 @@ fun MenuRow(text: String, icon: Int?, onClick: () -> Unit, selected: Boolean = f
 
 // Toasts
 
-/** A short message: its text, maybe a status icon on its tone, maybe one action. */
+/** A short message: its text, maybe a status icon on its tone, maybe one action. One that [holds] its place is read out before any newer one but its like. */
 @Immutable
-data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null)
+data class Toast(val text: String, val icon: Int? = null, val tone: Tone? = null, val action: String? = null, val holds: Boolean = false)
 
 /**
- * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins. [show] replaces the message on
- * screen at once, as Android's Snackbar does: the replaced one's caller hears "no action" (its Undo goes away, its change
- * stays done), but a message with an action only at its own time ([toastMillis]), so what its Undo needs (a backup, a
- * record) is never let go sooner than had it stayed. [show] waits until its message has gone and says whether its action
- * was tapped. A message floats at the newest [ToastSlot] on screen (the shell's above the Now bar and the dock, else the
- * open sheet's or full screen's), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager],
- * stretches each message's time to the phone's accessibility timeout.
+ * KJB's messages, in place of SnackbarHostState: one at a time, and the newest wins but over one that [Toast.holds] its
+ * place. [show] replaces the message on screen at once, as Android's Snackbar does: the replaced one's caller hears "no
+ * action" (its Undo goes away, its change stays done), but a message with an action only at its own time ([toastMillis]),
+ * so what its Undo needs (a backup, a record) is never let go sooner than had it stayed. Under one that holds its place a
+ * newer one waits, the newest of them, and is shown once that has gone; the message such a one finds on screen waits the
+ * same way, and comes back for its whole time, though what its Undo needs is kept for sure only for the time it had at
+ * first. [show] waits until its message has gone and says whether its action was tapped. A message floats at the newest
+ * [ToastSlot] of an open sheet's or full screen's window, else at the newest one no view covers (the shell's above the Now
+ * bar and the dock), over the content, never moving it. [a11y], the window's [LocalAccessibilityManager], stretches each
+ * message's time to the phone's accessibility timeout.
  */
 @Stable
 class ToastState private constructor(private val live: Boolean, private val a11y: AccessibilityManager?) {
     constructor(a11y: AccessibilityManager? = null) : this(live = true, a11y)
 
-    private val slots = mutableStateListOf<Any>()
+    /** The newest last, each with where its layer lies. */
+    private val slots = mutableStateListOf<State<LayerPlace>>()
 
     /** How a message left the screen. */
     internal enum class End {
@@ -588,6 +596,9 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     class Shown internal constructor(val toast: Toast, internal val millis: Long) {
         internal val result = CompletableDeferred<End>()
 
+        /** Its time runs: on screen, or replaced while it waited. */
+        internal val begun = Job()
+
         fun dismiss(acted: Boolean = false) {
             result.complete(if (acted) End.ACTED else End.DISMISSED)
         }
@@ -596,22 +607,40 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     var current: Shown? by mutableStateOf(null)
         private set
 
+    /** The message that waits for one that [Toast.holds] its place. */
+    private var waiting: Shown? = null
+
     suspend fun show(toast: Toast): Boolean {
         if (!live || ended) return false
         val shown = Shown(toast, toastMillis(toast, a11y))
-        // The message on screen goes at once, its action with it; a late tap or timer on it changes nothing.
-        current?.result?.complete(End.REPLACED)
-        current = shown
+        val up = current
+        if (up?.toast?.holds == true && !toast.holds) {
+            waiting?.run {
+                result.complete(End.REPLACED)
+                begun.complete()
+            }
+            waiting = shown
+        } else {
+            // A message on screen that is replaced goes at once, its action with it: a late tap or timer on it changes nothing.
+            // Under one that holds its place it waits instead, and only its action, tapped as it fades, ends it ([ToastPill]).
+            if (toast.holds && up?.toast?.holds == false) waiting = up else up?.result?.complete(End.REPLACED)
+            current = shown
+            shown.begun.complete()
+        }
         return try {
             coroutineScope {
-                // Its own time, from now: replaced, a message with an action ends for its caller no sooner.
-                val due = if (toast.action != null) launch { delay(shown.millis) } else null
+                // Its own time: replaced, a message with an action ends for its caller no sooner.
+                val due = if (toast.action != null) launch { shown.begun.join(); delay(shown.millis) } else null
                 val end = shown.result.await()
                 if (end == End.REPLACED) due?.join() else due?.cancel()
                 end == End.ACTED
             }
         } finally {
-            if (current === shown) current = null
+            if (waiting === shown) waiting = null
+            if (current === shown) {
+                current = waiting?.also { it.begun.complete() }
+                waiting = null
+            }
         }
     }
 
@@ -621,22 +650,29 @@ class ToastState private constructor(private val live: Boolean, private val a11y
     var ended = false
         private set
 
-    /** The screen has gone: the message on screen ends as dismissed, and any message after drops at once. */
+    /** The screen has gone: the message on screen and the one that waits end as dismissed, and any message after drops at once. */
     internal fun end() {
         ended = true
+        // The waiting one first: a caller that goes on at once would put it on the screen.
+        waiting?.dismiss()
         current?.dismiss()
     }
 
-    internal fun register(slot: Any) {
+    internal fun register(slot: State<LayerPlace>) {
         slots += slot
     }
 
-    internal fun unregister(slot: Any) {
+    internal fun unregister(slot: State<LayerPlace>) {
         slots -= slot
     }
 
-    /** Whether [slot] shows the message: the newest slot on screen does, so one raised in an open sheet takes it. */
-    internal fun showsIn(slot: Any): Boolean = slots.lastOrNull() === slot
+    /**
+     * Whether [slot] shows the message: the newest in a window does, else the newest on top. The newest of all may be under
+     * them: the player's slot comes once its queues are read, and a Scaffold's (Settings') as it is laid out.
+     * The shell's own ([BottomChrome]) is always on top, so a message under a player with no slot yet still ends.
+     */
+    internal fun showsIn(slot: State<LayerPlace>): Boolean =
+        (slots.lastOrNull { it.value == LayerPlace.WINDOW } ?: slots.lastOrNull { it.value == LayerPlace.TOP }) === slot
 
     @HiddenFromObjC
     companion object {
@@ -690,8 +726,22 @@ fun toastMillis(toast: Toast, a11y: AccessibilityManager?): Long {
 /** Which way a message floats from its [ToastSlot]: up from it (above a dock or buttons), or down from it (under a top bar). */
 enum class ToastFloat { UP, DOWN }
 
-/** A message's pill: one line, this high (the phone test of 2026-11-11 found the old two-line card too big). */
+/** A message's pill: one line, at least this high (the phone test of 2026-11-11 found the old two-line card too big). */
 val TOAST_HEIGHT = 40.dp
+
+/** How far a sheet's message floats above the sheet's buttons, or its end. */
+internal val SHEET_TOAST_GAP = 8.dp
+
+/** Above and under the words of a message's action. */
+private val TOAST_ACTION_PADDING = 8.dp
+
+/** What a message over a sheet takes of the sheet's end, its gap too: the room a sheet leaves under its last row. */
+@Composable
+fun toastRoom(): Dp {
+    // Measured, as Android lets small words grow by a larger share than a line height given in sp.
+    val line = rememberTextMeasurer().measure(" ", MaterialTheme.typography.labelLarge).size.height
+    return maxOf(TOAST_HEIGHT, with(LocalDensity.current) { line.toDp() } + TOAST_ACTION_PADDING * 2) + SHEET_TOAST_GAP
+}
 
 /** How far the shell's message floats above the Now bar, or above the dock when nothing plays: clear of them, close to them. */
 val TOAST_GAP = 10.dp
@@ -707,9 +757,10 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * Where the app's message floats in this window. The slot takes no space: the message, a compact pill as wide as its
  * words, is drawn centred over the content, up from the slot ([ToastFloat.UP], its bottom edge the bottom of [padding]
  * above it) or down from it (the top of [padding] below it), and nothing under it moves. Each slot registers while it is
- * composed and only the newest shows the message, so one raised under an open sheet appears in the sheet. Put the slot
- * after the content it floats over, so it draws on top. A newer message replaces the one shown at once: the old one
- * fades, the new one rises in (the prototype's toastIn).
+ * composed and one alone shows the message, by where its layer lies ([LocalLayerPlace]): one raised under an open sheet
+ * appears in the sheet, and never under a view. Put the slot after the content it floats over, so it draws on top. A newer
+ * message replaces the one shown at once, unless that one [Toast.holds] its place: the old one fades, the new one rises in
+ * (the prototype's toastIn).
  */
 @Composable
 fun ToastSlot(
@@ -718,12 +769,12 @@ fun ToastSlot(
     float: ToastFloat = ToastFloat.UP,
     state: ToastState = LocalToasts.current,
 ) {
-    val key = remember { Any() }
+    val slot = rememberUpdatedState(LocalLayerPlace.current)
     DisposableEffect(state) {
-        state.register(key)
-        onDispose { state.unregister(key) }
+        state.register(slot)
+        onDispose { state.unregister(slot) }
     }
-    val shown = state.current?.takeIf { state.showsIn(key) }
+    val shown = state.current?.takeIf { state.showsIn(slot) }
     val reduced = LocalReducedMotion.current
     val density = LocalDensity.current
     val rise = with(density) { TOAST_RISE.roundToPx() }
@@ -744,7 +795,7 @@ fun ToastSlot(
         label = "toast",
         modifier = modifier.floatOver(float, gap),
     ) { message ->
-        if (message != null) ToastPill(message)
+        if (message != null) ToastPill(message, state)
     }
 }
 
@@ -761,26 +812,31 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
 
 /**
  * The ink pill, one line high: its icon, its words (ellipsised), its action; hold it to keep it, swipe it away, TalkBack
- * can dismiss it.
+ * can dismiss it. As it fades behind one that holds its place, only its action does anything, and ends it: else it comes back.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) {
+private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier = Modifier) {
     val toast = message.toast
+    val up = state.current === message
+    // Asked as it happens: the message may have been put behind since this was composed.
+    fun leave() {
+        if (state.current === message) message.dismiss()
+    }
     val chrome = LocalChromeColors.current
     // Its time stops while a finger is on it and starts again, whole, when the finger lifts, as Snackbar's does.
     var held by remember(message) { mutableStateOf(false) }
-    LaunchedEffect(message, held) {
-        if (held) return@LaunchedEffect
+    LaunchedEffect(message, held, up) {
+        if (held || !up) return@LaunchedEffect
         delay(message.millis)
-        message.dismiss()
+        leave()
     }
     val shape = CircleShape
     SwipeToDismissBox(
         state = rememberSwipeToDismissBoxState(),
         backgroundContent = {},
         modifier = modifier,
-        onDismiss = { message.dismiss() },
+        onDismiss = { leave() },
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -800,7 +856,7 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
                 .semantics(mergeDescendants = true) {
                     liveRegion = LiveRegionMode.Polite
                     dismiss {
-                        message.dismiss()
+                        leave()
                         true
                     }
                 }
@@ -809,14 +865,14 @@ private fun ToastPill(message: ToastState.Shown, modifier: Modifier = Modifier) 
         ) {
             toast.icon?.let { ToneCircle(it, toast.tone ?: Tone.NONE, size = 24.dp) }
             Text(toast.text, style = MaterialTheme.typography.bodyMedium, color = chrome.onToast, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-            // The action keeps to the pill's height; Compose still widens its touch to 48 dp.
+            // The action keeps to the pill's height; Compose widens its touch to 48 dp, but never takes a touch from a control under it.
             toast.action?.let {
                 Text(
                     it,
                     style = MaterialTheme.typography.labelLarge,
                     color = chrome.toastAction,
                     maxLines = 1,
-                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.clip(CircleShape).clickable(role = Role.Button) { message.dismiss(acted = true) }.padding(horizontal = 12.dp, vertical = TOAST_ACTION_PADDING),
                 )
             }
         }
@@ -866,7 +922,7 @@ enum class CoverAt {
     /** Anywhere else: starting on whatever size of the song's cover is already in memory. */
     ELSEWHERE,
 
-    /** Blurred behind a card or the player: a small one under its own key (`backdropRequest` in :app). */
+    /** Blurred behind a card, the player or a collection's head: a small one under its own key (`backdropRequest` in :app). */
     BACKDROP,
 }
 
@@ -879,6 +935,17 @@ interface CoverPort {
     /** [model]'s cover (a [SongArt] at its version, or a bitmap) filling [modifier], cropped, over the default cover; nothing while it loads or when there is none. */
     @Composable
     fun Cover(model: Any, at: CoverAt, modifier: Modifier)
+
+    /** Whether [art]'s small cover ([CoverAt.BACKDROP]) is in memory now, so the player's glow shows it at once ([Backdrop]). */
+    @Composable
+    fun backdropReady(art: SongArt): Boolean
+
+    /**
+     * Reads [covers] into memory one at a time, in their order, as the player ([playerPx]), the Now bar ([barPx]) and the
+     * glow will ask for them, so a skip draws its cover in its first frame ([rememberOwnNow]).
+     */
+    @Composable
+    fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int)
 }
 
 /**

@@ -1,26 +1,41 @@
 package app.lyrify.ui
 
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /** A LyrifySheet on the iPhone: it opens with its handle; a button or a swipe down puts it away (u-plan.md, U1e). A friend's postcard (U2c). */
 @OptIn(ExperimentalTestApi::class)
@@ -70,18 +85,220 @@ class ComponentsIosTest {
         onNodeWithTag(SHEET_HANDLE_TAG).assertDoesNotExist()
     }
 
+    // In dp. Past 56 dp Material closes at any speed over 0, a rounding remainder too: only the flicks, 60 and 47 less the
+    // slop (10 on an iPhone), need a true one.
+    private val pulls = listOf(
+        Triple("190 dp at 500 a second, short of half its height", List(24) { 8 }, true),
+        Triple("a quick flick of 60 dp", List(6) { 10 }, true),
+        Triple("a flick that starts gently", GENTLE_FLICK, true),
+        Triple("a slow pull of 50 dp", List(50) { 1 }, false),
+        Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
+    )
+
+    /** A sheet pulled by its [grip] closes at those of [pulls] that should close it, and at no other. */
+    private fun ComposeUiTest.closesByThePulls(grip: () -> SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset) {
+        var open by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open) LyrifySheet(onDismiss = { open = false }) { BasicText("Notes", Modifier.height(400.dp)) }
+                }
+            }
+        }
+        val closed = pulls.associate { (pull, moves) ->
+            open = true
+            waitForIdle()
+            pullBy(grip(), from, moves.map { it * density.density })
+            pull to !open
+        }
+        assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
+    }
+
+    @Test
+    fun `a sheet still asked for takes one dismissal and comes back and stays while it works`() = runComposeUiTest {
+        var away = 0
+        var busy by mutableStateOf(false)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
+            }
+        }
+        fun top() = onNodeWithText("Notes").getUnclippedBoundsInRoot().top
+        fun work(on: Boolean) {
+            busy = on
+            // While nothing moves, the clock alone doesn't tell the sheet.
+            waitForIdle()
+            mainClock.advanceTimeBy(100)
+        }
+        waitForIdle()
+        mainClock.autoAdvance = false
+        onNodeWithTag(SHEET_HANDLE_TAG).performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        // Material's scrim still takes the tap.
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(200)
+        assertEquals(1, away)
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+
+        work(true)
+        onNodeWithText("Notes").performTouchInput { swipeDown(startY = centerY, endY = centerY + 2_000f) }
+        // Short of the second after which one that left would be back.
+        mainClock.advanceTimeBy(750)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
+
+        // Work that begins as it slides away.
+        work(false)
+        val rest = top()
+        onNodeWithContentDescription("Close sheet").performClick()
+        var frames = 0
+        while (top() <= rest && frames++ < 10) mainClock.advanceTimeByFrame()
+        // Just off its place and in sight: still moving, so its next frame tells the sheet.
+        assertTrue(top() > rest)
+        onNodeWithText("Notes").assertIsDisplayed()
+        busy = true
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        mainClock.advanceTimeBy(2_000)
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(1, away)
+        work(false)
+        onNodeWithContentDescription("Close sheet").performClick()
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Notes").assertIsNotDisplayed()
+        assertEquals(2, away)
+        mainClock.autoAdvance = true
+    }
+
+    @Test
+    fun `a tap before a sheet has been in sight answers nothing and it still comes up`() = runComposeUiTest {
+        var away = 0
+        mainClock.autoAdvance = false
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
+            }
+        }
+        // A click takes a frame itself, and could end on a card in sight.
+        untilInSight {
+            assertEquals(0, away)
+            onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        }
+        mainClock.advanceTimeBy(700)
+        assertEquals(0, away)
+        onNodeWithText("Notes").assertIsDisplayed()
+    }
+
+    @Test
+    fun `a sheet pulled by its content goes by the finger's way and speed as on Android`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithText("Notes") }) { topCenter + Offset(0f, 20.dp.toPx()) }
+    }
+
+    @Test
+    fun `a sheet pulled by its handle goes by them too`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }) { center }
+    }
+
+    @Test
+    fun `a sheet pulled beside its handle goes by them too`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }) { center - Offset(100.dp.toPx(), 0f) }
+    }
+
+    @Test
+    fun `a sheet at work pulled by its strip follows the finger and goes back up unanswered`() = runComposeUiTest {
+        var away = 0
+        var busy by mutableStateOf(true)
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes", Modifier.height(400.dp)) } }
+            }
+        }
+        waitForIdle()
+        val notes = onNodeWithText("Notes")
+        fun top() = notes.getUnclippedBoundsInRoot().top
+        val rest = top()
+        // At work it has no handle to find: the strip's middle is 13 dp over the content.
+        val strip: TouchInjectionScope.() -> Offset = { topCenter - Offset(0f, 13.dp.toPx()) }
+        val closing = pulls.filter { (_, _, closes) -> closes }
+        val seen = closing.associate { (pull, moves) ->
+            var held = rest
+            pullBy(notes, strip, moves.map { it * density.density }) { held = top() }
+            pull to listOf(held - rest > 20.dp, top() - rest < 1.dp, away == 0)
+        }
+        assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "followed the finger, back up, unanswered")
+
+        // The work ends under a finger that then holds still: short of half and with no speed, it goes back up as any sheet
+        // does, and the next pull puts it away.
+        val pull = closing.first().second.map { it * density.density }
+        pullBy(notes, strip, pull) {
+            busy = false
+            waitForIdle()
+            mainClock.advanceTimeBy(100)
+        }
+        assertEquals(true to 0, (top() - rest < 1.dp) to away)
+        pullBy(notes, strip, pull)
+        assertEquals(1, away)
+    }
+
     @Test
     fun `a friend's postcard draws on the iPhone in the colour Android gives them`() = runComposeUiTest {
         // A friend's colour is from their id's hash, the JVM's on both phones: "out-f1"'s is below zero.
         assertEquals(FriendColors[5], friendColor("f1"))
         assertEquals(FriendColors[4], friendColor("out-f1"))
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
+        val graph = object : UiGraph by IosUiGraph {
+            override val songFiles = NoSongFiles
+        }
         setContent {
-            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph) {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) {
                 LyrifyTheme { KeptPostcard(Received("m1", "f1", 5, Card(CardKind.SONG, listOf(lantern))), "Wren", friendColor("f1"), matcher = null, tilt = 0f, onOpen = {}, onPlay = {}) }
             }
         }
         onNodeWithText("From Wren").assertExists()
         onNodeWithText("NEW").assertExists()
     }
+}
+
+/**
+ * A flick's moves in dp, 47 in all: over 40 ms short of the touch slop, over 100 till the lift and quick at the end. It
+ * guards against a speed lost at the slop (two of Compose's drag settings off), not against a finger misread inside what
+ * follows it: there its moves before the slop read enough.
+ */
+internal val GENTLE_FLICK = listOf(1, 1, 2, 3, 4, 6, 8, 10, 12)
+
+/** Does [act] at every frame until a rising sheet's card, whose top edge is 9 dp over its handle, is on the screen. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.untilInSight(act: () -> Unit) {
+    var times = 0
+    while (times < 60 && onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top - 9.dp >= onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom) {
+        act()
+        mainClock.advanceTimeByFrame()
+        times++
+    }
+    assertTrue(times in 1..59, "$times times before it was in sight")
+}
+
+/**
+ * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
+ * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first. [held] runs before
+ * the lift.
+ */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), held: () -> Unit = {}) {
+    mainClock.autoAdvance = false
+    try {
+        node.performTouchInput { down(from()) }
+        moves.forEach { move ->
+            node.performTouchInput { moveBy(way * move) }
+            waitForIdle()
+        }
+        held()
+        // Not in the finally: with the sheet already gone it would throw over what failed first.
+        node.performTouchInput { up() }
+    } finally {
+        mainClock.autoAdvance = true
+    }
+    waitForIdle()
 }

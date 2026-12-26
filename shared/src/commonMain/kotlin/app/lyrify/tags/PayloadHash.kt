@@ -80,6 +80,61 @@ object PayloadHash {
     internal fun slice(name: String, open: () -> PayloadFile, bytes: Long): PayloadSlice? =
         read(name, open, bytes)?.let { PayloadSlice(it.payload.format, it.payload.sha256, it.whole) }
 
+    /**
+     * What tells the WAV, AIFF or raw AAC song named [name] that [open] opens from others by its format and its sound alone,
+     * whatever its tags, for the iPhone's import. Never part of [of]: that would change the keys both phones share
+     * (ContentKeys) and let the tag writer change these files. Null for another format, a file that is not well formed or one
+     * that cannot be read; [active] as for [of].
+     */
+    internal fun sound(name: String, open: () -> PayloadFile, active: () -> Unit = {}): String? {
+        val extension = name.substringAfterLast('.', "").lowercase().takeIf { it in setOf("wav", "aif", "aiff", "aac") } ?: return null
+        return try {
+            open().use { handle ->
+                val file = Reader(handle, active)
+                when (extension) {
+                    "wav" -> chunks(file, setOf("RIFFWAVE"), mapOf("fmt " to 0, "data" to 0), little = true)
+                    "aac" -> {
+                        val start = id3v2End(file, 0)
+                        val sync = file.read(start, 2)
+                        // An ADTS frame starts like an MPEG one, with layer 0.
+                        if (sync[0] != 0xFF.toByte() || sync[1].toInt() and 0xF6 != 0xF0) throw Malformed()
+                        file.hash(start, apeStart(file, start, id3v1Start(file, start)))
+                    }
+                    // The sound comes after its offset and block size.
+                    else -> chunks(file, setOf("FORMAIFF", "FORMAIFC"), mapOf("COMM" to 0, "SSND" to 8), little = false)
+                }
+            }
+        } catch (_: IOException) {
+            null // safe: every byte is read then, and that read tells the error
+        } catch (_: Malformed) {
+            null
+        }
+    }
+
+    /**
+     * The first chunk of each name in [sound], with its name and length, in the file's order. Malformed without them all, as none
+     * of [forms], or with no more in one than the bytes [sound] says come first: a recorder that was cut off leaves a length of 0.
+     */
+    private fun chunks(file: Reader, forms: Set<String>, sound: Map<String, Int>, little: Boolean): String {
+        if ((file.read(0, 4) + file.read(8, 4)).decodeToString() !in forms) throw Malformed()
+        val digest = sha256()
+        val left = sound.toMutableMap()
+        var at = 12L
+        while (left.isNotEmpty()) {
+            val head = file.read(at, 8)
+            val body = at + 8
+            val size = Buffer().write(head, 4, Int.SIZE_BYTES).run { if (little) readIntLe() else readInt() }.toLong() and 0xFFFFFFFFL
+            if (body + size > file.size) throw Malformed()
+            left.remove(head.decodeToString(0, 4))?.let { first ->
+                if (size <= first) throw Malformed()
+                digest.update(head, 0, head.size)
+                file.digest(digest, body, body + size)
+            }
+            at = body + size + size % 2
+        }
+        return digest.hex()
+    }
+
     /** A payload hashed up to a limit: [whole] when the limit left nothing out. */
     private class Read(val payload: Payload, val whole: Boolean)
 
@@ -150,8 +205,8 @@ object PayloadHash {
     /** SHA-256 (hex) of every byte of the file at [path]. */
     fun fileSha256(path: Path): String = fileHash(path).second
 
-    /** The file at [path] as the iPhone reads it, through Okio. */
-    private fun handle(path: Path): PayloadFile = FileSystem.SYSTEM.openReadOnly(path).let { handle ->
+    /** The file at [path] in [files] as the iPhone reads it, through Okio. */
+    internal fun handle(path: Path, files: FileSystem = FileSystem.SYSTEM): PayloadFile = files.openReadOnly(path).let { handle ->
         object : PayloadFile {
             override fun size(): Long = handle.size()
 
@@ -412,7 +467,8 @@ object PayloadHash {
             var done = 0
             while (done < length) {
                 val read = handle.read(at + done, bytes, done, length - done)
-                if (read < 0) throw Malformed()
+                // A read of nothing would be asked for again forever.
+                if (read <= 0) throw Malformed()
                 done += read
             }
             return bytes
@@ -424,7 +480,7 @@ object PayloadHash {
             while (at < to) {
                 active()
                 val read = handle.read(at, bytes, 0, minOf(BUFFER_BYTES.toLong(), to - at).toInt())
-                if (read < 0) throw Malformed()
+                if (read <= 0) throw Malformed()
                 digest.update(bytes, 0, read)
                 at += read
             }
@@ -484,11 +540,12 @@ object PayloadHash {
 
 /**
  * One open song file, read by position for [PayloadHash]: Okio's FileHandle on the iPhone, a FileChannel on Android, whose
- * file names may hold a `\` that an okio.Path reads as a separator (A6b council r1).
+ * file names may hold a `\` that an okio.Path reads as a separator (A6b council r1). Okio 3.18.2's JVM FileHandle also
+ * writes over what it read after a short read, so Android never opens one (AndroidFileHandleTest).
  */
 internal interface PayloadFile : Closeable {
     fun size(): Long
 
-    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. */
+    /** Up to [length] bytes from [at] into [into] at [offset]: how many it read, or -1 at the end of the file. 0 reads as a broken file, as it would be asked again forever. */
     fun read(at: Long, into: ByteArray, offset: Int, length: Int): Int
 }

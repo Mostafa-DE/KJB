@@ -1,6 +1,6 @@
 package app.lyrify.library.search
 
-import app.lyrify.data.STARTED_OVER_SUFFIX
+import app.lyrify.data.StartedOver
 import app.lyrify.data.writeSynced
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -82,10 +82,20 @@ interface RecentSearchesFile {
 
     /** False when they could not be written; the file before stays then. */
     fun save(searches: List<String>): Boolean
+
+    companion object {
+        /** The file's started-over note, beside it: a backup leaves the searches out while it is there. */
+        const val NOTE: String = "search-history"
+    }
 }
 
-/** The iPhone's [RecentSearchesFile], over Okio: what Android's RecentSearchesStore does, its started-over note beside the file too. */
-internal class OkioRecentSearches(private val fileSystem: FileSystem, private val file: Path, private val log: (String) -> Unit) : RecentSearchesFile {
+/**
+ * The iPhone's [RecentSearchesFile], over Okio: what Android's RecentSearchesStore does. [at] is asked where the file is
+ * on the first read or write, on its thread: [RecentSearches] reads and writes off the main thread.
+ */
+internal class OkioRecentSearches(private val fileSystem: FileSystem, at: () -> Path, private val log: (String) -> Unit) : RecentSearchesFile {
+    private val file: Path by lazy(at)
+
     @Volatile
     override var readable: Boolean = false
         private set
@@ -101,7 +111,7 @@ internal class OkioRecentSearches(private val fileSystem: FileSystem, private va
         }
         val searches = RecentSearchesJson.decode(text) ?: return emptyList<String>().also {
             try {
-                writeSynced(fileSystem, checkNotNull(file.parent) / "search-history$STARTED_OVER_SUFFIX", ByteArray(0))
+                StartedOver(fileSystem, checkNotNull(file.parent), RecentSearchesFile.NOTE).mark()
                 log("recent searches: stored file unreadable (${text.length} chars), starting over")
                 save(emptyList())
             } catch (e: IOException) {
@@ -121,6 +131,11 @@ internal class OkioRecentSearches(private val fileSystem: FileSystem, private va
             readable = true
             true
         } catch (e: IOException) {
+            try {
+                fileSystem.delete(aside, mustExist = false)
+            } catch (_: IOException) {
+                // safe: the write already failed and is logged below; a leftover is written over next time
+            }
             log("recent searches: not written (${e::class.simpleName})")
             false
         }

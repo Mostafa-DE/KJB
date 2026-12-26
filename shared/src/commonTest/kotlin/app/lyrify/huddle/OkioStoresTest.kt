@@ -7,7 +7,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -16,6 +18,9 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.FileHandle
 import okio.FileMetadata
 import okio.FileSystem
 import okio.ForwardingFileSystem
@@ -28,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -59,6 +65,22 @@ class OkioStoresTest {
         override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
     }
 
+    /** A phone with no room left while [full]: its files open, and no write to them works, or only the flush says so ([atFlush]). */
+    private inner class Full(var full: Boolean = true, private val atFlush: Boolean = false) : ForwardingFileSystem(files) {
+        override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+            val handle = super.openReadWrite(file, mustCreate, mustExist)
+            return object : FileHandle(handle.readWrite) {
+                override fun protectedRead(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) = handle.read(fileOffset, array, arrayOffset, byteCount)
+                override fun protectedWrite(fileOffset: Long, array: ByteArray, arrayOffset: Int, byteCount: Int) =
+                    if (full && !atFlush) throw IOException("no room") else handle.write(fileOffset, array, arrayOffset, byteCount)
+                override fun protectedFlush() = if (full && atFlush) throw IOException("no room") else handle.flush()
+                override fun protectedResize(size: Long) = handle.resize(size)
+                override fun protectedSize() = handle.size()
+                override fun protectedClose() = handle.close()
+            }
+        }
+    }
+
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
         files.write(path) { writeUtf8(text) }
@@ -83,7 +105,7 @@ class OkioStoresTest {
         val newer = """{"schemaVersion":99,"name":"Kit"}"""
         write(file, newer)
         val store = store()
-        assertEquals(HuddleState(), store.state.first())
+        assertEquals(HuddleState(standIn = true), store.state.first())
         // So a backup leaves Huddle out rather than keep an empty one (Android's HuddleFiles.readable).
         assertFalse(store.readable)
         assertEquals(newer, files.read(file) { readUtf8() })
@@ -122,6 +144,7 @@ class OkioStoresTest {
         assertEquals(4, logged.count { it.startsWith("huddle not written: ") })
     }
 
+    /** What catches a sync at DataStore's flush: the file is not whole yet then. The failed writes below pass with one. */
     @Test
     fun `each write of huddle_json is on storage before it takes the old one's place`() = runBlocking {
         val did = MutableStateFlow<List<String>>(emptyList())
@@ -136,14 +159,111 @@ class OkioStoresTest {
         assertEquals(listOf("sync huddle.json.tmp ${HuddleJson.encode(wren)}", "move huddle.json.tmp huddle.json"), did.value)
     }
 
+    /** DataStore's memory is what the first() after the failed change reads. */
     @Test
-    fun `a write of huddle_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of huddle_json that cannot be put on storage is a failed one and the file and the state before stay`() = runBlocking {
         write(file, HuddleJson.encode(wren.copy(name = "Auk")))
         val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        assertEquals(wren.copy(name = "Auk"), store.state.first())
         assertFalse(store.change { wren })
+        assertEquals(wren.copy(name = "Auk"), store.state.first())
         assertEquals(4, logged.count { it == "huddle not written: IOException" })
         assertEquals(HuddleJson.encode(wren.copy(name = "Auk")), files.read(file) { readUtf8() })
         assertEquals(listOf("huddle.json"), files.list(checkNotNull(file.parent)).map { it.name })
+    }
+
+    @Test
+    fun `a first huddle_json that cannot be put on storage is a failed write and leaves no file`() = runBlocking {
+        val store = store(sync = { throw IOException("not synced") })
+        assertFalse(store.change { wren })
+        assertEquals(HuddleState(), store.state.first())
+        assertEquals(emptyList(), files.list(checkNotNull(file.parent)))
+    }
+
+    @Test
+    fun `what waits for huddle_json to be read goes on once the phone was unlocked and not before`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val phone = Locked()
+        val store = store(fileSystem = phone)
+        val waits = launch(Dispatchers.Default) { store.untilRead() }
+        assertEquals(HuddleState(standIn = true), store.state.first())
+        assertNull(withTimeoutOrNull(300) { waits.join() }, "still locked")
+        phone.locked = false
+        withTimeout(10_000) { waits.join() }
+        assertEquals(wren, store.state.first())
+    }
+
+    /** Holds what a start over does to the file. It passes with the sync at the move too, so it does not prove the close. */
+    @Test
+    fun `starting over from an unreadable huddle_json leaves it until the new one is on storage`() = runTest {
+        write(file, "not huddle")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(HuddleState(standIn = true), store.state.first())
+        assertFalse(store.readable)
+        assertEquals("not huddle", files.read(file) { readUtf8() })
+
+        full = false
+        assertEquals(HuddleState(), store.state.first())
+        assertTrue(store.readable)
+        assertEquals(HuddleJson.encode(HuddleState()), files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun `a change while an unreadable huddle_json cannot be started over gives false and never throws`() = runTest {
+        write(file, "not huddle")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(false), runCatching { store.change { wren } })
+        assertEquals(4, logged.count { it.startsWith("huddle not written: ") })
+        assertEquals("not huddle", files.read(file) { readUtf8() })
+
+        full = false
+        assertTrue(store.change { wren })
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+    }
+
+    @Test
+    fun `a huddle_json with no room for all of it is not synced and the next whole one is`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val phone = Full()
+        val synced = MutableStateFlow(0)
+        val store = store(fileSystem = phone, sync = { synced.update { it + 1 } })
+        assertFalse(store.change { it.copy(name = "Auk") })
+        assertEquals(0, synced.value)
+        assertEquals(wren, store.state.first())
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+
+        phone.full = false
+        assertTrue(store.change { it.copy(name = "Kit") })
+        assertEquals(1, synced.value)
+    }
+
+    @Test
+    fun `a huddle_json whose flush fails is a failed write and is not synced either`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        val synced = MutableStateFlow(0)
+        val store = store(fileSystem = Full(atFlush = true), sync = { synced.update { it + 1 } })
+        assertFalse(store.change { it.copy(name = "Auk") })
+        assertEquals(0, synced.value)
+        assertEquals(wren, store.state.first())
+        assertEquals(HuddleJson.encode(wren), files.read(file) { readUtf8() })
+    }
+
+    /** What a screen gets. It may miss a state shown for a moment only; the first() above does not. */
+    @Test
+    fun `an open screen never shows a change that could not be put on storage and shows the next one that could`() = runBlocking {
+        write(file, HuddleJson.encode(wren))
+        var full = true
+        val store = store(sync = { if (full) throw IOException("not synced") })
+        val shown = MutableStateFlow<List<String?>>(emptyList())
+        scope.launch { store.state.collect { state -> shown.update { it + state.name } } }
+        withTimeout(10_000) { shown.first { it.isNotEmpty() } }
+        assertFalse(store.change { it.copy(name = "Auk") })
+        full = false
+        assertTrue(store.change { it.copy(name = "Kit") })
+        withTimeout(10_000) { shown.first { "Kit" in it } }
+        assertEquals(listOf("Wren", "Kit"), shown.value.distinct())
     }
 
     @Test
@@ -154,7 +274,7 @@ class OkioStoresTest {
         val shown = mutableListOf<HuddleState>()
         backgroundScope.launch { store.state.toList(shown) }
         advanceTimeBy(8_000)
-        assertEquals(listOf(HuddleState()), shown)
+        assertEquals(listOf(HuddleState(standIn = true)), shown)
         assertFalse(store.readable)
         assertEquals(listOf("huddle unreadable: IOException"), logged)
 
@@ -163,8 +283,20 @@ class OkioStoresTest {
         assertEquals(wren, store.state.first())
         runCurrent()
         assertEquals(8_000, currentTime)
-        assertEquals(listOf(HuddleState(), wren), shown)
+        assertEquals(listOf(HuddleState(standIn = true), wren), shown)
         assertTrue(store.readable)
+    }
+
+    @Test
+    fun `a Huddle that is really empty comes after the one standing in for it also where equal ones are told once`() = runTest {
+        write(file, HuddleJson.encode(HuddleState()))
+        val phone = Locked()
+        val shown = store(scope = backgroundScope, fileSystem = phone).state.stateIn(backgroundScope, SharingStarted.Eagerly, null)
+        runCurrent()
+        assertEquals(HuddleState(standIn = true), shown.value)
+        phone.locked = false
+        advanceTimeBy(1_001)
+        assertEquals(HuddleState(), shown.value)
     }
 
     @Test
@@ -184,7 +316,7 @@ class OkioStoresTest {
         assertTrue(store.change { it.also(changed::add).copy(push = "token-wren") })
         assertEquals(listOf(wren), changed.distinct())
         runCurrent()
-        assertEquals(listOf(HuddleState(), wren.copy(push = "token-wren")), shown)
+        assertEquals(listOf(HuddleState(standIn = true), wren.copy(push = "token-wren")), shown)
         assertEquals(HuddleJson.encode(wren.copy(push = "token-wren")), files.read(file) { readUtf8() })
     }
 

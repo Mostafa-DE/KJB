@@ -165,6 +165,38 @@ class OkioSettingsFilesTest {
     }
 
     @Test
+    fun `the iPhone's setup reads nothing while settings_json cannot be read and then the kept settings once it can`() = runTest {
+        // U1g: the defaults standing in must not show Welcome to someone who finished it.
+        write(file, ANDROID_SETTINGS)
+        val locked = Locked { IOException("not permitted") }
+        val read = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, fileSystem = locked)
+        backgroundScope.launch { store.read.toList(read) }
+        advanceTimeBy(10_000)
+        assertEquals(emptyList(), read)
+
+        locked.refuses = null
+        advanceTimeBy(30_000)
+        assertEquals(listOf(SettingsJson.decode(ANDROID_SETTINGS)), read)
+    }
+
+    @Test
+    fun `what settings_json holds is there at once for the first frame and nothing where the store has to say`() {
+        val locked = Locked { IOException("not permitted") }
+        val store = store(fileSystem = locked)
+        assertEquals(null, store.now(), "it can't be read")
+        locked.refuses = null
+        assertEquals(null, store.now(), "there is none")
+        write(file, "not settings")
+        assertEquals(null, store.now(), "it is not settings")
+        // Only the store copies it aside and starts over.
+        assertEquals("not settings" to setOf("datastore"), read(file) to names())
+        write(file, ANDROID_SETTINGS)
+        assertEquals(SettingsJson.decode(ANDROID_SETTINGS), store.now())
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
     fun `a change made as soon as settings_json can be read shows at once on a screen still waiting to read it`() = runTest {
         write(file, ANDROID_SETTINGS)
         val locked = Locked { IOException("not permitted") }
@@ -187,6 +219,7 @@ class OkioSettingsFilesTest {
         assertEquals(emptyList(), logged)
     }
 
+    /** What catches a sync at DataStore's flush: the file is not whole yet then. */
     @Test
     fun `each write of settings_json is on storage before it takes the old one's place`() = runBlocking {
         val did = MutableStateFlow<List<String>>(emptyList())
@@ -201,14 +234,64 @@ class OkioSettingsFilesTest {
         assertEquals(listOf("sync settings.json.tmp ${SettingsJson.encode(asked(Settings()))}", "move settings.json.tmp settings.json"), did.value)
     }
 
+    /** DataStore's memory is what the second first() reads. */
     @Test
-    fun `a write of settings_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of settings_json that cannot be put on storage is a failed one and the file and the settings before stay`() = runBlocking {
         write(file, ANDROID_SETTINGS)
         val store = store(fileSystem = files, sync = { throw IOException("not synced") })
+        val before = store.settings.first()
         assertFalse(store.update { asked(Settings()) })
+        assertEquals(before, store.settings.first())
         assertEquals(4, logged.count { it == "settings not written: IOException" })
         assertEquals(ANDROID_SETTINGS, files.read(file) { readUtf8() })
         assertEquals(listOf("settings.json"), files.list(checkNotNull(file.parent)).map { it.name })
+    }
+
+    @Test
+    fun `an unreadable settings_json that cannot be started over yet stays while the defaults stand in`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(Settings()), runCatching { store.settings.first() })
+        assertEquals("not settings", read(file))
+
+        full = false
+        assertEquals(Settings(), store.settings.first())
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+    }
+
+    @Test
+    fun `a screen open while an unreadable settings_json cannot be started over shows the defaults and then the store once it can`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val shown = mutableListOf<Settings>()
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        backgroundScope.launch { store.settings.toList(shown) }
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings()), shown)
+        assertEquals("not settings", read(file))
+
+        full = false
+        advanceTimeBy(2_000)
+        assertEquals(listOf(Settings(), Settings()), shown)
+        assertEquals(SettingsJson.encode(Settings()), read(file))
+        assertTrue(store.update(::asked))
+        runCurrent()
+        assertEquals(listOf(Settings(), Settings(), asked(Settings())), shown)
+    }
+
+    @Test
+    fun `a change while an unreadable settings_json cannot be started over gives false and never throws`() = runTest {
+        write(file, "not settings")
+        var full = true
+        val store = store(scope = backgroundScope, sync = { if (full) throw IOException("not synced") })
+        assertEquals(Result.success(false), runCatching { store.update(::asked) })
+        assertEquals(4, logged.count { it.startsWith("settings not written: ") })
+        assertEquals("not settings", read(file))
+
+        full = false
+        assertTrue(store.update(::asked))
+        assertEquals(SettingsJson.encode(asked(Settings())), read(file))
     }
 
     @Test
@@ -307,6 +390,19 @@ class OkioSettingsFilesTest {
     fun `a settings_json that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
         write(folder / "taken", "a file where the folder should be")
         assertFalse(store(folder / "taken" / "settings.json").update(::asked))
+        assertEquals(4, logged.count { it.startsWith("settings not written: ") })
+    }
+
+    @Test
+    fun `a change that leaves the settings as they are writes no file so one that cannot be written does not fail it`() = runBlocking {
+        write(file, SettingsJson.encode(asked(Settings())))
+        val unwritable = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle = throw IOException("made up")
+        }
+        val store = store(fileSystem = unwritable)
+        assertTrue(store.update { it.copy() })
+        assertEquals(emptyList(), logged)
+        assertFalse(store.update { Settings() })
         assertEquals(4, logged.count { it.startsWith("settings not written: ") })
     }
 

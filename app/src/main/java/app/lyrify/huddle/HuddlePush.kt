@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.widget.Toast
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -32,16 +33,12 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.util.concurrent.atomic.AtomicInteger
@@ -50,32 +47,12 @@ import kotlin.coroutines.resume
 /** One of Huddle's notification channels: its [id], its name ([title], a string) and how it alerts ([importance]). */
 data class PushChannel(val id: String, val title: Int, val importance: Int)
 
-/**
- * A notification a friend's message brings while KJB is not in front ([HuddlePush]), built from the opened, sealed
- * message only: the wake-up that made KJB read it carries nothing.
- */
-sealed interface PushNotice {
-    val channel: PushChannel
-
-    /** "<name> started a Camp. Join?" with Join and Not now (item 108): the friend [friendId]'s Camp [campId], playing [song]. */
-    data class CampStarted(val friendId: String, val name: String, val campId: String, val song: CardSong) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.CAMP
+/** Where [PushNotice] shows on Android. */
+val PushNotice.channel: PushChannel
+    get() = when (this) {
+        is PushNotice.CampStarted -> HuddlePush.CAMP
+        is PushNotice.SongAsked, is PushNotice.CardSent -> HuddlePush.SONGS
     }
-
-    /**
-     * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
-     * ask for [song] again (a RESEND); or, [copy], "<name> wants your copy of <title>" (item 140, a WANT kept for you to
-     * choose), with Send and Not now (fx13). Its tap opens what you and they sent each other.
-     */
-    data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-
-    /** "<name> sent you a song" (an album, a playlist; item 92): the card [cardId] from the friend [friendId]. */
-    data class CardSent(val friendId: String, val name: String, val cardId: String, val card: Card) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-}
 
 /** Where Huddle's notifications go ([PhoneNotices]; a list in tests). */
 interface PushNotices {
@@ -83,18 +60,12 @@ interface PushNotices {
 
     /** The Camp [campId]'s invite is over (the Camp ended, or Join or Not now was tapped): its notification goes. */
     fun campOver(campId: String)
-}
 
-/** Firebase's addresses as KJB's wake-ups use them ([FirebaseTokens]; a fake in tests). Never throws. */
-interface PushTokens {
-    /** Firebase was started in this run of KJB, so an address it gave may be known to friends. */
-    val started: Boolean
+    /** One more friend asks to join this phone's Camp: one notification for all who ask, alerting again for each. */
+    fun knocked()
 
-    /** This phone's wake-up address, made when there is none; null without one (no setup, no Play services, no network). */
-    suspend fun token(): String?
-
-    /** Deletes this phone's address, so the next [token] is a new one; false when it could not be deleted. */
-    suspend fun deleteToken(): Boolean
+    /** No friend asks any more, or KJB is in front, where the Camp asks by itself: that notification goes. */
+    fun knockOver()
 }
 
 /**
@@ -103,118 +74,63 @@ interface PushTokens {
  * KJB then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
  * Huddle ([received]).
  *
- * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
- * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Song
- *   requests from friends" on Ask me, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
- * - The address ([keepAddress]): made once Huddle has a friend (Firebase is not started before), told to every friend in
- *   a profile ([Huddle.setPush]) and to each new one at the join. A friend who goes knows it, so Huddle lets it go
- *   ([HuddleState.push] null) and a new one is made ([PushTokens.deleteToken]) and told to the friends left.
+ * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it, and the Camp's sheet asks for a friend who
+ *   wants to join. A Camp's end takes its invite away always.
+ * - Which messages bring one is [noticeOf]'s; the song files ([SongFiles]) are plugged before this part, so [asks] has a WANT's.
+ * - A friend asking to join this phone's own Camp needs no wake-up, as the host's KJB runs then: [knocks] shows it.
+ * - The address friends' KJB wakes this phone at is [address]'s.
  *
  * Logs name steps only, never a name, an address or an id.
  */
 class HuddlePush(
-    private val huddle: Huddle,
-    private val tokens: PushTokens,
+    huddle: Huddle,
+    tokens: PushTokens,
     private val notices: PushNotices,
     private val scope: CoroutineScope,
-    private val log: (String) -> Unit = {},
+    log: (String) -> Unit = {},
     private val asks: () -> List<ResendAsk> = { emptyList() },
     private val openCamps: suspend () -> Boolean = { false },
 ) : HuddleFeatures {
+    /** This phone's wake-up address, made, changed and told. */
+    val address = PushAddress(huddle, tokens, scope, log)
+
     /** How many holds of [inFront] are open. */
     private val fronts = AtomicInteger(0)
 
-    /** One [address] at a time: two at once (KJB starting as it comes to the front) would each make one and delete the other's. */
-    private val addressing = Mutex()
-
-    /** Held by [newToken]'s one retry: a new address that comes while it waits joins it, never starts another. */
-    private val retrying = Mutex()
-
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
-     * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
-     * front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
+     * before the job runs; to the cancel, as the check may wait on past it for a network that does not answer): friends'
+     * cards, invites and asks to join your Camp show in KJB, without a notification, and one of an ask goes. Each time it
+     * comes to the front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
      */
     fun inFront(): Job {
         fronts.incrementAndGet()
-        return scope.launch {
-            address()
-            awaitCancellation()
-        }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
-    }
-
-    /**
-     * Firebase's new address for this phone ([HuddlePushService.onNewToken]): kept and told to every friend on this part's
-     * scope, so Firebase's thread, which also brings the wake-ups, never waits on the server (council c2). One huddle.json
-     * could not keep is tried again as [keepAddress] tries, with the address Firebase has then, so an older one never
-     * replaces a newer (council c2 round 2): by one retry at a time, the first after [RETRY_MS], and only while an address
-     * is kept. With none kept, [keepAddress] is already trying, and a retry here would delete the new address
-     * ([address]), so Firebase would make another and call this again (council c2 round 3). One kept that the server did
-     * not take is told by [keepAddress], which the changed address starts (council c2 round 4).
-     */
-    fun newToken(token: String): Job = scope.launch {
-        if (huddle.setPush(token) || huddle.state.first().push == null || !retrying.tryLock()) return@launch
-        try {
-            delay(RETRY_MS)
-            untilAddressed(whileKept = true)
-        } finally {
-            retrying.unlock()
+        notices.knockOver()
+        val check = scope.launch { address.check() }
+        return Job(scope.coroutineContext.job).also {
+            it.invokeOnCompletion {
+                fronts.decrementAndGet()
+                check.cancel()
+            }
         }
     }
 
     /**
-     * Keeps this phone's wake-up address made and told as Huddle's friends and address change; runs until cancelled. An
-     * old address that could not be deleted, or one Firebase did not give (no network), is tried again after [RETRY_MS],
-     * then twice as long each time up to [RETRY_MAX_MS]: a friend who went must not keep one that wakes this phone, and
-     * friends learn the new one without KJB being opened.
+     * Follows the friends asking to join this phone's Camp ([CampView.knocks] of [camp]), as the iPhone's KJB does: shown
+     * as another one asks while KJB is not in front, gone once none does, so also one left by a KJB Android ended.
      */
-    suspend fun keepAddress() {
-        huddle.state.map { it.friends.isNotEmpty() to it.push }.distinctUntilChanged().collect { untilAddressed() }
-    }
-
-    /**
-     * [address] until it is done, after [RETRY_MS], then twice as long each time up to [RETRY_MAX_MS], or at once when the
-     * friends or the address change: a friend who goes must not keep a live address for the rest of a wait.
-     */
-    private suspend fun untilAddressed(whileKept: Boolean = false) {
-        var wait = RETRY_MS
-        while (true) {
-            // Read before the try, so a change while it tells the address ends the wait at once (one it made does too, once).
-            // A friend who goes while it waits on Firebase can get the old address written back, the key then unchanged.
-            val key = huddle.state.first().let { it.friends.isNotEmpty() to it.push }
-            if (address(whileKept)) return
-            withTimeoutOrNull(wait) { huddle.state.first { (it.friends.isNotEmpty() to it.push) != key } }
-            wait = (wait * 2).coerceAtMost(RETRY_MAX_MS)
+    suspend fun knocks(camp: Flow<CampView>) {
+        var asking = emptySet<String>()
+        camp.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+            if (now.isEmpty()) {
+                notices.knockOver()
+            } else if (fronts.get() == 0 && !asking.containsAll(now)) {
+                notices.knocked()
+                // KJB came to the front on another thread meanwhile.
+                if (fronts.get() > 0) notices.knockOver()
+            }
+            asking = now
         }
-    }
-
-    /**
-     * Without an address ([HuddleState.push] null: none yet, or a friend who went knew it) Firebase's goes and a new one is
-     * made, once Firebase runs; then, with friends, the address Firebase has now is told ([Huddle.setPush], nothing when
-     * it is the one told) and the outbox posted, so a profile the server did not take is sent with [keepAddress]'s waits
-     * (council c2 round 4). False when the old address could not be deleted, or, with friends, Firebase gave none, it could
-     * not be written or the server did not answer. [whileKept] ([newToken]'s retry): done once none is kept, as [keepAddress] makes one then and a
-     * second try beside it would delete one more (Grok review, c2fix round 3).
-     */
-    private suspend fun address(whileKept: Boolean = false): Boolean = addressing.withLock {
-        val state = huddle.state.first()
-        if (whileKept && state.push == null) return@withLock true
-        if (state.push == null && (state.friends.isNotEmpty() || tokens.started) && !tokens.deleteToken()) {
-            log("huddle push: the old wake-up address could not be deleted, tried again later")
-            return@withLock false
-        }
-        if (state.friends.isEmpty()) return@withLock true
-        val token = tokens.token() ?: run {
-            log("huddle push: no wake-up address (no_answer), tried again later")
-            return@withLock false
-        }
-        if (!huddle.setPush(token)) {
-            log("huddle push: wake-up address not kept (not_written), tried again later")
-            return@withLock false
-        }
-        // Told once the profile went: setPush of the address kept tells nobody, so one the server did not take is sent here,
-        // and one a friend's full mailbox refused stays in the outbox, tried again with these waits (c2 r5).
-        (huddle.flush() && huddle.state.first().outbox.none { it.kind == Kind.PROFILE }).also { told -> if (!told) log("huddle push: wake-up address not told (no_answer or refused), tried again later") }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -223,21 +139,7 @@ class HuddlePush(
             return
         }
         if (fronts.get() > 0) return
-        when {
-            // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
-            message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
-            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway. None
-            // from a host on a KJB before 4.4, whose Camp this phone cannot join (ss1): its card says "Needs KJB 4.4".
-            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (friend.level >= Messages.CAMP_LEVEL && (message.join == CampJoin.INVITE || openCamps())) {
-                notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
-            }
-            message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
-            // A need it (u6) names its file: it answers a card on request, never an ask (council).
-            message is Message.CampSignal && message.type == CampSignalType.WANT && message.fileId == null -> {
-                val song = message.song ?: return
-                if (asks().any { it.friendId == friend.id && it.fileId == null && it.song == song }) notices.show(PushNotice.SongAsked(friend.id, friend.shownName, song, copy = true))
-            }
-        }
+        notices.show(noticeOf(friend, message, asks, openCamps) ?: return)
     }
 
     companion object {
@@ -247,10 +149,6 @@ class HuddlePush(
         /** Song files' progress (lane A2's SongFileWorker), and a wake-up's sync on Android 11. */
         val TRANSFERS = PushChannel("huddle_transfers", R.string.huddle_transfers_channel, NotificationManager.IMPORTANCE_LOW)
         val CHANNELS: List<PushChannel> = listOf(CAMP, SONGS, TRANSFERS)
-
-        /** The first wait before an old address is deleted again ([keepAddress]), and the longest. */
-        const val RETRY_MS: Long = 60_000
-        private const val RETRY_MAX_MS: Long = 60 * 60_000
 
         /** huddle-server's wake-up, the whole of it (huddle-server/src/lib/push.ts): anything else is not KJB's. */
         private val WAKE = mapOf("w" to "1")
@@ -310,8 +208,9 @@ internal class FirebaseTokens(private val context: Context) : PushTokens {
 
 /**
  * Huddle's notifications on the phone: the three channels ([HuddlePush.CHANNELS], made together so Settings lists them
- * all), a friend's card (opens what you and they sent each other, grouped by friend) and a Camp invite (Join, Not now;
- * gone after [INVITE_SHOWN_MS], as the Library card). Private on the lock screen; nothing without the permission.
+ * all), a friend's card (opens what you and they sent each other, grouped by friend), a Camp invite (Join, Not now;
+ * gone after [INVITE_SHOWN_MS], as the Library card) and friends asking to join your Camp (KJB's own sheet answers, naming
+ * them). Private on the lock screen; nothing without the permission.
  */
 internal class PhoneNotices(private val context: Context) : PushNotices {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -328,8 +227,8 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     .setContentText(notice.song.title)
                     .setCategory(Notification.CATEGORY_SOCIAL)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    // KJB as it opens, its Camp card on Library; no extra, so one PendingIntent serves every invite.
-                    .setContentIntent(PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+                    // Its Camp card is on Library.
+                    .setContentIntent(asItOpens())
                     .addAction(
                         Notification.Action.Builder(
                             null,
@@ -450,6 +349,33 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
 
     override fun campOver(campId: String) = manager.cancel(campId(campId))
 
+    override fun knocked() {
+        if (!notificationsAllowed(context)) return
+        channels(context)
+        val words = context.getString(R.string.camp_notice_knock)
+        manager.notify(
+            KNOCK,
+            Notification.Builder(context, HuddlePush.CAMP.id)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(words)
+                .setStyle(Notification.BigTextStyle().bigText(words))
+                .setCategory(Notification.CATEGORY_SOCIAL)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(asItOpens())
+                .setAutoCancel(true)
+                // Android takes it away even with KJB ended or the phone asleep, where the Camp cannot.
+                .setTimeoutAfter(Camp.ASK_JOIN_MS)
+                .build(),
+        )
+    }
+
+    override fun knockOver() = manager.cancel(KNOCK)
+
+    /** A tap that opens KJB as it opens; no extra, so one PendingIntent serves every Camp notification. */
+    private fun asItOpens(): PendingIntent =
+        PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
     /** The friend [friendId]'s ask for your copy of [song] answered from its notification ([SongAskReceiver]): it goes. */
     fun answered(friendId: String, song: CardSong) = manager.cancel("asked:$friendId:${song.title}".hashCode())
 
@@ -460,10 +386,13 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
         private const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
 
         /**
-         * An invite's tap, KJB as it opens: not 0, the AI's notifications' code. PendingIntents that differ in their extras
+         * [asItOpens]'s code: not 0, the AI's notifications' code. PendingIntents that differ in their extras
          * only are one, so with 0 an invite would open the AI page, or the AI's notification KJB as it opens.
          */
         private const val OPEN_CAMPS = 9
+
+        /** The notification of friends asking to join your Camp. */
+        private val KNOCK = "knock".hashCode()
 
         /** Huddle's three channels, made or kept as they are (the user's own changes stay). */
         fun channels(context: Context) {
@@ -486,7 +415,7 @@ class CampNotNowReceiver : BroadcastReceiver() {
 /**
  * A friend's ask for your copy of a song, its notification's Send or Not now (fx13): answered as the Huddle page's
  * ([SongFiles.reply], on the song files' own scope while the broadcast is held open); the notification goes once it is,
- * and stays to be tried again when it could not go.
+ * and stays to be tried again when it could not go. A Send that did not go says so, as the page's.
  */
 class SongAskReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -497,8 +426,15 @@ class SongAskReceiver : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)) { answered -> if (answered) PhoneNotices(context).answered(friendId, song) }
-            .invokeOnCompletion { pending.finish() }
+        val send = intent.getBooleanExtra(EXTRA_SEND, false)
+        // Finished on the main thread, after the toast: KJB may be stopped once its receiver is.
+        HuddleGraph.files(context).reply(friendId, song, send) { answered ->
+            if (answered) {
+                PhoneNotices(context).answered(friendId, song)
+            } else if (send) {
+                context.mainExecutor.execute { Toast.makeText(context, R.string.huddle_file_not_sent, Toast.LENGTH_LONG).show() }
+            }
+        }.invokeOnCompletion { context.mainExecutor.execute { pending.finish() } }
     }
 
     companion object {
@@ -523,7 +459,7 @@ class HuddlePushService : FirebaseMessagingService() {
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onNewToken(token: String) {
         // Firebase's worker thread, which also brings the wake-ups: the address is kept and told on Huddle's own scope.
-        HuddleGraph.push(applicationContext).newToken(token)
+        HuddleGraph.push(applicationContext).address.newToken(token)
     }
 
     override fun onMessageReceived(message: RemoteMessage) {

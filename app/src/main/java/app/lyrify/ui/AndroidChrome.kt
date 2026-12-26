@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -43,6 +44,7 @@ import coil3.decode.DataSource
 import coil3.fetch.FetchResult
 import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
+import coil3.imageLoader
 import coil3.key.Keyer
 import coil3.memory.MemoryCache
 import coil3.request.ImageRequest
@@ -60,9 +62,9 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.stringResource
 
-// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and OffBarButtons: the
-// parts of Chrome.kt, Components.kt and BottomBar.kt that still need :app. say moves with the screens that call it;
-// SongCover is shared, its Android loader stays here.
+// say and messageToast, Android's covers (AndroidCovers and its Coil loader), rememberDockOffers and LibraryUnavailable:
+// the parts of Chrome.kt, Components.kt, BottomBar.kt and LibraryScreen.kt that still need :app. say moves with the
+// screens that call it; SongCover is shared, its Android loader stays here.
 
 @Composable
 fun rememberDockOffers(): DockOffers {
@@ -72,12 +74,7 @@ fun rememberDockOffers(): DockOffers {
             .map { withContext(Dispatchers.IO) { DlAddon.peek(context) != AddonState.Missing } }
     }.collectAsStateWithLifecycle(initialValue = null)
     val library by remember(context) { LibraryGraph.repository(context).state }.collectAsStateWithLifecycle()
-    val books = when (val read = library) {
-        is LibraryState.Ready -> read.library.books.isNotEmpty()
-        LibraryState.Unreadable -> false
-        LibraryState.Loading -> null
-    }
-    return DockOffers(downloads, books)
+    return DockOffers(downloads, booksOffered(library))
 }
 
 /** While the songs are read, nothing; when they cannot be, why, and the way to Settings. */
@@ -114,6 +111,10 @@ internal fun LibraryUnavailable(state: LibraryState, modifier: Modifier) {
 fun ComponentActivity.setKjbContent(toasts: ToastState? = null, content: @Composable () -> Unit) = setContent {
     CompositionLocalProvider(LocalToasts provides (toasts ?: rememberToastState(LocalAccessibilityManager.current))) { content() }
 }
+
+/** A song's heart for TalkBack as an R id, for the widget and the notification; the screens read [heartLabel]'s words. */
+@StringRes
+internal fun heartLabelId(on: Boolean): Int = if (on) R.string.lib_unfavourite else R.string.lib_favourite_song
 
 /** Shows the string [message] with the icon and tone that fit it ([messageToast]). */
 suspend fun ToastState.say(resources: Resources, @StringRes message: Int, vararg args: Any): Boolean =
@@ -292,6 +293,17 @@ object AndroidCovers : CoverPort {
         val context = LocalContext.current
         val request = remember(model, context, at) { songCoverRequest(context, model, at) }
         AsyncImage(model = request, contentDescription = null, contentScale = ContentScale.Crop, modifier = modifier)
+    }
+
+    @Composable
+    override fun backdropReady(art: SongArt): Boolean = LocalContext.current.imageLoader.memoryCache?.get(backdropCoverKey(art)) != null
+
+    @Composable
+    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) {
+        val context = LocalContext.current
+        LaunchedEffect(covers, playerPx, barPx) {
+            covers.forEach { art -> coverAheadRequests(context, art, playerPx, barPx).forEach { context.imageLoader.execute(it) } }
+        }
     }
 }
 

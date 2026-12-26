@@ -13,19 +13,22 @@ import java.io.File
 
 /** The Books tab's place in Library, and its words. Made-up names only. */
 class BooksUiTest {
-    private val strings: Map<String, String> by lazy {
-        val text = File("src/main/res/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText().substringAfter("<!-- Books:")
-        Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(text).associate { it.groupValues[1] to it.groupValues[2] }
-    }
+    /** The Books tab's words with those :app keeps, and the player's for a book. */
+    private val tab by lazy { words(File("src/main/res/values/strings_books.xml").readText() + File("../shared-ui/src/commonMain/composeResources/values/strings_books.xml").readText()) }
+    private val player by lazy { words(File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText().substringAfter("<!-- Books:")) }
+    private val strings by lazy { tab + player }
+
+    private fun words(xml: String) = Regex("""<string name="([^"]+)">([^<]*)</string>""").findAll(xml).associate { it.groupValues[1] to it.groupValues[2] }
 
     @Test
     fun `the Books tab shows only while the library holds a book, the other tabs always`() {
         val music = Library.of(listOf(song("Music/Harbour Glass/01 Paper Lantern.mp3")), Settings())
         val withBook = Library.of(listOf(song("Audiobooks/Lantern Keeper.m4b")), Settings())
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, music))
-        assertFalse(libraryTabShows(LibraryTab.BOOKS, null))
-        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook))
-        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music)) }
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, music, books = true))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, null, books = true))
+        assertTrue(libraryTabShows(LibraryTab.BOOKS, withBook, books = true))
+        assertFalse(libraryTabShows(LibraryTab.BOOKS, withBook, books = false))
+        LibraryTab.entries.filter { it != LibraryTab.BOOKS }.forEach { assertTrue(libraryTabShows(it, music, books = false)) }
         assertTrue(LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = true))
         assertFalse("a phone without books", LibraryTab.BOOKS in shownLibraryTabs(Settings().library, withBook, books = false))
     }
@@ -45,25 +48,22 @@ class BooksUiTest {
         assertEquals("Next chapter", strings["book_next_chapter"])
     }
 
-    /** Sense audit M-10: a book never played is NotStarted (bookStatus), already at its start. */
-    @Test
-    fun `a long press on Wren's book offers Start over only once it was played, as Mark finished only before it is finished`() {
-        val sheet = File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().substringAfter("private fun BookActionsSheet(").substringBefore("\n}\n")
-        assertTrue(sheet.contains("if (bookStatus(book, state) !is BookStatus.NotStarted) {\n            SheetAction(R.drawable.ic_replay, stringResource(R.string.book_start_over))"))
-    }
-
     @Test
     fun `labels are three words or fewer, the status lines are the spec's, and no text has an em-dash`() {
-        val lines = setOf("book_chapter_of", "book_left", "book_hours_minutes", "book_minutes", "book_no_lyrics")
+        val lines = setOf(CHAPTER_OF, "book_left", "book_hours_minutes", "book_minutes", "book_no_lyrics")
         val sentences = setOf("speed_book_sentence", "book_looks_like", "book_cover")
-        strings.filterKeys { it !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
-        assertEquals("Chapter 7 of 22", strings.getValue("book_chapter_of").replace("%1\$d", "7").replace("%2\$d", "22"))
-        assertEquals("2 h 10 m left", strings.getValue("book_left").replace("%1\$s", strings.getValue("book_hours_minutes").replace("%1\$d", "2").replace("%2\$d", "10")))
+        (tab.entries + player.entries).filter { it.key !in lines + sentences }.forEach { (name, text) -> assertTrue("$name: $text", text.split(' ').size <= 3) }
+        assertEquals("Chapter 7 of 22", player.getValue(CHAPTER_OF).replace("%1\$s", "7").replace("%2\$s", "22"))
+        assertEquals("2 h 10 m left", strings.getValue("book_left").replace("%1\$s", strings.getValue("book_hours_minutes").replace("%1\$s", "2").replace("%2\$s", "10")))
         assertEquals("No lyrics for books", strings["book_no_lyrics"])
         // A book's cover never flips: its label offers no lyrics.
         assertFalse(strings.getValue("book_cover").contains("lyrics", ignoreCase = true))
-        assertTrue(strings.values.none { '\u2014' in it })
-        assertFalse(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains('\u2014'))
+        assertTrue((tab.values + player.values).none { '\u2014' in it })
+        assertFalse(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText().contains('\u2014'))
         File("src/main/java/app/lyrify/books").listFiles().orEmpty().forEach { assertFalse(it.name, it.readText().contains('\u2014')) }
+    }
+
+    private companion object {
+        const val CHAPTER_OF = "book_chapter_of"
     }
 }

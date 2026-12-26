@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import okio.Buffer
+import okio.FileSystem
 import okio.HashingSink
+import okio.Path
 import okio.blackholeSink
 
 /** The scheme a song arriving plays by: `kjbfile://<fileId>` (SongFiles.source). */
@@ -80,6 +82,15 @@ fun sealPart(song: SongBytes, key: ByteArray, size: Long, part: Int): Pair<Strin
     return HuddleCrypto.encode(digest.hash.toByteArray()) to sealed.readByteArray()
 }
 
+/**
+ * Writes down in [map] which records of a part are [here], a byte each, once [syncPart] put the part itself on storage: the
+ * map never promises a record that a power cut took. Neither when the part cannot be synced.
+ */
+fun keepRecords(fileSystem: FileSystem, map: Path, here: BooleanArray, syncPart: () -> Unit) {
+    syncPart()
+    fileSystem.write(map) { write(ByteArray(here.size) { if (here[it]) 1 else 0 }) }
+}
+
 /** The name of the kjb folder, the user's own music folder (item 139), in any case. */
 const val KJB_FOLDER: String = "kjb"
 
@@ -145,8 +156,8 @@ interface FileServer {
 }
 
 /**
- * A friend's song file as the screens ask for it: Android's SongFiles in :app, [NoSongFiles] on the iPhone until U2h
- * and I2d bring its transfers. It grows with the screens that read it (U2c part 2).
+ * A friend's song file as the screens ask for it: [SongFiles], or [NoSongFiles] in a test.
+ * It grows with the screens that read it (U2c part 2).
  */
 interface SongFilesPort {
     /** "Get <name>'s copy": asks [friendId]'s phone for its copy of [song]; false when that did not go. */
@@ -167,6 +178,9 @@ interface SongFilesPort {
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     val incoming: StateFlow<Map<String, IncomingFile>>
 
+    /** Whether this phone plays a song still arriving, so that a full disk stops none of a Camp's; the iPhone plays whole files alone. */
+    val playsArriving: Boolean get() = true
+
     /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
     val streaming: StateFlow<Map<String, String>>
 
@@ -186,8 +200,8 @@ interface SongFilesPort {
     val asks: StateFlow<List<ResendAsk>>
 
     /**
-     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
-     * Null while the library cannot be read, which says nothing either way (fx16).
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. True: its Send can go.
+     * Null while the library cannot be read, which says nothing either way (fx16), and for one here whose file never goes.
      */
     suspend fun canSend(ask: ResendAsk): Boolean?
 
@@ -243,8 +257,8 @@ interface Bucket {
 
 /**
  * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
- * till the owner's Download, with "Download songs friends send me" off (fx13); or [OTHER_COPY], on the server till Get it or
- * No thanks, as this phone has another version of the song (u6).
+ * till the owner's Download, with "Download songs friends send me" off (fx13), or till its end, as this phone can't play it
+ * ([FilePhone.plays]); or [OTHER_COPY], on the server till Get it or No thanks, as this phone has another version of the song (u6).
  */
 enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
 
@@ -282,7 +296,8 @@ data class IncomingFile(
 /**
  * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
  * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
- * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
+ * [fileId]) while "Song requests from friends" is on Ask me, or when the copy, or the word that it is not here, could not
+ * go at once.
  */
 @Serializable
 data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
@@ -294,7 +309,10 @@ data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?
 @Serializable
 data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false, val notNow: Boolean = false)
 
-/** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
+/**
+ * How a send went: sent (or under way), too big, the file not readable (or, for a friend's ask or a Camp, of a format no KJB
+ * takes), or the server's no or none.
+ */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
 
 /**

@@ -23,6 +23,7 @@ Plain `http` is not used. Every path below is the same on both hosts.
 |---|---|
 | `GET /health` | `200 {"ok":true}` when the server and its database answer; `503 {"ok":false}` otherwise. |
 | `GET /.well-known/assetlinks.json` | Android App Links file for package `app.lyrify` (release key fingerprint), `200`, `Content-Type: application/json`, no redirect, on whatever host was asked. |
+| `GET /.well-known/apple-app-site-association` | The same for KJB on the iPhone: `applinks` for path `/i` with the App ID in `HUDDLE_APPLE_APP_ID`, `application/json`, no redirect; `404` while that is not set, or is not an App ID. |
 | `GET /i` | The invite landing page for a friend who does not have KJB yet (see "Invite links"). |
 | `GET /` | A one-screen page saying what this server is, with the KJB download link. |
 
@@ -40,8 +41,8 @@ https://<host>/i#<code>
   release (`https://github.com/Mostafa-DE/KJB/releases/latest`), and an "Open in KJB" button. That button is a Chrome
   intent link that hands KJB the same https URL, fragment included:
   `intent://<host>/i#<code>#Intent;scheme=https;package=app.lyrify;S.browser_fallback_url=<release page>;end`.
-  Android's `Intent.parseUri` splits at the last `#`, so the data URI KJB receives is `https://<host>/i#<code>`
-  (to confirm on a phone).
+  On an iPhone the page shows neither, but how to open the link there, and the code. Android's `Intent.parseUri`
+  splits at the last `#`, so the data URI KJB receives is `https://<host>/i#<code>` (to confirm on a phone).
 
 ## Common rules for every `/api/v1` call
 
@@ -189,7 +190,7 @@ Message kinds and how long the server keeps them:
 |---|---|---|---|
 | `card` | A song, album or playlist, with an optional note | 65,536 bytes | Until acknowledged or deleted; 30 days at most |
 | `profile` | The sender's display name, and from KJB 4.3 their photo if they added one (a small JPEG, 128 px at most) | 4,096 bytes | Until acknowledged; 30 days at most. A new profile replaces an unread older one in the same mailbox |
-| `play` | One live listening event | 2,048 bytes | Until the first `inbox` call returns it (then deleted at once); 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
+| `play` | One live listening event | 2,048 bytes | Until an `ack` covers it; for a phone that acks no plays (no `acks: ["plays"]`), also until a read's `after` covers it or, on a socket, its pong to a ping after the push. 24 hours at most. A mailbox keeps its newest 500 plays; older ones are dropped |
 | `now` | What the sender's player does now (playing, paused or stopped, where in the song), and from KJB 4.3 when this stretch of playing began or when playing last stopped, and the id of the Camp the sender is in while friends can join it or ask to, sent at each change and every minute while it plays; once a song with a cover has played 5 s, a now of its own also carries a small picture of it | 12,288 bytes | Until a new now replaces it in the same mailbox; 10 minutes at most. Every `inbox` call gets it, and neither a read nor `ack` deletes it |
 | `camp` | A Camp host's state (what plays and where), sent at each change and every 15 s while it plays | 8,192 bytes | Like a now: until a new Camp state replaces it in the same mailbox; 10 minutes at most. Every read gets it, and neither a read nor `ack` deletes it |
 | `signal` | A Camp signal (invite, join, leave, ask to skip, a song asked for again...) | 4,096 bytes | Until acknowledged; 12 hours at most |
@@ -221,8 +222,11 @@ none of these. Each send wakes the reads held on that mailbox (see `wait` below)
 
 A friend's sealed profile carries their phone's Firebase token. A `card` or a `signal` (a Camp invite, a song asked
 for again) sent with that token as `wake` makes the server send their phone one Firebase message: high priority,
-data `{"w": "1"}` and nothing else, collapse key `kjb`, kept by Firebase 1 day for a card and 10 minutes for a
-signal. The phone syncs and shows what came itself. The server stores no token.
+data `{"w": "1"}` and nothing else for an Android phone, collapse key `kjb`, kept by Firebase 1 day for a card and
+10 minutes for a signal. The phone syncs and shows what came itself. The server stores no token.
+
+The same message holds an iPhone's part, which Firebase gives to iPhones only: an alert iOS shows itself, always
+"KJB: Your friends sent something. Open KJB to see it.", with `apns-collapse-id` `kjb` and the same day or 10 minutes.
 
 - `wake` is 100 to 4,096 characters of `A-Z a-z 0-9 _ : -`; anything else, or a `wake` with a `play`, `now`, `camp`
   or `profile`, gets `400 bad_request` with `field: "wake"` and nothing is sent.
@@ -246,12 +250,17 @@ One call reads all of a phone's incoming mailboxes.
   "mailboxes": [
     { "mailbox": "<id>", "after": "1730" },
     { "mailbox": "<id>" }
-  ]
+  ],
+  "acks": ["plays"]
 }
 ```
 
 Up to 64 mailboxes, each at most once. `after` is optional: only messages with a larger id are returned; without it
 every waiting message comes back.
+
+`acks` is optional: the kinds this phone acks besides cards, profiles and signals. `["plays"]` (the KJB after 4.6.0)
+means its plays go only at its `ack` or their expiry, never at a read's `after`: it asks a next page after the last id
+of the one before, before it kept it. Missing, or anything else, means none, never a bad request.
 
 `wait` is optional, in milliseconds (longer is cut to 25,000): when nothing waits in any asked mailbox, the server
 holds the read until a message is sent into one of them, the time is up, or the phone goes, and then answers as below
@@ -259,7 +268,7 @@ holds the read until a message is sent into one of them, the time is up, or the 
 read is answered at once, as it always was. A held read counts once more in a window of its own per IP (3,000 per 10
 minutes), and the server holds 1,000 reads at once, 20 of them from one IP; past any of those, the read is answered at
 once, as without `wait`, so a phone treats an empty answer that came early as the end of its wait. A phone already gone
-when its wait ends gets nothing read, so no play is handed to a closed connection. `200`:
+when its wait ends gets nothing read. `200`:
 
 ```json
 {
@@ -281,8 +290,12 @@ when its wait ends gets nothing read, so no play is handed to a closed connectio
 - At most 100 messages per mailbox and about 1 MiB of data per response. `more: true` means there is more: call again
   with `after` set to the last id you got (or without `after` if that mailbox returned nothing this time). Once an
   answer is full, the mailboxes after it come back with no messages, and `more` says whether any wait.
-- Plays in the answer are deleted on the server as they are returned, and each goes to one call only: two calls at
-  the same moment never both get it (a socket counts as a call). Cards, profiles and signals stay until `ack`. A now
+- A play stays on the server until an `ack` covers it. For a phone that acks no plays (no `acks: ["plays"]` in `inbox`
+  or the socket's `hello`), also until a read with `after` at or past its id (`inbox`, or a socket's `hello`, `boxes` or
+  `read`) covers it, or on a socket its pong to a ping after the push. So a play whose answer or push never reached the
+  phone, or that it read but did not keep, comes again in its next read. Two reads that do not cover it both get it;
+  the phone drops one it has by its id. Cards, profiles and signals stay
+  until `ack`. A now
   or a Camp state stays the newest until a newer one replaces it or its 10 minutes pass: a read without `after` finds what each friend does now (a phone just opened), and
   a read with `after` at the last id it got finds only a newer one, so a held read with it waits for the next change.
 - `now` is the server's clock, for showing "2 minutes ago" correctly on a phone whose clock is off.
@@ -332,7 +345,7 @@ entries; `0` is fine and safe to retry).
 
 While KJB is in front or a Camp is live, a phone keeps one WebSocket instead of a held read: news is pushed the
 moment it lands, and sends, acks and clock samples go on the same connection. The held read stays as the fallback, and
-every rule above (kinds, sizes, cursors, plays handed out once, acks) is the same on both.
+every rule above (kinds, sizes, cursors, plays kept until covered, acks) is the same on both.
 
 ### Opening
 
@@ -361,7 +374,7 @@ As for `inbox`, knowing a mailbox id is the right to read it. Ids travel only in
 
 | `t` | Fields | Answer |
 |---|---|---|
-| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
+| `hello` | `v: 1`, `boxes: [{mailbox, after?}]` (1 to 64, each once, as `inbox`'s `mailboxes`), `app` (the app's version name, up to 64 characters), `acks?` (as `inbox`'s `acks`: `["plays"]` from the KJB after 4.6.0, whose plays then go only at its `ack`; missing, or anything else, means none) | `ready`, then a `msgs` for each mailbox with news after its `after`, a `wake` for those that did not fit, then `synced` |
 | `boxes` | `boxes`, as in `hello` | The socket watches these in place of the ones before. A mailbox it already watched keeps the server's cursor, also one that has handed nothing yet (then it reads from the oldest); the given `after` is used only for a new one. Then the replay and `synced`, as for `hello` |
 | `read` | `mailbox`, `after?` | One `msgs`, also when empty: what `inbox` would answer for that mailbox |
 | `send` | `r`, `mailbox`, `kind`, `data`, `wake?`, as `messages/send` | `sent {r, id, sentAt, expiresAt, wake?}` (`wake` as in "Wake-ups"), or `error {r, error, retryAfter?}` with `messages/send`'s codes and limits |
@@ -387,12 +400,17 @@ The phone ignores a frame type it does not know.
 
 After `synced`, each message sent into a watched mailbox (by HTTP or by any socket) is pushed at once as a `msgs`
 read after the socket's cursor for that mailbox, and the cursor moves to its last message. So nothing comes twice on
-one socket, and a play goes to one reader only, socket or `inbox` call: once pushed, it is gone from the server. A now
+one socket. A pushed play stays on the server until the phone's `ack` covers it, never the socket's cursor: one pushed
+into a socket that was closing or dead comes again in the next replay or read. A phone whose `hello` has no `acks`
+with `"plays"` (KJB 4.6.0 and before) acks no plays, so a play pushed to it also goes at its own `after` or its pong to
+a ping sent after the push. The server sends such a ping about 1 s after a push (one waiting at a time), so this takes
+about 1 to 2 s: the phone read the frames before that ping, and one that closed or is gone answers none. A now
 or a Camp state also comes in a `hello` without `after`. A `msgs` with `more: true` means the phone reads on with
 `read` after its last id. Answers come in the order of the frames.
 
-To resume after a reconnect, `hello` passes the phone's own cursor (the last id it kept from each mailbox) as `after`:
-what landed meanwhile comes in the replay, nothing kept comes again.
+To resume after a reconnect, `hello` passes the phone's cursor (the last id this socket got from each mailbox, kept or
+not yet) as `after`: what landed meanwhile comes in the replay. For a phone that acks plays it deletes nothing, so a
+play it got but had not kept yet stays until its `ack`.
 
 ### Liveness and closing
 
@@ -548,8 +566,10 @@ parts are deleted.
 - KJB not in front: no checks in v1 (no push, no background work). Plays and nows still go from the player as they
   happen, screen off or not.
 - After `inbox`: store, then one `messages/ack` call up to the last message read in each mailbox that returned a card,
-  a profile or one that does not open. Plays and nows need no ack: a play is gone once read, and a now stays until a
-  newer one replaces it.
+  a profile, a play or one that does not open, once kept: each read says `acks: ["plays"]`, so a play read but not kept
+  comes again (KJB 4.6.0 and before ack no plays: those go at a read's `after`, a pong to a ping after a push, or their
+  expiry). A play the server hands again is dropped by its id. Nows need no ack: a now stays
+  until a newer one replaces it.
 - Sending: one `messages/send` per friend (each friend has their own mailbox and their own sealed copy). Plays and nows
   go to the friends the user shares with, unless "Listen privately" is on. A play goes once 10 s of the song were
   heard, a now at once at each play, pause, resume, skip, seek and stop (several within half a second go as the newest),
@@ -600,7 +620,7 @@ hour and 369 MiB in a heavy day (8 hours of music). A song skipped within 5 s se
 | All `/api/v1` calls, per IP | 6,000 per 10 minutes |
 | Held `inbox` reads, per IP, counted apart too | 3,000 per 10 minutes (past it: answered at once) |
 | Pages (`/`, `/i`, any other page), per IP, counted apart from API calls | 3,000 per 10 minutes |
-| `/health` and `/.well-known/assetlinks.json` | never limited |
+| `/health`, `/.well-known/assetlinks.json` and `/.well-known/apple-app-site-association` | never limited |
 | `invites/create`, per IP | 60 per hour |
 | `invites/accept`, per IP | 60 per hour |
 | Data sent (`messages/send` plus `invites/accept`), per IP | 64 MiB per hour, and 640 MiB per day |
@@ -643,7 +663,8 @@ every 10 minutes.
   addresses that read them; never the key, so never the song.
 - A wake-up's Firebase token passes through memory on its way to Google and is never stored or logged; its rate
   counter is keyed by the token's SHA-256. Google sees that a phone was woken, from KJB's Firebase project, and never
-  from whom or why: the message holds only `{"w": "1"}`.
+  from whom or why: the message holds only `{"w": "1"}` and the words an iPhone shows, always the same. Those Apple
+  sees too.
 - Camp states and signals are sealed like every other message: the server sees that a Camp runs (their times and
   sizes), roughly how many take part and when it pauses, never who, what song or where in it. Since KJB 4.3 that
   includes reactions (`camp` messages, at most one a second from a member), each member's `HERE` check-in to its

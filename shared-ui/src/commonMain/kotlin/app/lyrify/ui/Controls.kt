@@ -12,9 +12,9 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -39,7 +40,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.TextAutoSize
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
@@ -88,9 +88,11 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.lyrify.library.Library
 import app.lyrify.library.SongRef
 import app.lyrify.library.displayTitle
 import app.lyrify.player.PlayerUi
+import app.lyrify.player.QueueItem
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.player_close
@@ -636,12 +638,13 @@ fun RoundButton(
     iconSize: Dp = 26.dp,
     container: Color = Color.Transparent,
     tint: Color = LocalContentColor.current,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = label },
-    ) { Icon(painterOf(icon), contentDescription = null, tint = tint, modifier = Modifier.size(iconSize)) }
+        modifier = modifier.size(size).clip(CircleShape).background(container).clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+    ) { Icon(painterOf(icon), contentDescription = null, tint = if (enabled) tint else tint.copy(alpha = DISABLED_ALPHA), modifier = Modifier.size(iconSize)) }
 }
 
 /**
@@ -678,11 +681,13 @@ fun rememberHeart(song: SongRef): Pair<Boolean, () -> Unit> {
     val favourite = favouriteSongs.any { it.path == song.path }
     return favourite to {
         scope.launch {
+            // If no read worked yet the heart shows off on a favourite too: Undo must not take that one off, nor one it can't read here.
+            val was = graph.playlists.stored()?.favouriteSongs?.any { it.path == song.path } ?: true
             if (!favourites.setSongs(listOf(song), !favourite)) {
                 toasts.show(Toast(getString(Res.string.player_favourite_failed), glyph(Glyph.SYNC_PROBLEM), Tone.ERROR))
                 return@launch
             }
-            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo)))
+            val undo = toasts.show(Toast(getString(if (favourite) Res.string.player_unfavourited else Res.string.player_favourited), glyph(Glyph.FAVORITE), action = getString(Res.string.player_undo).takeIf { was == favourite }))
             if (undo) favourites.setSongs(listOf(song), favourite)
         }
     }
@@ -696,6 +701,13 @@ val PLAYER_BAR = 64.dp
  * opened ([PlayerUi.named]), else the file's name.
  */
 fun shownTitle(ui: PlayerUi, settings: LibrarySettings): String = ui.named?.let { displayTitle(it, settings) } ?: ui.item.song.path.substringAfterLast('/')
+
+/**
+ * The song `PlayingCard` names, [item]: as the player names it while its queue plays ([PlayerUi.named], a file another
+ * app opened by its own tags), else the library's, else the file's name.
+ */
+fun playingTitle(item: QueueItem?, live: PlayerUi?, library: Library?, names: LibrarySettings): String =
+    (live?.named ?: item?.let { library?.resolver?.find(it.song) })?.let { displayTitle(it, names) } ?: item?.song?.path?.substringAfterLast('/').orEmpty()
 
 /** The song playing as its extras know it: the library's file, else the queue's. */
 fun PlayerUi.path(): String = song?.path ?: item.song.path

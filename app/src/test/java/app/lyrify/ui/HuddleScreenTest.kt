@@ -52,17 +52,18 @@ class HuddleScreenTest {
     fun `Tools says what Huddle is for, then who waits, then how many friends with the cards not opened as the badge`() {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = true))
+        assertEquals("a phone that sends no songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList(), sendSongs = true))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
         val requested = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1, forSelf = "Auk".padEnd(22, '0'), campId = "camp-1")))
-        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList()))
+        assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(requested, emptyList(), sendSongs = true))
         val friends = HuddleState(friends = listOf(friend("f1", "Wren"), friend("f2", "Juniper")))
         // Changed on purpose: the cards come from the history (Huddle.inbox), not huddle.json.
         val inbox = listOf(Received("m1", "f1", 3, card), Received("m2", "f2", 2, card, opened = true), Received("m3", "gone", 1, card))
-        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox))
-        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList()))
+        assertEquals(EntryRow(EntryLine.Count(countedFriends, 2), 1), huddleEntry(friends, inbox, sendSongs = true))
+        assertEquals("cards left in huddle.json from before count no more", EntryRow(EntryLine.Count(countedFriends, 2), null), huddleEntry(friends.copy(inbox = inbox), emptyList(), sendSongs = true))
     }
 
     @Test
@@ -96,15 +97,16 @@ class HuddleScreenTest {
         // Sent to you's Play, in its header and its picks' bar: From the one sender, or From Huddle for several.
         val sent = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SentToYou.kt").readText()
         assertEquals(2, Regex("""playCards\(graph, lifecycle, toasts, cards, cardsSource\(cards, names, title\), shuffle\)""").findAll(sent).count())
+        assertTrue("Play's note counts by what this phone plays", sent.contains("cardsNote(cards, graph.songFiles.cards.value, graph::plays)"))
         assertEquals(2, Regex("""val title = stringResource\(Res\.string\.huddle_title\)""").findAll(sent).count())
         assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("SourceKind.HUDDLE -> return context.getString(R.string.huddle_from, source.name)"))
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("SourceKind.HUDDLE -> stringResource(Res.string.huddle_from, source.name)"))
         // The player's own line is "From <name>" already: the friend's name goes in it as it is.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("val queueName = ui.queue.name ?: ui.queue.source.name.takeIf { ui.queue.source.kind == SourceKind.HUDDLE } ?: sourceLabel("))
-        assertTrue(player.contains("fromLine(stringResource(R.string.player_from, name), bold,"))
+        assertTrue(player.contains("fromLine(stringResource(Res.string.player_from, name), bold,"))
         assertTrue("""<string name="huddle_from">From %1${'$'}s</string>""" in File("src/main/res/values/strings_huddle.xml").readText())
-        assertTrue("""<string name="player_from">From %1${'$'}s</string>""" in File("src/main/res/values/strings_player.xml").readText())
+        assertTrue("""<string name="player_from">From %1${'$'}s</string>""" in File("../shared-ui/src/commonMain/composeResources/values/strings_player.xml").readText())
     }
 
     @Test
@@ -240,12 +242,12 @@ class HuddleScreenTest {
         assertEquals(CopyState.Asked, copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired)))
         assertEquals(CopyState.File(arriving), copyState(wren, lantern, listOf(Want("f1", lantern, 5)), listOf(expired, arriving)))
         // Changed on purpose (fx13): Not now on their phone comes back, so an ask waits for their answer, Asked <name>.
-        assertFalse(CopyState.Asked.offered)
-        assertFalse(CopyState.Declined.offered)
-        assertFalse(CopyState.NotHere.offered)
-        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered)
-        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered)
-        assertFalse(CopyState.File(arriving).offered)
+        assertFalse(CopyState.Asked.offered { true })
+        assertFalse(CopyState.Declined.offered { true })
+        assertFalse(CopyState.NotHere.offered { true })
+        assertFalse(CopyState.File(copy(FileStage.HELD, 6)).offered { true })
+        assertTrue(CopyState.File(copy(FileStage.FAILED, 6)).offered { true })
+        assertFalse(CopyState.File(arriving).offered { true })
     }
 
     @Test
@@ -290,10 +292,10 @@ class HuddleScreenTest {
         assertTrue(screen.also { assertTrue("Res.string.huddle_file_not_now", "Res.string.huddle_file_not_now" in it) }.substringAfter("Res.string.huddle_file_not_now").also { assertTrue("files.dismiss(", "files.dismiss(" in it) }.substringBefore("files.dismiss(").contains("if (!busy)"))
         assertTrue(sheets.also { assertTrue("other != null -> {", "other != null -> {" in it) }.substringAfter("other != null -> {").also { assertTrue("files.download(", "files.download(" in it) }.substringBefore("files.download(").contains("if (!getting)"))
         assertTrue(sheets.also { assertTrue("Res.string.huddle_file_no_thanks", "Res.string.huddle_file_no_thanks" in it) }.substringAfter("Res.string.huddle_file_no_thanks").also { assertTrue("files.decline(", "files.decline(" in it) }.substringBefore("files.decline(").contains("if (!getting)"))
-        assertTrue(sheets.also { assertTrue("getIt = if (copy?.offered == true)", "getIt = if (copy?.offered == true)" in it) }.substringAfter("getIt = if (copy?.offered == true)").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
+        assertTrue(sheets.also { assertTrue("getIt = if (copy?.offered(graph::plays) == true)", "getIt = if (copy?.offered(graph::plays) == true)" in it) }.substringAfter("getIt = if (copy?.offered(graph::plays) == true)").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
         // A friend's song button (FriendSongButton) asks in Huddle.kt.
         assertTrue(uiSources().single { it.name == "Huddle.kt" }.readText().also { assertTrue("val get: () -> Unit =", "val get: () -> Unit =" in it) }.substringAfter("val get: () -> Unit =").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("if (!getting)"))
-        assertTrue(history.also { assertTrue("Match.Missing -> if (copy?.offered == true", "Match.Missing -> if (copy?.offered == true" in it) }.substringAfter("Match.Missing -> if (copy?.offered == true").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("!getting"))
+        assertTrue(history.also { assertTrue("Match.Missing -> if (copy?.offered(graph::plays) == true", "Match.Missing -> if (copy?.offered(graph::plays) == true" in it) }.substringAfter("Match.Missing -> if (copy?.offered(graph::plays) == true").also { assertTrue("files.getCopy(", "files.getCopy(" in it) }.substringBefore("files.getCopy(").contains("!getting"))
     }
 
     @Test
@@ -320,12 +322,11 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `Play along moves the player to the friend's place even when their song's queue plays already, and Join and play is for a song`() {
+    fun `Play along is gone from a friend's sheet, and an invite's card keeps one ticket`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText()
         // Changed on purpose (fx13): Play along is gone, Camp plays along.
         assertFalse(sheets.contains("playAlongMs(play, System.currentTimeMillis())"))
         val invite = uiSources().single { it.name == "HuddleInvite.kt" }.readText()
-        assertTrue(invite.contains("if (card?.kind == CardKind.SONG && found is Match.Found) {"))
         assertTrue(invite.contains("val ticket = rememberSaveable { Uuid.random().toString() }"))
         assertTrue(invite.contains("huddle.ticketLink(ticket, card)"))
     }
@@ -534,11 +535,16 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says each song you play goes with a small picture of its cover, when you started and last stopped playing, and the open Camp you are in`() {
-        assertTrue(
-            "so each song you play goes to them too, with a small picture of its cover, when you started playing and when you last stopped, and which Camp you are in while friends can join it or ask to, unless you stop sharing with them or listen privately." in
-                File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText(),
-        )
+    fun `What leaves your phone says all that goes with each song you play, and names each setting as its row does`() {
+        val words = Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()).associate { it.groupValues[1] to it.groupValues[2] }
+        val plays = words.getValue("huddle_privacy_plays")
+        assertTrue(plays, "They see each song you play, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped." in plays)
+        for ((text, rows) in mapOf(
+            "huddle_privacy_plays" to listOf("huddle_share_plays"),
+            "huddle_privacy_files" to listOf("huddle_file_send"),
+            "huddle_privacy_copy" to listOf("set_huddle_ask", "set_huddle_ask_auto"),
+            "huddle_privacy_camp_files" to listOf("camp_auto_send"),
+        )) for (row in rows) assertTrue("$text names $row", words.getValue(row).substringBefore(" (") in words.getValue(text))
     }
 
     @Test
@@ -664,10 +670,10 @@ class HuddleScreenTest {
         assertTrue(withoutFile(auk, sendsFile = true))
         assertFalse(withoutFile(ouzel, sendsFile = true))
         assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(auk, sendsFile = false))
-        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Auk alone hides it); her row
+        // The sheet: the switch's choice for one song not too big, of a format that goes, shown or not (Send back to Auk alone hides it); her row
         // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("fun SendToFriendSheet(", "fun SendToFriendSheet(" in it) }.substringAfter("fun SendToFriendSheet(").also { assertTrue("fun ReceivedHost(", "fun ReceivedHost(" in it) }.substringBefore("fun ReceivedHost(")
-        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
+        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && CutFormats.reads(first.path) && settings.huddle.sendFile"))
         assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(Res.string.camp_invite_old) else null,"))
         // TalkBack hears it too (the Grok review, round 2): the row's description replaces its words.
         assertTrue(sheet.contains("description = listOfNotNull(stringResource(Res.string.huddle_send_to, friend.shownName), stringResource(Res.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(\", \"),"))
@@ -696,9 +702,12 @@ class HuddleScreenTest {
         assertEquals(Have.MAYBE, haveOf(Match.Maybe(mine), null, FileStage.RECEIVING))
         // The card opened tells its file's words on the chip, once, and a card alone keeps Get <name>'s copy.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("private fun ReceivedSheet(", "private fun ReceivedSheet(" in it) }.substringAfter("private fun ReceivedSheet(").also { assertTrue("return\n    }\n    LyrifySheet(", "return\n    }\n    LyrifySheet(" in it) }.substringBefore("return\n    }\n    LyrifySheet(")
-        assertTrue(sheet.contains("file = arriving?.let { it.stage to copyWords(CopyState.File(it), from, wifiOnly) })"))
+        // Changed on purpose (U2h-c): the stage shown, which is a failed one for a file the iPhone can't play; on Android it is the file's own.
+        // Changed on purpose (U2h-c2): shown asks the graph what this phone plays, for a file still on the server too.
+        assertTrue("the opened card's chip has its file's stage as shown and its words", sheet.contains("file = arriving?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), from, wifiOnly) })"))
         // A had copy asked for again as a new file (Grok review): the chip's had is the file it shows, not the card's first.
-        assertTrue(sheet.contains("had = arriving?.had == true,"))
+        // Changed on purpose (U2h-c council r2): only a had copy this phone can play.
+        assertTrue(sheet.contains("had = arriving?.hadHere == true,"))
         assertFalse(sheet.contains("Text(copyWords(CopyState.File(arriving)"))
         // Changed on purpose (fx13): its Get <name>'s copy is the friend's song's one button, whose steps it shows.
         assertTrue(sheet.contains("answerable -> FriendSongButton(checkNotNull(friend), song, offer, copy, Modifier.fillMaxWidth())"))
@@ -706,10 +715,12 @@ class HuddleScreenTest {
         // says where their copy is, shows no chip and tells TalkBack no Not in your library meanwhile.
         val parts = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleParts.kt").readText()
         // Changed on purpose (council): a postcard follows the newest file of its friend's song, as its card opened does.
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.stage to copyWords(CopyState.File(it), name, wifiOnly) },"))
+        // Changed on purpose (U2h-c): the stage shown, as the opened card's above.
+        // Changed on purpose (U2h-c2): as above.
+        assertTrue("a postcard's chip has its newest file's stage as shown and its words", parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("file = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.let { it.shown(graph::plays) to copyWords(CopyState.File(it), name, wifiOnly) },"))
         // Changed on purpose (u6 round 3, Grok review): a song whose audio was here already has the check of In your library.
         assertTrue(parts.also { assertTrue("fun Postcard(", "fun Postcard(" in it) }.substringAfter("fun Postcard(").also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringBefore("fun KeptPostcard(").contains("HaveChip(have, Modifier.padding(top = 2.dp), some, file, had)"))
-        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.had == true,"))
+        assertTrue(parts.also { assertTrue("fun KeptPostcard(", "fun KeptPostcard(" in it) }.substringAfter("fun KeptPostcard(").contains("had = (kept as? Received)?.takeIf { card.file != null }?.let { received -> incoming.values.filter { it.friendId == received.friend && it.song == card.songs.first() }.maxByOrNull { it.at } }?.hadHere == true,"))
         val plays = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleHistory.kt").readText().also { assertTrue("private fun PlaysPage(", "private fun PlaysPage(" in it) }.substringAfter("private fun PlaysPage(")
         assertTrue(plays.contains("if (match != null && match !is Match.Found && copy !is CopyState.File) HaveChip(match)"))
         assertTrue(plays.contains("Match.Missing -> stringResource(Res.string.huddle_not_found).takeIf { copy !is CopyState.File }"))
@@ -779,7 +790,7 @@ class HuddleScreenTest {
         // Friends' songs are matched again, off the main thread, when the library is read again or a download ends: the
         // app's one matcher since fx5 (item 16).
         // Changed on purpose (fx8): and Huddle's song files, so a saved one plays from its card.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state, files(context).incoming.map { it.values.toList() })"))
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() })"))
     }
 
     @Test
@@ -798,22 +809,42 @@ class HuddleScreenTest {
         assertTrue(history.contains("onDismiss = { asking = null },\n            onDismissButton = {"))
         assertTrue(sheets.contains("onDismiss = { asking = null },\n                onDismissButton = {"))
         // The cards look again once an answer is kept. Changed on purpose (fx8): with Huddle's saved song files too.
-        assertTrue(File("src/main/java/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, links.first, links.second, saved)"))
+        assertTrue(File("../shared/src/commonMain/kotlin/app/lyrify/huddle/Cards.kt").readText().contains("build(songs, linked.first, linked.second, saved)"))
     }
 
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val privacy = Regex("""<string name="huddle_privacy">(.*?)</string>""", RegexOption.DOT_MATCHES_ALL).find(strings)!!.groupValues[1]
-        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint")) {
-            assertTrue(said, privacy.contains(said))
-        }
+        val privacy = Regex("""<string name="huddle_privacy((?:_(?!title)\w+)?)">([^<]*)</string>""").findAll(strings).associate { it.groupValues[1] to it.groupValues[2] }
+        val says = mapOf(
+            "" to listOf("your photo if you add one", "what your version of KJB can do", "a friend with their name"),
+            "_songs" to listOf("When you send a song, album or playlist, its name goes"),
+            "_files" to listOf("KJB's storage keeps it for 3 days at most", "The song's synced lyrics go with it, sealed, if your friend's KJB can read them, marked if your phone knows that KJB's AI made them."),
+            "_copy" to listOf("When a friend asks for your copy of a song, KJB asks you before it sends it, unless you set Song requests from friends to Send automatically in Settings."),
+            "_tells" to listOf("When a friend asks for a song you don't have, or one KJB can't send, your phone tells them by itself that they can't get it from you.", "whether you already have the song", "KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song."),
+            "_plays" to listOf("each song you play"),
+            "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts", "The company that runs its computers may keep both in a log", "every one within 30 days"),
+            "_wake" to listOf("which version of KJB you have", "which app installed it", "Google also sees its internet address"),
+            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications."),
+            "_address" to listOf("only a fingerprint of it in memory until it next restarts"),
+            "_camp" to listOf("everyone in it, also people who aren't your friends", "your name and random number", "whether you are there, away, getting the song or grabbing a drink", "whether the host lets you control the music", "whether your KJB can take friend requests from people in it"),
+            "_camp_songs" to listOf(
+                "The host's phone also tells everyone in the Camp the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated with a note, reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join.",
+                "The host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step.",
+            ),
+            "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
+            "_camp_files" to listOf("A Camp sends song files by itself", "A song's synced lyrics go with it, sealed, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made them."),
+            "_camp_requests" to listOf("through its host"),
+            "_invite" to listOf("An invite link holds", "Anyone who has the link can read that", "Once you have read a friend's answer, the server keeps only a fingerprint of it until the invite expires"),
+        )
+        assertEquals(says.keys, privacy.keys)
+        for ((text, words) in says) for (said in words) assertTrue("huddle_privacy$text: $said", said in privacy.getValue(text))
         val api = File("../huddle-server/API.md").readText()
         val sees = api.substring(api.indexOf("## What the server can see"))
         for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
             assertTrue(said, sees.contains(said))
         }
-        assertTrue((privacy + sees).none { it == '\u2014' })
+        assertTrue((privacy.values.joinToString() + sees).none { it == '\u2014' })
     }
 
     @Test

@@ -61,9 +61,10 @@ in an app store.
   KJB's Huddle server locked, so only your friends' phones can read it (see "What leaves your phone").
 - Send a song's own file too, 150 MB at most: it comes to your friend's KJB in the background and is saved in their
   kjb music folder (Music/kjb when they have none). Settings > Huddle can keep those downloads to Wi-Fi.
-- When KJB is closed, a notification tells you a friend sent you a song, asks for one again or started a Camp (Join or
-  Not now). Your phone is woken with an empty message, and KJB then fetches what came, locked, from its own server.
-  Three notification channels (Camp invites, Songs from friends, Sending and receiving songs) can each be turned off
+- When KJB isn't on your screen, a notification tells you a friend sent you a song, asks for one again or started a Camp
+  (Join or Not now), and, while your own Camp goes on, that a friend asks to join it. Your phone is woken with a
+  message that never says from whom or what, and KJB then fetches what came, locked, from its own server.
+  Three notification channels (Camps, Songs from friends, Sending and receiving songs) can each be turned off
   in your phone's settings.
 
 **Lyrics**
@@ -129,19 +130,51 @@ gets covers from the Cover Art Archive and archive.org.
 - To find similar artists (Settings > Library > Find similar artists online, on by default), KJB sends the names of
   artists you play to MusicBrainz and their MusicBrainz ids to ListenBrainz, slowly, in the background. The lists it gets
   back stay on your phone; suggestions never wait for them.
-- Huddle, once you use it: what you send, your name, and what you play with a small picture of its cover and when you
-  started and last stopped playing go to your friends through KJB's Huddle server (kjb-huddle.up.railway.app). Each is
-  locked on your phone so only your friends' phones can open it. The server deletes it once delivered, and stores no names, songs or IP addresses; it sees your
-  phone's address only while your phone talks to it. An invite link holds your name, a random number that tells
-  your friends' KJB it is you (so a friend's new invite never makes them a friend twice), and any song you invite with.
-- A song file you send is locked on your phone with a key only your friends get, kept on KJB's storage for 3 days at
-  most, and deleted once your friends have it. The storage sees its size, never the song.
-- KJB uses Google's Firebase to wake your phone when a friend sends you something. Google delivers an empty wake-up and
-  sees that one came, never from whom or what: KJB then fetches the message from its own server, locked. Your
-  friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. Without Google
-  Play services there are no wake-ups; KJB gets what came when you open it.
-- When a friend taps Get your copy on a song, your phone sends them its copy at once, the same way. Turn on Settings >
-  Huddle > Ask me before sending to choose each time.
+- Huddle, once you use it: what you send, your name, your photo if you add one, and what you play go to your friends
+  through KJB's Huddle server (kjb-huddle.up.railway.app). With them go what your version of KJB can do and a random
+  number that tells your friends' KJB it is you (so a friend's new invite never makes them a friend twice). If you
+  already have a friend with their name, KJB tells them so. With what you play go a small picture of its cover, whether
+  it is one of your favourites, where you are in it, and when you started playing and last paused or stopped. Each is
+  locked on your phone so only your friends' phones can open it.
+- The server deletes most messages once they are delivered, and every one within 30 days. It saves no names, songs or
+  IP addresses. While your phone talks to it, it sees your phone's address and your KJB's version. It sees that two
+  phones exchange messages, when, and each one's kind and size, never what is in it. It keeps your phone's address in
+  its memory until it next restarts, to stop too many requests. Railway, the company that runs the server's computers,
+  may keep your phone's address and your KJB's version in a log for a while.
+- An invite link holds your name, your random number, what your version of KJB can do, and the song, album or playlist
+  you invite with, if any. Anyone who has the link can read that.
+- When you send one song, its file goes too, unless you turn off Send the song file too. A song file is locked on your
+  phone with a key that goes only to the friends you send it to, kept on KJB's storage for 3 days at most, and deleted
+  once they have it. The storage sees its size, and the address and KJB's version of your phone and theirs, never the
+  song. Its synced lyrics go with it, locked, marked if your phone knows that KJB's AI made them.
+- In a Camp, what you do goes locked to its host, and the host's phone passes most of it on to everyone in it, also to
+  people who aren't your friends: your name and random number, whether you are there, away, getting the song or grabbing
+  a drink, whether the host lets you control the music, whether your KJB can take friend requests from people in it, the
+  songs that play and come next, who added each and whether it is one of their favourites, songs dedicated with a note,
+  reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join. The host also gets
+  the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in
+  step.
+  While friends can join a Camp or ask to, its host's friends are told that it is on and what is playing. Then the
+  friends you share your plays with also see that you are in it.
+- A Camp sends song files by itself. The host's phone sends a song to anyone in the Camp who doesn't have it, unless
+  the host turned off Send songs friends don't have. A song you add goes to the host if they don't have it. A song's
+  synced lyrics go with it, locked, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made
+  them.
+- KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,
+  never from whom, or what your friend sent. On Android the wake-up is empty, and KJB then fetches what came from its
+  own server, locked. On iPhone Apple's push service delivers it, it always says the same, and KJB fetches what came
+  once you open it. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
+- Your friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. The server
+  passes it to Google to wake your phone and never stores it; it keeps only a fingerprint of it in memory until it next
+  restarts, to count wake-ups. To give your phone that address, Google is told which version of KJB you have and, on
+  Android, the phone's brand, model and Android version, what kind of device it is and which app installed KJB; on
+  iPhone, its model, iOS version, language and time zone, whether KJB came from the App Store, and the address Apple
+  gives your phone for wake-ups. Like any server your phone talks to, Google also sees its internet address.
+  On iPhone Apple sees it too: the phone stays connected to Apple for every app's notifications.
+- When a friend taps Get your copy on a song, KJB asks you before it sends it, unless you set Settings > Huddle > Song
+  requests from friends to Send automatically. If you don't have the song, or KJB can't send it, your phone tells them
+  by itself that they can't get it from you. It also tells a friend who sends you a song file whether you already have
+  the song.
 - While you use KJB, it asks github.com every hour if there is a new version. KJB updates and the add-ons download from
   KJB's release page on GitHub.
 - The AI add-on downloads its models once, from Qualcomm AI Hub, GitHub and Hugging Face. The AI itself runs offline.
@@ -174,7 +207,7 @@ gets covers from the Cover Art Archive and archive.org.
 | Internet, network state | LRCLIB, Covers & tags, similar artists, Huddle, the hourly update check, and downloading updates and add-ons from GitHub. Network state also tells Downloads whether a VPN is on | Granted at install |
 | Use the add-ons | So KJB can talk to KJB AI and KJB Downloads. Android grants it only to apps signed with KJB's key | Granted at install |
 | Foreground services, wake lock | Playing music with the screen off; the overnight AI run, the model download and Downloads | Granted at install |
-| Notifications | A friend's song or Camp invite while KJB is closed, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
+| Notifications | A friend's song, Camp invite or ask to join your Camp while KJB isn't on your screen, songs sent between friends, and the progress of the AI and Downloads | Asked once when your first friend joins, and when the AI or a download starts |
 | Companion device presence | "Start when connected": Android tells KJB when a Bluetooth device you picked connects | Granted at install; does nothing until you pick a device |
 | Run at startup | WorkManager reschedules the AI run, the download and the similar artists' lookups after a restart | Granted at install |
 
@@ -251,6 +284,10 @@ echo "sdk.dir=$HOME/Android/Sdk" > local.properties   # if ANDROID_HOME is not s
 
 - The debug APK (`app/build/outputs/apk/debug/app-debug.apk`) is `app.lyrify.debug`, named "KJB dev". It installs
   beside the release app with its own data, and changes shared storage only in `Music/KJB test/`.
+- KJB dev has no Huddle: every build but the release one names a server that does not exist (`huddle.invalid`), so no
+  test reaches the real one. To try Huddle in KJB dev, on a phone too, build it with
+  `./gradlew assembleDebug -PhuddleHost=<your server>`. No build but the release one takes the real
+  server's name, and `:app`'s unit and device tests refuse to run with any server named.
 - The release APK is `app/build/outputs/apk/release/KJB-<version>.apk`, arm64-v8a only, about 25 MB. The add-ons
   build beside it, to `ai-addon/build/outputs/apk/release/KJB-AI-<version>.apk` and
   `dl-addon/build/outputs/apk/release/KJB-Downloads-<version>.apk`. All three are signed when

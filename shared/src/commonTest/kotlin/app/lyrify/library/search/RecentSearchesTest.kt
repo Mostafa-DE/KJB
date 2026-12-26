@@ -4,6 +4,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
@@ -31,7 +32,7 @@ class RecentSearchesTest {
     @AfterTest
     fun clear() = files.deleteRecursively(folder)
 
-    private fun stored(at: Path = file, fileSystem: FileSystem = files) = OkioRecentSearches(fileSystem, at) { logs += it }
+    private fun stored(at: Path = file, fileSystem: FileSystem = files) = OkioRecentSearches(fileSystem, { at }) { logs += it }
 
     private fun names(): List<String> = files.list(folder).map { it.name }
 
@@ -125,6 +126,33 @@ class RecentSearchesTest {
         }
         assertFalse(stored(fileSystem = full).save(listOf("bell")))
         assertEquals(listOf("ferry"), stored().load())
+        assertEquals(listOf("search-history.json"), names())
+    }
+
+    @Test
+    fun `a write that fails halfway leaves no part of a file`() {
+        assertTrue(stored().save(listOf("ferry")))
+        val full = object : ForwardingFileSystem(files) {
+            override fun openReadWrite(file: Path, mustCreate: Boolean, mustExist: Boolean): FileHandle {
+                files.write(file) { writeUtf8("{") }
+                throw IOException("no space")
+            }
+        }
+        assertFalse(stored(fileSystem = full).save(listOf("bell")))
+        assertEquals(listOf("ferry"), stored().load())
+        assertEquals(listOf("search-history.json"), names())
+    }
+
+    @Test
+    fun `where the file is gets asked as the searches are read and once`() = runTest {
+        var asked = 0
+        val recent = RecentSearches(OkioRecentSearches(files, { file.also { asked++ } }) { logs += it }, backgroundScope, StandardTestDispatcher(testScheduler))
+        assertFalse(recent.readable)
+        assertEquals(0, asked)
+        recent.add("ferry")
+        runCurrent()
+        assertEquals(listOf("ferry"), recent.state.value)
+        assertEquals(1, asked)
     }
 
     @Test

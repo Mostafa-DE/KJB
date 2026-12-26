@@ -63,6 +63,23 @@ class SearchIndexTest {
     }
 
     @Test
+    fun `a letter newer than the phone's own Unicode folds as KJB's table has it`() {
+        // Garay, new in Unicode 16: the tests' Java does not know it (SearchFoldTest), a new phone does. A capital to its small letter, its mark away.
+        assertEquals("\uD803\uDD70", fold("\uD803\uDD50"))
+        assertEquals("\uD803\uDD70b", fold("\uD803\uDD50\uD803\uDD69b"))
+        assertEquals(Match(MatchKind.WORD_START, 2, 6), match("a \uD803\uDD50\uD803\uDD51", fold("\uD803\uDD70\uD803\uDD71")))
+    }
+
+    @Test
+    fun `a spacing mark newer than the phone's own Unicode goes as the other marks do`() {
+        // Tulu-Tigalari's vowel sign AA between two letters, new in Unicode 16: the tests' Java does not know it (SearchFoldTest).
+        assertEquals("\uD804\uDF80\uD804\uDF81", fold("\uD804\uDF80\uD804\uDFB8\uD804\uDF81"))
+        // Kawi's sign visarga, new in Unicode 15: Android 11 does not know it, the tests' Java does, as U+0CF3 and U+1715: UnicodeTablesTest holds those in the list.
+        assertEquals("\uD807\uDF04\uD807\uDF05", fold("\uD807\uDF04\uD807\uDF03\uD807\uDF05"))
+        assertEquals(Match(MatchKind.WORD_START, 0, 6), match("\uD807\uDF04\uD807\uDF03\uD807\uDF05", fold("\uD807\uDF04\uD807\uDF05")))
+    }
+
+    @Test
     fun `half a surrogate pair is a space never a crash`() {
         assertEquals("a b", fold("a\uD801b"))
         assertEquals("a b", fold("a\uDC00b"))

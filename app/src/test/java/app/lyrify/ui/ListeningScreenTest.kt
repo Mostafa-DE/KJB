@@ -196,7 +196,7 @@ class ListeningScreenTest {
 
     @Test
     fun `the recap card sits first on every Library tab, only in Library itself, and opens the month's recap page`() {
-        val library = uiSources().single { it.name == "LibraryScreen.kt" }.readText() + uiSources().single { it.name == "LibraryTabs.kt" }.readText() + source("BooksScreen.kt")
+        val library = uiSources().single { it.name == "LibraryScreen.kt" }.readText() + uiSources().single { it.name == "LibraryTabs.kt" }.readText() + uiSources().single { it.name == "BooksScreen.kt" }.readText()
         val lines = library.lines()
         LibraryTab.entries.forEach { tab ->
             val at = lines.indexOfFirst { "recapCard(LibraryTab.$tab, head)" in it }
@@ -210,7 +210,7 @@ class ListeningScreenTest {
         }
         listOf(
             "LibraryTab.PLAYLISTS -> PlaylistsTab(ui, library, padding, reselect, sheets, inLibrary = true, head)",
-            "LibraryTab.BOOKS -> graph.BooksTab(library, padding, reselect, head)",
+            "LibraryTab.BOOKS -> BooksTab(library, padding, reselect, inLibrary = true, head)",
         ).forEach { assertTrue(it, library.contains(it)) }
         val card = source("InsightsMilestones.kt")
         // Changed on purpose (area council u4): Library reads the month's card before its first row shows (LibraryHead).

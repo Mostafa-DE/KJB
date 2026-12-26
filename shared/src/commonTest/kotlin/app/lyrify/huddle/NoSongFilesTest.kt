@@ -7,7 +7,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 
-/** The song files of a phone with no Huddle (the iPhone till U2h): nothing goes, nothing is declined, nothing is wanted. */
+/** No friend's song files, as some tests have it: nothing goes, nothing is declined, nothing is wanted. */
 class NoSongFilesTest {
     @Test
     fun aSendSendsNothingADeclineDeclinesNothingAndNoFriendWantsASong() = runBlocking {

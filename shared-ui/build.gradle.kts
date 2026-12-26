@@ -1,3 +1,4 @@
+import java.util.zip.ZipFile
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 
 // The screens KJB on Android and on iPhone share (lyrify-bench handoff/ios/u-plan.md): Compose Multiplatform, in the
@@ -92,23 +93,34 @@ composeCompiler {
     stabilityConfigurationFiles.add(rootProject.layout.projectDirectory.file("compose-stability.conf"))
 }
 
-// What a failed iPhone test prints and says reaches CI's log only so: the streams as :shared's, and the whole failure
-// (its message too), which :shared doesn't ask for.
+// What a failed iPhone test prints and says reaches CI's log only so: the streams and the whole failure
+// (its message too), as :shared's.
 tasks.withType<AbstractTestTask>().matching { it.name == "iosSimulatorArm64Test" }.configureEach {
     testLogging.showStandardStreams = true
     testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
 }
 
-// The libraries the iPhone app is linked with, "group:name:version" a line, for LicencesTest (:app). The simulator's: the
-// phone's are the same, and a gate has those already.
+// The libraries the iPhone app is linked with, "group:name:version" a line, and the static libraries inside them, a name a
+// line, for LicencesTest (:app). The simulator's, which a gate has already: the phone's klibs hold the same, but for the
+// name of Skiko's own bridges (read once, Skiko 0.156.1).
 tasks.register("iosLibraries") {
-    val modules = configurations.named("iosSimulatorArm64CompileKlibraries").flatMap { linked ->
-        linked.incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts.resolvedArtifacts
-    }.map { found -> found.map { it.id.componentIdentifier.displayName }.distinct().sorted() }
+    val linked = configurations.named("iosSimulatorArm64CompileKlibraries").map { libraries ->
+        libraries.incoming.artifactView { componentFilter { it is ModuleComponentIdentifier } }.artifacts
+    }
+    val modules = linked.flatMap { it.resolvedArtifacts }.map { found -> found.map { it.id.componentIdentifier.displayName }.distinct().sorted() }
+    val klibs = files(linked.map { it.artifactFiles })
     val list = layout.buildDirectory.file("ios-libraries.txt")
+    val inside = layout.buildDirectory.file("ios-static-libraries.txt")
     inputs.property("modules", modules)
-    outputs.file(list)
-    doLast { list.get().asFile.writeText(modules.get().joinToString("\n")) }
+    inputs.files(klibs).withPathSensitivity(PathSensitivity.NONE).withPropertyName("klibs")
+    outputs.files(list, inside)
+    doLast {
+        list.get().asFile.writeText(modules.get().joinToString("\n"))
+        val names = klibs.files.flatMap { klib ->
+            ZipFile(klib).use { zip -> zip.entries().asSequence().filter { "/included/" in it.name && !it.isDirectory }.map { it.name.substringAfterLast('/') }.toList() }
+        }
+        inside.get().asFile.writeText(names.distinct().sorted().joinToString("\n"))
+    }
 }
 
 // As :app: test classes spread over a quarter of the cores.
@@ -117,6 +129,7 @@ tasks.withType<Test>().configureEach {
     // As :shared: a test outside Robolectric, which brings its own en_US, would take the build machine's language.
     systemProperty("user.language", "en")
     systemProperty("user.country", "US")
-    // ChromeTest reads the iPhone's MainViewController.kt, which no host test compiles: a change to it reruns the tests.
-    inputs.file("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosEntry")
+    // ChromeTest reads the iPhone's MainViewController.kt and Photos.ios.kt, which no host test compiles: a change to them
+    // reruns the tests.
+    inputs.files("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt", "src/iosMain/kotlin/app/lyrify/ui/Photos.ios.kt").withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("iosSources")
 }

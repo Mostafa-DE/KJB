@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -78,7 +79,8 @@ import kotlinx.coroutines.withContext
  * transform ([LocalContainer]), and it tells the other end where the bar sits ([barTop]). [hidden] (Hide while
  * scrolling): the dock slides away and fades, the Now bar and the message move down into its place, all by placement
  * only, so the room pages pad by stays the same and their last row stays in reach; with reduced motion nothing slides
- * (the dock fades, the Now bar is put there). Hidden, the dock takes no touch and says nothing to TalkBack.
+ * (the dock fades, the Now bar is put there). Hidden, the dock takes no touch and says nothing to TalkBack. [previewed]:
+ * a back swipe takes the page off a view under it, and the bar and the dock stay on the page until it has gone.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,6 +90,7 @@ fun SharedTransitionScope.BottomChrome(
     barTop: Kept<Float>,
     slot: BottomSlot,
     still: Boolean,
+    previewed: Boolean,
     hidden: Boolean,
     selection: (@Composable () -> Unit)?,
     bar: @Composable () -> Unit,
@@ -100,6 +103,23 @@ fun SharedTransitionScope.BottomChrome(
     if (selection != null) lastSelection.value = selection
     val lastSlot = remember { Kept(if (slot == BottomSlot.SELECTION) BottomSlot.SELECTION else BottomSlot.BAR_AND_DOCK) }
     if (slot != BottomSlot.NONE) lastSlot.value = slot
+    // The transform has one visible end: with two, Compose lays them out for ever. While a page lies over the player that
+    // is the player. After the page was let go the bar comes back as a new arrival: only to one does Compose move the player.
+    val chrome = remember { Kept(MutableTransitionState(slot != BottomSlot.NONE)) }
+    val isEnd = remember { Kept(true) }
+    val letGo = remember { Kept(false) }
+    if (previewed) {
+        isEnd.value = false
+        if (slot == BottomSlot.NONE) letGo.value = true
+    } else {
+        if (slot != BottomSlot.NONE) {
+            if (letGo.value) chrome.value = MutableTransitionState(false)
+            letGo.value = false
+            isEnd.value = true
+        }
+        chrome.value.targetState = slot != BottomSlot.NONE
+    }
+    val ends = isEnd.value
     val away = if (hidden) 1f else 0f
     // Read while placing and drawing only, so a slide never recomposes the chrome.
     val slide = animateFloatAsState(away, if (reduced) snap() else tween(DOCK_SLIDE_MS, easing = Motion.Standard), label = "dock slide")
@@ -116,13 +136,13 @@ fun SharedTransitionScope.BottomChrome(
         // While the Now bar grows into the player or the player shrinks into it, the chrome stays where it is: the bar is
         // one end of the transform, so it must not slide or fade under it; the player covers the dock meanwhile.
         AnimatedVisibility(
-            visible = slot != BottomSlot.NONE,
+            visibleState = chrome.value,
             enter = if (still) EnterTransition.None else chromeEnter(reduced),
             // No exit of its own: the shared bounds keep the chrome composed, as it was, until the transform has ended.
             exit = if (still) ExitTransition.None else chromeExit(reduced),
         ) {
             val container = remember(this) { Container(this@BottomChrome, this, bar = true, barTop) }
-            CompositionLocalProvider(LocalContainer provides container) {
+            CompositionLocalProvider(LocalContainer provides container.takeIf { ends }) {
                 AnimatedContent(
                     targetState = lastSlot.value == BottomSlot.SELECTION,
                     transitionSpec = { chromeSwap(reduced) },
@@ -173,16 +193,21 @@ private data class ChromeMoment(val shown: Boolean, val views: List<FullScreen>,
 
 /**
  * The page layer's moves and Back over it: the layer follows every move of [nav]; while a back swipe drives it, the
- * swipe does (a swipe back into the player leaves it to move here, under the player). Whenever no swipe drives it, it
- * converges on the page that is current, whatever a swipe left behind: a page can never stay drawn half way, nor
- * current but hidden under another. Back takes the pages and then the tab history ([backFromPages]); a page's own back
- * (selection, a page's sheet) is composed later and comes first.
+ * swipe does. A swipe back into a view (the player) takes the layer as a whole: it comes to rest on the page taken, under
+ * the finger too, and stays on it until that has faded. Whenever no swipe has it, it converges on the page that is
+ * current, whatever a swipe left behind: a page can never stay drawn half way, nor current but hidden under another. Back
+ * takes the pages and then the tab history ([backFromPages]); a page's own back (selection, a page's sheet) is composed
+ * later and comes first.
  */
 @Composable
 @HiddenFromObjC
 fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: BackSwipe, reduced: Boolean) {
     val state = nav.state
-    val resting = pageLayerOf(state).takeIf { swipe.taking !is BackTaking.Page }
+    val resting = when (val taking = swipe.taking) {
+        is BackTaking.Page -> null
+        is BackTaking.Pages -> taking.page
+        else -> pageLayerOf(state)
+    }
     LaunchedEffect(resting) {
         val target = resting ?: return@LaunchedEffect
         if (pages.currentState != target || pages.targetState != target) pages.animateTo(target)
@@ -203,6 +228,16 @@ fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: 
         }
     }
 }
+
+/**
+ * Whether the pages, with their bar and dock, take touches in [state]: while a back swipe has them over a view, only as
+ * long as the page it took is the one [state] is on. So not as they fade once let go of, nor under the finger once
+ * another page was opened; let go of after that, Back goes from the opened page to the one taken, which is the app's own
+ * again and takes touches as it fades. A tap on pages that take none does nothing, for the view under them neither;
+ * beside the shrunk page that view is seen, and a tap there is its own.
+ */
+@HiddenFromObjC
+fun BackSwipe.pagesTakeTouches(state: NavState): Boolean = taking.let { it !is BackTaking.Pages || it.page == pageLayerOf(state) }
 
 /**
  * The page layer: the shown tab's top page, moving as [pageChange] says (a push or a pop along the screen, another
@@ -347,8 +382,10 @@ fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
  * The views over everything, the newest on top, each arriving and leaving as [viewMotion] says: the player grows out
  * of the Now bar and goes back into it when the bar is on screen ([barOnScreen]), every other view rises. A view that
  * closes stays drawn until it has left ([drawnViews]); the layer under a view dims; a back swipe shrinks the top one.
- * [preview]: the views a back swipe from a page goes back to, drawn under that page at once, without arriving.
- * [barTop]: where the Now bar sits, the end of the player's way into it.
+ * [preview]: the views a back swipe from a page goes back to, drawn under that page at once, without arriving; given up,
+ * those only the swipe showed go at once too, without leaving.
+ * [barTop]: where the Now bar sits, the end of the player's way into it. A view under another, or under a page, says nothing
+ * to VoiceOver and TalkBack; the shell sees to the pages under a view.
  */
 @Composable
 @HiddenFromObjC
@@ -364,8 +401,16 @@ fun SharedTransitionScope.ViewLayers(
     val wanted = shown + preview.filterNot { it in shown }
     val restored = remember { shown }
     var drawn by remember { mutableStateOf(wanted) }
-    val all = drawnViews(drawn, wanted)
-    SideEffect { if (all != drawn) drawn = all }
+    // Given up, a swipe takes the views it alone showed with it at once, under the page. One it was let go to has [stood]
+    // in [shown], and leaves by its own motion, also when it closes before the page has faded.
+    val peeked = remember { Kept(emptyList<FullScreen>()) }
+    val stood = remember { Kept(emptyList<FullScreen>()) }
+    val all = drawnViews(drawn, wanted).filterNot { it in peeked.value && it !in wanted }
+    SideEffect {
+        if (all != drawn) drawn = all
+        stood.value = preview.filter { it in shown || it in stood.value }
+        peeked.value = preview - stood.value.toSet()
+    }
     // Whether the bar was on screen as a view was asked for: the composition before this one.
     val barBefore = remember { Kept(barOnScreen) }
     SideEffect { barBefore.value = barOnScreen }
@@ -393,10 +438,15 @@ fun SharedTransitionScope.ViewLayers(
                 val closing = rememberUpdatedState(if (growing) closeProgress(this) else null)
                 // Closed by Back's gesture, the cover above everything keeps the swipe's shrink as a drag's ([Container.drawnScale]).
                 val end = remember(this) {
-                    Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also { it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) } }
+                    Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also {
+                        it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) }
+                        it.inOverlay = { swipe.taking !is BackTaking.Pages }
+                    }
                 }
                 val container = end.takeIf { grows }
-                Box(Modifier.fillMaxSize()) {
+                // The one on top is the last drawn: a view under another that is asked for again keeps its place.
+                val covered = view in wanted && view != all.lastOrNull { it in shown }
+                Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics {} else Modifier)) {
                     // The layer under this one dims as it arrives, and lights up again under a back swipe and as the
                     // player closes into the bar.
                     Box(
@@ -429,7 +479,7 @@ fun SharedTransitionScope.ViewLayers(
                         // way back into the bar.
                         val content = if (growing) Modifier.animateEnterExit(containerContentEnter(), ExitTransition.None).graphicsLayer { alpha = closeContentAlpha(end.along()) } else Modifier
                         Box(content) {
-                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState) { content(view) }
+                            CompositionLocalProvider(LocalContainer provides container, LocalLayerHeaded provides visible.targetState, LocalLayerPlace provides if (covered) LayerPlace.COVERED else LayerPlace.TOP) { content(view) }
                         }
                     }
                 }
@@ -474,12 +524,12 @@ private class PlainBack(private val nav: Navigator) : ShellBack {
  */
 private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: BackSwipe, reduced: Boolean): ShellBack {
     val from = nav.state
-    val to = from.back()
+    val to = nav.behind
     if (to == null || reduced) return PlainBack(nav)
     val origin = pageLayerOf(from)
     val dest = pageLayerOf(to)
     val intoViews = to.views.isNotEmpty()
-    val taking = if (intoViews) BackTaking.Pages(to.views) else BackTaking.Page(origin.key)
+    val taking = if (intoViews) BackTaking.Pages(origin, to.views) else BackTaking.Page(origin.key)
     var layers = PageSwipe(origin).started(dest)
     swipe.start(taking)
     return object : ShellBack {
@@ -497,9 +547,14 @@ private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLay
                     launch { swipe.finish(taking) }
                     if (!intoViews) pages.animateTo(layers.current)
                 }
+                // Over a view the page stays what it is till it has faded, then the one the app is on by now is put there:
+                // another finger or a notification may have opened one meanwhile, and Back may have come to this one again.
+                if (intoViews) pages.snapTo(pageLayerOf(nav.state))
             } finally {
                 swipe.clear(taking)
             }
+            // The next Back starts the swipe anew, and must find the page under the view already.
+            if (intoViews) withFrameNanos {}
         }
 
         override suspend fun cancel() {

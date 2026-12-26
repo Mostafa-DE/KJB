@@ -30,11 +30,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -92,6 +96,8 @@ internal actual fun glassBlur(): Boolean {
     val context = LocalContext.current
     return phoneSetting { glassOn(context) }
 }
+
+internal actual val blurs: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
 /** Blur needs Android 12; it is off in Battery Saver and when the user raised contrast (Android 14 and later). */
 fun glassBlurs(sdk: Int, powerSave: Boolean, contrast: Float): Boolean = sdk >= Build.VERSION_CODES.S && !powerSave && contrast <= 0f
@@ -222,17 +228,25 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.SKIP_PREVIOUS_FILL -> R.drawable.ic_skip_previous_fill
     Glyph.SNOOZE -> R.drawable.ic_snooze
     Glyph.SPEED -> R.drawable.ic_speed
+    Glyph.DESCRIPTION -> R.drawable.ic_description
+    Glyph.BLOCK -> R.drawable.ic_block
+    Glyph.BOOKMARK -> R.drawable.ic_bookmark
+    Glyph.BOOKMARK_ADD -> R.drawable.ic_bookmark_add
+    Glyph.CONTENT_CUT -> R.drawable.ic_content_cut
+    Glyph.EQUALIZER -> R.drawable.ic_equalizer
+    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
+    Glyph.SELL -> R.drawable.ic_sell
+    Glyph.SPEAKER -> R.drawable.ic_speaker
+    Glyph.REMOVE -> R.drawable.ic_remove
+    Glyph.RESUME -> R.drawable.ic_resume
     Glyph.AUTO_AWESOME -> R.drawable.ic_auto_awesome
     Glyph.BACKUP -> R.drawable.ic_backup
     Glyph.BATTERY_FULL -> R.drawable.ic_battery_full
-    Glyph.BLOCK -> R.drawable.ic_block
     Glyph.CONTRAST -> R.drawable.ic_contrast
     Glyph.DARK_MODE -> R.drawable.ic_dark_mode
-    Glyph.DESCRIPTION -> R.drawable.ic_description
     Glyph.MOVIE -> R.drawable.ic_movie
     Glyph.NOTIFICATIONS -> R.drawable.ic_notifications
     Glyph.REFRESH -> R.drawable.ic_refresh
-    Glyph.RESUME -> R.drawable.ic_resume
     Glyph.SETTINGS_BACKUP_RESTORE -> R.drawable.ic_settings_backup_restore
     Glyph.SYSTEM_UPDATE -> R.drawable.ic_system_update
     Glyph.TAB -> R.drawable.ic_tab
@@ -242,12 +256,13 @@ internal actual fun glyph(which: Glyph): Int = when (which) {
     Glyph.WIFI -> R.drawable.ic_wifi
     Glyph.ARROW_DOWNWARD -> R.drawable.ic_arrow_downward
     Glyph.ARROW_UPWARD -> R.drawable.ic_arrow_upward
-    Glyph.BOOKMARK -> R.drawable.ic_bookmark
-    Glyph.RING_VOLUME -> R.drawable.ic_ring_volume
-    Glyph.SELL -> R.drawable.ic_sell
     Glyph.EMOJI_EVENTS -> R.drawable.ic_emoji_events
     Glyph.PAUSE_CIRCLE -> R.drawable.ic_pause_circle
     Glyph.TOUCH_APP -> R.drawable.ic_touch_app
+    Glyph.EDIT_NOTE -> R.drawable.ic_edit_note
+    Glyph.OPEN_IN_FULL -> R.drawable.ic_open_in_full
+    Glyph.CLEAR_ALL -> R.drawable.ic_clear_all
+    Glyph.PUSH_PIN -> R.drawable.ic_push_pin
 }
 
 @Composable
@@ -286,8 +301,9 @@ actual fun clipText(): String? {
     return (0 until clip.itemCount).firstNotNullOfOrNull { clip.getItemAt(it).coerceToText(context)?.toString()?.takeIf(String::isNotBlank) }
 }
 
+/** Android's [UiGraph.rememberNoticeAsk]. */
 @Composable
-actual fun rememberNoticeAsk(): () -> Unit {
+fun rememberNoticeAsk(): () -> Unit {
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     return { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notificationsAllowed(context)) launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
@@ -298,7 +314,7 @@ fun notificationsAllowed(context: Context): Boolean =
     Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
 @Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
+internal actual fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -371,6 +387,10 @@ internal actual fun SheetWindowExit() {
     val view = LocalView.current
     SideEffect { (view.parent as? DialogWindowProvider)?.window?.setWindowAnimations(R.style.SheetWindow) }
 }
+
+internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change)
+
+internal actual val dragsReadTheScreen: Boolean = true
 
 @Composable
 actual fun PlainDialogWindow(platformDim: Boolean) {

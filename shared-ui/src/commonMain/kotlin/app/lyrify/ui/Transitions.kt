@@ -220,13 +220,13 @@ private class InertNode(var takes: () -> Boolean) : Modifier.Node(), PointerInpu
 
 // A back swipe (predictive back, Android 14 and later)
 
-/** What a back swipe takes away: the top [View], the page layer's top [Page] (by its key), or the [Pages] over the views it goes back to. */
+/** What a back swipe takes away: the top [View], the page layer's top [Page] (by its key), or the [Pages], showing one, over the views it goes back to. */
 sealed interface BackTaking {
     data class View(val view: FullScreen) : BackTaking
 
     data class Page(val key: String) : BackTaking
 
-    data class Pages(val views: List<FullScreen>) : BackTaking
+    data class Pages(val page: PageLayer, val views: List<FullScreen>) : BackTaking
 }
 
 /**
@@ -294,12 +294,12 @@ class BackSwipe {
     /** Whether [owner] (the taking a swipe started with, by identity) is still the swipe in progress. */
     fun owns(owner: BackTaking): Boolean = taking === owner
 
-    /** Nothing is taken any more, unless a newer swipe has started meanwhile: a swipe cleans up only after itself. */
+    /**
+     * Nothing is taken any more, unless a newer swipe has started meanwhile: a swipe cleans up only after itself. How far
+     * it went and faded stays until the next [start]: a frame drawn before the shell has heard of this shows no whole page.
+     */
     fun clear(owner: BackTaking) {
-        if (!owns(owner)) return
-        taking = null
-        progress = 0f
-        gone = 0f
+        if (owns(owner)) taking = null
     }
 }
 
@@ -354,6 +354,13 @@ class Container(
     /** The scale a back swipe draws the player's layer at ([BackSwipe.scaleOf]; the shell's views set it), which the cover misses too. */
     @HiddenFromObjC
     var swipeScale: () -> Float = { 1f }
+
+    /**
+     * Whether this end is drawn above everything while the transform runs ([containerInOverlay]). The shell's views say no
+     * for the player while a back swipe has the pages: it lies under them, also when it was still on its way as the swipe began.
+     */
+    @HiddenFromObjC
+    var inOverlay: () -> Boolean = { containerInOverlay(bar) }
 
     /**
      * The scale the layers the cover misses above everything draw the player's content at, read while drawing: its
@@ -434,6 +441,12 @@ val LocalContainer = compositionLocalOf<Container?> { null }
  */
 val LocalLayerHeaded = compositionLocalOf { true }
 
+/** Where a layer lies: a page or a view [COVERED] by a view, on [TOP], or in a [WINDOW] of its own over them all. */
+enum class LayerPlace { COVERED, TOP, WINDOW }
+
+/** Where the layer around this lies: no message shows in a covered one ([ToastSlot]). */
+val LocalLayerPlace = compositionLocalOf { LayerPlace.TOP }
+
 private const val CONTAINER_SURFACE = "player surface"
 private const val CONTAINER_COVER = "player cover"
 
@@ -480,7 +493,7 @@ fun containerBounds(container: Container?): Modifier {
             exit = ExitTransition.None,
             boundsTransform = ContainerTransform,
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
-            renderInOverlayDuringTransition = containerInOverlay(container.bar),
+            renderInOverlayDuringTransition = container.inOverlay(),
             clipInOverlayDuringTransition = remember(container) { OverlayClip(CornerShape { with(density) { corner.value.toPx() } }) },
         )
     }
@@ -528,7 +541,7 @@ fun containerCover(container: Container?): Modifier {
             exit = ExitTransition.None,
             boundsTransform = ContainerTransform,
             resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            renderInOverlayDuringTransition = containerInOverlay(container.bar),
+            renderInOverlayDuringTransition = container.inOverlay(),
         )
     }
     if (container.bar) return shared
@@ -820,8 +833,11 @@ private const val PAGE_SHIFT_SHARE = 10
 
 // The views
 
-/** The views drawn: those [drawn] before, in their places (a closing one stays until it has left), then those newly [shown] on top. */
-fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn + shown.filterNot { it in drawn }
+/**
+ * The views drawn, each once: those [drawn] before, in their places (a closing one stays until it has left), then those
+ * newly [shown] on top, also when Android or Back brings one back twice (the player asked for again under the lyrics).
+ */
+fun drawnViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = (drawn + shown).distinct()
 
 /** The views drawn that are leaving: drawn, and no longer shown. */
 fun leavingViews(drawn: List<FullScreen>, shown: List<FullScreen>): List<FullScreen> = drawn.filterNot { it in shown }

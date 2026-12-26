@@ -51,6 +51,7 @@ import app.lyrify.backup.RestorePlan
 import app.lyrify.backup.RestoreResult
 import app.lyrify.backup.Section
 import app.lyrify.data.StartedOver
+import app.lyrify.data.all
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleSerializer
@@ -330,6 +331,7 @@ private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (Restore
     when (sheet) {
         is RestoreSheet.Done -> LyrifySheet(
             onDismiss = onClose,
+            room = false,
             footer = { LyrifyButton(stringResource(R.string.restore_close), onClick = onClose, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         ) {
             val result = sheet.result
@@ -361,7 +363,8 @@ private fun RestoreSheet(state: MutableState<RestoreSheet?>, onRestore: (Restore
             val rows = remember(contents) { restoreRows(contents) }
             val missing = remember(sheet.plan, sheet.chosen) { sheet.plan.missing(sheet.chosen) }
             LyrifySheet(
-                onDismiss = { if (!sheet.restoring) onClose() },
+                onDismiss = onClose,
+                dismissible = !sheet.restoring,
                 footer = {
                     if (rows.isNotEmpty() || contents.huddle != null) {
                         LyrifyButton(

@@ -15,9 +15,14 @@ import java.io.File
 import java.nio.file.Files
 import java.sql.SQLException
 
+/** Android's runs, which have no turn to give back. */
+internal suspend fun SongFiles.upload(fileId: String, progress: suspend (done: Int, parts: Int) -> Unit = { _, _ -> }): FileStep = upload(fileId, null, progress)
+
+internal suspend fun SongFiles.receive(fileId: String, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep = receive(fileId, null, progress)
+
 /**
  * Huddle's server in memory, as huddle-server/API.md has it: invite slots made by their owner, accepted once, read and
- * deleted by the owner; mailboxes of numbered messages, plays gone once read, cards until acknowledged, a new now in
+ * deleted by the owner; mailboxes of numbered messages, cards and plays there until acknowledged, a new now in
  * place of the one waiting and read by every read until then (an acknowledgement leaves it); mailboxes deleted on
  * request. A read asks each box after a seq; one with a wait is held until a message after it waits in one of its
  * boxes, or the wait is up. Each message is dated by [clock], the server's, as a phone with that clock reads it.
@@ -158,8 +163,7 @@ class FakeServer : HuddleServer {
         val newer = { boxes.associateWith { box -> this.boxes[box].orEmpty().filter { it.seq > (after[box] ?: 0) } }.filterValues { it.isNotEmpty() } }
         if (waitMs > 0) withTimeoutOrNull(waitMs) { landed.first { newer().isNotEmpty() } }
         val read = newer()
-        // Plays go as they are read.
-        read.values.flatten().filter { kinds[it.seq] == Kind.PLAY }.forEach { once -> this.boxes.values.forEach { box -> box.removeAll { it.seq == once.seq } } }
+        // As the server answers a KJB that acks plays: each stays until the ack (D12).
         delay(answerDelay)
         return read
     }
@@ -181,7 +185,8 @@ class FakeServer : HuddleServer {
 
     override suspend fun serverClock(): ClockSample? {
         requests += "clock"
-        return if (online) ClockSample(ticks(), clock().toDouble(), ticks()) else null
+        // In ms with a fraction, as Huddle's own.
+        return if (online) ClockSample(ticks(), clock() + 0.456, ticks()) else null
     }
 
     /** Puts [data] in [box] again as a card, as a server replaying an old message would. */
@@ -206,7 +211,7 @@ class MemoryHuddle(initial: HuddleState = HuddleState()) : HuddleStorage {
     override val state: Flow<HuddleState> = flow {
         if (standIns > 0) {
             standIns--
-            emit(HuddleState())
+            emit(HuddleState(standIn = true))
         }
         emitAll(held)
     }

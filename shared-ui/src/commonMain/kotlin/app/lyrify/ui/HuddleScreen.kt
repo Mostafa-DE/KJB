@@ -36,6 +36,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -114,6 +115,7 @@ import app.lyrify.sharedui.huddle_no_answer
 import app.lyrify.sharedui.huddle_nobody_playing
 import app.lyrify.sharedui.huddle_nobody_playing_text
 import app.lyrify.sharedui.huddle_not_playing
+import app.lyrify.sharedui.huddle_not_read
 import app.lyrify.sharedui.huddle_nothing_yet
 import app.lyrify.sharedui.huddle_passphrase_again
 import app.lyrify.sharedui.huddle_passphrase_differ
@@ -128,8 +130,22 @@ import app.lyrify.sharedui.huddle_paste
 import app.lyrify.sharedui.huddle_paste_none
 import app.lyrify.sharedui.huddle_played
 import app.lyrify.sharedui.huddle_privacy
+import app.lyrify.sharedui.huddle_privacy_address
+import app.lyrify.sharedui.huddle_privacy_camp
+import app.lyrify.sharedui.huddle_privacy_camp_files
+import app.lyrify.sharedui.huddle_privacy_camp_open
 import app.lyrify.sharedui.huddle_privacy_camp_requests
+import app.lyrify.sharedui.huddle_privacy_camp_songs
+import app.lyrify.sharedui.huddle_privacy_copy
+import app.lyrify.sharedui.huddle_privacy_files
+import app.lyrify.sharedui.huddle_privacy_invite
+import app.lyrify.sharedui.huddle_privacy_plays
+import app.lyrify.sharedui.huddle_privacy_server
+import app.lyrify.sharedui.huddle_privacy_songs
+import app.lyrify.sharedui.huddle_privacy_tells
 import app.lyrify.sharedui.huddle_privacy_title
+import app.lyrify.sharedui.huddle_privacy_wake
+import app.lyrify.sharedui.huddle_privacy_wake_iphone
 import app.lyrify.sharedui.huddle_private
 import app.lyrify.sharedui.huddle_private_nobody
 import app.lyrify.sharedui.huddle_private_row_forever
@@ -214,9 +230,9 @@ fun nameGate(state: HuddleState): NameGate? = when {
     else -> null
 }
 
-/** [HuddleLive] for [state] at [now] ([friendsNow]). */
+/** [HuddleLive] for [state] at [now] ([friendsNow]); one that can't be read says nothing of a name. */
 internal fun huddleLive(state: HuddleState, now: Long): HuddleLive =
-    HuddleLive(joined = state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
+    HuddleLive(joined = state.standIn || state.name != null, playing = friendsNow(state, now).filter { it.playing }.map { it.friend.shownName })
 
 
 // In the composition
@@ -251,7 +267,7 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
     }
     val settings = rememberSettingsStore()
     val notificationsAsked by remember(settings) { settings.settings.map { it.nav.huddleNotificationsAsked } }.collectAsStateWithLifecycle(initialValue = true)
-    val askNotifications = rememberNoticeAsk()
+    val askNotifications = graph.rememberNoticeAsk()
     var link by rememberSaveable { mutableStateOf<String?>(null) }
     var opened by rememberSaveable { mutableStateOf<String?>(null) }
     var sheet by rememberSaveable(stateSaver = HuddleSheetSaver) { mutableStateOf<HuddleSheet?>(null) }
@@ -263,12 +279,14 @@ fun HuddleHost(invite: String?, onInviteTaken: () -> Unit, onPlayer: () -> Unit,
             onInviteTaken()
         }
     }
-    link?.let { AcceptInviteSheet(it, onDismiss = { link = null }) { received -> opened = received } }
+    // Each invite its own sheet: another one's answer isn't this one's, nor does its join, still on its way, close this.
+    link?.let { shown -> key(shown) { AcceptInviteSheet(shown, onDismiss = { if (link == shown) link = null }) { received -> opened = received } } }
     ReceivedHost(opened, onPlayer, onSendBack = { sheet = HuddleSheet.SendTo(it) }, playNow = true) { opened = null }
     HuddleSheetsHost(sheet, rememberUpdatedState(ledger), onPlayer, onPage = null) { sheet = it }
     val state = rememberHuddleState() ?: return
     LaunchedEffect(state.friends.isNotEmpty(), notificationsAsked) {
-        if (noticeAsked || state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided()) return@LaunchedEffect
+        // noticeAsked last: whatever the graph's wait does, an effect cancelled meanwhile must not ask again.
+        if (state.friends.isEmpty() || notificationsAsked && !graph.noticesUndecided() || noticeAsked) return@LaunchedEffect
         // Asks first: the stored mark reaching the screen restarts this effect, which may be before update returns. Once a
         // run: iOS says "not determined" until its question is answered.
         noticeAsked = true
@@ -311,9 +329,9 @@ private fun NewNameDialog(state: HuddleState, onDone: () -> Unit) {
  * Huddle's page (Mix 2 of the approved mockup): your name first of all, the first time ([NameGate]); then Listen
  * privately, Listening now (each friend playing as a big card, then Invite), Sent to you (what friends sent as postcards,
  * the newest first), the friends not playing, Past friends (once one left), and the invites waiting. Its "⋯" holds Paste
- * invite, Your name, Backup passphrase and What leaves your phone. With no friend yet, an empty card invites, and an
- * example postcard shows what a song from a friend looks like. On the bar ([onBack] null) it is a root; from Tools it has
- * Back.
+ * invite, Your name, Backup passphrase (where KJB makes backups) and What leaves your phone. With no friend yet, an empty
+ * card invites, and an example postcard shows what a song from a friend looks like. On the bar ([onBack] null) it is a
+ * root; from Tools it has Back.
  */
 @Composable
 fun HuddlePage(onBack: (() -> Unit)?) {
@@ -328,7 +346,9 @@ fun HuddlePage(onBack: (() -> Unit)?) {
     val incoming by files.cards.collectAsStateWithLifecycle()
     // A friend's ask asks again whether its song is here once the library can be read (fx16).
     val library by graph.library.collectAsStateWithLifecycle()
-    val state = rememberHuddleState()
+    // While huddle.json can't be read the page waits and says so: nobody is asked their name again.
+    val read = rememberHuddleState()
+    val state = read?.takeUnless { it.standIn }
     val cards = rememberHuddleInbox()
     val now by rememberNow()
     val matcher = rememberCardMatcher()
@@ -385,10 +405,12 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                                 open = false
                                 profile = true
                             })
-                            MenuRow(stringResource(Res.string.huddle_passphrase_title), glyph(Glyph.LOCK), detail = stringResource(if (state.backupKey != null) Res.string.huddle_backup_on else Res.string.huddle_backup_off), onClick = {
-                                open = false
-                                passphrase = true
-                            })
+                            if (graph.features.backupFiles) {
+                                MenuRow(stringResource(Res.string.huddle_passphrase_title), glyph(Glyph.LOCK), detail = stringResource(if (state.backupKey != null) Res.string.huddle_backup_on else Res.string.huddle_backup_off), onClick = {
+                                    open = false
+                                    passphrase = true
+                                })
+                            }
                             MenuRow(stringResource(Res.string.huddle_privacy_title), glyph(Glyph.INFO), onClick = {
                                 open = false
                                 privacy = true
@@ -404,6 +426,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
             }
         },
     ) { padding ->
+        if (read?.standIn == true) EmptyState(EmptyArt.Icon(glyph(Glyph.ERROR)), stringResource(Res.string.huddle_not_read), Modifier.padding(padding))
         val shown = state ?: return@PageFrame
         if (gate == NameGate.NAME) {
             NameGatePage(Modifier.padding(padding))
@@ -433,7 +456,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 }
             }
             // A friend's "Ask <name> to send it again" for a song file that expired (item 110), or their "Get <name>'s copy"
-            // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here, or Not now.
+            // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here and can go, or Not now.
             items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }
@@ -514,7 +537,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 }
             }
             if (shown.friends.isNotEmpty()) {
-                item(key = "camp", contentType = "camp") { CampCardHost(Modifier.padding(horizontal = ScreenPadding), start = graph.features.camp) }
+                item(key = "camp", contentType = "camp") { CampCardHost(Modifier.padding(horizontal = ScreenPadding), start = true) }
             }
             item(key = "listening", contentType = "heading") {
                 HuddleHeading(stringResource(Res.string.huddle_listening_now), listening.size.takeIf { it > 0 }?.toString()) {
@@ -683,7 +706,31 @@ fun HuddlePage(onBack: (() -> Unit)?) {
         }
     }
     if (passphrase) PassphraseDialog(onDismiss = { passphrase = false })
-    if (privacy) HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })
+    if (privacy) {
+        val features = graph.features
+        val leaves = listOfNotNull(
+            Res.string.huddle_privacy,
+            Res.string.huddle_privacy_songs.takeIf { features.sendSongs },
+            Res.string.huddle_privacy_files.takeIf { features.songFiles },
+            Res.string.huddle_privacy_copy.takeIf { features.songFiles && features.tools },
+            Res.string.huddle_privacy_tells,
+            Res.string.huddle_privacy_plays,
+            Res.string.huddle_privacy_server,
+            if (features.wakesItself) Res.string.huddle_privacy_wake else Res.string.huddle_privacy_wake_iphone,
+            Res.string.huddle_privacy_address,
+            Res.string.huddle_privacy_camp.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_songs.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_open.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_files.takeIf { features.camp },
+            Res.string.huddle_privacy_camp_requests.takeIf { features.camp },
+            Res.string.huddle_privacy_invite,
+        )
+        HelpSheet(
+            stringResource(Res.string.huddle_privacy_title),
+            *leaves.map { stringResource(it) }.toTypedArray(),
+            onDismiss = { privacy = false },
+        )
+    }
     pasted?.let {
         AcceptInviteSheet(it, onDismiss = { pasted = null }) { received ->
             playNow = true

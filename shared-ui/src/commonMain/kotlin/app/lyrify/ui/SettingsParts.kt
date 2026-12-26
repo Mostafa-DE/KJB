@@ -53,6 +53,7 @@ import app.lyrify.sharedui.settings_library
 import app.lyrify.sharedui.settings_lyrics
 import app.lyrify.sharedui.settings_playback
 import app.lyrify.sharedui.settings_suggestions
+import app.lyrify.sharedui.tour_show_line
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import org.jetbrains.compose.resources.StringResource
@@ -135,6 +136,23 @@ fun ValueRow(item: SettingItem, value: String, first: Boolean = false, onClick: 
 fun ActionRow(item: SettingItem, first: Boolean = false, onClick: () -> Unit) {
     val (tile, onTile) = neutralTile()
     GroupedRow(item.icon, stringResource(item.title), tile = tile, onTile = onTile, modifier = Modifier.foundMark(item), first = first, onClick = onClick)
+}
+
+/** Show tour, in the brand's tile. */
+@Composable
+fun TourRow(first: Boolean, onClick: () -> Unit) {
+    val brand = LocalBrandColors.current
+    GroupedRow(
+        SettingItem.TOUR.icon,
+        stringResource(SettingItem.TOUR.title),
+        tile = brand.highlightContainer,
+        onTile = brand.onHighlightContainer,
+        modifier = Modifier.foundMark(SettingItem.TOUR),
+        first = first,
+        supporting = { Text(stringResource(Res.string.tour_show_line)) },
+        onClick = onClick,
+        trailing = { Icon(painterOf(glyph(Glyph.CHEVRON_RIGHT)), contentDescription = null, modifier = Modifier.size(20.dp)) },
+    )
 }
 
 /** A row with a switch: one TalkBack stop with its name, its line and its state. */

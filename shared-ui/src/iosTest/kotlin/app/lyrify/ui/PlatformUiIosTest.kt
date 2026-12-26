@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.navigationevent.DirectNavigationEventInput
@@ -201,6 +202,31 @@ class PlatformUiIosTest {
         back.backCompleted()
         waitForIdle()
         assertEquals(listOf("back", "outer back"), ends)
+    }
+
+    @Test
+    fun `a Back before a sheet has been in sight answers nothing and one after it does`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var away = 0
+        mainClock.autoAdvance = false
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
+            }
+        }
+        untilInSight {
+            assertEquals(0, away)
+            back.backCompleted()
+        }
+        mainClock.advanceTimeBy(700)
+        assertEquals(0, away)
+        onNodeWithText("Notes").assertIsDisplayed()
+        back.backCompleted()
+        mainClock.advanceTimeBy(700)
+        assertEquals(1, away)
     }
 
     @Test

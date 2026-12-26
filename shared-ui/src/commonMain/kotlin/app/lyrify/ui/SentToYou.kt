@@ -149,9 +149,9 @@ fun readCard(received: Received, matcher: CardMatcher?): ReadCard {
 }
 
 /** Each song once, COMING as the card's own chip says. */
-internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>): Pair<Int, Int> {
+internal fun cardsNote(cards: List<ReadCard>, incoming: Map<String, IncomingFile>, plays: (String) -> Boolean): Pair<Int, Int> {
     val (coming, skipped) = cards.flatMap { card -> card.missing.map { card.friend to it } }
-        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.stage) == Have.COMING }
+        .partition { (friend, song) -> haveOf(Match.Missing, null, incoming.values.filter { it.friendId == friend && it.song == song }.maxByOrNull { it.at }?.shown(plays)) == Have.COMING }
     val on = coming.mapTo(HashSet()) { it.second }
     return skipped.map { it.second }.filterNot(on::contains).distinct().size to on.size
 }
@@ -168,7 +168,7 @@ fun playCards(graph: UiGraph, lifecycle: CoroutineScope, toasts: ToastState, car
     val songs = songsOf(cards)
     if (songs.isEmpty()) return
     lifecycle.launch {
-        val (skipped, coming) = cardsNote(cards, graph.songFiles.cards.value)
+        val (skipped, coming) = cardsNote(cards, graph.songFiles.cards.value, graph::plays)
         val note = listOfNotNull(
             if (skipped > 0) getPluralString(Res.plurals.huddle_cards_skipped, skipped, plainNumber(skipped.toLong())) else null,
             if (coming > 0) getPluralString(Res.plurals.huddle_cards_coming, coming, plainNumber(coming.toLong())) else null,
@@ -333,16 +333,28 @@ fun SentToYouHeader(state: SentToYouState, rows: Int, names: Map<String, String>
         Unit
     }
     val chip = @Composable { beside: Boolean -> SenderChip(filter, filter?.let(names::get), hidden = state.selecting || (filter != null && filter !in names), beside) { state.sheet = true } }
+    // No player on this phone: the count and the chip only, as no Shuffle or Play could ever play.
     val header = @Composable { beside: Boolean ->
-        ListHeader(count, pluralStringResource(Res.plurals.huddle_noun_cards, count), onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
+        if (graph.features.player) {
+            ListHeader(count, pluralStringResource(Res.plurals.huddle_noun_cards, count), onShuffle = { play(true) }, onPlay = { play(false) }, songs = songs, besideSort = { if (beside) chip(true) })
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding).heightIn(min = LIST_HEADER_HEIGHT)) {
+                CountLabel(count, pluralStringResource(Res.plurals.huddle_noun_cards, count))
+                if (beside) chip(true)
+            }
+        }
     }
     SubcomposeLayout(Modifier.fillMaxWidth()) { constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
         val gap = 8.dp.roundToPx()
         fun width(slot: String, content: @Composable () -> Unit) = subcompose(slot, content).maxOfOrNull { it.measure(loose).width } ?: 0
         val needed = width("count") { CountLabel(count, pluralStringResource(Res.plurals.huddle_noun_cards, count)) } + width("chip") { chip(true) } + gap * 3 +
-            width("shuffle") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), true, primary = false, label = false) {} } +
-            width("play") { HeaderButton(glyph(Glyph.PLAY_ARROW_FILL), stringResource(Res.string.lib_play), true, primary = true, label = false) {} }
+            if (graph.features.player) {
+                width("shuffle") { HeaderButton(glyph(Glyph.SHUFFLE), stringResource(Res.string.lib_shuffle), true, primary = false, label = false) {} } +
+                    width("play") { HeaderButton(glyph(Glyph.PLAY_ARROW_FILL), stringResource(Res.string.lib_play), true, primary = true, label = false) {} }
+            } else {
+                0
+            }
         val beside = needed <= constraints.maxWidth - 2 * ScreenPadding.roundToPx()
         val placeables = subcompose("header $beside") {
             if (beside) {

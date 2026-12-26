@@ -1,0 +1,179 @@
+import XCTest
+
+// U3h h-5: the screens read the process's own player, extras and books (IosUiGraph), which no Kotlin test can make, as
+// the player asks UIApplication. Each test puts KJB's files in a folder of its own before the launch (LaunchTest's), and
+// looks for them on the screen. On the simulator this runner reaches the app's files, in the container beside its own.
+final class PlayerStartTest: XCTestCase {
+    private let song = "kjb-docs:/Harbour Glass.wav"
+    private let folder = UUID().uuidString
+
+    func testASongTappedInLibraryPlaysAndTheNowBarPausesItAndOpensThePlayer() throws {
+        let app = try launched(with: [:], from: nil)
+        let row = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Harbour Glass, '")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 60), "Library shows the song in KJB's folder")
+        XCTAssertFalse(bar(app).exists, "nothing plays before the tap")
+        row.tap()
+        XCTAssertTrue(bar(app).waitForExistence(timeout: 30), "the Now bar shows the song tapped")
+        let pause = app.buttons["Pause"]
+        XCTAssertTrue(pause.waitForExistence(timeout: 30), "it plays")
+        shoot("U3h Now bar")
+        let place = try container().appendingPathComponent("playback.json")
+        // The place moves only with the sound; stored while it plays and at a pause.
+        let heard = expectation(for: NSPredicate { _, _ in
+            guard let data = try? Data(contentsOf: place), let kept = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+            return (kept["positionMs"] as? Int ?? 0) > 0
+        }, evaluatedWith: nil)
+        wait(for: [heard], timeout: 30)
+        pause.tap()
+        XCTAssertTrue(pause.waitForNonExistence(timeout: 30), "Pause stops it")
+        bar(app).tap()
+        XCTAssertTrue(app.buttons["Close the player"].waitForExistence(timeout: 30), "the Now bar opens the player")
+        XCTAssertTrue(app.staticTexts["Harbour Glass"].waitForExistence(timeout: 30))
+        shoot("U3h player")
+        app.buttons["Close the player"].tap()
+        XCTAssertTrue(app.buttons["bar LIBRARY"].waitForExistence(timeout: 30))
+    }
+
+    func testTheQueuesPageShowsTheQueueStoredBeforeTheLaunch() throws {
+        let app = try launched(with: [:])
+        let playlists = app.buttons["bar PLAYLISTS"]
+        XCTAssertTrue(playlists.waitForExistence(timeout: 60))
+        playlists.tap()
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Queues'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Playlists has the Queues row")
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Playing now"].waitForExistence(timeout: 30))
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Night Ferry, ' AND label CONTAINS '1 of 1'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "the queue stored is the one playing")
+        shoot("U3h Queues")
+    }
+
+    // Through the process's own player, library and playlists (IosUiGraph.deleteSongs).
+    func testTheSongPlayingDeletedFromThePlayersMenuIsGoneFromThePhoneAndItsQueue() throws {
+        let app = try launched(with: [:])
+        openPlayer(app)
+        more(app)
+        let row = app.buttons["Delete from phone"]
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "the menu's last row\n\(app.debugDescription)")
+        for _ in 0..<4 where !row.isHittable { app.swipeUp() }
+        row.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Delete “Harbour Glass”?"].waitForExistence(timeout: 30), "the question names the song\n\(app.debugDescription)")
+        shoot("C6 the question")
+        let file = try container().appendingPathComponent("Documents/Harbour Glass.wav")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path), "nothing goes before the yes")
+        // The row of the menu under it may still be in the tree: the dialog's is the last.
+        let yes = app.buttons.matching(identifier: "Delete from phone")
+        yes.element(boundBy: yes.count - 1).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["Song deleted"].waitForExistence(timeout: 30), "it says so\n\(app.debugDescription)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path), "the file is gone")
+        XCTAssertTrue(app.buttons["Close the player"].waitForNonExistence(timeout: 30), "its queue had no other song, so the player closes")
+        XCTAssertFalse(bar(app).exists, "and nothing is left in the Now bar")
+        shoot("C6 deleted")
+    }
+
+    func testThePlayerShowsTheSongsOwnSpeedStoredBeforeTheLaunch() throws {
+        let app = try launched(with: ["song-state.json": #"{"schemaVersion":1,"usual":{"speed":1.0},"songs":[{"path":"\#(song)","speed":{"speed":1.25}}]}"#])
+        openPlayer(app)
+        XCTAssertTrue(speed("1.25×", app).waitForExistence(timeout: 30), "the extras' speed of the song")
+        shoot("U3h a song's speed")
+        // Apple's own button, which no Kotlin test places. Not tapped: iOS's picker is another process's, and the simulator has nothing to play on.
+        let close = app.buttons["Close the player"]
+        more(app)
+        let playOn = app.buttons["Play on"]
+        XCTAssertTrue(playOn.waitForExistence(timeout: 30), "the player's menu has Apple's button\n\(app.debugDescription)")
+        XCTAssertGreaterThanOrEqual(playOn.frame.height, 44, "the whole tile")
+        shoot("U3h the player's menu")
+        XCTAssertEqual(app.state, .runningForeground, "KJB runs on with Apple's button in the menu")
+        // Dragged down by a tile that isn't Apple's, till below the screen's middle, the menu goes away.
+        let tile = speed("Speed", app)
+        XCTAssertTrue(tile.waitForExistence(timeout: 30), "the menu's Speed\n\(app.debugDescription)")
+        tile.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.1, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95)))
+        XCTAssertTrue(playOn.waitForNonExistence(timeout: 30), "the menu closes")
+        // The chevron can be in the tree behind the menu too: only its tap says the player is on top again.
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 30), "the player takes a tap again, and closes")
+    }
+
+    // The song has a speed of its own too: the book's wins, so 1.5 can only be the books' own.
+    func testThePlayerShowsTheBooksOwnSpeedStoredBeforeTheLaunch() throws {
+        let app = try launched(with: [
+            "song-state.json": #"{"schemaVersion":1,"usual":{"speed":1.0},"songs":[{"path":"\#(song)","speed":{"speed":1.25}}]}"#,
+            "books.json": #"{"schemaVersion":1,"books":[{"id":"\#(song)","title":"Harbour Glass","parts":["\#(song)"],"partIndex":0,"positionMs":42000,"partPath":"\#(song)","speed":{"speed":1.5},"lastPlayedAt":1}],"marks":{"songs":["\#(song)"]}}"#,
+        ], from: #"{"kind":"BOOK","key":"\#(song)","name":"Harbour Glass"}"#)
+        openPlayer(app)
+        XCTAssertTrue(speed("1.5×", app).waitForExistence(timeout: 30), "the books' speed of the book")
+        XCTAssertFalse(speed("1.25×", app).exists)
+        shoot("U3h a book's speed")
+    }
+
+    /// KJB launched past Welcome over one song in its folder, with one queue of it played from [source] (none without), and [stored] in its datastore folder.
+    private func launched(with stored: [String: String], from source: String? = #"{"kind":"SONGS","key":"songs","name":""}"#) throws -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments = ["-KJBHuddleOffline", folder]
+        let kept = try container()
+        addTeardownBlock {
+            app.terminate()
+            try? FileManager.default.removeItem(at: kept)
+        }
+        for made in ["Documents", "datastore"] { try FileManager.default.createDirectory(at: kept.appendingPathComponent(made), withIntermediateDirectories: true) }
+        try silence(seconds: 61).write(to: kept.appendingPathComponent("Documents/Harbour Glass.wav"))
+        if let source {
+            try Data(#"{"schemaVersion":1,"current":"q1","recent":[],"nextId":2,"nextUid":2,"queues":[{"id":"q1","source":\#(source),"name":"Night Ferry","index":0,"positionMs":42000,"updatedAt":1,"startedAt":1,"items":[{"uid":1,"path":"\#(song)"}]}]}"#.utf8).write(to: kept.appendingPathComponent("queues.json"))
+        }
+        for (name, text) in stored { try Data(text.utf8).write(to: kept.appendingPathComponent("datastore/" + name)) }
+        app.launch()
+        XCTAssertTrue(app.descendants(matching: .any)["setup welcome"].waitForExistence(timeout: 60))
+        app.buttons["Get started"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["setup ready"].waitForExistence(timeout: 60))
+        app.buttons["Skip tour"].tap()
+        return app
+    }
+
+    private func bar(_ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH 'Open the player, Harbour Glass'")).firstMatch
+    }
+
+    private func openPlayer(_ app: XCUIApplication) {
+        XCTAssertTrue(bar(app).waitForExistence(timeout: 60), "the Now bar shows the stored queue's song")
+        bar(app).tap()
+    }
+
+    /// Opens the player's menu. Library's own "More options" is still in the tree behind the player, so this one goes by its place: the other end of the chevron's row.
+    private func more(_ app: XCUIApplication) {
+        let close = app.buttons["Close the player"]
+        XCTAssertTrue(close.waitForExistence(timeout: 30))
+        let chevron = close.frame
+        app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.maxX - chevron.midX, dy: chevron.midY)).tap()
+    }
+
+    private func speed(_ text: String, _ app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", text)).firstMatch
+    }
+
+    private func shoot(_ name: String) {
+        let shot = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        shot.name = name
+        shot.lifetime = .keepAlways
+        add(shot)
+    }
+
+    /// This test's folder of KJB's (IosHuddleGraph.launchFolder).
+    private func container() throws -> URL {
+        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        let names = try FileManager.default.contentsOfDirectory(atPath: containers.path)
+        let kjb = names.map { containers.appendingPathComponent($0) }.first { container in
+            let metadata = NSDictionary(contentsOf: container.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist"))
+            return metadata?["MCMMetadataIdentifier"] as? String == "app.lyrify.kjb"
+        }
+        return try XCTUnwrap(kjb, "no KJB container").appendingPathComponent("tmp/kjb-offline-\(folder)")
+    }
+
+    /// A WAV of silence: mono, 8 bits, 8,000 a second.
+    private func silence(seconds: Int) -> Data {
+        func bytes<T: FixedWidthInteger>(_ value: T) -> Data { withUnsafeBytes(of: value.littleEndian) { Data($0) } }
+        let size = UInt32(seconds * 8_000)
+        var wav = Data("RIFF".utf8) + bytes(size + 36) + Data("WAVEfmt ".utf8) + bytes(UInt32(16))
+        wav += bytes(UInt16(1)) + bytes(UInt16(1)) + bytes(UInt32(8_000)) + bytes(UInt32(8_000)) + bytes(UInt16(1)) + bytes(UInt16(8))
+        return wav + Data("data".utf8) + bytes(size) + Data(repeating: 0x80, count: Int(size))
+    }
+}

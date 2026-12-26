@@ -21,6 +21,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextRange
@@ -65,7 +67,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * A row of a sheet: its icon, its words (and a [supporting] line under them), maybe a value and a chevron; 52 dp tall;
- * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is.
+ * [danger] in red; dimmed and fixed when not [enabled], as CheckRow is; no button without an [onClick].
  */
 @Composable
 fun ActionRow(
@@ -78,7 +80,7 @@ fun ActionRow(
     iconTint: Color = Color.Unspecified,
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit,
+    onClick: (() -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
     val content = if (danger) colors.error else colors.onSurface
@@ -88,7 +90,7 @@ fun ActionRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .then(if (onClick != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick) else Modifier)
             .heightIn(min = 52.dp)
             .alpha(if (enabled) 1f else DISABLED_ALPHA)
             .padding(horizontal = 8.dp),
@@ -108,19 +110,31 @@ fun ActionRow(
 
 /**
  * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
- * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words.
+ * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words. With a
+ * [button] of the system's ([UiGraph.outputButton]), that is the whole tile, takes the tap in [onClick]'s place and says
+ * its name; KJB's icon and words are only drawn on it. Dimmed and fixed when not [enabled].
  */
 @Composable
-fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null) {
+fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null, enabled: Boolean = true, button: (@Composable (Modifier, Color) -> Unit)? = null) {
+    val shape = RoundedCornerShape(14.dp)
+    val color = MaterialTheme.colorScheme.surfaceContainerHigh
+    if (button != null) {
+        Box(Modifier.weight(1f).fillMaxHeight().clip(shape)) {
+            button(Modifier.matchParentSize(), color)
+            ActionRow(icon, text, Modifier.fillMaxHeight().clearAndSetSemantics {}, onClick = null)
+        }
+        return
+    }
     ActionRow(
         icon,
         text,
         Modifier
             .weight(1f)
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, RoundedCornerShape(14.dp))
+            .background(color, shape)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         supporting = supporting,
+        enabled = enabled,
         onClick = onClick,
     )
 }
@@ -257,7 +271,9 @@ private const val FOCUS_TRIES = 60
 fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = confirmDialogProperties()) {
         PlainDialogWindow()
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content)
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            CompositionLocalProvider(LocalLayerPlace provides LayerPlace.WINDOW, content = content)
+        }
     }
 }
 

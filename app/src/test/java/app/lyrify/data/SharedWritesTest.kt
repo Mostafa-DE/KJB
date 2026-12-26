@@ -416,7 +416,7 @@ class SharedWritesTest {
             "cut/CutFiles.kt",
             "downloads/DownloadRunner.kt",
             "dupes/SongTrash.kt",
-            "huddle/SongFiles.kt",
+            "huddle/PhoneFiles.kt",
             "lyrics/LrcEdits.kt",
             "lyrics/LyricsPipeline.kt",
             "tags/SafeWriter.kt",
@@ -439,15 +439,16 @@ class SharedWritesTest {
             "books/BookStore.kt",
             // The crash reports in the app's files.
             "crash/CrashLog.kt",
-            // A store's started-over note (StartedOver) in the app's files.
-            "data/Ledger.kt",
             "data/LedgerRepository.kt",
             // Downloads: downloads.json, written aside and moved over.
             "downloads/Downloads.kt",
             // huddle.json (DataStore), and a copy of an unreadable one, in the app's files.
             "huddle/HuddleStore.kt",
+            // Songs on their way and a Camp's copies, in the app's files; PhoneFiles alone saves into the kjb folder.
+            "huddle/SongFilesCore.kt",
             "dupes/DuplicatesStore.kt",
-            "library/Playlists.kt",
+            // The iPhone's alone: songs picked there, copied into KJB's own Documents folder. Android never makes one.
+            "library/FolderSource.kt",
             "library/search/RecentSearchesStore.kt",
             "models/ModelStore.kt",
             "overnight/AiRunLog.kt",

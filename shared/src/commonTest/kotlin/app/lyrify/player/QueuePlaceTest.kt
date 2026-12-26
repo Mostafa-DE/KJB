@@ -1,14 +1,19 @@
 package app.lyrify.player
 
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -17,6 +22,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -40,7 +47,7 @@ class QueuePlaceTest {
     private val picked = QueueSource(SourceKind.PICKED, "picked:1", "")
 
     /** `queues.json` and `playback.json` in memory, kept across a restart and read back as [QueueFiles] reads them. */
-    private class Files : QueueStorage {
+    internal class Files : QueueStorage {
         var book = QueueBook()
         var place: PlaybackPlace? = null
 
@@ -133,14 +140,17 @@ class QueuePlaceTest {
         private val life = CoroutineScope(test.backgroundScope.coroutineContext + Job(test.backgroundScope.coroutineContext[Job]))
         val core = PlayerCore(files, life, wall = { test.currentTime })
         val player = FakePlayer(core, clock = { test.currentTime })
-        private val bridge = QueueBridge(player, stop = player::pause)
-        private val find: (SongRef) -> Song? = { ref -> library.firstOrNull { it.path == ref.path } }
+        private val bridge = QueueBridge(player, stop = { player.pause() })
+
+        /** The songs on the phone. */
+        val phone = MutableStateFlow(library)
+        private val find: (SongRef) -> Song? = { ref -> phone.value.firstOrNull { it.path == ref.path } }
 
         init {
             core.follow { player.at }
             life.launch {
                 core.ready.first { it }
-                core.book.collect { bridge.sync(it, find) }
+                combine(core.book, phone) { book, _ -> book }.collect { bridge.sync(it, find) }
             }
             life.launch { savePlaces(player.playing) { player.at?.let { core.savePlace(it.uid, it.positionMs) } } }
             test.runCurrent()
@@ -244,6 +254,28 @@ class QueuePlaceTest {
     }
 
     @Test
+    fun eachLibraryReadGivesMovedSongsTheirNewPathAndTakesSongsGoneOutOfTheSavedQueues() = runTest {
+        val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { core.followLibrary(read) }
+        runCurrent()
+        val kept = (1L..3L).map { song("Music/Night Ferry/Low Water $it.mp3", id = it) }
+        core.edit { book -> book.newQueue("Car", kept.map { it.ref }, picked, currentTime)!!.book to Unit }
+        val moved = song("Music/Archive/Low Water 1.mp3", id = 1)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, kept[2]), Settings()))
+        core.book.first { it.queues.single().items.first().song.path == moved.path }
+        assertEquals(listOf(moved.path, kept[2].path), core.book.value.queues.single().items.map { it.song.path })
+        // A library that could not be read takes nothing away.
+        read.value = LibraryState.Unreadable
+        runCurrent()
+        // Read again: were the unreadable one taken as empty, no song would be left to move.
+        val again = song("Music/Archive/Low Water 3.mp3", id = 3)
+        read.value = LibraryState.Ready(Library.of(listOf(moved, again), Settings()))
+        core.book.first { book -> book.queues.single().items.let { it.size < 2 || it.last().song.path == again.path } }
+        assertEquals(listOf(moved.path, again.path), core.book.value.queues.single().items.map { it.song.path })
+    }
+
+    @Test
     fun `the move is noted before the queue changes so a player that starts the song at once still finds it`() = runTest {
         val core = PlayerCore(Files(), backgroundScope, wall = { currentTime })
         runCurrent()
@@ -258,6 +290,27 @@ class QueuePlaceTest {
         core.switch(Move.START) { it.shuffle(songs, songsTab, Random(7), currentTime) }
 
         assertEquals(listOf<Move?>(Move.PICK, Move.START), taken)
+    }
+
+    @Test
+    fun `a queue started before the queues are read is stored as it lands`() = runTest {
+        val files = Files()
+        val read = CompletableDeferred<Unit>()
+        val slow = object : QueueStorage by files {
+            override suspend fun load(): Pair<QueueBook, Repeat> {
+                read.await()
+                return files.load()
+            }
+        }
+        val core = PlayerCore(slow, backgroundScope, wall = { currentTime })
+        core.switch { it.play(songs, 3, album, currentTime) }
+        runCurrent()
+        assertFalse(core.ready.value)
+        assertEquals(QueueBook(), core.book.value)
+        read.complete(Unit)
+        runCurrent()
+        assertEquals(songs[3], core.book.value.current?.current?.song)
+        assertEquals(core.book.value, files.book, "not stored")
     }
 
     @Test
@@ -437,6 +490,28 @@ class QueuePlaceTest {
 
         kjb.resume(trip)
         assertPlaying(kjb, trip, current, 33_000)
+    }
+
+    @Test
+    fun `songs gone from the phone while they play leave the player paused at their place last saved once they are back`() = runTest {
+        val kjb = Kjb(this, Files())
+        // Not read yet: a first read that ends late would take the place the player is at then.
+        val read = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        backgroundScope.launch { kjb.core.followLibrary(read) }
+        kjb.tap(songs, 3, songsTab)
+        kjb.listen(12_000)
+        val uid = kjb.player.at!!.uid
+        kjb.phone.value = emptyList()
+        runCurrent()
+        assertEquals(emptyList(), kjb.player.loaded)
+        read.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
+        // The queues' songs are looked up on threads of their own: a wait in real time, with an end.
+        withContext(Dispatchers.Default) { withTimeoutOrNull(30_000) { kjb.core.book.first { it.current!!.positionMs == PLACE_EVERY_MS } } }
+        assertEquals(PLACE_EVERY_MS, kjb.book.current!!.positionMs, "the queue's place once the library is without its songs")
+        kjb.phone.value = library
+        runCurrent()
+        assertEquals(PlayerAt(uid, PLACE_EVERY_MS), kjb.player.at)
+        assertFalse(kjb.player.playing.value)
     }
 
     @Test

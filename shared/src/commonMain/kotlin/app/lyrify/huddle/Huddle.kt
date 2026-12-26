@@ -66,8 +66,9 @@ import kotlin.concurrent.atomics.incrementAndFetch
  *   that carry a song's file, goes to the parts plugged in ([plug], [HuddleFeatures]). A card, a Camp invite and a RESEND
  *   wake the friend's phone ([Friend.push]); your profile tells friends your wake-up address ([setPush]) and what this
  *   KJB speaks ([Messages.LEVEL]).
- * - The history stays on the phone (user 2026-11-23, the server keeps nothing once delivered): every card both ways, for
- *   good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps each friend's latest play.
+ * - The history stays on the phone (user 2026-11-23, the server keeps a message only till it is acknowledged or too old):
+ *   every card both ways, for good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps
+ *   each friend's latest play.
  *   A friend who leaves (their goodbye, or removed) is a past friend ([HuddleState.past]): their keys and mailboxes go,
  *   nothing of theirs is read again, their plays reach no Suggestions, and the history stays until [deleteHistory].
  *
@@ -92,9 +93,11 @@ class Huddle(
     /** The open Camp this phone is in ([Camp.openCampId]), read for each now (cj1); none: no Camp. */
     private val openCamp: () -> String? = { null },
     /** Your photo and friends' (4.3, av1): told in your profile, kept as friends' profiles bring theirs. */
-    private val photos: HuddlePhotos,
+    val photos: HuddlePhotos,
     /** Whether a photo opens as a picture on this phone: one that does not is kept as none. */
     private val opens: (NowCover) -> Boolean,
+    /** The message an opened box holds; one it throws an [IllegalArgumentException] on counts as one that does not open. */
+    private val decode: (ByteArray) -> Message? = Messages::decode,
 ) {
     /** Friends' newest nows, by friend id: in memory only. */
     private val live = MutableStateFlow<Map<String, Message.Now>>(emptyMap())
@@ -218,7 +221,7 @@ class Huddle(
 
     init {
         // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
-        // socket took: [HuddleSocket.waiting]): the server let it go as it pushed it (council c2 round 2, Grok).
+        // socket took: [HuddleSocket.waiting]): an older server let it go as it pushed it (council c2 round 2, Grok).
         socket?.let { link -> scope.launch { link.lingered.collect { if (it > 0) fetch(0) } } }
     }
 
@@ -417,6 +420,12 @@ class Huddle(
         storage.change { state -> state.copy(outbox = state.outbox.filterNot { it.id == messageId }) }
     }
 
+    /** The card [messageId] goes now, its Undo over (the iPhone's KJB leaving the front); false when the server did not answer. */
+    suspend fun sendNow(messageId: String): Boolean = one.withLock {
+        if (now().outbox.none { it.id == messageId }) return@withLock true
+        storage.change { state -> state.copy(outbox = state.outbox.map { if (it.id == messageId) it.copy(notBefore = it.at) else it }) } && flushNow()
+    }
+
     /** Posts what waits to go and is due; false when the server did not answer. */
     suspend fun flush(): Boolean = one.withLock { flushNow() }
 
@@ -472,13 +481,13 @@ class Huddle(
      * ([CoverFound.NoArt] for none; null when it could not be read now, as for a read that throws, and read again once the
      * song keeps playing [COVER_AFTER_MS] from its next now that plays), and one read within [COVER_WAIT_MS] goes at once
      * with a now of its own; one read later, or one a friend did not get, goes with the song's next now that plays.
-     * Called in the player's order.
+     * Called in the player's order. Its job is over once each friend got it, a newer one replaced it, or its last try is made.
      */
-    fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?) =
+    fun listening(state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>? = { CoverFound.NoArt }, songOf: suspend () -> Pair<CardSong, Boolean>?): Job =
         tell(nows.incrementAndFetch(), state, positionMs, at, coverOf, songOf)
 
     /** Tells friends the now numbered [told] ([listening]): the player's, or its song's cover's own. */
-    private fun tell(told: Long, state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>?, songOf: suspend () -> Pair<CardSong, Boolean>?) {
+    private fun tell(told: Long, state: NowState, positionMs: Long, at: Long, coverOf: suspend () -> CoverFound<ByteArray>?, songOf: suspend () -> Pair<CardSong, Boolean>?): Job =
         scope.launch {
             delay(NOW_GAP_MS)
             if (nows.load() != told) return@launch
@@ -587,7 +596,6 @@ class Huddle(
                 log("huddle: now not sent to $missed (no_answer)")
             }
         }
-    }
 
     /**
      * After a card or a play without an answer: the outbox is posted again after each of [RETRY_MS]'s waits, one set of
@@ -690,19 +698,31 @@ class Huddle(
     }
 
     /**
+     * The friends gone in this run of KJB, counted as each goes: an address asked for before the last one went is asked for
+     * again ([setPush]), which the state alone does not show when none is kept before and after. It may count too
+     * many (a change tried again, or not written), never too few.
+     */
+    @Volatile
+    var partings: Int = 0
+        private set
+
+    /**
      * This phone's wake-up address (its Firebase token, lane A5), null for none: told to every friend in a profile when it
      * changes, so their KJB wakes this phone with a card ([Friend.push]); kept on this phone only, never in a backup.
-     * False when it could not be written.
+     * False when it could not be written, or when it comes too late: the address kept is no longer that of [over], the state
+     * it was asked for in, or a friend went since [gone], [partings] by then.
      */
-    suspend fun setPush(token: String?): Boolean {
+    suspend fun setPush(token: String?, over: HuddleState? = null, gone: Int = partings): Boolean {
         photos.load()
         var changed = false
+        var late = false
         val kept = storage.change { state ->
             changed = token != state.push
-            if (changed) state.copy(push = token).toldEveryFriend(clock()) else state
+            late = changed && (gone != partings || over != null && state.push != over.push)
+            if (changed && !late) state.copy(push = token).toldEveryFriend(clock()) else state
         }
-        if (kept && changed) flush()
-        return kept
+        if (kept && changed && !late) flush()
+        return kept && !late
     }
 
     /** One reading of the server's clock for a Camp ([ClockSample]): through the live link when it is open, else HTTP. */
@@ -732,8 +752,10 @@ class Huddle(
     /**
      * Ends your friend requests (F2) but those in the Camp [keepCampId]: each is taken back on the server ([takeBack]), and
      * one without an answer stays, ended, until a sync hears it ([joins]); an accept that beat the end still makes the friend.
+     * Waits while huddle.json cannot be read (an iPhone not unlocked since its restart), as it would find none to end.
      */
     suspend fun endRequests(keepCampId: String? = null) {
+        storage.untilRead()
         requests.withLock { one.withLock { cancelRequestNow { it.campId != keepCampId } } }
     }
 
@@ -812,7 +834,7 @@ class Huddle(
      * to [WAIT_MS], and again as soon as one answers, so a friend's play or pause shows in a second (in Library, on the
      * player and the Now bar too); without friends every [FAST_MS]. Both at once share one loop, which stops once both let
      * go. While it runs the live link ([HuddleSocket]) is open, and reads go through it (news pushed the moment it lands),
-     * else the held HTTP read; it closes a minute after. A sync without an answer is tried again after each of [RETRY_MS]'s
+     * else the held HTTP read; it closes [SocketTimes.lingerMs] after. A sync without an answer is tried again after each of [RETRY_MS]'s
      * waits from its end, then each hour until one answers. Each sync is a job of its own in [scope], so one under way
      * runs on when KJB goes, and KJB back in front waits for its answer before asking again ([holding]).
      */
@@ -1216,7 +1238,8 @@ class Huddle(
      * opened with its friend's key, kept once, then acknowledged; a goodbye makes the friend a past friend, and what came
      * after it is not read; a now goes to [live] only. One that does not open, or a profile whose photo this phone could not
      * write (cf2), is read again at [NOT_OPENED_RETRIES] syncs, unacknowledged with what came after it, then acknowledged
-     * too. A play goes from the server once read and a now or a
+     * too. A play is acknowledged as a card is, as the server keeps it until then (D12), and one it hands again is dropped
+     * by its id ([Friend.seenPlays]); a now or a
      * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
      * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
@@ -1231,8 +1254,8 @@ class Huddle(
             if (friends.isEmpty()) return true
             val boxes = friends.map { it.inBox }
             // Held outside [one]: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
-            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it. Not
-            // held once KJB left the link: the linger keep waits behind this read.
+            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play an older server let go as it pushed it.
+            // Not held once KJB left the link: the linger keep waits behind this read.
             val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, if (socket?.wanted == false) 0 else waitMs)?.let { read ->
                 val took = socket?.waiting(boxes, readTo).orEmpty()
                 (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
@@ -1263,8 +1286,8 @@ class Huddle(
                 var kept = 0
                 var dropped = 0
                 // Seen before this read: a Camp signal the server sends again goes to no part twice, a profile's photo is written
-                // once.
-                val seen = now().friends.associate { it.id to it.seen.toSet() }
+                // once, a play is kept once.
+                val seen = now().friends.associate { it.id to it.seen.toSet() + it.seenPlays }
                 for (friend in stillHere) {
                     // A mailbox with nothing in it is read too: it found none that does not open. Only past what was kept already:
                     // an answer older than that never covers a newer now.
@@ -1273,24 +1296,30 @@ class Huddle(
                     val key = HuddleCrypto.decode(friend.inKey)
                     // A box that does not open (another key, sealed for the other way, changed, a newer KJB's): its seq.
                     val closed = ArrayList<Long>()
-                    // A play goes from the server once read, a now when a newer one comes: only a box with anything else is acknowledged.
+                    // A now goes when a newer one comes: only a box with anything else is acknowledged, one of plays too (D12).
                     var acks = false
                     // Their newest profile not seen before, with its seq.
                     var profile: Pair<Long, Message.Profile>? = null
                     for (one in box) {
-                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let(Messages::decode)
+                        val message = key?.let { HuddleCrypto.decode(one.data)?.let { data -> HuddleCrypto.open(key, data, friend.inBox.encodeToByteArray()) } }?.let { plain ->
+                            try {
+                                decode(plain)
+                            } catch (_: IllegalArgumentException) {
+                                null
+                            }
+                        }
                         // A now as of when the server got it: as old as the server says, whatever either phone's clock says. A play
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {
                             closed += one.seq
-                        } else {
+                        } else if (message !is Message.Play || message.id !in seen[friend.id].orEmpty()) {
                             read += friend.id to when (message) {
                                 is Message.Now -> message.copy(at = one.at)
                                 is Message.Play -> message.copy(at = minOf(message.at, one.at))
                                 else -> message
                             }
                         }
-                        if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
+                        if (message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
                         if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
                         // Their last word: what came after it is never read, so a past friend's history takes nothing new.
                         if (message is Message.Bye) break
@@ -1430,9 +1459,12 @@ class Huddle(
             if (message is Message.Now || message is Message.CampState || message is Message.CampReact || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
-                // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids
-                // kept are those of cards and goodbyes only.
-                state = state.copy(plays = latestPlays(listOf(FriendPlay(friendId, at, message.song, message.favourite)) + state.plays))
+                // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: their ids go
+                // apart from those of cards and goodbyes.
+                state = state.copy(
+                    plays = latestPlays(listOf(FriendPlay(friendId, at, message.song, message.favourite)) + state.plays),
+                    friends = state.friends.map { if (it.id == friendId) it.copy(seenPlays = (it.seenPlays + message.id).takeLast(SEEN_PLAYS_MAX)) else it },
+                )
                 continue
             }
             if (message.id in friend.seen) continue
@@ -1455,7 +1487,7 @@ class Huddle(
      * keys and mailboxes, their latest play (it is in the history) and what waits to go to them let go, [boxes] to be
      * dropped from the server ([HuddleState.dropping]). A card of theirs
      * not in the history yet stays to move there ([moved]), as the history is kept. They know this phone's wake-up address:
-     * it is let go too, so a new one is made and told to the friends left (huddle/HuddlePush.kt).
+     * it is let go too, so a new one is made and told to the friends left ([PushAddress]), and [partings] counts them.
      */
     private fun HuddleState.parted(friend: Friend, at: Long, boxes: List<String>): HuddleState = copy(
         friends = friends.filterNot { it.id == friend.id },
@@ -1465,7 +1497,7 @@ class Huddle(
         joined = joined - friend.id,
         push = null,
         dropping = dropping + boxes,
-    )
+    ).also { partings++ }
 
     /**
      * This state with [friend]'s [profile]: their new name, under a stand-in while another friend goes by it, and asked for
@@ -1579,6 +1611,9 @@ class Huddle(
         /** The newest cards friends sent that [inbox] reads: the page's Sent to you, its badges and the start screen's card. */
         private const val INBOX_MAX: Int = 100
         private const val SEEN_MAX: Int = 200
+
+        /** As many as the server keeps of a box's plays (huddle-server LIMITS.mailboxPlays): any it can hand again. */
+        private const val SEEN_PLAYS_MAX: Int = 500
         private const val MESSAGE_ID_BYTES: Int = 16
         private const val FRIEND_ID_BYTES: Int = 8
 

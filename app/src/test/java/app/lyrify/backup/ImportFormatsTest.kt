@@ -1,10 +1,17 @@
 package app.lyrify.backup
 
+import app.lyrify.library.FolderSource
+import app.lyrify.library.SongsRead
+import app.lyrify.library.TagsRead
+import kotlinx.coroutines.flow.emptyFlow
+import okio.FileSystem
+import okio.Path.Companion.toPath
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import kotlin.random.Random
 
 /**
@@ -130,6 +137,15 @@ class ImportFormatsTest {
         val read = ImportFormats.read(text.encodeToByteArray(), "Odd.pls", null) as ImportRead.Read
 
         assertEquals(listOf("/storage/emulated/0/Music/a=b.mp3"), read.bundle.playlists.single().songs.map { it.path })
+    }
+
+    @Test
+    fun `a pls index is read only from digits that make a number, and the entries around it are kept`() {
+        val text = "[playlist]\nFile1=$MUSIC/a.mp3\nFile\uD835\uDFD0=$MUSIC/x.mp3\nFile\u0663=$MUSIC/b.mp3\n"
+
+        val read = ImportFormats.read(text.encodeToByteArray(), "Evening.pls", null) as ImportRead.Read
+
+        assertEquals(listOf("$MUSIC/a.mp3", "$MUSIC/b.mp3"), read.bundle.playlists.single().songs.map { it.path })
     }
 
     @Test
@@ -393,6 +409,21 @@ class ImportFormatsTest {
         assertEquals(listOf("/storage/emulated/0/Music/ab.mp3"), (ImportFormats.read(nuls, "a.m3u8", null) as ImportRead.Read).bundle.playlists.single().songs.map { it.path })
         assertEquals(ImportFailure.TOO_BIG, failure(million, "million.m3u"))
         assertEquals(ImportFailure.TOO_BIG, failure(line, "line.m3u"))
+    }
+
+    @Test
+    fun `every song ending of a playlist's lines is one the iPhone plays or names as one it can't, save what is as often a video`() {
+        val endings = ImportFormats.AUDIO.pattern.substringAfter('(').substringBefore(')').split('|').flatMap { if (it == "aiff?") listOf("aif", "aiff") else listOf(it) }
+        val root = File.createTempFile("kjb-endings", null).apply { delete() }
+        try {
+            root.mkdirs()
+            for (ending in endings) File(root, "Tide Bell.$ending").writeText("made up")
+            val source = FolderSource(FileSystem.SYSTEM, root.path.toPath(), { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
+            val listed = (source.read() as SongsRead.Songs).songs.map { it.path } + source.notPlayable()
+            assertEquals(listOf("3gp", "mp4"), (endings - listed.map { it.substringAfterLast('.') }.toSet()).sorted())
+        } finally {
+            root.deleteRecursively()
+        }
     }
 
     private fun failure(text: String, name: String): ImportFailure? = (ImportFormats.read(text.encodeToByteArray(), name, null) as? ImportRead.Failed)?.why

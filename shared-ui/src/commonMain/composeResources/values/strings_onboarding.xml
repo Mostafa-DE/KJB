@@ -8,6 +8,8 @@
     <string name="ob_line_now">Hum the tune and let it go</string>
     <string name="ob_line_next">Morning finds us on the road</string>
     <string name="ob_welcome_text">KJB plays your songs and shows the lyrics as they are sung. It finds your music, saves lyrics next to each song, and keeps working in the background.</string>
+    <!-- Where KJB looks no lyrics up (the iPhone). -->
+    <string name="ob_welcome_text_no_lookup">KJB plays your songs and shows their lyrics as they are sung. Add your music, make playlists, and listen with friends in Huddle.</string>
     <string name="ob_get_started">Get started</string>
 
     <!-- First run: Find your music (required). The body is setup_files_detail; %1$s is ob_files_switch, set in bold. -->
@@ -26,6 +28,9 @@
     <!-- First run: You're ready. -->
     <string name="ob_ready_title">You're ready</string>
     <string name="ob_ready_text">KJB is scanning your music now. Take a short tour, or start listening.</string>
+    <!-- The iPhone's: where its music comes from (design.md S-4). The Files app names the entry its
+         folder is in after the phone; KJB's words name no make of phone, so it says your phone. -->
+    <string name="ob_ready_text_iphone">Put your music in KJB's folder: open the Files app, tap Browse, pick your phone under Locations, then KJB. Or add songs from Files or your Music app.</string>
     <string name="ob_ready_more">You can turn on more in Settings. Lock screen lyrics, headphones and the AI each ask when you use them.</string>
     <string name="ob_take_tour">Take the tour</string>
     <string name="ob_skip_tour">Skip tour</string>
@@ -36,18 +41,27 @@
     <!-- The tour: five steps, each pointing at one control. -->
     <string name="tour_tabs_title">Your music</string>
     <string name="tour_tabs_body">Everything on your phone is here. Swipe sideways to move between tabs.</string>
+    <!-- Where KJB's songs are the ones in its own folder. -->
+    <string name="tour_tabs_body_folder">Every song in KJB's folder on your phone is here. Swipe sideways to move between tabs.</string>
     <string name="tour_play_title">Play a song</string>
     <string name="tour_play_body">Tap a song to play it. Tap the bar at the bottom to open the player.</string>
     <string name="tour_lyrics_title">Synced lyrics</string>
     <string name="tour_lyrics_body">Lyrics follow the song as it plays. Tap a line to jump to it.</string>
     <string name="tour_search_title">Find anything</string>
     <string name="tour_search_body">Search songs, albums, artists, and words in lyrics.</string>
+    <!-- Where Search does not look in lyrics. -->
+    <string name="tour_search_body_names">Search songs, albums, artists and playlists by name.</string>
     <string name="tour_tools_title">More tools</string>
     <string name="tour_tools_body">Covers and tags, duplicates, tones and the AI live here. Settings has everything else, including this tour.</string>
+    <!-- Where KJB has none of those tools. -->
+    <string name="tour_tools_body_few">Huddle lives here. Settings has everything else, including this tour.</string>
     <string name="tour_skip">Skip</string>
     <string name="tour_back">Back</string>
     <string name="tour_next">Next</string>
     <string name="tour_done">Done</string>
+    <!-- A screen reader's names of what the tour points at: a tap does it for real. -->
+    <string name="tour_play_song">Play %1$s</string>
+    <string name="tour_open_player">Open the player</string>
 
     <!-- What's new (WhatsNew.kt): once after an update, and from Settings > About. "New in KJB 4.2". -->
     <string name="whats_new_eyebrow">New in KJB %1$s</string>

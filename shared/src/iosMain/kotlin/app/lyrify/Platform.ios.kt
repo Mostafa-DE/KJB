@@ -1,11 +1,19 @@
 package app.lyrify
 
+import app.lyrify.reading.CharClass
 import app.lyrify.reading.Utf16
+import app.lyrify.reading.classOf
 import dev.whyoleg.cryptography.random.CryptographyRandom
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.toKString
+import okio.Buffer
+import okio.EOFException
+import okio.FileNotFoundException
+import okio.FileSystem
+import okio.ForwardingSource
 import okio.IOException
 import okio.Path
 import platform.Foundation.NSCharacterSet
@@ -19,14 +27,17 @@ import platform.Foundation.precomposedStringWithCanonicalMapping
 import platform.Foundation.precomposedStringWithCompatibilityMapping
 import platform.Foundation.uppercaseString
 import platform.posix.CLOCK_MONOTONIC_RAW
+import platform.posix.EEXIST
 import platform.posix.F_FULLFSYNC
 import platform.posix.O_RDONLY
+import platform.posix.RENAME_EXCL
 import platform.posix.clock_gettime_nsec_np
 import platform.posix.close
 import platform.posix.errno
 import platform.posix.fcntl
 import platform.posix.fsync
 import platform.posix.open
+import platform.posix.renamex_np
 import platform.posix.strerror
 
 // Foundation's four mappings are Unicode's NFC, NFD, NFKC and NFKD (design.md A-8); PlatformTest's table runs on the
@@ -114,6 +125,18 @@ private class LocalizedKey(private val name: String) : CollationKey() {
     override fun compareTo(other: CollationKey): Int = LocalizedCollator.compare(name, (other as LocalizedKey).name)
 }
 
+/**
+ * Moves the file [from] to [to] in one step, so it's never seen there in part or empty. False when something has that name;
+ * an [IOException] for anything else, such as another volume. Either way both files stay as they were.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun moveWithoutReplacing(from: Path, to: Path): Boolean {
+    if (renamex_np(from.toString(), to.toString(), RENAME_EXCL.convert()) == 0) return true
+    val error = errno
+    if (error == EEXIST) return false
+    throw IOException("$from not moved: ${strerror(error)?.toKString()}")
+}
+
 @OptIn(ExperimentalForeignApi::class)
 internal actual fun syncFile(path: Path) {
     // Okio's flush here is fflush only, and fsync leaves the data in the drive's cache (fsync(2)): F_FULLFSYNC flushes
@@ -133,28 +156,61 @@ internal actual fun syncFile(path: Path) {
     }
 }
 
+// Okio's open here throws FileNotFoundException for ENOENT alone.
+internal actual fun readIfThere(path: Path): ByteArray? = try {
+    FileSystem.SYSTEM.read(path) { readByteArray() }
+} catch (_: FileNotFoundException) {
+    null
+}
+
 // mach_continuous_time: the awake clock's base plus sleep (design.md F-T1), never Darwin's CLOCK_MONOTONIC on another base.
 @OptIn(ExperimentalForeignApi::class)
 actual fun sinceBootNanos(): Long = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW.toUInt()).toLong()
 
 // In the BMP common Kotlin's Char answers by general category; above it, Foundation: its letters are L and M, its
-// non-base characters M.
+// non-base characters M. It has no Tangut ideographs among its letters, so KJB's own table is asked too.
 actual fun isLetterCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().isLetter()
 } else {
     NSCharacterSet.letterCharacterSet.longCharacterIsMember(codePoint.toUInt()) &&
-        !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt())
+        !NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) ||
+        classOf(codePoint) == CharClass.LETTER
 }
 
-actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean =
-    isLetterCodePoint(codePoint) || NSCharacterSet.decimalDigitCharacterSet.longCharacterIsMember(codePoint.toUInt())
+// Foundation's alphanumerics are L, M and N, its control characters Cc and Cf. A number stands as a letter: titles have
+// none above U+FFFF that a track number or a year is read from.
+internal actual fun regexText(text: String): String = if (text.none(Char::isSurrogate)) text else buildString(text.length) {
+    var at = 0
+    while (at < text.length) {
+        val codePoint = Utf16.codePointAt(text, at)
+        if (Utf16.charCount(text, at) == 1) {
+            append(text[at])
+            at++
+            continue
+        }
+        val kind = when {
+            NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u0301\u0301"
+            NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt()) -> "\u2060\u2060"
+            // Its two halves among the Yi syllables, letters hardly any tag has, or in the private use area: a pair of its own.
+            else -> (if (NSCharacterSet.alphanumericCharacterSet.longCharacterIsMember(codePoint.toUInt()) || isLetterCodePoint(codePoint)) '\uA000' else '\uE000')
+                .let { "${it + codePoint / 0x400}${it + codePoint % 0x400}" }
+        }
+        append(kind)
+        at += 2
+    }
+}
 
-// Foundation's non-base characters are M, its control characters Cc and Cf; no Cc is above the BMP.
+actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
+    codePoint.toChar().isLetterOrDigit()
+} else {
+    isLetterCodePoint(codePoint) || NSCharacterSet.decimalDigitCharacterSet.longCharacterIsMember(codePoint.toUInt())
+}
+
+// [regexText] has a mark or a format character stand for each one above the BMP.
 actual fun isMarkOrFormatCodePoint(codePoint: Int): Boolean = if (codePoint <= Char.MAX_VALUE.code) {
     codePoint.toChar().category in MARKS_AND_FORMAT
 } else {
-    NSCharacterSet.nonBaseCharacterSet.longCharacterIsMember(codePoint.toUInt()) ||
-        NSCharacterSet.controlCharacterSet.longCharacterIsMember(codePoint.toUInt())
+    regexText(buildString { Utf16.append(this, codePoint) })[0].category in MARKS_AND_FORMAT
 }
 
 private val MARKS_AND_FORMAT = setOf(CharCategory.NON_SPACING_MARK, CharCategory.COMBINING_SPACING_MARK, CharCategory.ENCLOSING_MARK, CharCategory.FORMAT)
@@ -175,6 +231,19 @@ actual fun upperCodePoint(codePoint: Int): Int {
 }
 
 actual fun isLatin(codePoint: Int): Boolean = inLatinScript(codePoint)
+
+internal actual fun latin1(bytes: ByteArray): String = decodeLatin1(bytes)
+
+internal actual fun utf16(bytes: ByteArray, littleEndian: Boolean): String = decodeUtf16(bytes, littleEndian)
+
+// Okio's native inflater ends a stream cut short quietly, so the end of the data throws here. It asks for no more once the
+// stream is whole; the JVM's does, but throws on a cut by itself.
+internal actual fun inflate(data: ByteArray, maxBytes: Long): ByteArray? = inflateWithOkio(
+    object : ForwardingSource(Buffer().write(data)) {
+        override fun read(sink: Buffer, byteCount: Long): Long = super.read(sink, byteCount).also { if (it == -1L) throw EOFException("stream cut short") }
+    },
+    maxBytes,
+)
 
 /** KJB's lines in the phone's log. The line as the format, no varargs: a Kotlin String through NSLog's "%@" crashed the simulator (signal 11). */
 internal val phoneLog: (String) -> Unit = { NSLog("KJB: ${it.replace("%", "%%")}") }

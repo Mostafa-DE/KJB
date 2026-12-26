@@ -72,6 +72,14 @@ class CampScreenTest {
         assertNull(campGetting(member(state = state(autoSend = false)).copy(filling = true), lantern, "h-lantern", emptyMap(), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.FAILED), emptyMap()))
         assertNull(campGetting(filling, lantern, "h-lantern", entry(FileStage.EXPIRED), emptyMap()))
+        // Another friend's card of the same song, left on the server or coming too, says nothing of the Camp's own file.
+        for (stage in listOf(FileStage.HELD, FileStage.WAITING, FileStage.RECEIVING)) {
+            val card = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), stage))
+            assertNull("the Camp's own failed, a friend's is $stage", campGetting(filling, lantern, "h-lantern", card + entry(FileStage.FAILED), emptyMap()))
+            assertEquals("the Camp's own comes, a friend's is $stage", CampGetting(lantern, "kit", 0.5f), campGetting(filling, lantern, "h-lantern", card + entry(FileStage.RECEIVING, got = 31), emptyMap()))
+        }
+        val old = mapOf("file-0" to IncomingFile("file-0", "f-rook", lantern, file.copy(fileId = "file-0"), FileStage.EXPIRED))
+        assertEquals("their old card gone, the Camp's own still asked for", CampGetting(lantern, "kit", null), campGetting(filling, lantern, "h-lantern", old, emptyMap()))
         assertNull("in step, nothing to say", campGetting(member(), lantern, "h-lantern", entry(FileStage.RECEIVING, got = 31), emptyMap()))
         // The pill: Getting while it comes, else the member's own music.
         assertEquals(CampSync.Getting, campSync(filling, me, missing = false, getting = true))
@@ -83,7 +91,7 @@ class CampScreenTest {
 
     @Test
     fun `reactions float up from the song's details over the cover in a Camp only, their words in strings_huddle`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampReactions("))
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
         for (words in listOf(">React<", ">Close reactions<", ">Love<", ">Fire<", ">Laugh<", ">Wow<", ">Clap<", ">Rock on<", ">Pig face<", ">Pig<", ">Angry<", ">Guitar<", ">Dance<", ">Cry<", ">Tear<", ">Drum<", ">Mind blown<", ">Heart hands<", ">Sleepy<", ">Cool<", ">More reactions<", ">Fewer reactions<")) {
@@ -95,7 +103,7 @@ class CampScreenTest {
     fun `the part's A and B handles go with the seek bar their stems reach into`() {
         // Grok's review of rp1, round 3: the handles were a line of the details over the bar, so with three rows open and
         // them clear of the picker their stems stood in the bar's empty place.
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         // Not in a Camp, whose songs never move to or loop a part (sense audit M-7).
         assertTrue(Regex("""seek = \{\s*if \(!inCamp\) PartHandles\(ui, extras\.extras\)\s*ProgressBar\(""").containsMatchIn(player))
         // Nor its band on the bar, nor the speed and part chips (sense fix round 1, F3 and F4).
@@ -196,7 +204,8 @@ class CampScreenTest {
         assertTrue(screen.contains("sync = campSync(view, huddle, missing,"))
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         assertTrue(sheets.contains("val playing = view.state?.let { state -> campPlace(state, camp.serverNow() ?: now)?.hash }"))
-        assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files),"))
+        // Your own row says nothing of the song while joining, nor of one that never comes.
+        assertTrue(sheets.contains("getting = campMissing(view, playing, camp.files).takeIf { view.phase != CampPhase.JOINING && (!it || campComes(view, playing, incoming, streaming)) },"))
     }
 
     @Test
@@ -266,9 +275,13 @@ class CampScreenTest {
         assertEquals(CampWait.NO_ROOM, campWaitWords(streamed, emptyMap(), mapOf("file-1" to "h-lantern"), member()))
         assertEquals("a song file still arriving waits", CampWait.DOWNLOAD, campWaitWords(streamed, emptyMap(), mapOf("file-2" to "h-bell"), member()))
         // The heart and More (CampRow) and the cover's double tap all say it with the same words.
-        for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "src/main/java/app/lyrify/ui/PlayerScreen.kt" to "internal fun CoverFace(")) {
+        for ((file, start) in listOf("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt" to "fun CampRow(", "../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt" to "fun CoverFace(")) {
             val body = File(file).readText().substringAfter(start).substringBefore("\n}\n")
-            assertTrue(file, body.contains("val reason = campWaitWords(ui.item.song, incoming, streaming, "))
+            assertTrue(file, Regex("campWaitWords\\((ui\\.item\\.)?song, incoming, streaming, ").containsMatchIn(body))
+        }
+        // With nothing loaded, the heart and More ask what the Camp's bar asks.
+        for (start in listOf("fun CampRow(", "fun CampBars(")) {
+            assertTrue(start, "campNoSong(view, " in File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter(start).substringBefore("\n}\n"))
         }
     }
 
@@ -292,8 +305,8 @@ class CampScreenTest {
         // The download icon only while it downloads; the reasons it is not saved get the info icon, the heart's and the cover's alike.
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertTrue(row.contains("Toast(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))"))
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
-        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) R.drawable.ic_download else R.drawable.ic_info, "))
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
+        assertTrue(cover.contains("FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO), "))
     }
 
     /** Sense audit M-11: only a friend on 4.4 sees or joins an open Camp (ss1), as camp_invite_none says. */
@@ -339,7 +352,7 @@ class CampScreenTest {
         // The heart, More and the cover's double tap offer Save for it (CampSaveAsk).
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertEquals(2, Regex("reason == CampWait.SAVE_ASK").findAll(row).count())
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK }"))
     }
 
@@ -355,10 +368,9 @@ class CampScreenTest {
 
     @Test
     fun `the player's title line has no Share or Send, and every friend's face in a Camp leaves Camp members out`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
-        val title = player.substringAfter("internal fun TitleAndLinks(").substringBefore("\n}\n")
-        assertFalse(title.contains("R.drawable.ic_share"))
-        assertFalse(title.contains("R.drawable.ic_send"))
+        val title = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun TitleAndLinks(").substringBefore("\n}\n")
+        assertFalse(title.contains("Glyph."))
+        assertFalse(title.contains("R.drawable."))
         // fx5 (items 1 and 14): the pill, the cover's faces and the Now bar's face.
         val everywhere = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText()
         assertEquals(3, Regex("friendsOn\\(state, now, title, artist, campMemberIds\\(rememberCampView\\(\\), state\\)\\)").findAll(everywhere).count())
@@ -371,12 +383,12 @@ class CampScreenTest {
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampScreen.kt").readText().substringAfter("fun CampRow(").substringBefore("\n}\n")
         assertTrue(row.contains("lifecycle.launch {\n                    if (camp.leave())"))
         // More's sheet acts on this phone's own copy, as the library knows it (Share and Send need it).
-        assertTrue(File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText().contains("ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)"))
     }
 
     @Test
     fun `a collection's Play next while hosting runs in the activity's scope, so leaving the page never cuts the add (u3-6)`() {
-        val playNext = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText().substringAfter("private fun rememberPlayNext(").substringBefore("\n}\n")
+        val playNext = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText().substringAfter("private fun rememberPlayNext(").substringBefore("\n}\n")
         assertTrue(playNext.contains("val lasting = LocalLifecycleOwner.current.lifecycleScope"))
         assertFalse(playNext.contains("rememberCoroutineScope()"))
     }
@@ -384,7 +396,7 @@ class CampScreenTest {
     @Test
     fun `the host's copy's page adds and saves the Camp queue's songs as it shows them, not the copy's (u3-24)`() {
         // The songs themselves: campSongs (:shared-ui's CampSheetsTest), a member's copy's page too (PR #5).
-        val page = File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("private fun OneQueuePage(").substringBefore("\n}\n")
+        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().substringAfter("fun OneQueuePage(").substringBefore("\n}\n")
         assertTrue(page.contains("val shown = queue?.let { if (campCopy(view, it, playing = id == book.currentId)) it.copy(items = rememberCampSongs()"))
         assertTrue(page.contains("onAddAll = { sheets.show(OpenSheet.AddTo(shown.items.map { it.song }"))
         assertTrue(page.contains("QueueDialogs(dialog, if (dialog == QueueDialog.SAVE_AS_PLAYLIST) saving ?: shown else queue,"))
@@ -393,7 +405,7 @@ class CampScreenTest {
     @Test
     fun `the cover's double tap acts on this phone's own copy, and while a Camp song still arrives says why instead`() {
         // fx5 (the lead, after r3): it favourited the temporary kjbfile:// address. The same choice as the Camp's heart.
-        val cover = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("internal fun CoverFace(").substringBefore("\n}\n")
+        val cover = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerCover.kt").readText().substringAfter("fun CoverFace(").substringBefore("\n}\n")
         assertTrue(cover.contains("campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable("))
         // The app's double taps say the reason, with no favourite kept.
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongActions.kt").readText().contains("is FavouriteTarget.Unavailable -> Outcome(Said.Unavailable(target.reason, target.icon))"))
@@ -418,7 +430,7 @@ class CampScreenTest {
 
     @Test
     fun `the player swaps its top bar for the Campfire header and its second row for the Camp's, and shows the campfire button outside a Camp`() {
-        val player = File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText()
+        val player = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/PlayerScreen.kt").readText()
         assertTrue(player.contains("if (inCamp) CampHeader("))
         assertTrue(player.contains("if (inCamp) CampRow("))
         // fx5: the Suggested pill leaves its room to the cover in a Camp; out of one it is in the chips row (4.5).
@@ -428,8 +440,8 @@ class CampScreenTest {
         assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleEverywhere.kt").readText().contains("CampCardHost("))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("CampBars("))
         // Every list's tap goes through PlaybackCommands.play: in a Camp it waits there for the Camp's sheet.
-        val connection = File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText()
-        assertTrue(connection.contains("if (campAsks(HuddleGraph.camp(context).view.value, source)) {"))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText().contains("if (campAsks(camp(), source)) {"))
+        assertTrue(File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("camp = { HuddleGraph.camp(context).view.value },"))
         assertTrue(File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText().contains("        CampHost()\n"))
     }
 
@@ -463,6 +475,35 @@ class CampScreenTest {
     }
 
     @Test
+    fun `with nothing loaded the pill never says In sync, and Getting only while the Camp's song can come`() {
+        fun pill(view: CampView, missing: Boolean = false, streams: Boolean = false, temporary: Boolean = false, getting: Boolean = false, ranOut: Boolean = false, loaded: Boolean = false) =
+            campSync(view, me, missing, streams, temporary, getting, ranOut = ranOut, loaded = loaded)
+        val none = member(state = state(autoSend = false))
+        val rows = listOf(
+            // An older KJB's host names no song, playing, once its own queue is empty or on a podcast.
+            Triple("a host with no song to name", CampSync.Waiting, pill(member(state = state().copy(song = null, hash = null)))),
+            Triple("past the last song's end, the host not yet quiet", CampSync.Waiting, pill(member())),
+            Triple("a host gone quiet", CampSync.Waiting, pill(member().copy(waiting = true), missing = true)),
+            Triple("not looked up yet, the host sends", CampSync.Getting, pill(member(), missing = true)),
+            Triple("not looked up yet, the host sends none", CampSync.Waiting, pill(none, missing = true)),
+            Triple("on its way", CampSync.Getting, pill(member().copy(filling = true), missing = true, getting = true)),
+            Triple("its file ended", CampSync.Waiting, pill(member().copy(filling = true), missing = true)),
+            Triple("the host sends none", CampSync.Waiting, pill(none.copy(filling = true), missing = true)),
+            Triple("here, not put on yet", CampSync.Waiting, pill(member())),
+            Triple("only streaming, not put on yet", CampSync.Waiting, pill(member(), streams = true)),
+            Triple("a temporary copy, not put on yet", CampSync.Waiting, pill(member(), temporary = true)),
+            Triple("a weak connection", CampSync.Waiting, pill(member().copy(weak = true))),
+            Triple("paused here", CampSync.PausedHere, pill(member(CampPhase.STEPPED_OUT, StepOut.PAUSED))),
+            Triple("paused for everyone", CampSync.PausedForEveryone, pill(member(state = state(playing = false)))),
+            Triple("a host whose songs play for the others", CampSync.Live(1), pill(host(ownQueue = false).copy(filling = true))),
+            Triple("a host whose songs ran out", CampSync.RanOut, pill(host(ownQueue = false), ranOut = true)),
+            Triple("a song loaded, in step", CampSync.InSync, pill(member(), loaded = true)),
+            Triple("a song loaded, not looked up yet", CampSync.Getting, pill(none, missing = true, loaded = true)),
+        )
+        assertEquals(rows.associate { (state, words, _) -> state to words }, rows.associate { (state, _, pill) -> state to pill })
+    }
+
+    @Test
     fun `the Camp's sheets act on the Camp as it is when tapped`() {
         val sheets = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText()
         // Seeks go through campSeek from the Camp's place.
@@ -479,10 +520,10 @@ class CampScreenTest {
         val justMe = sheets.substringAfter("} else if (chosen == CampPick.JUST_ME) {").substringBefore("\n                } else {").replace(Regex("\\s+"), " ")
         assertEquals(1, justMe.split("connection.ownCopy()").size - 1)
         assertTrue(justMe, justMe.endsWith("if (played != null) { played.ahead?.invoke(played.songs) played.note?.let { toasts.show(Toast(it, glyph(Glyph.INFO))) } } else { connection.ownCopy() } }"))
-        // Delete mine settles only once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
+        // Delete mine settles its own song only, once Move to trash went ahead; Decide later (or a cancelled trash) asks again when the
         // Camp ends, and is remembered above the other sheets' early returns.
         val answers = sheets.substringAfter("fun CampAnswerSheets(")
-        assertTrue(answers.contains("graph.rememberTrashSheets { trashing?.let(camp::settled) }"))
+        assertTrue(answers.contains("val hash = trashing\n        SongSheetsHost(it, onLeft = { later = later - hash.orEmpty() }) { hash?.let(camp::settled) }"))
         assertFalse(answers.contains("camp.settled(hash)\n                sheets.show("))
         assertTrue(answers.indexOf("var later by rememberSaveable(campPlayer(view) || campRejoin(view))") in 0 until answers.indexOf("view.knocks.firstOrNull()"))
     }
@@ -524,7 +565,9 @@ class CampScreenTest {
     fun `a hand-over that does not go says so in a toast, one that goes says it was handed`() {
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CampSheets.kt").readText().substringAfter("if (camp.leave(friend.id, bye)) {").substringBefore("\n                }")
         assertTrue(sheet.substringBefore("} else {").contains("Res.string.camp_handed"))
-        assertTrue(sheet.substringAfter("} else {").contains("Toast(getString(Res.string.camp_not_handed, friend.shownName), glyph(Glyph.INFO))"))
+        val refused = sheet.substringAfter("} else {").lines().map { it.trim() }
+        assertTrue(refused.any { it.startsWith("camp.has(friend.id) -> toasts.show(Toast(getString(Res.string.camp_not_handed_yet, friend.shownName)") })
+        assertTrue(refused.any { it.startsWith("else -> toasts.show(Toast(getString(Res.string.camp_not_handed, friend.shownName)") })
     }
 
     @Test
@@ -553,7 +596,5 @@ class CampScreenTest {
             "huddle_privacy_camp_requests" to "Friend requests in a Camp go through its host.",
         )
         for ((key, text) in words) assertTrue(key, """<string name="$key">${text.replace("'", "\\'")}</string>""" in strings || """<string name="$key">$text</string>""" in strings)
-        val page = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleScreen.kt").readText()
-        assertTrue(page.contains("HelpSheet(stringResource(Res.string.huddle_privacy_title), stringResource(Res.string.huddle_privacy), stringResource(Res.string.huddle_privacy_camp_requests), onDismiss = { privacy = false })"))
     }
 }

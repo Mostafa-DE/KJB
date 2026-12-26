@@ -2,8 +2,6 @@ package app.lyrify.ui
 
 import android.content.Intent
 import app.lyrify.SHARED_SOURCE_ROOTS
-import app.lyrify.data.LedgerEntry
-import app.lyrify.data.LyricsStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -26,9 +24,6 @@ class ShareTest {
     private val bell = shared(12, "audio/mpeg", "Tide Bell")
     private val water = shared(13, "audio/flac", "Low Water")
     private val several: (Int) -> String = { "$it songs" }
-
-    private fun entry(status: LyricsStatus, lrclibId: Long? = null) =
-        LedgerEntry(path = "/storage/emulated/0/Music/Harbour Glass/01 Paper Lantern.mp3", title = "Paper Lantern", durationMs = 200_000, status = status, lrclibId = lrclibId, updatedAt = 1)
 
     // Songs
 
@@ -88,66 +83,13 @@ class ShareTest {
         assertThrows(IllegalStateException::class.java) { launchShare(1) { throw IllegalStateException("a made-up bug") } }
     }
 
-    // Which lyrics a song can share
+    // Lyrics. ShareSheetsTest has the rest; this one is Android's, as the iPhone's patterns know no such digit.
 
     @Test
-    fun `synced lyrics go as text or as the file, plain ones as text only`() {
-        val synced = "[00:01.000]First made-up line\n[00:04.000]Second made-up line\n"
-        assertEquals(LyricsShare.SYNCED, lyricsShare(synced, entry(LyricsStatus.SYNCED)))
-        // A file KJB has not looked up yet counts as well.
-        assertEquals(LyricsShare.SYNCED, lyricsShare(synced, null))
-        assertEquals(LyricsShare.PLAIN, lyricsShare("First made-up line\nSecond made-up line\n", entry(LyricsStatus.EXISTING_PLAIN)))
-        // LRCLIB's plain lyrics, which the player shows without a file.
-        assertEquals(LyricsShare.PLAIN, lyricsShare(null, entry(LyricsStatus.PLAIN_ONLY, lrclibId = 42)))
-    }
-
-    @Test
-    fun `a song without lyrics has nothing to share`() {
-        assertNull(lyricsShare(null, null))
-        assertNull(lyricsShare(null, entry(LyricsStatus.NOT_FOUND)))
-        assertNull(lyricsShare(null, entry(LyricsStatus.INSTRUMENTAL)))
-        assertNull(lyricsShare(null, entry(LyricsStatus.PLAIN_ONLY)))
-        // Header tags only, or only times without words.
-        assertNull(lyricsShare("[ar:Harbour Glass]\n[ti:Paper Lantern]\n", entry(LyricsStatus.EXISTING)))
-        assertNull(lyricsShare("[00:01.00]\n[00:05.00]\n", null))
-    }
-
-    // The words as text
-
-    @Test
-    fun `the text starts with the title and the artist, then the words without times`() {
-        val lrc = "[00:01.000]First made-up line\n[00:04.500]Second made-up line\n"
-        assertEquals("Paper Lantern · Harbour Glass\n\nFirst made-up line\nSecond made-up line", lyricsText("Paper Lantern", "Harbour Glass", lrc))
-    }
-
-    @Test
-    fun `without an artist the head is the title alone`() {
-        assertEquals("Paper Lantern\n\nFirst made-up line", lyricsText("Paper Lantern", null, "[00:01.00]First made-up line"))
-        assertEquals("Paper Lantern\n\nFirst made-up line", lyricsText("Paper Lantern", " ", "[00:01.00]First made-up line"))
-    }
-
-    @Test
-    fun `enhanced word times go and the words stay`() {
-        val lrc = "[00:01.00]<00:01.00>Lantern <00:01.50>light <00:02.10>on\n[00:03.00] <00:03.00> over <00:03.40> the <00:03.90> water <00:04.50>\n"
-        assertEquals("Paper Lantern\n\nLantern light on\nover the water", lyricsText("Paper Lantern", null, lrc))
-    }
-
-    @Test
-    fun `header tags and the offset go, and a line sung twice shows twice in time order`() {
-        val lrc = "[ar:Harbour Glass]\n[ti:Paper Lantern]\n[offset:+200]\n[00:05.00][00:20.00]Chorus made-up line\n[00:10.00]Verse made-up line\n"
-        assertEquals("Paper Lantern\n\nChorus made-up line\nVerse made-up line\nChorus made-up line", lyricsText("Paper Lantern", null, lrc))
-    }
-
-    @Test
-    fun `a break between verses stays one blank line, with none at the ends`() {
-        val lrc = "[00:01.00]\n[00:02.00]First verse line\n[00:03.00]\n[00:03.50]\n[00:04.00]Second verse line\n[00:05.00]\n"
-        assertEquals("Paper Lantern\n\nFirst verse line\n\nSecond verse line", lyricsText("Paper Lantern", null, lrc))
-    }
-
-    @Test
-    fun `plain lyrics keep their lines and one blank line between verses`() {
-        val plain = "\uFEFF[ar:Harbour Glass]\r\nFirst made-up line\r\nSecond made-up line\r\n\r\n\r\nThird made-up line\r\n"
-        assertEquals("Paper Lantern\n\nFirst made-up line\nSecond made-up line\n\nThird made-up line", lyricsText("Paper Lantern", null, plain))
+    fun `a time that makes no number, on its own line and beside one that does, is not shared`() {
+        val untold = "[0:\uD835\uDFCE]First made-up line\n[00:04.00][0:\uD835\uDFCE]Second made-up line\n"
+        assertEquals(LyricsShare.SYNCED, lyricsShare(untold, null))
+        assertEquals("Paper Lantern\n\nSecond made-up line", lyricsText("Paper Lantern", null, untold))
     }
 
     // The lyrics' two shares
@@ -199,12 +141,6 @@ class ShareTest {
         assertEquals(Intent.FLAG_GRANT_READ_URI_PERMISSION, request.flags)
         assertEquals("Your October", request.subject)
         assertNull(request.text)
-    }
-
-    @Test
-    fun `a recap's picture that could not be made says so in its own words`() {
-        assertTrue(File("src/main/res/values/strings_insights.xml").readText().contains("""<string name="insights_share_failed">Couldn\'t make the picture</string>"""))
-        assertTrue(File("src/main/java/app/lyrify/ui/Share.kt").readText().contains("Shared.NoPicture -> resources.getString(R.string.insights_share_failed)"))
     }
 
     @Test

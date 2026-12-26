@@ -789,14 +789,6 @@ private fun MoreLikePage(ui: LibraryUi, library: Library, page: Page.MoreLike) {
     }
 }
 
-/** An album's or an artist's More like this, beside its page's own buttons (the mockup's version 1 button, kept). */
-@Composable
-internal fun MoreLikeButton(onClick: () -> Unit) {
-    Box(Modifier.padding(horizontal = ScreenPadding, vertical = 4.dp)) {
-        LyrifyButton(stringResource(R.string.suggest_more_like), onClick, kind = ButtonKind.SECONDARY, icon = R.drawable.ic_explore, compact = true)
-    }
-}
-
 // Settings
 
 /**

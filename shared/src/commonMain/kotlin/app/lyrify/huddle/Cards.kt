@@ -10,11 +10,24 @@ import app.lyrify.backup.JsonFields.long
 import app.lyrify.backup.JsonFields.text
 import app.lyrify.backup.SongMatcher
 import app.lyrify.cut.CutFormats
+import app.lyrify.cutMatches
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
+import app.lyrify.regexText
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapLatest
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -99,8 +112,8 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
 
 /**
  * A Camp's member as its state lists them, the listening ones on time first, each group the longest present first: the
- * [name] the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
- * itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
+ * [name] they gave, or its stand-in at the host ([Friend.toldName]), where they are, and who they are
+ * ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
  * cm1; a KJB before passes over both and reads the member as it was). Whether they are grabbing a [drink], as their HERE
  * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
@@ -143,8 +156,8 @@ data class CampSuggestAnswer(val id: String, val added: Boolean)
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
  * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
- * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
- * owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
+ * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none or none that can
+ * go, and [NOT_NOW], the owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
  * the song, and a WANT with the file, it needs it; only ever to the 4.4 phone that sent the card. [HERE] (4.3, cm1): a
  * member tells its host it is still in the Camp, with the [hash] of the song it is getting, if any; only to a host at
  * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
@@ -288,7 +301,8 @@ sealed interface Message {
      * [song] and [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
      * it (4.3), or instead several [songs] at once in their order, each with its hash and favourite, up to
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
-     * a NEED's [hash]; a CONTROL's [action] and [positionMs];
+     * a NEED's [hash], and from 4.7 as [startedAt] the mark of the member's stay, no time, so its host knows an ask made
+     * again from one after a leave and a join (a KJB before passes over it); a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song], and a WANT's [fileId] when it
      * answers a card on request (u6); a HAVE's [fileId] alone; a HERE's [hash], the song
      * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
@@ -602,8 +616,7 @@ object Messages {
 
     /** The message [bytes] hold; null for anything else. */
     fun decode(bytes: ByteArray): Message? {
-        var end = bytes.size
-        while (end > 0 && bytes[end - 1] == ZERO) end--
+        val end = unpaddedSize(bytes)
         if (end == 0 || bytes[end - 1] != END) return null
         val root = jsonObject(bytes.decodeToString(0, end - 1)) ?: return null
         if (root.int(FORMAT_KEY) != FORMAT) return null
@@ -739,7 +752,7 @@ object Messages {
                         val songs = (signal[NEXT_KEY] as? JsonArray)?.mapNotNull { campSongOf(it)?.copy(by = null, id = null) }?.take(CAMP_ADD_MAX)?.ifEmpty { null } ?: return null
                         Message.CampSignal(id, at, campId, type, songs = firstDedication(songs))
                     }
-                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
+                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, startedAt = signal.long(STARTED_KEY))
                     CampSignalType.CONTROL -> Message.CampSignal(
                         id, at, campId, type,
                         action = CampAction.entries.firstOrNull { it.name.lowercase() == signal.text(ACTION_KEY) } ?: return null,
@@ -766,6 +779,13 @@ object Messages {
             }
             else -> null
         }
+    }
+
+    /** How much of [bytes] is left without the zeros at its end. Its own function: Java never compiles one as large as [decode]. */
+    private fun unpaddedSize(bytes: ByteArray): Int {
+        var end = bytes.size
+        while (end > 0 && bytes[end - 1] == ZERO) end--
+        return end
     }
 
     /** [card] as JSON, as a message and an invite link carry it. */
@@ -1274,9 +1294,57 @@ sealed interface Match {
 }
 
 /**
+ * The user's answer to "Is this the song?" (Huddle, item 142) for a friend's [song] and the copy of it at [path] here:
+ * [yes], their cards play that copy from then on; no, that copy is never offered for it again.
+ */
+@Serializable
+data class CardAnswer(val song: CardSong, val path: String, val yes: Boolean)
+
+/**
+ * A [CardMatcher] over [songs] with what KJB keeps beside it: each friend's song saved from its Search on YouTube
+ * ([downloads] on Android, with each one's file, the newest first), from the song file they sent once saved ([received], fx8: the
+ * saved file is the card's, whatever its tags), or said Yes to in "Is this the song?" ([answers], kept beside it, item
+ * 142); saved twice, the newer one, and the friend's own file before a YouTube save, being the song itself; a Yes on a
+ * copy still here comes before it. Each keeps only the paths still in [songs] before they merge, so a Yes on a copy since
+ * deleted never hides a download still here. A No's copies are never offered for that song again.
+ */
+fun cardMatcher(songs: List<Song>, downloads: List<Pair<CardSong, String>> = emptyList(), answers: List<CardAnswer> = emptyList(), received: List<IncomingFile> = emptyList()): CardMatcher {
+    val paths = songs.mapTo(HashSet()) { it.path }
+    return CardMatcher(
+        songs,
+        downloads.asReversed().filter { (_, path) -> path in paths }.toMap() +
+            received.mapNotNull { file -> file.saved?.takeIf(paths::contains)?.let { file.song to it } } +
+            answers.asReversed().filter { it.yes }.mapNotNull { answer -> answer.path.takeIf(paths::contains)?.let { answer.song to it } },
+        answers.filterNot { it.yes }.groupBy({ it.song }, { it.path }).mapValues { it.value.toSet() },
+    )
+}
+
+/**
+ * One [CardMatcher] for each read of the library, each change to its [links] (the songs saved for friends'
+ * songs, from KJB Downloads on Android, and the answers to "Is this the song?"; a download's progress makes none)
+ * and each song file a friend sent being saved ([received], Huddle's; one still on its way makes none, fx8),
+ * built on [compute], the newest replacing one still building (fx5, item 16; perf audit findings 1 and 2: every sheet and
+ * page built its own, 0.1 to 0.3 s at 7,000 songs, and a second once Downloads' list came). Android's HuddleGraph shares it.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+fun cardMatchers(
+    libraries: Flow<LibraryState>,
+    links: Flow<Pair<List<Pair<CardSong, String>>, List<CardAnswer>>>,
+    received: Flow<List<IncomingFile>>,
+    compute: CoroutineDispatcher = Dispatchers.Default,
+    build: (List<Song>, List<Pair<CardSong, String>>, List<CardAnswer>, List<IncomingFile>) -> CardMatcher = ::cardMatcher,
+): Flow<CardMatcher> = combine(
+    libraries.mapNotNull { (it as? LibraryState.Ready)?.library?.songs }.distinctUntilChanged { old, new -> old === new },
+    links.distinctUntilChanged(),
+    // Saved only: a name written down as it lands (c5) is no song yet (council).
+    received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
+) { songs, linked, saved -> Triple(songs, linked, saved) }
+    .mapLatest { (songs, linked, saved) -> withContext(compute) { build(songs, linked.first, linked.second, saved) } }
+
+/**
  * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per change
  * to what KJB keeps beside it: the file saved for each friend's song ([saved], its path) and the copies a No to "Is
- * this the song?" said each one is not ([notIt]); `cardMatcher` in `:app` builds both. Several composables each hold one.
+ * this the song?" said each one is not ([notIt]); [cardMatcher] builds both. Several composables each hold one.
  */
 class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), private val notIt: Map<CardSong, Set<String>> = emptyMap()) {
     private val matcher = SongMatcher(songs)
@@ -1333,13 +1401,13 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
         const val VIDEO_LENGTH_MS: Long = 90_000
 
         /** A remaster said at the end of a title with no brackets or dash: "Remaster", "2015 Remastered", "Remastered 2015". */
-        val BARE_REMASTER = Regex("""\s+(?:\d{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\d{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
+        val BARE_REMASTER = Regex("""\s+(?:\p{Nd}{4}\s+)?(?:digital(?:ly)?\s+)?remaster(?:ed)?(?:\s+(?:\p{Nd}{4}|version|edition))*$""", RegexOption.IGNORE_CASE)
 
         /** A remaster or an edition, in brackets or after a dash: "(2015 Remaster)", "- Deluxe Edition", "[Expanded Edition]". */
         val EDITION = Regex("""\s*[(\[][^()\[\]]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^()\[\]]*[)\]]|\s+[-–—]\s+[^-–—]*\b(?:remaster(?:ed)?|deluxe|edition)\b[^-–—]*$""", RegexOption.IGNORE_CASE)
 
         /** A live recording, said in brackets or after a dash ("(Live)", "- Live at Harbour Hall"): only another live one is it. */
-        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|\s[-–—]\s.*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
+        val LIVE = Regex("""[(\[][^()\[\]]*\b(?:live|unplugged)\b[^()\[\]]*[)\]]|[\s\p{Z}][-–—][\s\p{Z}].*\b(?:live|unplugged)\b""", RegexOption.IGNORE_CASE)
 
         /**
          * Whether [found] is [song] but for a remaster or an edition, or what a video adds ([edition]): the same title,
@@ -1365,8 +1433,8 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
             val clean = TrackNames.cleanTitle(title)
             val split = TrackNames.splitArtistTitle(clean)
             return listOfNotNull(artist to clean, split, split?.let { (first, second) -> second to first }).mapNotNull { (by, name) ->
-                key(TrackNames.withoutVersionTags(name).replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)
-                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(name)) LIVE_KEY else "" }
+                key(TrackNames.withoutVersionTags(name).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)
+                    ?.let { TrackNames.cleanArtist(by)?.let(::key)?.takeIf(String::isNotEmpty) to it + if (LIVE.containsMatchIn(regexText(name))) LIVE_KEY else "" }
             }
         }
 
@@ -1376,7 +1444,7 @@ class CardMatcher(songs: List<Song>, saved: Map<CardSong, String> = emptyMap(), 
          * nothing is left of it.
          */
         fun edition(title: String): String? =
-            key(TrackNames.cleanTitle(title).replace(EDITION, "").replace(BARE_REMASTER, "")).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(title)) LIVE_KEY else "")
+            key(TrackNames.cleanTitle(title).cutMatches(EDITION).cutMatches(BARE_REMASTER)).takeIf(String::isNotEmpty)?.plus(if (LIVE.containsMatchIn(regexText(title))) LIVE_KEY else "")
 
         fun key(text: String): String = TrackNames.normalize(TrackNames.withoutFeat(text))
 

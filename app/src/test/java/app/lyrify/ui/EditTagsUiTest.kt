@@ -549,7 +549,7 @@ class EditTagsUiTest {
         assertEquals(emptyList<FullScreen>(), navNow.state.views)
     }
 
-    /** Round 6 harness probe: a back swipe sent through the activity's dispatcher reaches the shell's own Back. */
+    /** A back swipe through the activity's dispatcher, as the phone sends it, reaches the shell's own Back. */
     @Test(timeout = TIMEOUT_MS)
     fun `a back swipe from History draws the editor under it while the finger is down, and letting go shows it`() {
         val key = albumKey(lantern)!!
@@ -561,7 +561,7 @@ class EditTagsUiTest {
 
         startSwipe()
         assertEquals(Page.TagHistory, navNow.state.pages.lastOrNull())
-        assertTrue(compose.onAllNodesWithContentDescription(compose.activity.getString(R.string.edit_close)).fetchSemanticsNodes().isNotEmpty())
+        waitFor { shown(compose.activity.getString(R.string.edit_close)) }
         endSwipe(commit = true)
 
         assertEquals(listOf<FullScreen>(view), navNow.state.views)
@@ -1434,7 +1434,9 @@ class EditTagsUiTest {
         }
 
         assertEquals(2 * one, fields())
-        assertEquals(0, compose.onAllNodesWithText("Reading").fetchSemanticsNodes().size)
+        // Said by the new editor: the one under it says nothing.
+        assertEquals(1, compose.onAllNodesWithText(compose.activity.getString(R.string.edit_save)).fetchSemanticsNodes().size)
+        assertEquals(0, compose.onAllNodesWithText("Reading", useUnmergedTree = true).fetchSemanticsNodes().size)
     }
 
     /**
@@ -1660,7 +1662,8 @@ class EditTagsUiTest {
 
     private fun shows(text: String): Boolean = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
 
-    private fun shown(description: String): Boolean = compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty()
+    /** Drawn, said or not: an editor under another view or under a page says nothing to TalkBack, which only the unmerged tree still has. */
+    private fun shown(description: String): Boolean = compose.onAllNodesWithContentDescription(description, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
     /** A real turn of the phone: the activity is made again and draws [content] from what the old one saved. */
     private fun turn() {
@@ -1685,7 +1688,8 @@ class EditTagsUiTest {
         compose.waitUntil(30_000) { compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().isNotEmpty() }
     }
 
-    private fun fields(): Int = compose.onAllNodes(hasSetTextAction()).fetchSemanticsNodes().size
+    /** The fields drawn, as [shown]. */
+    private fun fields(): Int = compose.onAllNodes(hasSetTextAction(), useUnmergedTree = true).fetchSemanticsNodes().size
 
     /** The confirm question's Change, not the cover's. */
     private fun change() {

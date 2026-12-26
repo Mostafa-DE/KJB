@@ -43,12 +43,16 @@ interface InteractionsPort {
 
     /** A search removed from Recent searches: the words of every search of [words] are forgotten, the searches kept. */
     fun forget(words: String)
+
+    /** The user turned to the lyrics of the song at [path]. */
+    fun lyrics(path: String)
 }
 
 /** Nothing is noted: tests, and the iPhone till it keeps `plays.db`. */
 object NoInteractions : InteractionsPort {
     override fun searched(words: String, result: Target?) = Unit
     override fun forget(words: String) = Unit
+    override fun lyrics(path: String) = Unit
 }
 
 /**

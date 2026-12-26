@@ -97,4 +97,12 @@
     <string name="lic_sentence">KJB is free software under the GNU General Public License, version 3. Notices names the software KJB uses and shows each licence in full.</string>
     <string name="lic_copyright">Copyright %1$s</string>
     <string name="lic_unreadable">This licence can't be opened.</string>
+    <!-- The iPhone's Settings, over its sections, while a file KJB could not read is set aside. -->
+    <string name="backup_lost_title">Some of your data could not be read</string>
+    <string name="started_over_line">KJB kept a copy and started over.</string>
+    <string name="backup_start_fresh">Start fresh</string>
+    <!-- The iPhone's Settings, in the same place, while its own settings keep KJB from notifying. -->
+    <string name="notices_off_title">Notifications are off</string>
+    <string name="notices_off_line">Friends can't reach you while KJB is closed.</string>
+    <string name="notices_turn_on">Turn on</string>
 </resources>

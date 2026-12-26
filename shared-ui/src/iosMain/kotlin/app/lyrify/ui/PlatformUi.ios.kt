@@ -12,6 +12,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -23,6 +24,9 @@ import androidx.compose.ui.graphics.painter.ColorPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.input.pointer.util.addPointerInputChange
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
@@ -39,7 +43,6 @@ import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.Messages
-import app.lyrify.huddle.NowCover
 import app.lyrify.sharedui.Res
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -73,9 +76,6 @@ import kotlinx.cinterop.useContents
 import platform.Foundation.NSString
 import platform.Foundation.rangeOfComposedCharacterSequenceAtIndex
 import platform.UIKit.UIPasteboard
-import platform.UserNotifications.UNAuthorizationOptionAlert
-import platform.UserNotifications.UNAuthorizationOptionSound
-import platform.UserNotifications.UNUserNotificationCenter
 
 /** Each font's file, read once for all its weights and sizes. */
 private val fontData = FontFile.entries.associateWith { file -> lazy { runBlocking { Res.readBytes("font/${file.name.lowercase()}.ttf") } } }
@@ -113,6 +113,8 @@ internal actual fun reducedMotion(): Boolean = phoneSetting(onPhoneChange(UIAcce
 internal actual fun glassBlur(): Boolean = phoneSetting(
     onPhoneChange(UIAccessibilityReduceTransparencyStatusDidChangeNotification, UIAccessibilityDarkerSystemColorsStatusDidChangeNotification, NSProcessInfoPowerStateDidChangeNotification),
 ) { glassOn() }
+
+internal actual val blurs: Boolean get() = true
 
 /** VoiceOver as the phone has it; PlatformUiIosTest puts in its own, as the simulator can't switch it. */
 internal var voiceOverOn: () -> Boolean = { UIAccessibilityIsVoiceOverRunning() }
@@ -166,23 +168,8 @@ internal actual fun ReactionPlay(art: Int, taps: Int?, size: Dp, onError: () -> 
     Image(remember(picture) { BitmapPainter(picture) }, contentDescription = null, modifier = Modifier.size(size))
 }
 
-/** Decoded at each read, at full size: U2h owns the cache and the COVER_PX cap (Android's coverSample). */
-@HiddenFromObjC
-actual val NowCover.picture: ImageBitmap? get() = runCatching { jpeg.decodeToImageBitmap() }.getOrNull()
-
 @HiddenFromObjC
 actual fun clipText(): String? = UIPasteboard.generalPasteboard.strings?.firstNotNullOfOrNull { (it as? String)?.takeIf(String::isNotBlank) }
-
-/** iOS asks only once of itself; later calls answer without a prompt. */
-@Composable
-@HiddenFromObjC
-actual fun rememberNoticeAsk(): () -> Unit = {
-    UNUserNotificationCenter.currentNotificationCenter().requestAuthorizationWithOptions(UNAuthorizationOptionAlert or UNAuthorizationOptionSound) { _, _ -> }
-}
-
-/** None until U2h brings PHPickerViewController (u-plan.md D4): UiFeatures.photos keeps Add photo off the iPhone. */
-@Composable
-internal actual fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit = {}
 
 /** Skia's JPEG, scaled bilinear as Android's createScaledBitmap when wider; empty when Skia cannot make or encode it. */
 internal actual fun ImageBitmap.jpeg(px: Int, quality: Int): ByteArray {
@@ -283,6 +270,10 @@ actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
 
 @Composable
 internal actual fun SheetWindowExit() = Unit
+
+internal actual fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset) = addPointerInputChange(change, at - change.position)
+
+internal actual val dragsReadTheScreen: Boolean = false
 
 @Composable
 @HiddenFromObjC

@@ -60,6 +60,8 @@ class ComposeStabilityTest {
             // U4d
             "app.lyrify.library.search.Match",
             "app.lyrify.library.search.LyricHit",
+            "app.lyrify.library.search.Hit<*>",
+            "app.lyrify.library.search.LibraryHits",
             // U4b
             "app.lyrify.stats.WhenPlayed.DaysAgo",
             "app.lyrify.stats.WhenPlayed.Never",

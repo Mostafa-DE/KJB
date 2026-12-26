@@ -5,13 +5,17 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
+import android.media.MediaRouter2
 import android.os.Looper
+import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
 import android.view.WindowManager
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,20 +36,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -57,7 +69,9 @@ import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampLog
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampRecap
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
@@ -74,6 +88,7 @@ import app.lyrify.huddle.JdbcHuddleLog
 import app.lyrify.huddle.MemoryHuddle
 import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
+import app.lyrify.huddle.RecapSong
 import app.lyrify.huddle.Sent
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
@@ -82,29 +97,53 @@ import app.lyrify.huddle.tempPhotos
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.PlaylistStore
+import app.lyrify.library.PlaylistsState
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.lyrics.Removal
 import app.lyrify.player.PlaybackService
+import app.lyrify.player.PlayerUi
+import app.lyrify.player.PlayerUiPort
+import app.lyrify.player.QueueBook
+import app.lyrify.player.QueueSource
+import app.lyrify.player.Repeat
+import app.lyrify.player.SourceKind
+import app.lyrify.player.Transport
+import app.lyrify.player.playerUi
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.NavSettings
+import app.lyrify.settings.PlayerUiSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
+import app.lyrify.settings.SettingsSection
 import app.lyrify.settings.SettingsStore
+import app.lyrify.stats.InsightsPage
+import app.lyrify.stats.fakeInsightsPage
+import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import kotlin.math.abs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.jetbrains.compose.resources.getString
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -119,6 +158,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
 import app.lyrify.audio.LiveEq
@@ -220,6 +260,42 @@ class AppShellTest {
         assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages)
         pressBack()
         assertEquals(emptyList<Page>(), nav.state.pages)
+    }
+
+    @Test
+    fun aBackSwipePassesOverATabThePhoneDoesNotOfferAndIsNoneWhenOnlyThatIsLeft() {
+        // Opened with no way back kept, so only the tabs before Huddle say where Back goes: Tools' root, but for the rule.
+        val nav = Navigator(NavState.start(DockTab.PLAYLISTS).open(Page.Huddle()), offers = { it != DockTab.TOOLS })
+        lateinit var pages: SeekableTransitionState<PageLayer>
+        compose.setContent {
+            pages = remember { SeekableTransitionState(pageLayerOf(nav.state)) }
+            val swipe = remember { BackSwipe() }
+            CompositionLocalProvider(LocalNavigator provides nav) {
+                PagesBack(nav, pages, swipe, reduced = false)
+                PageLayers(pages, swipe, rtl = false, reduced = false) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        compose.waitForIdle()
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", DockTab.PLAYLISTS, pages.targetState.tab)
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        assertEquals(NavState.start(DockTab.PLAYLISTS), nav.state)
+        assertFalse("nothing is left: the phone's back leaves the app", back.hasEnabledCallbacks())
+        compose.runOnUiThread {
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.select(DockTab.PLAYLISTS)
+            nav.open(Page.Huddle(), keepOrigin = true)
+            nav.back()
+        }
+        compose.waitForIdle()
+        assertEquals(DockTab.PLAYLISTS, nav.state.tab)
+        assertFalse("Tools, empty, is not left behind", back.hasEnabledCallbacks())
     }
 
     @Test
@@ -542,7 +618,7 @@ class AppShellTest {
     fun anInviteSharesAndCopiesItsLinkThroughTheProvidedGraphAndSaysCopiedOnlyWhenThePhoneDoesNot() {
         // Share link and Copy link go to the graph's share sheet and clipboard: a phone that says it copied (Android 13 and
         // later) gets no second word, one that does not gets Link copied, and only a share sheet that could not open is
-        // said, as :app's say(resources, Shared) says it. Each wait ends in an assertion; a message that must not come is
+        // said, as ShareSheets.kt's say(Shared) says it. Each wait ends in an assertion; a message that must not come is
         // watched for until the button is enabled again, which the sheet does only after its message has gone.
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val huddle = Huddle(MemoryHuddle(HuddleState(name = "Kit")), FakeServer(), "kjb-huddle.up.railway.app", listOf("kjb-huddle.up.railway.app"), { 0L }, SecureRandom(), scope, JdbcHuddleLog(), photos = tempPhotos(), opens = { true })
@@ -560,6 +636,8 @@ class AppShellTest {
                         override val huddle = huddle
                         override val shareSheet = object : ShareSheet {
                             override fun shareText(text: String): Boolean = opens.also { shared += text }
+
+                            override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = error("Share link shares no song")
                         }
 
                         override fun copyText(label: String, text: String): Boolean = saysItself.also { copied += label to text }
@@ -569,6 +647,8 @@ class AppShellTest {
                     LyrifyTheme { InviteTicketSheet(null, onDismiss = {}) }
                 }
             }
+            // The sheet shows once Huddle's state is read, after its first frame.
+            compose.waitUntil(10_000) { compose.onAllNodes(hasText("Copy link")).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithText("Copy link").performClick()
             runCatching { compose.waitUntil(5_000) { copied.isNotEmpty() } }
             runCatching { compose.waitUntil(5_000) { toasts.current != null || compose.onAllNodes(hasText("Copy link") and isEnabled()).fetchSemanticsNodes().isNotEmpty() } }
@@ -594,8 +674,7 @@ class AppShellTest {
             compose.onNodeWithText("Share link").performClick()
             runCatching { compose.waitUntil(5_000) { toasts.current != null } }
             assertEquals(listOf(message, message), shared)
-            val resources = compose.activity.resources
-            assertEquals(Toast(resources.getQuantityString(R.plurals.share_failed, 1, 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
+            assertEquals(Toast(sharedPlural("share_failed", 1), R.drawable.ic_error, Tone.ERROR), toasts.current?.toast)
             // The ticket kept across a turn of the phone is a random UUID: 36 characters, version 4.
             val uuid = Regex("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
             assertEquals(1, saved.performSave().values.flatten().filterIsInstance<String>().count(uuid::matches))
@@ -658,6 +737,54 @@ class AppShellTest {
         assertEquals("Huddle", app.getSystemService(ClipboardManager::class.java)?.primaryClip?.description?.label)
     }
 
+    // Android 11, as beforeAndroid13TheAppsGraphCopiesAndLeavesTheWordToTheScreen.
+    @Test
+    @Config(sdk = [30])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun playOnOpensTheOutputPanelElseBluetoothsSettingsElseSaysNoneOpened() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        // So the row takes the tap.
+        assertNull(graph.outputButton)
+        assertTrue(graph.playOn())
+        val panel = Shadows.shadowOf(app).nextStartedActivity
+        assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", panel?.action)
+        assertEquals(app.packageName, panel?.getStringExtra("com.android.settings.panel.extra.PACKAGE_NAME"))
+        // A phone without the panel, then one without either.
+        Shadows.shadowOf(app.application).checkActivities(true)
+        assertFalse(graph.playOn())
+        val settings = ComponentName("com.android.settings", "com.android.settings.Bluetooth")
+        Shadows.shadowOf(app.packageManager).run {
+            addActivityIfNotPresent(settings)
+            addIntentFilterForActivity(settings, IntentFilter(PhoneSettings.ACTION_BLUETOOTH_SETTINGS).apply { addCategory(Intent.CATEGORY_DEFAULT) })
+        }
+        assertTrue(graph.playOn())
+        assertEquals(PhoneSettings.ACTION_BLUETOOTH_SETTINGS, Shadows.shadowOf(app).nextStartedActivity?.action)
+    }
+
+    // Android 15, this class's own, takes 14's branch too: another SDK would keep a sandbox of its own (see below).
+    @Test
+    fun playOnFromAndroid14OpensTheSystemsSwitcherAndThePanelOnlyWhenItSaysNo() {
+        val app = compose.activity
+        val graph = AndroidUiGraph(app, app.resources, ToastState())
+        var opens = true
+        // Robolectric's switcher always says no, so the phone's service behind it is stood in for.
+        val service = Class.forName("android.media.IMediaRouterService")
+        val answers = Proxy.newProxyInstance(service.classLoader, arrayOf(service)) { _, method, _ -> if (method.name == "showMediaOutputSwitcherWithRouter2") opens else null }
+        val router = MediaRouter2.getInstance(app)
+        val before = ReflectionHelpers.getField<Any?>(router, "mMediaRouterService")
+        ReflectionHelpers.setField(router, "mMediaRouterService", answers)
+        try {
+            assertTrue(graph.playOn())
+            assertEquals("the switcher opened, so no panel", null, Shadows.shadowOf(app).nextStartedActivity)
+            opens = false
+            assertTrue(graph.playOn())
+            assertEquals("com.android.settings.panel.action.MEDIA_OUTPUT", Shadows.shadowOf(app).nextStartedActivity?.action)
+        } finally {
+            ReflectionHelpers.setField(router, "mMediaRouterService", before)
+        }
+    }
+
     // As PlayerViewTest's Android 11 test, so CI's one test JVM reuses that sandbox: each new SDK and graphics pair keeps
     // another ~100 MB there (UpdatesTest ran out of memory).
     @Test
@@ -712,11 +839,70 @@ class AppShellTest {
     }
 
     @Test
-    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
-        showShell(Tour(ended = true), track = null)
-        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
-        runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
-        compose.onNodeWithText(eyebrow).assertExists()
+    fun theTourOnTheRealShellNamesOnlyWhatThisPhonesKjbHas() {
+        val stops = mapOf(TourStop.TABS to "tour_tabs_body_folder", TourStop.SEARCH to "tour_search_body_names", TourStop.TOOLS to "tour_tools_body_few")
+        val tour = Tour(TourState(plan = stops.keys.toList()))
+        // Held: the tour asks for a frame for as long as it shows, so nothing here is ever idle.
+        compose.mainClock.autoAdvance = false
+        showShell(tour, track = null) { it.copy(phoneAccess = false, lyricsSearch = false, coversTags = false, tones = false, ai = false) }
+        for ((stop, words) in stops) {
+            compose.waitUntil("the tour's $stop says $words", 10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                compose.onAllNodes(hasText(sharedWords(words))).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.runOnUiThread { tour.next() }
+        }
+    }
+
+    @Test
+    fun backOverTheRealShellEndsTheTourAndKjbStaysOpen() {
+        val tour = Tour(TourState())
+        compose.mainClock.autoAdvance = false
+        showShell(tour, track = null)
+        compose.waitUntil("the tour shows", 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onAllNodes(hasText(sharedWords("tour_skip"))).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertNull(tour.state)
+        assertTrue("told as seen", tour.ended)
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    fun backOverTheTourIsFirstForWhatOpenedBesideTheShellAndNeverForTheShell() {
+        val tour = Tour()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var beside by mutableStateOf(true)
+        var shell = 0
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides tour) {
+                    TourHost {
+                        BackHandler { shell++ }
+                        TourShell(nav, songs = true, bar = false, ownSong = false)
+                    }
+                    BackHandler(enabled = beside) { beside = false }
+                    if (beside) Text("Beside")
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun drawn(words: String) = compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty()
+        fun waits(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            done()
+        }
+        // It was there before the tour began.
+        compose.runOnUiThread { tour.start() }
+        waits("the tour shows") { drawn(sharedWords("tour_skip")) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        waits("Back is its own") { !drawn("Beside") }
+        assertNotNull("Back skipped the tour under it", tour.state)
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        assertNull(tour.state)
+        assertEquals("the shell took Back under the tour", 0, shell)
     }
 
     @Test
@@ -728,10 +914,10 @@ class AppShellTest {
         try {
             showShell(Tour(), track = null)
             val row = hasContentDescription("Paper Lantern, Wren", substring = true)
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(row).performTouchInput { doubleClick() }
             val said = hasText("Added to Favourites")
-            runCatching { compose.waitUntil(5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() } }
+            compose.waitUntil("the favourite is said", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isNotEmpty() }
             compose.onNode(said).assertExists()
             assertTrue(kept())
         } finally {
@@ -739,19 +925,90 @@ class AppShellTest {
         }
     }
 
+    @Test
+    fun aDoubleTapWhilePlaylistsCannotBeReadSavesTheHeartWithNoUndo() {
+        val playlists = LibraryGraph.playlists(compose.activity.application)
+        val lantern = song("Music/Paper Lantern.mp3").ref
+        fun kept() = runBlocking { playlists.state.first() }.favouriteSongs.count { it.path == lantern.path }
+        // As PlaylistsRepository answers while it can't read the file; a write reads it again itself, and works.
+        val unread = object : PlaylistStore by playlists {
+            override val state = flowOf(PlaylistsState.UNREADABLE)
+            override suspend fun stored(): PlaylistsState? = null
+        }
+        assertEquals(0, kept())
+        try {
+            showShell(Tour(), track = null, playlistStore = unread)
+            val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+            compose.waitUntil("the song shows", 5_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            val said = hasText("Added to Favourites")
+            val notSaved = hasText("Couldn't save. Try again.")
+            // The second one is on a favourite, whose old heart an Undo would take off.
+            repeat(2) {
+                compose.onNode(row).performTouchInput { doubleClick() }
+                compose.waitUntil("the double tap is answered", 5_000) { compose.onAllNodes(said or notSaved).fetchSemanticsNodes().isNotEmpty() }
+                compose.onNode(notSaved).assertDoesNotExist()
+                compose.onNode(hasText("Undo")).assertDoesNotExist()
+                assertEquals(1, kept())
+                compose.onNode(said).performSemanticsAction(SemanticsActions.Dismiss)
+                compose.waitUntil("the message goes", 5_000) { compose.onAllNodes(said).fetchSemanticsNodes().isEmpty() }
+            }
+        } finally {
+            runBlocking { playlists.setSongs(listOf(lantern), favourite = false) }
+        }
+    }
+
+    @Test
+    fun aSongThatStartsDrawsNoLibraryTabAgain() {
+        // The shell reads the song KJB plays, and passes Library the tour's marks each time it draws.
+        val core = PlayerGraph.core(compose.activity)
+        compose.waitUntil("the queues are read", 30_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { core.ready.value } }
+        val before = core.book.value
+        val lantern = song("Music/Paper Lantern.mp3").path
+        val row = SemanticsMatcher("Paper Lantern's row") { node -> node.config.getOrNull(SemanticsProperties.ContentDescription)?.any { it.startsWith("Paper Lantern, Wren") } == true }
+        val names = arrayOf("app.lyrify.ui.AppShell", "app.lyrify.ui.LibraryPage", "app.lyrify.ui.SongsTab")
+        val first = composed(*names) {
+            showShell(Tour(), track = null)
+            compose.waitUntil("Library's song shows", 10_000) { compose.onAllNodes(row).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitForIdle()
+        }
+        assertTrue("each name is a composable's: $first", names.all { first.getValue(it) > 0 })
+        try {
+            val drawn = composed(*names) {
+                compose.onNode(row).performClick()
+                compose.waitUntil("KJB plays it", 10_000) { Shadows.shadowOf(Looper.getMainLooper()).idle().let { PlayerGraph.connection(compose.activity).ui.value?.item?.song?.path == lantern } }
+                compose.waitForIdle()
+            }
+            assertTrue("$drawn", drawn.getValue("app.lyrify.ui.AppShell") > 0)
+            assertEquals("$drawn", listOf(0, 0), listOf(drawn["app.lyrify.ui.LibraryPage"], drawn["app.lyrify.ui.SongsTab"]))
+        } finally {
+            compose.runOnUiThread { core.change { before } }
+        }
+    }
+
+    @Test
+    fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
+        showShell(Tour(ended = true), track = null)
+        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
+        runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
+        compose.onNodeWithText(eyebrow).assertExists()
+    }
+
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState()) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
-        compose.setContent {
-            val toasts = remember { ToastState() }
+        setContent {
             val app = rememberAndroidUiGraph(toasts)
             val graph = remember(app) {
-                object : UiGraph by app {
-                    override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
-                    override val huddle get() = huddle ?: app.huddle
-                }
+                change(
+                    object : UiGraph by app {
+                        override val library = MutableStateFlow(LibraryState.Ready(Library.of(listOf(lantern), Settings())))
+                        override val features = has(app.features)
+                        override val huddle get() = huddle ?: app.huddle
+                        override val playlists = playlistStore ?: app.playlists
+                    },
+                )
             }
             val scope = rememberCoroutineScope()
             LyrifyTheme {
@@ -783,6 +1040,36 @@ class AppShellTest {
         }
     }
 
+    /** The real shell with a song loaded in KJB's own player. */
+    private fun showShellPlaying(toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent) {
+        showShell(Tour(), track = null, toasts = toasts, setContent = setContent, change = { app ->
+            object : UiGraph by app {
+                override val settings = object : SettingsStore by app.settings {
+                    // The player's hint said before: it would take the message's place.
+                    override val settings = flowOf(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
+                }
+                override val player = object : PlayerUiPort by app.player {
+                    override val ui = MutableStateFlow(loaded())
+
+                    override suspend fun awaitNothingLoaded() = awaitCancellation()
+
+                    override fun playPause() {
+                        playPauses++
+                    }
+                }
+            }
+        })
+        compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
+    }
+
+    /** How often [showShellPlaying]'s player was asked to play or pause. */
+    private var playPauses = 0
+
+    private fun loaded(): PlayerUi? {
+        val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
+        return playerUi(QueueBook().play(listOf(lantern.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), Library.of(listOf(lantern), Settings()), now = 0)
+    }
+
     @Test
     fun theTourPointsAtTheNowBarOnTheRealShellAndATapThereOpensWhatTheBarDoes() {
         // The mark is the shell's to pass (NowBar has none of its own): without it the tour passes the bar's stop.
@@ -798,6 +1085,489 @@ class AppShellTest {
         compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
+    }
+
+    private fun said(what: SemanticsMatcher) = compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
+
+    /** How many of [what] are drawn, said or not. */
+    private fun drawn(what: SemanticsMatcher) = compose.onAllNodes(what, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    /** A back swipe from the left edge, moved halfway. */
+    private fun halfABackSwipe() {
+        compose.runOnUiThread {
+            val back = compose.activity.onBackPressedDispatcher
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+    }
+
+    /** Opens the artist's page; frame by frame, till it lists its songs: they may be put in order off the main thread. */
+    private fun openTheArtist() {
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
+        compose.waitUntil("the artist's page lists its songs", 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            said(hasText(sharedWords("suggest_more_like")))
+        }
+    }
+
+    private fun picture(): List<Color> = compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
+
+    /** How far this picture is from [other], all colours of its points together. */
+    private fun List<Color>.awayFrom(other: List<Color>): Double = zip(other).sumOf { (one, two) -> (abs(one.red - two.red) + abs(one.green - two.green) + abs(one.blue - two.blue)).toDouble() }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageOfTheRealShellSwipedRightAfterItWasOpenedIsNeverCoveredByThePlayer() {
+        showShellPlaying()
+        val nav = checkNotNull(newestNavigator)
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        val player = picture()
+        openTheArtist()
+        compose.waitForIdle()
+        val page = picture()
+        assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
+        val held = picture()
+        compose.runOnUiThread { back.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        openTheArtist()
+        val opening = List(20) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(page)
+        }
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        val away = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(held)
+        }
+        val whole = player.awayFrom(held)
+        assertTrue("the page is whole as the swipe begins, of $opening", opening.last() < whole / 20)
+        assertEquals("frames that show the player over the page, of $away, the player alone at $whole", emptyList<Double>(), away.filter { it > whole / 5 })
+        assertTrue("the last frame is the held page, of $away", away.last() < whole / 100)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageSwipedOffThePlayerOfTheRealShellRestsWhileHeldAndFadesNeverToBeDrawnAgain() {
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        val player = picture()
+        openTheArtist()
+        compose.waitForIdle()
+        assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val frames = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            picture()
+        }
+        assertEquals(listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
+        // How far each frame is from the player alone, as it was before the page.
+        val away = frames.map { it.awayFrom(player) }
+        assertTrue("the last frame is the player alone, of $away", away.last() < away.first() / 20)
+        assertEquals("frames that draw more of the page again, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it] - away[it - 1] > away.first() / 20 })
+        assertEquals("frames that cut the page, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it - 1] - away[it] > away.first() / 5 })
+    }
+
+    @Test
+    fun aPageOfTheRealShellLetGoOfOverThePlayerTakesNoTapAndSaysNothing() {
+        val back = hasContentDescription(sharedWords("check_back"))
+        val close = hasContentDescription("Close the player")
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        val play = compose.onNode(hasContentDescription("Play")).fetchSemanticsNode().boundsInRoot.center
+        openTheArtist()
+        compose.waitForIdle()
+        val arrow = compose.onNode(back).fetchSemanticsNode().boundsInRoot.center
+        val tab = compose.onNode(hasContentDescription("Library") and isSelectable()).fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the page still fades: it and the player are drawn", listOf(1, 1), listOf(drawn(back), drawn(close)))
+        assertEquals("the player is said, the page is not", listOf(false, true), listOf(said(back), said(close)))
+        for ((what, at) in listOf("place over the player's Play" to play, "Back" to arrow, "dock" to tab)) {
+            compose.onRoot().performTouchInput { click(at) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("a tap on the page's $what: the views, and what the player was asked", listOf(FullScreen.Player) to 0, checkNotNull(newestNavigator).state.views to playPauses)
+        }
+        assertEquals("the page still fades after the taps", 1, drawn(back))
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("the page is gone", listOf(0, 1), listOf(drawn(back), drawn(close)))
+        compose.onRoot().performTouchInput { click(play) }
+        compose.waitForIdle()
+        assertEquals("with the page gone a tap there is the player's", 1, playPauses)
+    }
+
+    @Test
+    fun whatIsUnderAnOpenViewOfTheRealShellSaysNothingAndIsBackAsTheViewCloses() {
+        val track = CurrentTrack("Harbour Glass", "Rook", player = Player("app.example.player", "Example Player"))
+        showShell(Tour(), track)
+        val bar = hasContentDescription("Open what plays in Example Player, Harbour Glass")
+        val close = hasContentDescription(compose.activity.getString(R.string.companion_close))
+        /** Library's song, its tab on the dock and the Now bar, then the view. */
+        fun said() = listOf(hasContentDescription("Paper Lantern, Wren", substring = true), hasContentDescription("Library") and isSelectable(), bar, close).map(::said)
+        val pages = listOf(true, true, true, false)
+        val view = listOf(false, false, false, true)
+        fun place() = compose.onNode(close).fetchSemanticsNode().boundsInRoot
+        fun open() {
+            compose.onNode(bar).performClick()
+            compose.waitUntil("the view shows", 10_000) { drawn(close) > 0 }
+            compose.waitForIdle()
+        }
+        fun gone() {
+            compose.waitUntil("the view has left", 10_000) { drawn(close) == 0 }
+            compose.waitForIdle()
+        }
+        compose.waitUntil("the shell shows", 10_000) { said() == pages }
+        open()
+        assertEquals("under the view", view, said())
+        val still = place()
+        halfABackSwipe()
+        compose.waitUntil("the swipe moves the view", 10_000) { place() != still }
+        assertEquals("under a back swipe", view, said())
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        assertEquals("after a back swipe given up", view, said())
+        halfABackSwipe()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        gone()
+        assertEquals("after a back swipe", pages, said())
+        open()
+        assertEquals("under the view again", view, said())
+        compose.mainClock.autoAdvance = false
+        compose.onNode(close).performClick()
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("while the view still leaves", listOf(true, true, true, true), said())
+        compose.mainClock.autoAdvance = true
+        gone()
+        assertEquals("closed", pages, said())
+    }
+
+    @Test
+    fun aViewUnderAnotherOrUnderAPageABackSwipeTakesSaysNothing() {
+        val nav = Navigator(NavState.start(DockTab.LIBRARY).show(FullScreen.Player).show(FullScreen.FullLyrics))
+        var preview by mutableStateOf(emptyList<FullScreen>())
+        val drawn = mutableSetOf<FullScreen>()
+        compose.setContent {
+            LyrifyTheme {
+                SharedTransitionLayout {
+                    ViewLayers(nav.state.views, preview, barOnScreen = false, remember { BackSwipe() }, reduced = false, remember { Kept(0f) }) { view ->
+                        DisposableEffect(view) {
+                            drawn += view
+                            onDispose { drawn -= view }
+                        }
+                        Text(if (view == FullScreen.Player) "The player" else "The lyrics")
+                    }
+                }
+            }
+        }
+        /** Once [views] and no other are drawn: whether the player and the lyrics are said. */
+        fun saidOf(vararg views: FullScreen): List<Boolean> {
+            compose.waitUntil("${views.toList()} drawn", 10_000) {
+                compose.waitForIdle()
+                drawn == views.toSet()
+            }
+            return listOf(said(hasText("The player")), said(hasText("The lyrics")))
+        }
+        assertEquals("under the lyrics", listOf(false, true), saidOf(FullScreen.Player, FullScreen.FullLyrics))
+        // As its notification does. It keeps its place, under the lyrics.
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        assertEquals("the player asked for again", listOf(false, true), saidOf(FullScreen.Player, FullScreen.FullLyrics))
+        compose.runOnUiThread { nav.back() }
+        assertEquals("the lyrics again", listOf(false, true), saidOf(FullScreen.Player, FullScreen.FullLyrics))
+        compose.runOnUiThread { nav.close(FullScreen.FullLyrics) }
+        assertEquals("the lyrics closed", listOf(true, false), saidOf(FullScreen.Player))
+        compose.runOnUiThread { nav.close(FullScreen.Player) }
+        assertEquals("both closed", listOf(false, false), saidOf())
+        compose.runOnUiThread { preview = listOf(FullScreen.Player) }
+        assertEquals("under the page a swipe takes", listOf(false, false), saidOf(FullScreen.Player))
+        compose.runOnUiThread {
+            nav.show(FullScreen.Player)
+            preview = emptyList()
+        }
+        assertEquals("back on the player", listOf(true, false), saidOf(FullScreen.Player))
+    }
+
+    /** Settings over the shell, at its Theme row. */
+    private fun openSettings() {
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings(SettingsSection.DISPLAY)) }
+        compose.waitUntil("Settings shows", 10_000) { said(hasText("Theme")) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aPlayerAskedForAgainUnderTheLyricsIsOneAndSaysNothingAsAndroidBringsThemBack() = askedForAgainAndBack { it.emulateSavedInstanceStateRestore() }
+
+    @Test
+    fun aPlayerAskedForAgainUnderTheLyricsIsOneAndSaysNothingAsBackGoesToThemFromAPage() = askedForAgainAndBack {
+        openSettings()
+        compose.waitUntil("the player and the lyrics have left", 10_000) { drawn(hasContentDescription("Close the player")) == 0 && drawn(hasContentDescription("Back to the player")) == 0 }
+        compose.runOnUiThread { checkNotNull(newestNavigator).back() }
+    }
+
+    /** The player, the lyrics and the player again on the real shell, as its notification asks for it; then gone and back by [goAndComeBack]. */
+    private fun askedForAgainAndBack(goAndComeBack: (StateRestorationTester) -> Unit) {
+        val restoration = StateRestorationTester(compose)
+        showShellPlaying(setContent = restoration::setContent)
+        val player = hasContentDescription("Close the player")
+        val lyrics = hasContentDescription("Back to the player")
+        /** How many players are drawn, and whether the player and the lyrics are said. */
+        fun views(): Pair<Int, List<Boolean>> {
+            compose.waitForIdle()
+            return drawn(player) to listOf(said(player), said(lyrics))
+        }
+        val asked = listOf(FullScreen.Player, FullScreen.FullLyrics, FullScreen.Player)
+        asked.forEach { view ->
+            compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
+            compose.waitUntil("$view shows", 10_000) { drawn(if (view == FullScreen.Player) player else lyrics) > 0 }
+        }
+        assertEquals("the player asked for again", 1 to listOf(false, true), views())
+        goAndComeBack(restoration)
+        compose.waitUntil("the player and the lyrics are drawn again", 10_000) { drawn(player) > 0 && drawn(lyrics) > 0 }
+        assertEquals("the views back", 1 to listOf(false, true), views())
+        assertEquals(asked, checkNotNull(newestNavigator).state.views)
+        compose.runOnUiThread { checkNotNull(newestNavigator).close(FullScreen.FullLyrics) }
+        compose.waitUntil("the lyrics have left", 10_000) { drawn(lyrics) == 0 }
+        assertEquals("the lyrics closed", 1 to listOf(true, false), views())
+    }
+
+    /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */
+    private fun saidBeside(text: String, what: SemanticsMatcher): Boolean {
+        compose.waitUntil("\"$text\" shows", 10_000) { drawn(hasText(text)) > 0 }
+        compose.waitForIdle()
+        return said(hasText(text)) && compose.onNode(hasText(text)).fetchSemanticsNode().root === compose.onNode(what).fetchSemanticsNode().root
+    }
+
+    @Test
+    fun aMessageInAPagesSheetStaysThereAsTheRealShellOpensThePlayerUnderIt() {
+        val toasts = ToastState()
+        showShellPlaying(toasts)
+        openSettings()
+        compose.onNodeWithText("Theme").performScrollTo().performClick()
+        val sheet = hasText("Light or dark, or as your phone is set.")
+        compose.waitUntil("the sheet shows", 10_000) { said(sheet) }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        assertTrue("the message is said in the sheet", saidBeside("Kit ended the Camp", sheet))
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitUntil("the player shows under the sheet", 10_000) { said(hasContentDescription("Close the player")) }
+        assertTrue("the message is still said in the sheet", saidBeside("Kit ended the Camp", sheet))
+        scope.cancel()
+    }
+
+    @Test
+    fun aMessageInAFullScreenWindowStaysThereAsAnotherViewOpensUnderIt() {
+        val toasts = ToastState()
+        var views by mutableStateOf(listOf<FullScreen>(FullScreen.Player))
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides uiGraph) {
+                    SharedTransitionLayout {
+                        ViewLayers(views, emptyList(), barOnScreen = false, remember { BackSwipe() }, reduced = false, remember { Kept(0f) }) { view ->
+                            if (view == FullScreen.Player) {
+                                SongPickerScreen(LedgerState(), onDismiss = {}) {}
+                            } else {
+                                Text("The lyrics")
+                                ToastSlot()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val picker = hasText("Search songs or artists")
+        compose.waitUntil("the song picker shows", 10_000) { said(picker) }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        assertTrue("the message is said in the window", saidBeside("Kit ended the Camp", picker))
+        compose.runOnUiThread { views = views + FullScreen.FullLyrics }
+        compose.waitUntil("the lyrics show under the window", 10_000) { said(hasText("The lyrics")) }
+        assertTrue("the message is still said in the window", saidBeside("Kit ended the Camp", picker))
+        scope.cancel()
+    }
+
+    @Test
+    fun aRecapOverThePlayerSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.Player, FullScreen.CampRecap("c-1"))
+
+    @Test
+    fun aRecapFromInsightsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1", fromInsights = true))
+
+    @Test
+    fun aMessageThatHoldsItsPlaceEndsUnderAViewWithNoPlaceOfItsOwnAndTheNextOneHasItsTurn() {
+        val toasts = ToastState()
+        showShell(Tour(), track = null, toasts = toasts, change = { app ->
+            object : UiGraph by app {
+                override val player = object : PlayerUiPort by app.player {
+                    // The queues are never read: the player stays bare, with no place for messages.
+                    override val ui = MutableStateFlow<PlayerUi?>(null)
+
+                    override suspend fun awaitNothingLoaded() = awaitCancellation()
+                }
+            }
+        })
+        val tab = hasContentDescription("Library") and isSelectable()
+        compose.waitUntil("the shell shows", 10_000) { said(tab) }
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Settings()) }
+        compose.waitForIdle()
+        val scope = MainScope()
+        scope.launch { toasts.show(Toast("Can't play now.", holds = true)) }
+        compose.waitForIdle()
+        assertTrue("the refusal is said on Settings", said(hasText("Can't play now.")))
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        scope.launch { toasts.show("Wren joined the Camp") }
+        compose.waitForIdle()
+        assertFalse("the page under the player", said(hasText("Can't play now.")))
+        assertEquals("Can't play now.", toasts.current?.toast?.text)
+        compose.waitUntil("the refusal stays up under the player", 30_000) {
+            // The one who shows it hears of its end on the main thread.
+            compose.waitForIdle()
+            toasts.current?.toast?.text == "Wren joined the Camp"
+        }
+        compose.waitUntil("the next message stays up under the player", 30_000) {
+            compose.waitForIdle()
+            toasts.current == null
+        }
+        scope.cancel()
+    }
+
+    @Test
+    fun aRecapRestoredOverThePlayerSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.Player, FullScreen.CampRecap("c-1"), restored = true)
+
+    @Test
+    fun aRecapRestoredOverSettingsSaysThatItsSetlistIsSaved() = recapSaysItsSave(FullScreen.CampRecap("c-1"), overSettings = true, restored = true)
+
+    /**
+     * [views] opened one over the other on the real shell, [overSettings] too, the last a Camp's recap: a message up as it opens is
+     * said while it is still read, and then its Save the setlist is tapped; [restored]: once Android ended KJB and it is back.
+     * The recap closed, the next message is said on what was under it.
+     */
+    private fun recapSaysItsSave(vararg views: FullScreen, overSettings: Boolean = false, restored: Boolean = false) {
+        val recap = CampRecap("c-1", 1_764_000_000_000, 1_764_000_600_000, hosted = false, songs = listOf(RecapSong("h-lantern", CardSong("Paper Lantern", "Wren", null, 200_000), 1_764_000_000_000, 200_000)))
+        val read = CompletableDeferred<CampRecap>()
+        val playing = MutableStateFlow(loaded())
+        val toasts = ToastState()
+        val restoration = StateRestorationTester(compose)
+        showShell(Tour(), track = null, toasts = toasts, setContent = restoration::setContent, change = { app ->
+            object : UiGraph by app {
+                override val settings = object : SettingsStore by app.settings {
+                    // The player's hint said before: it would take the message's place.
+                    override val settings = flowOf(Settings(playerUi = PlayerUiSettings(flipHintShown = true)))
+                }
+                override val campLog = object : CampLog by app.campLog {
+                    override suspend fun recapOf(campId: String): CampRecap? = read.await()
+                }
+                override val player = object : PlayerUiPort by app.player {
+                    override val ui = playing
+
+                    override suspend fun awaitNothingLoaded() = awaitCancellation()
+
+                    override fun saveAsPlaylist(songs: List<SongRef>, name: String, done: (String?) -> Unit) = done(name)
+                }
+            }
+        })
+        val tab = hasContentDescription("Library") and isSelectable()
+        val player = hasContentDescription("Close the player")
+        val save = hasText("Save the setlist 🎸")
+        compose.waitUntil("the shell shows", 10_000) { said(tab) }
+        if (overSettings) openSettings()
+        views.dropLast(1).forEach { view ->
+            compose.runOnUiThread { checkNotNull(newestNavigator).show(view) }
+            compose.waitUntil("$view shows", 10_000) { said(player) }
+            compose.waitForIdle()
+            assertFalse("the bar under $view", said(tab))
+        }
+        val scope = MainScope()
+        scope.launch { toasts.show("Kit ended the Camp") }
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(views.last()) }
+        // While it is read the recap draws no words but the message.
+        compose.waitUntil("a message up as the recap is read shows", 10_000) { drawn(hasText("Kit ended the Camp")) > 0 }
+        compose.waitForIdle()
+        assertFalse("the bar under the recap", said(tab))
+        assertFalse("the player under the recap", said(player))
+        assertTrue("a message up as the recap is read is said", said(hasText("Kit ended the Camp")))
+        read.complete(recap)
+        compose.waitUntil("the recap shows", 10_000) { said(save) }
+        if (restored) {
+            // The player is back before its queues are read.
+            playing.value = null
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitUntil("the recap is back", 10_000) { said(save) }
+            playing.value = loaded()
+            val under = if (overSettings) hasText("Theme") else player
+            compose.waitUntil("what lies under the recap is back", 10_000) { drawn(under) > 0 }
+        }
+        compose.waitForIdle()
+        compose.onNode(save).performScrollTo().performClick()
+        val saved = hasText("Saved as a playlist", substring = true)
+        compose.waitUntil("the message shows", 10_000) { drawn(saved) > 0 }
+        compose.waitForIdle()
+        assertTrue("the message is said", said(saved))
+        compose.runOnUiThread { checkNotNull(newestNavigator).close(views.last()) }
+        compose.waitUntil("the recap has left", 10_000) { drawn(save) == 0 }
+        scope.launch { toasts.show("Wren joined the Camp") }
+        compose.waitUntil("the next message shows", 10_000) { drawn(hasText("Wren joined the Camp")) > 0 }
+        compose.waitForIdle()
+        assertTrue("the next message is said on what was under the recap", said(hasText("Wren joined the Camp")))
+        scope.cancel()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aStorySaysThatItsPictureCouldNotBeMade() {
+        // As on a full phone: the picture's copy for the share can't be written.
+        File(compose.activity.cacheDir, "share").apply { deleteRecursively() }.writeText("")
+        val toasts = ToastState()
+        val scope = MainScope()
+        var page by mutableStateOf<InsightsPage?>(null)
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides rememberAndroidUiGraph(toasts)) {
+                LyrifyTheme {
+                    CompositionLocalProvider(LocalReducedMotion provides true) {
+                        SharedTransitionLayout {
+                            ViewLayers(listOf(FullScreen.Player, FullScreen.Story()), emptyList(), barOnScreen = false, remember { BackSwipe() }, reduced = true, remember { Kept(0f) }) { view ->
+                                if (view is FullScreen.Story) {
+                                    StoryOf(page, Settings(), onClose = {})
+                                } else {
+                                    Text("The player")
+                                    ToastSlot()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        compose.waitUntil("the player is drawn under the story", 10_000) { drawn(hasText("The player")) > 0 }
+        scope.launch { toasts.show("Kit ended the Camp") }
+        compose.waitUntil("a message up as the story is read shows", 10_000) { drawn(hasText("Kit ended the Camp")) > 0 }
+        compose.waitForIdle()
+        assertTrue("a message up as the story is read is said", said(hasText("Kit ended the Camp")))
+        val read = fakeInsightsPage()
+        page = read
+        compose.waitUntil("the story shows", 10_000) { said(hasContentDescription(compose.activity.getString(R.string.insights_story_next))) }
+        repeat(storySlides(read.cards).lastIndex) { compose.onNodeWithContentDescription(compose.activity.getString(R.string.insights_story_next)).performSemanticsAction(SemanticsActions.OnClick) }
+        compose.waitUntil("the last slide shows", 10_000) { said(hasText(compose.activity.getString(R.string.insights_share))) }
+        // The slide is drawn, and with it the picture to share, which Robolectric does only when asked.
+        compose.onRoot().captureToImage()
+        compose.onNodeWithText(compose.activity.getString(R.string.insights_share)).performClick()
+        val told = hasText("Couldn't make the picture")
+        compose.waitUntil("the message shows", 10_000) { drawn(told) > 0 }
+        compose.waitForIdle()
+        assertTrue("the message is said", said(told))
+        assertTrue("the player is still drawn under the story", drawn(hasText("The player")) > 0)
+        assertFalse("the player under the story", said(hasText("The player")))
+        scope.cancel()
     }
 
     /** An icon is drawn on another thread: the main looper runs until it is back. */
@@ -927,8 +1697,7 @@ class AppShellTest {
         assertTrue(Regex("""PredictiveBack\(enabled = .*state\.pages\.isNotEmpty\(\).*\{ events ->[\s\S]{0,300}?val back = backFromPages\(nav""").containsMatchIn(shell))
         assertTrue(shell.substringAfter("private class PlainBack(").substringBefore("\n}\n").contains("nav.back()"))
         assertTrue(shell.substringAfter("private fun backFromPages(").substringBefore("\n}\n").contains("nav.back()"))
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        assertTrue(Regex("""ic_arrow_back[^\n]*\{ nav\.back\(\) }""").containsMatchIn(collections))
+        assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*\{ nav\.back\(\) }""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText()))
         val library = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryScreen.kt").readText()
         assertTrue(Regex("""glyph\(Glyph\.ARROW_BACK\)[^\n]*onBack\)""").containsMatchIn(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/Lists.kt").readText()))
         assertTrue("BackTopBar(title, under, backdrop) { nav.back() }" in library)
@@ -937,7 +1706,7 @@ class AppShellTest {
     /** Council u7 (2026-12-02): Back during a playlist's delete, then the delete's own Back, left a second page. */
     @Test
     fun `a deleted playlist goes back only from its own page on top`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
         val delete = collections.substringAfter("val deleted = actions.delete(playlist)").substringBefore("toasts.say(deleted)")
         assertTrue(delete.contains("nav.state.views.isEmpty() && nav.state.pages.lastOrNull() == Page.Playlist(id)"))
     }

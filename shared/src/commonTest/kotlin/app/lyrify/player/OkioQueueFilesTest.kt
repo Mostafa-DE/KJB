@@ -1,19 +1,27 @@
 package app.lyrify.player
 
+import app.lyrify.data.Retry
 import app.lyrify.library.SongRef
 import app.lyrify.syncFile
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.yield
 import okio.FileSystem
@@ -50,7 +58,7 @@ class OkioQueueFilesTest {
         files.deleteRecursively(folder)
     }
 
-    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files, sync: (Path) -> Unit = ::syncFile) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, Dispatchers.Default, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
+    private fun queues(backupDir: Path = folder, fileSystem: FileSystem = files, scope: CoroutineScope = this.scope, io: CoroutineDispatcher = Dispatchers.Default, sync: (Path) -> Unit = ::syncFile) = OkioQueueFiles(fileSystem, queuesFile, placeFile, backupDir, scope, io, clock = { 1_800_000_000_000L }, sync) { line -> log.update { it + line } }
 
     private fun write(path: Path, text: String) {
         files.createDirectories(checkNotNull(path.parent))
@@ -92,6 +100,7 @@ class OkioQueueFilesTest {
         assertEquals(emptyList(), logged)
     }
 
+    /** What catches a sync at DataStore's flush: the file is not whole yet then. */
     @Test
     fun `each write of queues_json is on storage before it takes the old one's place`() = runBlocking {
         val did = MutableStateFlow<List<String>>(emptyList())
@@ -106,12 +115,20 @@ class OkioQueueFilesTest {
         assertEquals(listOf("sync queues.json.tmp ${QueuesJson.encode(book())}", "move queues.json.tmp queues.json"), did.value)
     }
 
+    /** DataStore's memory is what the second load() reads. */
     @Test
-    fun `a write of queues_json that cannot be put on storage is a failed one and the file before stays`() = runBlocking {
+    fun `a write of queues_json that cannot be put on storage is a failed one and the file and the queues before stay`() = runBlocking {
         write(queuesFile, ANDROID_QUEUES)
-        val store = queues(fileSystem = files, sync = { throw IOException("not synced") })
+        val tries = MutableStateFlow(0)
+        val store = queues(sync = {
+            tries.update { it + 1 }
+            throw IOException("not synced")
+        })
+        val before = store.load()
         assertFalse(store.saveBook(QueueBook()))
-        assertEquals(4, logged.count { it == "queues not written: IOException" })
+        assertEquals(before, store.load())
+        assertEquals(4, tries.value)
+        assertEquals(listOf("queues not written: IOException"), logged)
         assertEquals(ANDROID_QUEUES, files.read(queuesFile) { readUtf8() })
         assertEquals(listOf("queues.json"), files.list(checkNotNull(queuesFile.parent)).map { it.name })
     }
@@ -152,10 +169,14 @@ class OkioQueueFilesTest {
     }
 
     @Test
-    fun `a queues file that cannot be written is tried 4 times in all and then gives false and never throws`() = runBlocking {
+    fun `a queues file that cannot be written gives false and never throws and is logged once and once more when it is written again`() = runBlocking {
         write(folder / "datastore", "a file where the folder should be")
-        assertFalse(queues().saveBook(book()))
-        assertEquals(4, logged.count { it.startsWith("queues not written: ") })
+        val queues = queues()
+        repeat(2) { assertFalse(queues.saveBook(book())) }
+        assertTrue(logged.single().startsWith("queues not written: "))
+        files.delete(folder / "datastore")
+        repeat(2) { assertTrue(queues.saveBook(book())) }
+        assertEquals(listOf("queues written again"), logged.drop(1))
     }
 
     @Test
@@ -182,6 +203,19 @@ class OkioQueueFilesTest {
     }
 
     @Test
+    fun `an unreadable queues file that cannot be started over at first is tried again and then the queues start over`() = runBlocking {
+        write(queuesFile, "[not queues]")
+        val syncs = MutableStateFlow(0)
+        val store = queues(sync = { if (syncs.getAndUpdate { it + 1 } == 0) throw IOException("not synced") })
+        val main = Dispatchers.Default.limitedParallelism(1)
+        val core = PlayerCore(store, CoroutineScope(scope.coroutineContext + main), wall = { 70 }, log = { line -> log.update { it + line } })
+        assertNotNull(withTimeoutOrNull(10_000) { core.ready.first { it } }, "the queues were never read: $logged")
+        assertTrue(core.stored, "$logged")
+        assertEquals(2, syncs.value)
+        assertEquals(QueuesJson.encode(QueueBook()), read(queuesFile))
+    }
+
+    @Test
     fun `a longer place file left aside by a crash is written over whole`() = runBlocking {
         write(folder / "playback.json.tmp", "x".repeat(5_000))
         val place = PlaybackPlace("q1", 2, 9_000, Repeat.ONE, at = 3)
@@ -205,6 +239,80 @@ class OkioQueueFilesTest {
         files.createDirectories(placeFile)
         assertEquals(book.copy(jumps = 0) to Repeat.OFF, queues().load())
         assertEquals(emptyList(), logged)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `queues a phone refuses before its first unlock are back by themselves after it and their file is as it was`() = runTest {
+        val book = book()
+        write(queuesFile, ANDROID_QUEUES)
+        var locked = true
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+        }
+        val core = PlayerCore(queues(fileSystem = refusing, scope = backgroundScope, io = StandardTestDispatcher(testScheduler)), backgroundScope, wall = { 70 })
+        advanceTimeBy(3_600_000)
+        assertEquals(QueueBook(), core.book.value)
+
+        locked = false
+        advanceTimeBy(31_000)
+        assertEquals(book.copy(jumps = 0), core.book.value)
+        assertTrue(core.stored)
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
+        assertEquals(emptyList(), logged)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `late queues a full disk refused are written with the place once the same song is paused after there is room`() = runTest {
+        write(queuesFile, ANDROID_QUEUES)
+        var locked = true
+        var room = false
+        var tries = 0
+        val disk = object : ForwardingFileSystem(files) {
+            override fun source(file: Path): Source = if (locked) throw IOException("not permitted") else super.source(file)
+
+            override fun atomicMove(source: Path, target: Path) {
+                if (target.name == queuesFile.name) tries++
+                if (!room) throw IOException("no space")
+                super.atomicMove(source, target)
+            }
+        }
+        val io = StandardTestDispatcher(testScheduler)
+        val run = CoroutineScope(backgroundScope.coroutineContext + SupervisorJob(backgroundScope.coroutineContext.job))
+        val core = PlayerCore(queues(fileSystem = disk, scope = run, io = io), run, wall = { 1_000 + testScheduler.currentTime })
+        advanceTimeBy(60_000)
+        core.switch { it.play(listOf(song("Loose Thread")), 0, QueueSource(SourceKind.PICKED, "picked", ""), 1_000 + testScheduler.currentTime) }
+        val made = checkNotNull(core.book.value.current)
+        val playing = checkNotNull(made.current)
+        locked = false
+        advanceTimeBy(60_000)
+        assertEquals(book().queues.size + 1, core.book.value.queues.size, "not shown")
+        assertFalse(core.stored)
+
+        // Bounded by [PlayerCore]'s waits; a place said makes no try.
+        val before = tries
+        core.savePlace(playing.uid, 10_000)
+        advanceTimeBy(1_000)
+        assertEquals(before, tries, "tried as the place was said")
+        core.flush()
+        advanceTimeBy(1_000)
+        assertEquals(before + 1 + Retry.LEDGER_RETRIES, tries, "not tried once at the pause")
+        assertEquals(ANDROID_QUEUES, read(queuesFile))
+        assertFalse(files.exists(placeFile))
+
+        room = true
+        core.savePlace(playing.uid, 55_000)
+        core.flush()
+        advanceTimeBy(1_000)
+        assertTrue(core.stored, "never written")
+        // Killed.
+        run.cancel()
+        advanceTimeBy(1_000)
+        val next = PlayerCore(queues(scope = backgroundScope, io = io), backgroundScope, wall = { 0 })
+        advanceTimeBy(1_000)
+        assertEquals(core.book.value.queues.map { it.items }, next.book.value.queues.map { it.items })
+        assertEquals(Triple(made.id, playing, 55_000L), next.book.value.current?.let { Triple(it.id, it.current, it.positionMs) })
     }
 
     @Test

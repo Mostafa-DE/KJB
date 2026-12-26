@@ -2,6 +2,10 @@ package app.lyrify.huddle
 
 import app.lyrify.SecureRandom
 import app.lyrify.data.LyricsStatus
+import app.lyrify.library.Song
+import app.lyrify.library.song
+import app.lyrify.lyrics.LrcFormat
+import app.lyrify.lyrics.LrcLine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -194,6 +198,18 @@ class CardsTest {
         assertEquals(Message.Bye("m1", 1), Messages.decode("""{"v":1,"i":"m1","t":1,"k":"bye"}""".encodeToByteArray() + byteArrayOf(0x80.toByte(), 0, 0)))
     }
 
+    @Test
+    fun `only the zeros after a message's end are its padding`() {
+        assertNull(Messages.decode(ByteArray(1)), "one zero")
+        assertNull(Messages.decode(ByteArray(8_000)), "all zeros")
+        val bye = boxed("""{"v":1,"i":"m1","t":1,"k":"bye"}""")
+        assertEquals(Message.Bye("m1", 1), Messages.decode(bye), "no padding")
+        assertEquals(Message.Bye("m1", 1), Messages.decode(bye + ByteArray(8_000)))
+        assertNull(Messages.decode(bye + byteArrayOf(0, 0, 1)), "a byte after the zeros")
+        assertNull(Messages.decode(bye + byteArrayOf(0, 0, 1, 0)), "a byte between the zeros")
+        assertEquals(Message.Profile("m1", 1, "Wren Auk"), Messages.decode(boxed("""{"v":1,"i":"m1","t":1,"k":"profile","n":"Wren${'\u0000'}Auk"}""") + ByteArray(3)), "a zero inside it")
+    }
+
     /** A made-up wake-up address, as Firebase's look. */
     private val push = "cXk1:APA91b" + "Qx_7-z".repeat(25)
     private val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", "Zm9vYmFyYmF6cXV4MTIzNA", "kjb-huddle.up.railway.app", 8_400_000, 9, 1_700_259_200_000, key = "k".repeat(43), token = "t".repeat(43), campId = "Y2FtcC1vbmUtMTIzNDU2Nw")
@@ -225,10 +241,21 @@ class CardsTest {
             Message.CampSignal("m11", 11, campId, CampSignalType.ASK_SKIP, seq = 12),
             Message.CampSignal("m12", 12, campId, CampSignalType.ADD, song = bell, hash = "audio-flac:" + "b2".repeat(32)),
             Message.CampSignal("m13", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32)),
+            Message.CampSignal("m13b", 13, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32), startedAt = -86_400_000),
             Message.CampSignal("m14", 14, campId, CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 90_000),
             Message.CampSignal("m15", 15, campId, CampSignalType.CONTROL, action = CampAction.NEXT),
             Message.CampSignal("m16", 16, null, CampSignalType.RESEND, song = lantern, hash = "audio-mp3:" + "a1".repeat(32), fileId = "Zm9vYmFyYmF6cXV4MTIzNA"),
         ).forEach { message -> assertEquals(message, Messages.decode(Messages.encode(message))) }
+    }
+
+    @Test
+    fun `a member's ask for a song reads the same with the stay it is from and as KJB 4_6_0 writes it`() {
+        val need = Message.CampSignal("m1", 1, campId, CampSignalType.NEED, hash = "audio-mp3:" + "a1".repeat(32), startedAt = 86_400_000)
+        val before = JsonObject(mapOf("c" to JsonPrimitive(campId), "y" to JsonPrimitive("need"), "h" to JsonPrimitive(need.hash)))
+        fun sent(message: Message): JsonObject = Messages.encode(message).let { box -> Json.parseToJsonElement(box.copyOfRange(0, box.indexOf(0x80.toByte())).decodeToString()) as JsonObject }
+        val q = sent(need)["q"] as JsonObject
+        assertEquals(before, JsonObject(q - "r"), "all else as it was")
+        assertEquals(need.copy(startedAt = null), Messages.decode(boxed(JsonObject(sent(need) + ("q" to before)).toString())))
     }
 
     @Test
@@ -1191,6 +1218,23 @@ class CardsTest {
     }
 
     @Test
+    fun `a friend's lyrics are read and sent only with times that make a number`() {
+        val untold = "[00:01.000][0:\uD835\uDFCE]Made-up dawn\n[00:02.000]Made-up noon\n[00:03.000]Made-up dusk\n"
+        val share = Message.Share("m1", 1, Card(CardKind.SONG, listOf(lantern), file = file), CardLyrics(untold, LyricsStatus.SYNCED))
+        val written = listOf("", "\u200B").map { between -> untold.replace("[0:", "$between[0:") }
+        val read = listOf((Messages.decode(Messages.encode(share)) as Message.Share).lyrics) + written.map { Messages.lyrics(it, lantern.durationMs, null) }
+        // The iPhone's patterns know no such digit, so there it stays in the words.
+        val dawn = if (Regex("""\p{Nd}""").containsMatchIn("\uD835\uDFCE")) "Made-up dawn" else "[0:\uD835\uDFCE]Made-up dawn"
+        val lines = listOf(LrcLine(1_000, dawn), LrcLine(2_000, "Made-up noon"), LrcLine(3_000, "Made-up dusk"))
+        // As they were written too: what a card carries has been cleaned by writing it again.
+        for (lrc in written + read.map { it!!.lrc }) assertEquals(lines, LrcFormat.parseLrclib(lrc))
+        val hidden = untold.replace("[0:\uD835\uDFCE]", "\u200B[00:04.000]")
+        for (lrc in listOf(hidden, Messages.lyrics(hidden, lantern.durationMs, null)!!.lrc)) {
+            assertEquals(lines.map { it.copy(text = it.text.substringAfter(']')) } + LrcLine(4_000, "Made-up dawn"), LrcFormat.parseLrclib(lrc))
+        }
+    }
+
+    @Test
     fun `a song's card with the longest lyrics its longest tags and note still fits a message within the server's 64 KiB card 4_3`() {
         // Every character JSON writes as two, every tag and note character as six.
         val worst = "\"".repeat(Messages.LYRICS_MAX_BYTES)
@@ -1312,5 +1356,22 @@ class CardsTest {
         val (none, noneTried) = ladder { _, _ -> fits + 1 }
         assertNull(none)
         assertEquals(listOf(128, 96).flatMap { px -> listOf(85, 70, 55, 40).map { px to it } }, noneTried)
+    }
+
+    @Test
+    fun `a friend's song is found across other spaces and digits as Android finds it`() {
+        fun match(file: String, card: String): Pair<Song, Match> {
+            val song = song("Music/01.mp3", title = file, album = "Harbour Glass", durationMs = 201_000)
+            return song to CardMatcher(listOf(song)).match(lantern.copy(title = card))
+        }
+        val (remaster, asPlain) = match("Paper Lantern \u0662\u0660\u0661\u0665 Remastered", "Paper Lantern")
+        assertEquals(Match.Found(remaster), asPlain)
+        val (plain, asRemaster) = match("Paper Lantern", "Paper Lantern Remastered \u06f2\u06f0\u06f1\u06f5")
+        assertEquals(Match.Found(plain), asRemaster)
+        val (live, asLive) = match("Paper Lantern - Live", "Paper Lantern\u3000-\u3000Live\u3000- Remastered 2015")
+        assertEquals(Match.Found(live), asLive)
+        // Four rare kanji after it are no year, though their low bits are those of digits.
+        val (_, asRare) = match("Paper Lantern Remastered \uD840\uDC30\uD840\uDC31\uD840\uDC32\uD840\uDC33", "Paper Lantern")
+        assertEquals(Match.Missing, asRare)
     }
 }

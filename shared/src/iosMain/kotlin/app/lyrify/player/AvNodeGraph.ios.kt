@@ -66,19 +66,30 @@ internal class AvNodeGraph(
     /** A millisecond in which the engine may render. */
     private val pause: () -> Unit = { usleep(1_000u) },
 ) : NodeGraph {
-    /** [file]'s song: [frames] from [first] on, without an MP3's encoder delay and padding. */
-    private class Source(val file: AVAudioFile, val first: Long, val frames: Long) {
+    /** [file]'s song, at [path]: [frames] from [first] on, without an MP3's encoder delay and padding. */
+    private class Source(val path: String, val file: AVAudioFile, val first: Long, val frames: Long) {
         val rate: Double = file.processingFormat.sampleRate
     }
 
     private class Slot(val node: AVAudioPlayerNode, val mixer: AVAudioMixerNode) {
         var source: Source? = null
+            set(value) {
+                field = value
+                value?.let { last = it }
+            }
+
+        /** The song it played last, stopped or not. */
+        var last: Source? = null
+            private set
 
         /** Bumped by every stop: a done of before is dropped. */
         var generation = 0
 
         /** The node sample its last play starts on; null while it does not play, and once the engine stopped since. */
         var start: Long? = null
+
+        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it, and [play] and [start] leave it stopped till that is scheduled anew. */
+        var ran = false
 
         /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
         var askedAt: Long? = null
@@ -105,8 +116,8 @@ internal class AvNodeGraph(
     /** The clocks as the engine started or the nodes were connected: they tell the time before it, or none, till each one changed. */
     private var stale: List<Long?>? = null
 
-    /** The song [open] read last, for the [schedule] after it: a file gone in between still plays. */
-    private var opened: Pair<String, Source>? = null
+    /** The song [open] read last, for the [schedule] after it or an [open] of it again: a file gone in between still plays. */
+    private var opened: Source? = null
 
     init {
         val chain = listOf(songs, timePitch, varispeed, equalizer, limiter)
@@ -116,12 +127,12 @@ internal class AvNodeGraph(
     }
 
     override fun open(path: String): SongFormat? = read(path)?.let { source ->
-        opened = path to source
+        opened = source
         SongFormat(source.rate.toInt(), source.frames)
     }
 
     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
-        val source = opened?.takeIf { it.first == path }?.second ?: read(path) ?: return
+        val source = opened?.takeIf { it.path == path } ?: read(path) ?: return
         opened = null
         if (source.rate != rate && slots[1 - slot].source == null) connect(source.rate)
         val held = slots[slot]
@@ -129,6 +140,7 @@ internal class AvNodeGraph(
             ?.let { AVAudioFormat(standardFormatWithSampleRate = rate, channelLayout = it) } ?: stereo(rate)
         if (held.node.outputFormatForBus(0u) != format) engine.connect(held.node, held.mixer, format)
         held.source = source
+        held.ran = engine.running
         val generation = held.generation
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
@@ -141,9 +153,9 @@ internal class AvNodeGraph(
     }
 
     /**
-     * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
-     * asked to play but not playing. Another Play alone does nothing there: a pause then Play, a seek or another song
-     * tries again. A next song waits with it, as one to start after a song that does not play has no start.
+     * An engine that does not start, renders nothing or stopped since [slot]'s schedule plays nothing: SlotEngine then stays on
+     * the song at its place, asked to play but not playing, till iOS's notice of the stop, another Play, a seek or another
+     * song tries again. A next song waits with it, as one to start after a song that does not play has no start.
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
@@ -153,7 +165,7 @@ internal class AvNodeGraph(
             val otherSource = other.source ?: return 0
             otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            if (!rendering()) return 0
+            if (!rendering(lost = held.ran)) return 0
             // Two IO buffers on, as a render may run meanwhile.
             (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
@@ -170,6 +182,7 @@ internal class AvNodeGraph(
         held.generation++
         held.start = null
         held.source = null
+        held.ran = false
         held.node.stop()
     }
 
@@ -205,11 +218,35 @@ internal class AvNodeGraph(
 
     override val nowNs: Long get() = clock_gettime_nsec_np(CLOCK_UPTIME_RAW.toUInt()).toLong()
 
+    override val running: Boolean get() = engine.running
+
+    override fun start(): Boolean = rendering(lost = slots.any { it.ran })
+
+    override fun rest() = engine.pause()
+
+    /** After a media services reset too: Apple asks that the orphaned objects go, whatever errors that gives (QA1749). */
+    override fun release() {
+        slots.indices.forEach(::stop)
+        engine.stop()
+    }
+
     /** Nothing to drop: no decoded buffer is kept here. */
     override fun keepBuffers(paths: Set<String>) = Unit
 
+    /**
+     * [path]'s song from its file now, asked for again when it did not open, as Save moves a Camp's meanwhile; one whose file
+     * is gone, a Camp's once the Camp ended, from the file a slot opened, unless the other slot still plays from that, or the
+     * one [open] read last, as in a call, where no slot takes it.
+     */
     private fun read(path: String): Source? {
-        val at = fileOf(path) ?: return null
+        val at = fileOf(path)
+        return at?.let { read(path, it) }
+            ?: fileOf(path)?.takeIf { it != at }?.let { read(path, it) }
+            ?: slots.mapNotNull { it.last }.firstOrNull { gone -> gone.path == path && slots.none { it.source === gone } }
+            ?: opened?.takeIf { it.path == path }
+    }
+
+    private fun read(path: String, at: Path): Source? {
         val file = try {
             AVAudioFile(forReading = NSURL.fileURLWithPath(at.toString()), error = null)
         } catch (_: NullPointerException) {
@@ -217,7 +254,7 @@ internal class AvNodeGraph(
         }
         // iOS trims AAC but not MP3. One it did trim would hardly be whole MPEG frames (1 in 576 is by chance).
         val trim = if (file.length % MPEG_FRAMES == 0L) PayloadHash.mp3Gapless(at) else null
-        return Source(file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
+        return Source(path, file, trim?.delay?.toLong() ?: 0, file.length - (trim?.let { it.delay + it.padding } ?: 0)).takeIf { it.frames > 0 }
     }
 
     private fun connect(rate: Double) {
@@ -229,15 +266,22 @@ internal class AvNodeGraph(
         stale = slots.map { it.clock }
     }
 
-    /** Whether the engine runs, started if it did not, and its clocks tell the time now. */
-    private fun rendering(): Boolean {
+    /**
+     * Whether the engine runs, started if it did not, and its clocks tell the time now. Stopped with a segment [lost] to that it
+     * stays so: the slot would count a song nobody hears, and iOS's notice of the stop, which plays on, find it running.
+     */
+    private fun rendering(lost: Boolean): Boolean {
         if (!engine.running) {
+            if (lost) return false
             val started = memScoped {
                 val error = alloc<ObjCObjectVar<NSError?>>()
                 engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
             }
             if (!started) return false
-            slots.forEach { it.start = null }
+            slots.forEach {
+                it.start = null
+                it.ran = it.source != null
+            }
             // A node tells its time from the render after it was first asked on.
             slots.forEach { it.node.lastRenderTime }
             stale = slots.map { it.clock }
@@ -265,7 +309,7 @@ internal class AvNodeGraph(
         /** Both MPEG layer 3 frame sizes, 1152 and 576 samples, are multiples of it. */
         const val MPEG_FRAMES = 576L
 
-        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
+        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. SlotFollowTest has copies. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
     }

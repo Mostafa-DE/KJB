@@ -5,12 +5,15 @@ import androidx.sqlite.SQLiteDriver
 import androidx.sqlite.SQLiteStatement
 import androidx.sqlite.execSQL
 import app.lyrify.audio.OutputKind
+import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.CampView
 import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.KeptMoment
 import app.lyrify.huddle.KeptReaction
@@ -18,6 +21,7 @@ import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SqlHuddleLog
+import app.lyrify.huddle.watchCamp
 import app.lyrify.library.SongRef
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
@@ -26,17 +30,23 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.runBlocking
 import okio.FileHandle
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.IOException
 import okio.Path
+import okio.Source
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
@@ -259,6 +269,21 @@ class SqlRowsTest {
         assertEquals(1, buildList { newer.query("SELECT later FROM interactions", emptyArray()) { add(it.text(0)) } }.size)
     }
 
+    @Test
+    fun `closed plays db lets its WAL go and the next call opens it again`() {
+        // U2h-a council r2: the iPhone's Huddle graph closes it, so a test's next graph over the folder opens it alone.
+        val file = folder / "plays.db"
+        val wal = folder / "plays.db-wal"
+        val kept = DriverSql(driver, file.toString())
+        kept.execute(PlaysSchema.NOTE, PlaysSchema.noteArgs(Interaction(T0, InteractionKind.SEARCH, 180)))
+        assertTrue(FileSystem.SYSTEM.exists(wal), "open, its WAL is there")
+
+        kept.close()
+
+        assertFalse(FileSystem.SYSTEM.exists(wal), "closed, SQLite took the WAL back into the file")
+        assertEquals(1, buildList { kept.query("SELECT at FROM interactions", emptyArray()) { add(it.number(0)) } }.size)
+    }
+
     // An unreadable plays.db (design row I2, I2c-a): kept aside as Android's PlaysDb keeps one (app stats/PlayLog.kt keepAside).
 
     @Test
@@ -400,6 +425,49 @@ class SqlRowsTest {
         assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal", "support"), names(folder))
         assertEquals(emptyList<String>(), names(notes))
         assertEquals(listOf("Paper Lantern"), buildList<String?> { kept.query("SELECT song FROM kept", emptyArray()) { add(it.text(0)) } })
+    }
+
+    @Test
+    fun `a plays db locked at launch is left as it is and a later play and a Camp's recap reach it without a restart`() = runBlocking {
+        val file = folder / PlaysSchema.NAME
+        val before = FriendPlay("f-wren", T0 - HOUR, lantern)
+        DriverSql(driver, file.toString()).run {
+            assertTrue(SqlHuddleLog(this, Dispatchers.Unconfined).keep(plays = listOf(before), playsFrom = 0))
+            close()
+        }
+        val bytes = read(file)
+        var locked = true
+        // As the iPhone has it before its first unlock after a restart: there, its bytes and SQLite's open refused.
+        val refusing = object : SQLiteDriver {
+            override fun open(fileName: String): SQLiteConnection = if (locked) error("Error code: 14, message: unable to open database file") else driver.open(fileName)
+        }
+        val files = object : ForwardingFileSystem(FileSystem.SYSTEM) {
+            override fun source(file: Path): Source = if (locked) throw IOException("Operation not permitted") else super.source(file)
+        }
+        val logged = ArrayList<String>()
+        val opened = DriverSql(refusing, file.toString(), files, { NOW }, noteDir = folder, log = { logged += it })
+        val log = SqlHuddleLog(opened, Dispatchers.Unconfined)
+        val views = MutableStateFlow(CampView())
+        var now = T0
+        val watch = CoroutineScope(Dispatchers.Unconfined)
+        watchCamp(views, emptyFlow(), MutableStateFlow(HuddleState(name = "Kit", self = "s-kit")), log, watch, resumeGapMs = null, gapCheck = {}) { now }
+        views.value = CampView(CampPhase.HOSTING, "c-1")
+        assertNull(log.plays(null, 0, 10))
+        assertFalse(log.keep(plays = listOf(FriendPlay("f-auk", T0, bell)), playsFrom = 0))
+        assertEquals(listOf("plays.db"), names(folder))
+        assertContentEquals(bytes, read(file))
+
+        locked = false
+        now += 60_000
+        views.value = CampView(CampPhase.ENDED, "c-1")
+        assertEquals(CampRecap("c-1", T0, T0 + 60_000, hosted = true, inMs = 60_000), log.recapOf("c-1"))
+        val after = FriendPlay("f-auk", T0 + HOUR, bell)
+        assertTrue(log.keep(plays = listOf(after), playsFrom = 0))
+        assertEquals(listOf(after, before), log.plays(null, 0, 10))
+        assertEquals(listOf("plays.db", "plays.db-shm", "plays.db-wal"), names(folder))
+        assertEquals(emptyList<String>(), logged)
+        watch.cancel()
+        opened.close()
     }
 
     @Test

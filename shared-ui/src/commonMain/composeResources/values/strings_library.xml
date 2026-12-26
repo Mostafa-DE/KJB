@@ -106,6 +106,7 @@
         <item quantity="other">songs</item>
     </plurals>
     <string name="lib_queues">Queues</string>
+    <!-- The Queues row's line: every queue, the one playing too. Never shown for none. -->
     <plurals name="lib_queues_count">
         <item quantity="one">%1$s queue</item>
         <item quantity="other">%1$s queues</item>
@@ -117,4 +118,65 @@
     <string name="lib_your_playlists">Your playlists</string>
     <string name="suggest_on_repeat">On Repeat</string>
     <string name="suggest_weekly">Weekly mix</string>
+    <!-- The song sheet, an album's and an artist's, Song info, the selection's More and the trash question. -->
+    <string name="cut_row">Cut</string>
+    <plurals name="dupes_trash_title">
+        <item quantity="one">Move %1$s song to trash?</item>
+        <item quantity="other">Move %1$s songs to trash?</item>
+    </plurals>
+    <string name="dupes_trash_confirm">Move to trash</string>
+    <string name="edit_rename_artist">Rename artist</string>
+    <string name="edit_merge_with">Merge with…</string>
+    <string name="lib_edit_album">Edit album</string>
+    <string name="lib_play_next">Play next</string>
+    <string name="lib_add_to">Add to…</string>
+    <string name="lib_favourite">Favourite</string>
+    <string name="lib_on">On</string>
+    <string name="lib_lyrics">Lyrics</string>
+    <string name="lib_song_info">Song info</string>
+    <string name="lib_edit_tags">Edit tags</string>
+    <string name="lib_remove_from_queue">Remove from queue</string>
+    <string name="lib_remove_from_playlist">Remove from playlist</string>
+    <string name="lib_move_to_trash">Move to trash</string>
+    <string name="lib_trash_text">They leave your music app, its playlists and queues. You can restore them in Tools, Trash for about 30 days.</string>
+    <!-- The same where the phone has no trash: the songs are deleted for good. -->
+    <string name="lib_song_delete">Delete from phone</string>
+    <!-- 1: how many; 2: the title of the one. -->
+    <plurals name="lib_song_delete_title">
+        <item quantity="one">Delete “%2$s”?</item>
+        <item quantity="other">Delete %1$s songs?</item>
+    </plurals>
+    <plurals name="lib_song_delete_text">
+        <item quantity="one">It's deleted from your phone and leaves your playlists and queues. You can't bring it back.</item>
+        <item quantity="other">They're deleted from your phone and leave your playlists and queues. You can't bring them back.</item>
+    </plurals>
+    <plurals name="lib_song_deleted">
+        <item quantity="one">Song deleted</item>
+        <item quantity="other">%1$s songs deleted</item>
+    </plurals>
+    <!-- 1: the songs deleted; 2, which it counts by: those that weren't. -->
+    <plurals name="lib_song_deleted_some">
+        <item quantity="one">%1$s deleted. %2$s couldn't be deleted and is still on your phone.</item>
+        <item quantity="other">%1$s deleted. %2$s couldn't be deleted and are still on your phone.</item>
+    </plurals>
+    <plurals name="lib_song_deleted_none">
+        <item quantity="one">Couldn't delete the song. Try again.</item>
+        <item quantity="other">Couldn't delete the %1$s songs. Try again.</item>
+    </plurals>
+    <string name="lib_trash_changed">This song changed. Try again.</string>
+    <string name="lib_info_title">Title</string>
+    <string name="lib_info_artist">Artist</string>
+    <string name="lib_info_album">Album</string>
+    <string name="lib_info_album_artist">Album artist</string>
+    <string name="lib_info_genre">Genre</string>
+    <string name="lib_info_track">Track</string>
+    <string name="lib_disc">Disc %1$s</string>
+    <string name="lib_info_length">Length</string>
+    <string name="lib_info_file">File</string>
+    <string name="lib_info_format">Format</string>
+    <string name="lib_kbps">%1$s kbps</string>
+    <string name="lib_info_plays">Plays</string>
+    <string name="lib_info_last_played">Last played</string>
+    <string name="lib_info_added">Added</string>
+    <string name="lib_not_looked_up">Not looked up yet</string>
 </resources>

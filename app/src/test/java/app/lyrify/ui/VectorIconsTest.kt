@@ -159,9 +159,9 @@ class VectorIconsTest {
         }
         // The AI's night run, the model download, the debug build's AI notice, the player's media notification, the
         // downloads' two (the one under way and how each ended), the Covers & tags check's, Huddle's song files, and
-        // Huddle's four (a Camp invite, a friend's card and its friend's summary, a wake-up's sync on Android 11), and
-        // "Your weekly mix is ready" (4.2).
-        assertEquals(List(13) { "R.drawable.ic_stat_kjb" }, calls)
+        // Huddle's five (a Camp invite, an ask to join your Camp, a friend's card and its friend's summary, a wake-up's sync
+        // on Android 11), and "Your weekly mix is ready" (4.2).
+        assertEquals(List(14) { "R.drawable.ic_stat_kjb" }, calls)
     }
 
     @Test
@@ -204,11 +204,11 @@ class VectorIconsTest {
         assertEquals(app.lyrify.sharedui.R.drawable.ic_queue_music, DockTab.PLAYLISTS.icon)
         // The player's Queue button, the Queue sheet and every queue page.
         assertTrue(Regex("""PlayerButton\.QUEUE -> RoundButton\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("PlayerControls.kt")))
-        assertFalse("ic_queue_music" in ui.getValue("QueueScreens.kt"))
+        assertFalse(Regex("ic_queue_music|QUEUE_MUSIC").containsMatchIn(ui.getValue("QueueScreens.kt") + ui.getValue("QueuesPage.kt")))
         // Playlists' row for Queues, Add to's queues, a new queue's name, and the toasts of songs added to a queue.
         assertTrue(Regex("""Res\.string\.lib_queues\), [^\n]*Tile\(glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("LibraryScreen.kt")))
-        assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(R\.drawable\.ic_queues\) \}""").containsMatchIn(ui.getValue("SongSheets.kt")))
-        assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*R\.drawable\.ic_queues,""").containsMatchIn(ui.getValue("SongSheetsHost.kt")))
+        assertTrue(Regex("""is AddTarget\.Queue -> NavRow\([\s\S]*?lead = \{ Tile\(glyph\(Glyph\.QUEUES\)\) \}""").containsMatchIn(ui.getValue("AddToSheet.kt")))
+        assertTrue(Regex("""OpenSheet\.NewQueue -> NameDialog\([^\n]*glyph\(Glyph\.QUEUES\),""").containsMatchIn(ui.getValue("SongSheetsHost.kt")))
         assertTrue("Said.AddedToQueue, is Said.AlreadyIn -> glyph(Glyph.QUEUES)" in ui.getValue("SongActions.kt"))
         // Companion Now's line for getting lyrics for the queue playing.
         assertTrue("if (sweep.paused) R.drawable.ic_pause else R.drawable.ic_queues" in ui.getValue("CompanionNowScreen.kt"))

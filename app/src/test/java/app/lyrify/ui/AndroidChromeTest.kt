@@ -200,7 +200,7 @@ class AndroidChromeTest {
         // 3.2 (changed on purpose, IN1). Changed on purpose (U2h-a): the iPhone's roots show their header until their screens come.
         assertEquals(
             mapOf(
-                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueueScreens.kt" to 1, "CollectionScreens.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
+                "LibraryScreen.kt" to 2, "SearchScreen.kt" to 1, "ToolsScreen.kt" to 1, "QueuesPage.kt" to 1, "CollectionPages.kt" to 1, "DownloadsScreen.kt" to 1, "BooksScreen.kt" to 1,
                 "ListeningScreen.kt" to 1, "HuddleScreen.kt" to 1, "MainViewController.kt" to 1,
             ),
             uses,
@@ -208,11 +208,11 @@ class AndroidChromeTest {
         // Each from its root: Library, Playlists, Search and Tools, then the new ones.
         listOf(
             "LibraryScreen.kt" to "DockTab.LIBRARY", "LibraryScreen.kt" to "DockTab.PLAYLISTS", "SearchScreen.kt" to "DockTab.SEARCH", "ToolsScreen.kt" to "DockTab.TOOLS",
-            "QueueScreens.kt" to "DockTab.QUEUES", "DownloadsScreen.kt" to "DockTab.DOWNLOADS", "BooksScreen.kt" to "DockTab.BOOKS", "ListeningScreen.kt" to "DockTab.INSIGHTS",
+            "QueuesPage.kt" to "DockTab.QUEUES", "DownloadsScreen.kt" to "DockTab.DOWNLOADS", "BooksScreen.kt" to "DockTab.BOOKS", "ListeningScreen.kt" to "DockTab.INSIGHTS",
             "HuddleScreen.kt" to "DockTab.HUDDLE",
         ).forEach { (file, tab) -> assertTrue("$file $tab", "MainTopBar($tab" in ui.getValue(file)) }
         // The inner pages' bars keep their Back.
-        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionScreens.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
+        assertTrue(Regex("LyrifyTopBar\\(").findAll(ui.getValue("CollectionPages.kt") + ui.getValue("SettingsScreen.kt") + ui.getValue("CoversTagsScreen.kt")).count() >= 4)
         assertTrue("navigation = { ChromeIconButton(R.drawable.ic_arrow_back" in ui.getValue("CoversTagsScreen.kt"))
     }
 
@@ -283,13 +283,50 @@ class AndroidChromeTest {
     }
 
     @Test
-    fun `the iPhone's bar leaves the keyboard to the screen, by the shared bottomSlot as Android's does`() {
+    fun `the iPhone's bar leaves the keyboard to the screen and gives way to a view and to Tools' pages but Huddle's, by the shared bottomSlot`() {
         // U2h-a council r1 C: on the name step the bar rode up on the keyboard over Save. The simulator's LaunchTest checks
-        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it.
+        // Save stays hittable with the keyboard up; iOS has no isImeVisible, so the keyboard's inset says it. A Camp's recap
+        // covers the bar, as every view does (U2h-b slice 2).
         val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
         assertTrue("val slot = bottomSlot(nav.selectionBar != null, state.chrome, ime, fullScreen = state.views.isNotEmpty())" in java.io.File("src/main/java/app/lyrify/ui/AndroidShell.kt").readText())
-        assertTrue(shell, "slot = bottomSlot(selecting = false, chrome = true, ime = WindowInsets.ime.getBottom(density) > 0)," in shell)
-        assertFalse(shell, "BottomSlot.BAR_AND_DOCK" in shell)
+        assertTrue(shell, "val ime = WindowInsets.ime.getBottom(density) > 0\n" in shell)
+        assertTrue(shell, "val slot = bottomSlot(nav.selectionBar != null, nav.state.chrome || top is Page.Huddle || top is Page.HuddlePages, ime, fullScreen = nav.state.views.isNotEmpty())" in shell)
+        assertTrue(shell, "slot = slot," in shell)
+        assertFalse(shell, "slot = BottomSlot." in shell)
+    }
+
+    @Test
+    fun `the iPhone's bar and Settings' page of it go by the same offers, its Books by the library`() {
+        // No iPhone unit test sees what the shell gives the page (LocalDockBar); PlayerShellIosTest has the bar itself.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "val offers = DockOffers(features.downloads, booksOffered(LocalUiGraph.current.library.collectAsState().value))" in shell)
+        assertTrue(shell, "dockItems(display.dock) { features.offers(it) && offers.offers(it) }" in shell)
+        assertTrue(shell, "LocalDockBar provides DockBar(items, offered = offers, " in shell)
+    }
+
+    @Test
+    fun `the iPhone's screen is light or dark as the stored theme says before its first frame, and its window with it`() {
+        // Dead button 7. No iPhone unit test can open kjbViewController, so what it is made with is read here.
+        val shell = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText()
+        assertTrue(shell, "}.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }" in shell)
+        val changed = shell.substringAfter("private fun WindowTheme(").substringBefore("\n}\n")
+        // The controller too, or it would keep the theme KJB opened with.
+        assertTrue(changed, "controller.overrideUserInterfaceStyle = style\n        window.overrideUserInterfaceStyle = style" in changed)
+    }
+
+    @Test
+    fun `the iPhone's Play on tile is Apple's route button, as large as the tile and in its colour, and a slow drag on it scrolls`() {
+        // Compose's tests have no place for a UIView, so what the tile is made of is read here.
+        val source = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText()
+        val tile = source.substringAfter("override val outputButton: @Composable (Modifier, Color) -> Unit = { modifier, tile ->", "").substringBefore("\n    }\n")
+        listOf(
+            "UIKitView(",
+            "factory = ::routeButton,",
+            "modifier = modifier,",
+            "it.backgroundColor = UIColor(red = tile.red.toDouble(), green = tile.green.toDouble(), blue = tile.blue.toDouble(), alpha = tile.alpha.toDouble())",
+            "UIKitInteropInteractionMode.Cooperative(delayMillis = 500)",
+        ).forEach { assertTrue("$it is not in: $tile", it in tile) }
+        assertTrue("fun routeButton(): AVRoutePickerView = AVRoutePickerView()" in source)
     }
 
     @Test

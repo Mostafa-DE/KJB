@@ -1271,17 +1271,17 @@ class IndexStripLayoutTest {
         }
         assertTrue("${pages.size}", pages.size >= 11)
         pages.forEach { (file, line) -> assertTrue("$file: $line", "index = " in line) }
-        assertTrue(File("src/main/java/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/QueueScreens.kt").readText().contains("IndexedList("))
     }
 
     @Test
     fun `Favourites' songs and Books have the strip or the handle too, and a folder of subfolders only goes by them`() {
-        val collections = File("src/main/java/app/lyrify/ui/CollectionScreens.kt").readText()
-        val favourites = collections.substring(collections.indexOf("internal fun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
+        val collections = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionScreens.kt").readText()
+        val favourites = collections.substring(collections.indexOf("\nfun FavouritesPage("), collections.indexOf("if (sorting) ListSortSheet(SongList.FAVOURITES"))
         // Both of its lists of songs: the one page, and the Songs tab among the others.
         assertEquals(2, Regex("""IndexedList\(""").findAll(favourites).count())
-        assertTrue(File("src/main/java/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
-        val folder = collections.substring(collections.indexOf("private fun FolderPage("), collections.indexOf("private fun GenrePage("))
+        assertTrue(File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/BooksScreen.kt").readText().contains("IndexedList(rememberListIndex(books) { null }, grid, padding)"))
+        val folder = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/CollectionPages.kt").readText().substringAfter("\nfun FolderPage(").substringBefore("\n}\n")
         assertTrue(folder.contains("if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) }"))
     }
 

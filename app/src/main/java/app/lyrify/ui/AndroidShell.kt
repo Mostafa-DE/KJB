@@ -39,6 +39,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
@@ -55,7 +56,6 @@ import app.lyrify.media.NowPlaying
 import app.lyrify.overnight.AiHold
 import app.lyrify.overnight.AiQueue
 import app.lyrify.overnight.audioWithoutLyrics
-import app.lyrify.player.PlayerGraph
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.stats.StatsGraph
@@ -63,7 +63,6 @@ import app.lyrify.stats.TargetKind
 import app.lyrify.tones.ToneListStore
 import app.lyrify.tones.TonesState
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.withContext
 
 /**
@@ -176,11 +175,7 @@ fun AppShell(
     }.value
     val dupes by rememberDuplicates().state.collectAsStateWithLifecycle()
     val tones by remember(context) { ToneListStore.of(context).state }.collectAsStateWithLifecycle(TonesState())
-    // Bookmarks' count once they are read: a place kept as music plays changes no count, so it redraws nothing here.
-    val bookmarks by remember(context) {
-        PlayerGraph.extras(context).state.combine(PlayerGraph.extras(context).ready) { state, read -> state.bookmarks.values.sumOf { it.size }.takeIf { read } }
-    }.collectAsStateWithLifecycle(null)
-    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), bookmarks, huddleRow())
+    val rows = toolRows(checks, dupesView(dupes), dupes.badge, tones.tones.size, coversTagsRow(), ai, aiCounts?.first, downloadsRow(), rememberTrashSongs(), rememberBookmarkCount(), huddleRow())
     val own = rememberOwnNow()
     val followed by NowPlaying.followed.collectAsStateWithLifecycle()
     val other = rememberOtherSession(followed?.takeIf { grants.access.notifications })
@@ -262,8 +257,16 @@ fun AppShell(
             // The page layer with its Now bar and dock: under the views, but over the views a back swipe from a page
             // goes back to (the player it was opened from), shrinking to show them.
             val overViews = swipe.taking is BackTaking.Pages
-            Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
-                CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+            // Under an open view it says nothing: TalkBack reaches what is covered too.
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .zIndex(if (overViews) 2f else 0f)
+                    .backPeek(swipe) { overViews }
+                    .inertUnless { swipe.pagesTakeTouches(nav.state) }
+                    .then(if (state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
+            ) {
+                CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerPlace provides if (state.views.isEmpty()) LayerPlace.TOP else LayerPlace.COVERED) {
                     // Every page's scrolls pass here on their way up, for Hide while scrolling; nothing is taken from them.
                     Box(Modifier.fillMaxSize().nestedScroll(hide)) {
                         PageLayers(pages, swipe, rtl, reduced, order = items, reachable = reachable) { shown ->
@@ -297,6 +300,7 @@ fun AppShell(
                     barTop = barTop,
                     slot = slot,
                     still = chromeStill,
+                    previewed = overViews,
                     hidden = hides && hide.hidden,
                     selection = nav.selectionBar,
                     bar = {
@@ -475,8 +479,6 @@ fun LyricsBanners(lyrics: LyricsUi, modifier: Modifier = Modifier, listener: Boo
     }
 }
 
-/** Double-tap to favourite's hearts draw over the page layer (at most 2) and the views. */
-private const val HEARTS_Z = 3f
 private const val DAY_MS: Long = 24 * 60 * 60_000L
 
 private const val WHY = "why"

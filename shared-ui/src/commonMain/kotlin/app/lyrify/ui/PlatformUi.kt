@@ -13,9 +13,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontVariation
@@ -41,6 +44,9 @@ internal expect fun reducedMotion(): Boolean
 /** Whether glass chrome may blur what is under it ([LocalGlassBlur]). */
 @Composable
 internal expect fun glassBlur(): Boolean
+
+/** Whether the phone draws a blur at all ([Backdrop]): Android 11 does not. */
+internal expect val blurs: Boolean
 
 /** A back swipe as the phone reports it: how far ([progress], 0 to 1) and whether it started at the left edge. */
 @HiddenFromObjC
@@ -79,12 +85,16 @@ internal enum class Glyph {
     CHAPTER_NEXT, CHAPTER_PREVIOUS, EXPLORE, FORMAT_LIST_NUMBERED, FORWARD_5, FORWARD_10, FORWARD_15, FORWARD_30,
     REPEAT, REPEAT_ONE, REPLAY_5, REPLAY_10, REPLAY_15, REPLAY_30, SKIP_PREVIOUS_FILL,
     SNOOZE, SPEED,
-    AUTO_AWESOME, BACKUP, BATTERY_FULL, BLOCK, CONTRAST, DARK_MODE, DESCRIPTION, MOVIE,
-    NOTIFICATIONS, REFRESH, RESUME, SETTINGS_BACKUP_RESTORE, SYSTEM_UPDATE,
+    DESCRIPTION, BLOCK, BOOKMARK, BOOKMARK_ADD, CONTENT_CUT, EQUALIZER, RING_VOLUME, SELL, SPEAKER,
+    REMOVE, RESUME,
+    AUTO_AWESOME, BACKUP, BATTERY_FULL, CONTRAST, DARK_MODE, MOVIE,
+    NOTIFICATIONS, REFRESH, SETTINGS_BACKUP_RESTORE, SYSTEM_UPDATE,
     TAB, TRAVEL_EXPLORE, VOLUME_UP, WIDGETS, WIFI,
     ARROW_DOWNWARD, ARROW_UPWARD,
-    BOOKMARK, RING_VOLUME, SELL,
     EMOJI_EVENTS, PAUSE_CIRCLE, TOUCH_APP,
+    EDIT_NOTE,
+    OPEN_IN_FULL,
+    CLEAR_ALL, PUSH_PIN,
 }
 
 /**
@@ -93,6 +103,15 @@ internal enum class Glyph {
  */
 @Composable
 internal expect fun SheetWindowExit()
+
+/**
+ * Tracks [change]'s finger, now [at] by its own movement since it landed, on something that goes along with it: Compose
+ * 1.13.0 reads it on the screen on Android, but on the iPhone inside that something, where it hardly moves.
+ */
+internal expect fun VelocityTracker.addFinger(change: PointerInputChange, at: Offset)
+
+/** Whether Compose's own drags read their speed on the screen, not inside what goes along with the finger ([addFinger]). */
+internal expect val dragsReadTheScreen: Boolean
 
 /** A dialog window whose system bars' icons follow the theme; [platformDim] false for one that draws its own scrim. */
 @Composable
@@ -137,20 +156,17 @@ expect val NowCover.picture: ImageBitmap?
 
 /**
  * The phone's photo picker, which needs no permission to the photos (ProfileSheet's Add photo): the function opens it,
- * and [onPicked] gets the photo picked, turned as the camera held it, at the largest halving still [px] across, or null
- * when it could not be read; nothing when none was picked. The iPhone's opens nothing until U2h ([UiFeatures.photos]).
+ * and [onPicked] gets the photo picked, turned as the camera held it, about [px] across (Android: its largest halving
+ * still that; the iPhone: its shorter side at [px], never scaled up, its longer at most 4096), or null when it could not
+ * be read; nothing when none was picked. [onReading] as the iPhone starts to read one, which may first come from iCloud:
+ * of several picked meanwhile only the last is given. Android never says so.
  */
 @Composable
-internal expect fun rememberPhotoPicker(px: Int, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
+internal expect fun rememberPhotoPicker(px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit): () -> Unit
 
 /** What the clipboard holds as text, if anything: read only on a tap that asks for it (Paste invite), as Android 12 and later tell the user. */
 @HiddenFromObjC
 expect fun clipText(): String?
-
-/** Asks the phone, once called, to let KJB notify (Huddle's first friend) when it does not yet; nothing when it does. */
-@Composable
-@HiddenFromObjC
-expect fun rememberNoticeAsk(): () -> Unit
 
 /**
  * This square picture as a JPEG at [quality], scaled down to [px] across when wider ([app.lyrify.huddle.photoOf]'s

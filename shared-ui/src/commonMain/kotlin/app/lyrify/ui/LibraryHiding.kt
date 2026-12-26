@@ -60,9 +60,9 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 // What leaves the library but stays on the phone (features 2026-11-15, item 6): Hide in the song sheet and the selection's
-// More (SongSheetsHost.kt), Hide folder on the Folders tab, Settings > Folders to skip and Settings > Hidden songs with
-// Unhide. All stored in settings.json, which the backup carries; each Undo takes back only what its own change did, so
-// songs hidden before, or since while the toast was up, stay hidden.
+// More (SongSheetsHost.kt), Hide folder on the Folders tab where the phone has Settings (FolderMenu), Settings > Folders to
+// skip and Settings > Hidden songs with Unhide. All stored in settings.json, which the backup carries; each Undo takes back
+// only what its own change did, so songs hidden before, or since while the toast was up, stay hidden.
 
 /** "Hide": [songs] leave every list, search, shuffle and stats view; their files and plays stay. Undo shows again only those this hid. */
 suspend fun SongActions.hide(songs: List<SongRef>, settings: SettingsStore): Outcome {
@@ -256,10 +256,13 @@ fun HiddenRow(
 /**
  * A folder row's "⋯" on the Folders tab and a folder page: Hide folder, which adds it to Folders to skip (with Undo);
  * [onHidden] after it is stored (a folder page goes back, its folder gone from the library). [more]: rows above it, given
- * what shuts the menu (a folder page's Mark as book).
+ * what shuts the menu (a folder page's Mark as book, only when the folder has songs of its own). No Hide folder on a phone
+ * without Settings to take it back in ([UiFeatures.tools]), and no "⋯" with no row in it.
  */
 @Composable
-fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: @Composable (close: () -> Unit) -> Unit = {}) {
+fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: (@Composable (close: () -> Unit) -> Unit)? = null) {
+    val hides = LocalUiGraph.current.features.tools
+    if (!hides && more == null) return
     val toasts = LocalToasts.current
     // The toast outlives a folder page Hide folder leaves: it runs in the activity's scope, not the page's.
     val scope = LocalLifecycleOwner.current.lifecycleScope
@@ -269,8 +272,8 @@ fun FolderMenu(folder: Folder, onHidden: () -> Unit = {}, more: @Composable (clo
     Box {
         ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.lib_more_folder), { open = true }, glass = false)
         LyrifyMenu(expanded = open, onDismiss = { open = false }) {
-            more { open = false }
-            MenuRow(stringResource(Res.string.lib_hide_folder), glyph(Glyph.VISIBILITY_OFF), onClick = {
+            more?.invoke { open = false }
+            if (hides) MenuRow(stringResource(Res.string.lib_hide_folder), glyph(Glyph.VISIBILITY_OFF), onClick = {
                 open = false
                 scope.launch {
                     val outcome = actions.hideFolder(folder.path, settings)

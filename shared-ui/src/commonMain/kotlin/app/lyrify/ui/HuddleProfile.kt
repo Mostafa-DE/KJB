@@ -12,7 +12,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -32,8 +34,10 @@ import androidx.compose.ui.graphics.PathFillType
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -47,6 +51,7 @@ import app.lyrify.sharedui.huddle_name_title
 import app.lyrify.sharedui.huddle_photo_add
 import app.lyrify.sharedui.huddle_photo_change
 import app.lyrify.sharedui.huddle_photo_crop
+import app.lyrify.sharedui.huddle_photo_getting
 import app.lyrify.sharedui.huddle_photo_note
 import app.lyrify.sharedui.huddle_photo_remove
 import app.lyrify.sharedui.huddle_photo_use
@@ -63,10 +68,17 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Your photo and name (4.3, av1), from the Huddle page's header or its "⋯": a large face, Change photo (the phone's photo
  * picker, no storage permission, then the circle's crop, [PhotoCrop]) and Remove photo, your name under the name rules
- * ([Invites.cleanName]), and Save, which hands both to [onSave] once something changed.
+ * ([Invites.cleanName]), and Save, which hands both to [onSave] once something changed. While a picked photo is read
+ * ([photoPicker]: the phone's, or a test's own) it says so, with Save off and a Cancel that lets the photo go.
  */
 @Composable
-fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: (name: String, photo: NowCover?) -> Unit) {
+fun ProfileSheet(
+    name: String,
+    photo: NowCover?,
+    onDismiss: () -> Unit,
+    photoPicker: @Composable (px: Int, onReading: () -> Unit, onPicked: suspend (ImageBitmap?) -> Unit) -> () -> Unit = { px, onReading, onPicked -> rememberPhotoPicker(px, onReading, onPicked) },
+    onSave: (name: String, photo: NowCover?) -> Unit,
+) {
     val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
@@ -79,7 +91,27 @@ fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: 
     val chosen = if (edited) made else photo
     // The picked photo, read until its circle is cut from it.
     var cropping by remember { mutableStateOf<ImageBitmap?>(null) }
-    val pick = rememberPhotoPicker(CROP_PX) { picture -> if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed) }
+    var reading by remember { mutableStateOf(false) }
+    var cancels by remember { mutableIntStateOf(0) }
+    // A picker lets go what it reads when it leaves the screen, so Cancel puts a new one in its place. That takes a frame,
+    // so what the old one still says is dropped from the tap itself on: only the picker of the last Cancel is heard.
+    val pick = key(cancels) {
+        val own = cancels
+        photoPicker(
+            CROP_PX,
+            {
+                if (own == cancels) {
+                    reading = true
+                    cropping = null
+                }
+            },
+        ) { picture ->
+            if (own == cancels) {
+                reading = false
+                if (picture != null) cropping = picture else toasts.say(Res.string.edit_photo_failed)
+            }
+        }
+    }
     val clean = Invites.cleanName(typed)
     LyrifySheet(
         onDismiss = onDismiss,
@@ -88,7 +120,7 @@ fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: 
                 stringResource(Res.string.huddle_save),
                 onClick = { onSave(typed, chosen) },
                 modifier = Modifier.fillMaxWidth(),
-                enabled = cropping == null && clean != null && (clean != name || chosen !== photo),
+                enabled = !reading && cropping == null && clean != null && (clean != name || chosen !== photo),
             )
         },
     ) {
@@ -122,9 +154,20 @@ fun ProfileSheet(name: String, photo: NowCover?, onDismiss: () -> Unit, onSave: 
                     if (chosen != null) LyrifyButton(stringResource(Res.string.huddle_photo_remove), onClick = {
                             picked = null
                             edited = true
-                        }, kind = ButtonKind.GHOST, icon = glyph(Glyph.HIDE_IMAGE), compact = true)
+                        }, kind = ButtonKind.GHOST, icon = glyph(Glyph.HIDE_IMAGE), enabled = !reading, compact = true)
                 }
-                Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (reading) {
+                    Text(stringResource(Res.string.huddle_photo_getting), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                        SungBar(null, Modifier.weight(1f))
+                        LyrifyButton(stringResource(Res.string.remove_cancel), onClick = {
+                            cancels++
+                            reading = false
+                        }, kind = ButtonKind.GHOST, compact = true)
+                    }
+                } else {
+                    Text(stringResource(Res.string.huddle_photo_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
             LyrifyField(typed, { typed = it.take(Invites.NAME_MAX) }, Modifier.fillMaxWidth(), label = stringResource(Res.string.huddle_name_title))
         }
@@ -223,7 +266,7 @@ internal fun ImageBitmap.cropped(square: CropRect): ImageBitmap {
     }
 }
 
-/** A picked photo is read at the largest halving still this many pixels across: room to zoom into a 128 px face. */
+/** About how many pixels across a picked photo is read ([rememberPhotoPicker]): room to zoom into a 128 px face. */
 private const val CROP_PX = 1024
 
 /** How far the crop zooms in: a quarter of the picture's shorter side across the circle. */

@@ -405,14 +405,15 @@ private fun ImportSheetView(
             listOf(R.string.import_where_samsung, R.string.import_where_poweramp, R.string.import_where_musicolet, R.string.import_where_aimp, R.string.import_where_others)
                 .forEach { Fact(R.drawable.ic_info, stringResource(it)) }
         }
-        ImportSheet.Reading -> LyrifySheet(onDismiss = onClose) {
+        ImportSheet.Reading -> LyrifySheet(onDismiss = onClose, room = false) {
             Text(stringResource(R.string.import_reading), style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
         }
         is ImportSheet.Preview -> {
             val rows = remember(sheet.plan) { importRows(sheet.plan) }
             val missing = remember(sheet.plan, sheet.chosen) { sheet.plan.missing(sheet.chosen) }
             LyrifySheet(
-                onDismiss = { if (!sheet.importing) onClose() },
+                onDismiss = onClose,
+                dismissible = !sheet.importing,
                 footer = {
                     LyrifyButton(
                         stringResource(R.string.import_now),
@@ -437,6 +438,7 @@ private fun ImportSheetView(
         }
         is ImportSheet.Failed -> LyrifySheet(
             onDismiss = onClose,
+            room = false,
             footer = { LyrifyButton(stringResource(R.string.import_close), onClick = onClose, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY) },
         ) {
             val only = sheet.failed.singleOrNull()
@@ -453,7 +455,8 @@ private fun ImportSheetView(
             }
         }
         is ImportSheet.Done -> LyrifySheet(
-            onDismiss = { if (!sheet.undoing) onClose() },
+            onDismiss = onClose,
+            dismissible = !sheet.undoing,
             footer = {
                 if (sheet.outcome.changed) {
                     LyrifyButton(stringResource(R.string.import_undo), onClick = { onUndo(sheet) }, modifier = Modifier.fillMaxWidth(), kind = ButtonKind.SECONDARY, icon = R.drawable.ic_undo, enabled = !sheet.undoing)

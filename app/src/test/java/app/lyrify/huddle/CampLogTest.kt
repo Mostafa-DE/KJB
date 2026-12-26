@@ -25,7 +25,7 @@ import org.junit.Test
 /**
  * The Camp log (KJB 4.4, ci1): its tables in plays.db (their SQL on the laptop's SQLite, [JdbcHuddleLog]), what it takes
  * from a look at the Camp ([campSeenOf]), and the watch that keeps it from the Camp's view and reactions as they come
- * ([watchCamp]), Camp.kt untouched. Made-up names only.
+ * ([watchCamp]). Made-up names only.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CampLogTest {
@@ -560,7 +560,7 @@ class CampLogTest {
 
     private fun TestScope.watched(log: JdbcHuddleLog = log()): Watched {
         val watched = Watched(MutableStateFlow(CampView()), MutableSharedFlow(extraBufferCapacity = 8), MutableStateFlow(you), log)
-        watchCamp(watched.views, watched.reactions, watched.huddle, log, backgroundScope) { T0 + testScheduler.currentTime }
+        watchCamp(watched.views, watched.reactions, watched.huddle, log, backgroundScope, resumeGapMs = null, gapCheck = {}) { T0 + testScheduler.currentTime }
         runCurrent()
         return watched
     }
@@ -713,7 +713,7 @@ class CampLogTest {
         val log = log()
         val killed = Watched(MutableStateFlow(CampView()), MutableSharedFlow(extraBufferCapacity = 8), MutableStateFlow(you), log)
         val app = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext[Job]))
-        watchCamp(killed.views, killed.reactions, killed.huddle, log, app) { T0 + testScheduler.currentTime }
+        watchCamp(killed.views, killed.reactions, killed.huddle, log, app, resumeGapMs = null, gapCheck = {}) { T0 + testScheduler.currentTime }
         runCurrent()
         killed.views.value = listening()
         runCurrent()

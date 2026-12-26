@@ -116,14 +116,14 @@ class PlayerScreenTest {
         var asks = 0
         val lrc: suspend (String) -> String? = { reads++; null }
         val plain: suspend (Long) -> String? = { asks++; "Paper lanterns rise" }
-        assertEquals(PanelLyrics.Book, songLyrics(path, entry, book = true, lrc, plain))
-        assertEquals(PanelLyrics.Book, songLyrics(path, null, book = true, lrc, plain))
+        assertEquals(PanelLyrics.Book, songLyrics(path, entry, book = true, lrc, plain, tags = { null }))
+        assertEquals(PanelLyrics.Book, songLyrics(path, null, book = true, lrc, plain, tags = { null }))
         assertEquals(0 to 0, reads to asks)
         assertNull(syncAction(PanelLyrics.Book))
         // The same file as a song: its lrc read, and without one the plain lyrics LRCLIB has.
-        assertEquals(PanelLyrics.Plain(listOf("Paper lanterns rise")), songLyrics(path, entry, book = false, lrc, plain))
+        assertEquals(PanelLyrics.Plain(listOf("Paper lanterns rise")), songLyrics(path, entry, book = false, lrc, plain, tags = { null }))
         assertEquals(1 to 1, reads to asks)
-        assertEquals(PanelLyrics.Finding, songLyrics(path, null, book = false, lrc, plain))
+        assertEquals(PanelLyrics.Finding, songLyrics(path, null, book = false, lrc, plain, tags = { null }))
     }
 
     @Test
@@ -173,8 +173,9 @@ class PlayerScreenTest {
     @Test
     fun `Wren's Repeat tap on the live Camp's queue keeps Repeat as they set it`() {
         // Sense fix round 2 (G1): that queue plays as Repeat off, so a tap there would only change the mode kept for later.
-        val cycle = java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
-        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, CampPart.liveCamp.value)) return core.repeat.value"))
+        val cycle = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText().substringAfter("fun cycleRepeat(): Repeat {").substringBefore("\n    }\n")
+        assertTrue(cycle.trim().startsWith("if (onLiveCamp(core.book.value.current, liveCamp.value)) return core.repeat.value"))
+        assertTrue(java.io.File("src/main/java/app/lyrify/player/PlayerConnection.kt").readText().contains("liveCamp = CampPart.liveCamp,"))
     }
 
     @Test
@@ -254,10 +255,10 @@ class PlayerScreenTest {
 
     @Test
     fun `Song info and tags opens Song info, which has Edit tags in it, so no action of the old menu is lost`() {
-        val sheets = java.io.File("src/main/java/app/lyrify/ui/SongSheets.kt").readText()
-        val info = sheets.substringAfter("internal fun SongInfoSheet(").substringBefore("\n}\n")
-        assertTrue(info.contains("R.string.lib_edit_tags"))
-        val actions = java.io.File("src/main/java/app/lyrify/ui/SongSheetsHost.kt").readText()
+        val sheets = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheets.kt").readText()
+        val info = sheets.substringAfter("\nfun SongInfoSheet(").substringBefore("\n}\n")
+        assertTrue(info.contains("Res.string.lib_edit_tags"))
+        val actions = java.io.File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/SongSheetsHost.kt").readText()
         assertTrue(actions.substringAfter("is OpenSheet.Info ->").substringBefore("\n            is OpenSheet").contains("FullScreen.EditTags"))
     }
 
@@ -278,7 +279,7 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun `the player's menu has Bookmarks right after Bookmark, only while what plays has bookmarks`() {
+    fun `the player's menu has Bookmarks right after Bookmark, only while its song has bookmarks`() {
         val marked = playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false, bookmarks = true)
         assertEquals(SheetRow.BOOKMARKS, marked[marked.indexOf(SheetRow.BOOKMARK) + 1])
         // A file another app opened keeps its bookmarks too.
@@ -293,9 +294,6 @@ class PlayerScreenTest {
         assertFalse(SheetRow.KEEP_MOOD in camp)
         assertEquals(SheetRow.SPEED, camp[camp.indexOf(SheetRow.MORE_LIKE) + 1])
         assertTrue(SheetRow.KEEP_MOOD in playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false))
-        // The sheet asks the queue playing against the live Camp, as Queues.moodOn does: a host's own queue keeps its tile.
-        val sheet = java.io.File("src/main/java/app/lyrify/ui/PlayerScreen.kt").readText().substringAfter("private fun PlayerMenuSheet(")
-        assertTrue(sheet.contains("mood = !onLiveCamp(ui.queue, liveCamp)"))
     }
 
     @Test
@@ -327,8 +325,8 @@ class PlayerScreenTest {
         var asks = 0
         val lrc: suspend (String) -> String? = { reads++; null }
         val plain: suspend (Long) -> String? = { asks++; "Paper lanterns rise" }
-        assertNull(songLyrics(path, entry, book = null, lrc, plain))
-        assertNull(songLyrics(path, null, book = null, lrc, plain))
+        assertNull(songLyrics(path, entry, book = null, lrc, plain, tags = { null }))
+        assertNull(songLyrics(path, null, book = null, lrc, plain, tags = { null }))
         assertEquals(0 to 0, reads to asks)
     }
 

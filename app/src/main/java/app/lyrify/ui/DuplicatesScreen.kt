@@ -25,8 +25,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -70,6 +68,8 @@ import app.lyrify.dupes.TrashAsk
 import app.lyrify.dupes.TrashStep
 import app.lyrify.dupes.Trashed
 import app.lyrify.dupes.duplicates
+import app.lyrify.dupes.trashFile
+import app.lyrify.library.Song
 import app.lyrify.logFailures
 import app.lyrify.lyrics.TrackNames
 import kotlinx.coroutines.CoroutineScope
@@ -298,6 +298,34 @@ fun rememberPhoneTrash(songTrash: SongTrash, toasts: ToastState): (List<Long>, B
     }
 }
 
+/** [SongTools.rememberMoveToTrash]: KJB's own dialog said yes, so the shared trash flow asks the phone ([rememberPhoneTrash]). */
+@Composable
+fun rememberMoveToTrash(): (songs: List<Song>?, onActed: () -> Unit) -> Unit {
+    val toasts = LocalToasts.current
+    val resources = LocalResources.current
+    val scope = rememberCoroutineScope()
+    val trash = rememberDuplicates().trash
+    val phoneTrash = rememberPhoneTrash(trash, toasts)
+    return { songs, onActed ->
+        val files = songs?.let { all -> all.mapNotNull(::trashFile).takeIf { it.size == all.size } }
+        scope.launch {
+            if (files == null || !trash.ask(files)) {
+                toasts.say(resources, R.string.dupes_trash_failed)
+                return@launch
+            }
+            when (val confirmation = trash.confirm(files)) {
+                is Confirmation.Ask -> {
+                    onActed()
+                    phoneTrash(confirmation.ids, true)
+                }
+                Confirmation.Changed -> toasts.say(resources, R.string.lib_trash_changed)
+                Confirmation.Unavailable -> toasts.say(resources, R.string.dupes_trash_failed)
+                Confirmation.NotAsked -> Unit
+            }
+        }
+    }
+}
+
 /** Duplicates' top bar in Tools: back, its name and More options (Scan again, and Trashed songs, which opens Tools > Trash). */
 @Composable
 fun DuplicatesTopBar(under: Boolean, backdrop: GlassBackdrop, onBack: () -> Unit) {
@@ -424,15 +452,6 @@ fun DuplicatesScreen(contentPadding: PaddingValues, toasts: ToastState) {
             },
         )
     }
-}
-
-/** A state in the middle of a page, scrolling when the phone's text is large. */
-@Composable
-internal fun CenteredState(contentPadding: PaddingValues, content: @Composable () -> Unit) {
-    Box(
-        contentAlignment = Alignment.Center,
-        modifier = Modifier.fillMaxSize().padding(contentPadding).verticalScroll(rememberScrollState()),
-    ) { content() }
 }
 
 /** The AI's ring, filling as files are looked at, "Scanning 412/1,358" and Cancel. */

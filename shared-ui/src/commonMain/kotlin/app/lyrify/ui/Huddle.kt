@@ -34,7 +34,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
@@ -55,6 +58,7 @@ import app.lyrify.huddle.Want
 import app.lyrify.huddle.campPlace
 import app.lyrify.huddle.pausedAt
 import app.lyrify.huddle.playsAt
+import app.lyrify.library.FolderSource
 import app.lyrify.library.Song
 import app.lyrify.newCollator
 import app.lyrify.sharedui.Res
@@ -64,10 +68,12 @@ import app.lyrify.sharedui.huddle_copy_not_here
 import app.lyrify.sharedui.huddle_download
 import app.lyrify.sharedui.huddle_file_ask_again
 import app.lyrify.sharedui.huddle_file_asked
+import app.lyrify.sharedui.huddle_file_cannot_play
 import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
 import app.lyrify.sharedui.huddle_file_getting
 import app.lyrify.sharedui.huddle_file_held
+import app.lyrify.sharedui.huddle_file_never_plays
 import app.lyrify.sharedui.huddle_file_no_room
 import app.lyrify.sharedui.huddle_file_other_copy
 import app.lyrify.sharedui.huddle_file_saved
@@ -108,7 +114,7 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
 
 /**
  * Whether a song sent to [friend] goes without its file though one was to go ([sendsFile]: Send the song file too on, for
- * one song not too big): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
+ * one song not too big, of a format that goes): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
  */
 fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.FILE_LEVEL
 
@@ -210,6 +216,18 @@ fun peekOffer(match: Match?, said: Boolean?): PeekOffer = when (match) {
     Match.Missing -> PeekOffer.Missing
 }
 
+/** A song saved in a format this phone can't play (on the iPhone, any [FolderSource] does not list): its library never lists it. */
+private val IncomingFile.savedInVain: Boolean get() = stage == FileStage.SAVED && saved?.let { FolderSource.notPlayable(it) } == true
+
+/** One this phone can't play ([UiGraph.plays]): [savedInVain], or its file neither here nor on its way, so nothing gets it. */
+internal fun IncomingFile.cannotPlay(plays: (String) -> Boolean): Boolean = savedInVain || stage !in setOf(FileStage.WAITING, FileStage.RECEIVING, FileStage.SAVED) && !plays(file.ext)
+
+/** The stage a chip and a note count it by: one that [cannotPlay] is not to be had, as one that failed. */
+fun IncomingFile.shown(plays: (String) -> Boolean): FileStage = if (cannotPlay(plays)) FileStage.FAILED else stage
+
+/** Whether a chip reads it as any song you have: its audio was here already ([IncomingFile.had]), and not [savedInVain]. */
+val IncomingFile.hadHere: Boolean get() = had && !savedInVain
+
 /** Where "Get <name>'s copy" stands for a friend's song you do not have (item 140), as [copyState] reads it. */
 sealed interface CopyState {
     /** Get <name>'s copy: their phone answers. */
@@ -218,7 +236,7 @@ sealed interface CopyState {
     /** Asked, and their phone has not answered yet. */
     data object Asked : CopyState
 
-    /** Not on their phone either. */
+    /** Not on their phone either, or their copy can't go. */
     data object NotHere : CopyState
 
     /** Their Not now, with Song requests from friends on Ask me on their phone (fx13). */
@@ -228,10 +246,11 @@ sealed interface CopyState {
     data class File(val file: IncomingFile) : CopyState
 
     /**
-     * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired. Not while an ask
-     * waits for their answer, which comes back now, Not now too (fx13).
+     * Whether Get <name>'s copy is offered: never asked, or their copy failed, found no room or expired, and
+     * this phone can play it ([UiGraph.plays]). Not while an ask waits for their answer, which comes back now, Not now too
+     * (fx13).
      */
-    val offered: Boolean get() = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED))
+    fun offered(plays: (String) -> Boolean): Boolean = this == Offer || (this is File && file.stage in setOf(FileStage.FAILED, FileStage.NO_ROOM, FileStage.EXPIRED) && !file.cannotPlay(plays))
 }
 
 /**
@@ -284,6 +303,14 @@ private const val TICK_MS: Long = Huddle.FAST_MS
 /** The rows read so far (null until the first page is read), and whether a read failed: [rows] stay as they were. */
 class Pages<T>(val rows: List<T>?, val failed: Boolean = false)
 
+/**
+ * Whether the friend [id] is gone, so what is open of theirs closes or says so: no friend any more, nor a past one where
+ * those do too ([past]). Never while huddle.json can't be read ([HuddleState.standIn]): it waits, not drawn, till they are
+ * read, on Android when the screen starts again.
+ */
+internal fun HuddleState.gone(id: String, past: Boolean = true): Boolean =
+    !standIn && friends.none { it.id == id } && !(past && this.past.any { it.id == id })
+
 // In the composition
 
 /** The app's [Huddle] ([UiGraph.huddle]). */
@@ -320,15 +347,18 @@ fun whenSent(at: Long, now: Long): String = if (isToday(at)) clockTime(at) else 
 
 /**
  * The wall clock, worked out again every [everyMs]; read only where it shows, so only that redraws. It stops while its
- * layer is hidden (a kept dock root that is not showing) and catches up as it comes back.
+ * layer is hidden (a kept dock root that is not showing) or the app is stopped, and catches up as it comes back.
  */
 @Composable
 fun rememberNow(everyMs: Long = TICK_MS): State<Long> {
     val shown = LocalLayerHeaded.current
-    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown) {
-        while (shown) {
-            value = Clock.System.now().toEpochMilliseconds()
-            delay(everyMs)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    return produceState(Clock.System.now().toEpochMilliseconds(), everyMs, shown, lifecycle) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (shown) {
+                value = Clock.System.now().toEpochMilliseconds()
+                delay(everyMs)
+            }
         }
     }
 }
@@ -355,7 +385,8 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
     CopyState.Asked -> stringResource(Res.string.huddle_copy_asked, name)
     CopyState.NotHere -> stringResource(Res.string.huddle_copy_not_here, name)
     CopyState.Declined -> stringResource(Res.string.huddle_get_not_now, name)
-    is CopyState.File -> when (copy.file.stage) {
+    // One this phone can't play says so first.
+    is CopyState.File -> if (copy.file.cannotPlay(LocalUiGraph.current::plays)) stringResource(if (copy.file.savedInVain) Res.string.huddle_file_cannot_play else Res.string.huddle_file_never_plays) else when (copy.file.stage) {
         FileStage.WAITING -> stringResource(if (wifiOnly) Res.string.huddle_file_wifi else Res.string.huddle_file_waiting)
         FileStage.RECEIVING -> stringResource(Res.string.huddle_file_getting, plainNumber(copy.file.got * 100L / FileSeal.records(copy.file.file.size).coerceAtLeast(1)))
         // The same audio here already (u6): nothing was saved, and it is in your library as any song you have.
@@ -374,9 +405,10 @@ fun copyWords(copy: CopyState, name: String, wifiOnly: Boolean): String = when (
 /**
  * A friend's song's one main button (fx13), on their sheet, the card they sent and their card on the Huddle page: Play
  * for a song you have ([offer]); for one you lack, where their copy stands ([copy], [copyState]): Get <name>'s copy, each
- * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, or Download for a
- * file left on the server; a friend on a KJB before 4.2 ([copy] null) needs it to send songs. Not matched yet: a blank of
- * its size, so nothing moves once it is (fx5, item 16). A loose match asks "Is this the song?" in its own place.
+ * step of getting it (Asked, Getting the song, saved), their Not now, why it cannot come with Try again, Download for a
+ * file left on the server, or that this phone can't play it, with no tap ([cannotPlay]); a friend on a KJB before 4.2
+ * ([copy] null) needs it to send songs. Not matched yet: a blank of its size, so nothing moves once it is (fx5, item 16).
+ * A loose match asks "Is this the song?" in its own place. Nothing for one you lack without [UiFeatures.songFiles].
  * [compact]: the Huddle page's card.
  */
 @Composable
@@ -395,7 +427,7 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         }
         is PeekOffer.Ask -> return
         is PeekOffer.Play -> if (!graph.features.player) return
-        PeekOffer.Missing -> Unit
+        PeekOffer.Missing -> if (!graph.features.songFiles) return
     }
     // Their phone sends its copy (item 140): at first, and again after one that failed or found no room.
     // Asked for, it is done even if the sheet closes meanwhile, as Remove is; a second tap while it asks is not a second ask (u6).
@@ -417,6 +449,8 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
         copy == CopyState.Asked -> stringResource(Res.string.huddle_get_asked, name) to null
         copy == CopyState.Declined -> stringResource(Res.string.huddle_get_not_now, name) to null
         copy == CopyState.NotHere -> stringResource(Res.string.huddle_copy_not_here, name) to null
+        // Not asked for: the same file would come.
+        copy is CopyState.File && copy.file.cannotPlay(graph::plays) -> copyWords(copy, name, wifiOnly) to null
         else -> {
             val file = (copy as CopyState.File).file
             when (file.stage) {
@@ -424,7 +458,10 @@ fun FriendSongButton(friend: Friend, song: CardSong, offer: PeekOffer, copy: Cop
                 FileStage.RECEIVING -> stringResource(Res.string.huddle_get_percent, plainNumber(file.got * 100L / FileSeal.records(file.file.size).coerceAtLeast(1))) to null
                 // Its audio here once (u6), or saved and its file deleted since: their copy, asked for anew (council). A file still
                 // on the disk the library has not listed yet is being added.
-                FileStage.SAVED -> if (file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value) stringResource(Res.string.huddle_get_copy, name) to get else stringResource(Res.string.huddle_file_saved) to null
+                FileStage.SAVED -> when {
+                    file.had || produceState(false, file.saved) { value = file.saved?.let { !files.onDisk(it) } == true }.value -> stringResource(Res.string.huddle_get_copy, name) to get
+                    else -> stringResource(Res.string.huddle_file_saved) to null
+                }
                 FileStage.HELD -> stringResource(Res.string.huddle_download) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }
                 // Another version here (u6): theirs too, as Download fetches one left on the server.
                 FileStage.OTHER_COPY -> stringResource(Res.string.huddle_get_it) to { scope.launch { withContext(NonCancellable) { files.download(file.fileId) } } }

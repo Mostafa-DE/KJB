@@ -123,12 +123,12 @@ enum class SheetRow(val part: SheetPart) {
 /**
  * The rows the song sheet shows when opened at [place]: the player's sheet less the player's own rows (Speed, Sleep and
  * the rest change how the song playing plays), with the lists' own. Go to album and Go to artist when their pages exist
- * ([album], [artist]); [coversTags]: its slot is filled ([SongSheetSlots]); an empty slot's row does not show. Cut only
- * for a song KJB can [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked
- * from it for a song with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a
- * [suggested] song's own choices (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there),
- * under the big buttons. Remove from playlist only in a playlist, Remove from queue only in a queue. Play next while there is
- * one ([playNext], [rememberPlayNextTo]).
+ * ([album], [artist]); [coversTags]: this phone's KJB has Covers & tags ([UiFeatures]). Cut only for a song KJB can
+ * [cut] (a format the phone decodes, not a book). One Share for every song: Song or Lyrics is asked from it for a song
+ * with lyrics ([ShareChoice]). More like this and Keep this mood (4.2) for every song; a [suggested] song's own choices
+ * (a suggestion's list, or a queue's song Autoplay, Smart shuffle or a mood put there), under the big buttons. Remove
+ * from playlist only in a playlist, Remove from queue only in a queue. Play next while there is one ([playNext],
+ * [rememberPlayNextTo]).
  */
 fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Boolean, cut: Boolean = false, suggested: Boolean = place is SheetPlace.Suggestion, playNext: Boolean = true): List<SheetRow> =
     SheetRow.entries.filter { row ->
@@ -150,22 +150,31 @@ fun sheetRows(place: SheetPlace, album: Boolean, artist: Boolean, coversTags: Bo
 enum class CollectionRow { PLAY_NEXT, ADD_TO, SHUFFLE, SEND, GO_TO_ARTIST, COVERS_TAGS, EDIT_ALBUM, RENAME_ARTIST, MERGE_WITH }
 
 /**
- * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Covers & tags when
- * its slot is filled, Play next while there is one ([playNext], [rememberPlayNextTo]).
+ * An album's "⋯": Send to a friend (Huddle), Go to artist when its artist has a page ([artistPage]), Play next while
+ * there is one ([playNext], [rememberPlayNextTo]). [coversTags], [addTo], [send] and [edit]: what this phone's KJB has
+ * ([UiFeatures]).
  */
-fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
+fun albumRows(artistPage: Boolean, coversTags: Boolean, playNext: Boolean = true, addTo: Boolean = true, send: Boolean = true, edit: Boolean = true): List<CollectionRow> = CollectionRow.entries.filter { row ->
     when (row) {
         CollectionRow.PLAY_NEXT -> playNext
+        CollectionRow.ADD_TO -> addTo
+        CollectionRow.SEND -> send
         CollectionRow.GO_TO_ARTIST -> artistPage
         CollectionRow.COVERS_TAGS -> coversTags
+        CollectionRow.EDIT_ALBUM -> edit
         CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH -> false
         else -> true
     }
 }
 
-/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]). */
-fun artistRows(playNext: Boolean = true): List<CollectionRow> =
-    listOfNotNull(CollectionRow.PLAY_NEXT.takeIf { playNext }, CollectionRow.ADD_TO, CollectionRow.SHUFFLE, CollectionRow.RENAME_ARTIST, CollectionRow.MERGE_WITH)
+/** An artist's "⋯", Play next while there is one ([playNext], [rememberPlayNextTo]); [addTo] and [edit] as [albumRows]'. */
+fun artistRows(playNext: Boolean = true, addTo: Boolean = true, edit: Boolean = true): List<CollectionRow> = listOfNotNull(
+    CollectionRow.PLAY_NEXT.takeIf { playNext },
+    CollectionRow.ADD_TO.takeIf { addTo },
+    CollectionRow.SHUFFLE,
+    CollectionRow.RENAME_ARTIST.takeIf { edit },
+    CollectionRow.MERGE_WITH.takeIf { edit },
+)
 
 /** What the rows of an album's or an artist's "⋯" do, each on the page's collection. */
 interface CollectionActions {
@@ -330,25 +339,33 @@ class SongActions(
     fun newQueue(name: String, songs: List<SongRef>, source: QueueSource?): Outcome? =
         playback.newQueue(name, songs, source)?.let { Outcome(Said.AddedTo(name, songs.distinctBy { song -> song.path }.size), it.asUndo()) }
 
-    /** The heart for [songs]: all of them favourites already, they all stop being one; else the others become one. */
+    /**
+     * The heart for [songs]: all of them favourites already in [now], they all stop being one; else the others become
+     * one. [now] has none after a failed read, so Undo takes back only what the stored ones say was changed: with no read,
+     * nothing put on, as any of them may have been one, and all that was taken off, as a heart shows on only once read:
+     * a list that is open keeps the hearts it had when a later read fails.
+     */
     suspend fun favourite(songs: List<SongRef>, now: List<SongRef>): Outcome {
         val known = now.mapTo(HashSet()) { it.path }
         val adding = songs.any { it.path !in known }
         val change = (if (adding) songs.filterNot { it.path in known } else songs).distinctBy { it.path }
+        val stored = playlists.stored()?.favouriteSongs?.mapTo(HashSet()) { it.path }
         if (!favourites.setSongs(change, adding)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(adding)) { favourites.setSongs(change, !adding) }
+        val changed = change.filter { (stored == null || it.path in stored) != adding }
+        return Outcome(Said.Favourites(adding), suspend { favourites.setSongs(changed, !adding) }.takeIf { changed.isNotEmpty() })
     }
 
-    /** The heart on a collection page. */
+    /** The heart on a collection page. Its Undo after a failed read is as the songs' above. */
     suspend fun favourite(collection: FavouriteCollection, on: Boolean): Outcome {
+        val was = playlists.stored()?.favouriteCollections?.contains(collection) ?: true
         if (!favourites.setCollection(collection, on)) return Outcome(Said.NotSaved)
-        return Outcome(Said.Favourites(on)) { favourites.setCollection(collection, !on) }
+        return Outcome(Said.Favourites(on), suspend { favourites.setCollection(collection, !on) }.takeIf { was != on })
     }
 
     /**
      * A double tap's heart ([FavouriteTarget]), which only ever adds: one not a favourite in [now] becomes one, with
      * Undo; one that is already (an artist also through a whole tag's heart, [artistHearts], read in [library]) stays as
-     * it is, and the toast says so.
+     * it is, and the toast says so. While nothing can be read nobody knows which: it is saved as a new one, with no Undo.
      */
     suspend fun addFavourite(target: FavouriteTarget, now: PlaylistsState, library: Library?): Outcome = when (target) {
         is FavouriteTarget.Song ->

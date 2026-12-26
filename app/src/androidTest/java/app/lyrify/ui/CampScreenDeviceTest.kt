@@ -4,6 +4,7 @@ import android.content.res.Configuration
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -132,13 +133,13 @@ class CampScreenDeviceTest {
                             LyrifyButton(sharedWords("camp_join"), onClick = { joined++ }, modifier = Modifier.weight(1f), compact = true)
                             LyrifyButton(context.getString(R.string.camp_not_now), onClick = {}, modifier = Modifier.weight(1f), kind = ButtonKind.SECONDARY, compact = true)
                         }
-                        Box(Modifier.testTag(REJOIN)) { CampBar(rejoin, context.getString(R.string.camp_rejoin)) { rejoined++ } }
+                        Box(Modifier.testTag(REJOIN)) { CampBar(rejoin, sharedWords("camp_rejoin")) { rejoined++ } }
                         CampBar(filling, action = null, onClick = null)
                     }
                 }
             }
         }
-        for (words in listOf(card, song, rejoin, filling, sharedWords("camp_join"), context.getString(R.string.camp_not_now), context.getString(R.string.camp_rejoin))) assertWhole(words, words)
+        for (words in listOf(card, song, rejoin, filling, sharedWords("camp_join"), context.getString(R.string.camp_not_now), sharedWords("camp_rejoin"))) assertWhole(words, words)
         compose.onNodeWithText(sharedWords("camp_join")).performClick()
         compose.onNodeWithTag(REJOIN).performClick()
         compose.runOnIdle {
@@ -251,7 +252,7 @@ class CampScreenDeviceTest {
                     onPlay = { done += "play ${rows[it].item!!.uid}" },
                     onOut = { done += "out ${it.uid}" },
                     onMove = { item, by -> done += "move ${item.uid} $by" },
-                    reorder = remember { Reorder() },
+                    reorder = remember { Reorder({}, { LazyListState().layoutInfo }) },
                     handle = { _, title, _ -> Box(Modifier.size(48.dp).semantics { contentDescription = "Move $title" }) },
                     onDismiss = {},
                 )
@@ -322,11 +323,11 @@ class CampScreenDeviceTest {
         var cancelled = 0
         var picks by mutableStateOf(listOf(CampPick.ADD, CampPick.JUST_ME))
         compose.setContent { Shell(2f) { CampPickSheet("Harbour Bells", "Saltmarsh Choir", picks, "Korrimandel", onPick = { pick, _ -> picked += pick }, onDismiss = { cancelled++ }) } }
-        compose.onNodeWithText(context.getString(R.string.camp_add)).performClick()
+        compose.onNodeWithText(sharedWords("camp_add")).performClick()
         compose.onNodeWithText(sharedWords("camp_just_me")).performClick()
         compose.onNodeWithText(sharedWords("camp_no_adding", "Korrimandel")).assertDoesNotExist()
         picks = listOf(CampPick.JUST_ME)
-        compose.onNodeWithText(context.getString(R.string.camp_add)).assertDoesNotExist()
+        compose.onNodeWithText(sharedWords("camp_add")).assertDoesNotExist()
         assertWhole(sharedWords("camp_no_adding", "Korrimandel"), "why not")
         compose.onNodeWithText(context.getString(R.string.remove_cancel)).performClick()
         compose.runOnIdle {

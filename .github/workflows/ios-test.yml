@@ -28,22 +28,28 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '21'
+      - name: Java 21, the image's own
+        # Nothing is downloaded. setup-java 6.3.0 would: it looks for Java under aarch64, the image has it under arm64.
+        run: |
+          home="${JAVA_HOME_21_arm64:?this image names no Java 21}"
+          about=$("$home/bin/java" -XshowSettings:properties -version 2>&1 | grep -E ' java\.(specification\.version|runtime\.version|vendor) = ') || true
+          echo "$about"
+          grep -q 'java\.specification\.version = 21$' <<< "$about" || { echo "::error::JAVA_HOME_21_arm64 ($home) is no Java 21"; exit 1; }
+          echo "JAVA_HOME=$home" >> "$GITHUB_ENV"
+          echo "$home/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # The open-source cache on GitHub's cache service (the default provider is a commercial one).
-          cache-provider: basic
-          # By default only the default branch writes; this job runs on ios/* pushes only (setup-gradle's docs).
-          cache-read-only: false
+          # Off: it saved 770 MB for each branch, which only a second push to that branch could read, out of the
+          # repository's 10 GB that the Android gate's caches need.
+          cache-disabled: true
       - name: Gradle heap (design.md 10.3)
         # The value the i0 spike's jobs ran green with on this runner, set here so the repo's gradle.properties never
         # changes CI; the build job's memory log (A-45) decides whether it can go lower.
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
           echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          # Only the modules asked for are configured, here and in Xcode's build: :taglib's would install the NDK.
+          echo 'org.gradle.configureondemand=true' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.konan
@@ -58,26 +64,45 @@ jobs:
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
           echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
       - name: Simulator tests
-        run: ./gradlew :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
+        # Downloads as android-gate.yml's: 5 tries each, 2 s backoff doubling.
+        run: >-
+          ./gradlew --continue
+          -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000
+          :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
       - name: Simulator test cases
-        # Each Kotlin test by name and result, from the XML Gradle writes, so the log shows which ran.
+        # Each Kotlin test by name, result and time, from the XML of every part (shared/build.gradle.kts splits :shared's
+        # tests), then the check that the parts together ran each test of the binary once, and that each passed: a
+        # skipped one did not run.
         if: ${{ !cancelled() }}
         run: |
-          python3 - shared/build/test-results/iosSimulatorArm64Test shared-ui/build/test-results/iosSimulatorArm64Test <<'PY'
-          import glob, sys, xml.etree.ElementTree as ET
-          missing = []
-          for folder in sys.argv[1:]:
-              files = sorted(glob.glob(folder + "/*.xml"))
-              if not files:
-                  missing.append(folder)
+          python3 -I - <<'PY'
+          import glob, os, subprocess, sys, xml.etree.ElementTree as ET
+          bad = []
+          for module in ("shared", "shared-ui"):
+              ran = []
+              for file in sorted(glob.glob(f"{module}/build/test-results/iosSimulatorArm64*Test/*.xml")):
+                  for case in ET.parse(file).getroot().iter("testcase"):
+                      result = "FAILED" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
+                      run, name = case.get("classname").split(".", 1)
+                      print(f"{result}  {case.get('classname')} > {case.get('name')}  {case.get('time')} s")
+                      ran.append(f"{name}.{case.get('name').removesuffix('[iosSimulatorArm64]')}")
+                      if result != "passed":
+                          bad.append(f"{module}: {result}: {ran[-1]}")
+              binary = f"{module}/build/bin/iosSimulatorArm64/debugTest/test.kexe"
+              if not os.path.exists(binary):
+                  bad.append(f"{module}: no test binary")
                   continue
-              cases = [case for f in files for case in ET.parse(f).getroot().iter("testcase")]
-              for case in cases:
-                  result = "FAILED" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
-                  print(f"{result}  {case.get('classname')} > {case.get('name')}")
-              print(f"{folder}: {len(cases)} tests")
-          if missing:
-              sys.exit("no test report in " + ", ".join(missing))
+              listed, suite = [], ""
+              for line in subprocess.run(["xcrun", "simctl", "spawn", "--standalone", os.environ["SIMULATOR"], os.path.abspath(binary), "--", "--ktest_list_tests"], check=True, capture_output=True, text=True).stdout.splitlines():
+                  if line.startswith("  "):
+                      listed.append(suite + line[2:])
+                  else:
+                      suite = line
+              print(f"{module}: {len(ran)} tests ran, the binary has {len(listed)}")
+              if not listed or sorted(ran) != sorted(listed):
+                  bad.append(f"{module}: not run: {sorted(set(listed) - set(ran))[:20]}, not in the binary: {sorted(set(ran) - set(listed))[:20]}, {len(ran) - len(set(ran))} ran twice")
+          if bad:
+              sys.exit("\n".join(bad))
           PY
       - name: Launch test (T-I1-1)
         run: |

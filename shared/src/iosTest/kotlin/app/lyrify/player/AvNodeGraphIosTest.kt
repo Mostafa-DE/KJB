@@ -22,6 +22,7 @@ import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -621,9 +622,9 @@ class AvNodeGraphIosTest {
 
     /**
      * What came out of first-48-mono.wav from its first sample on, played at [rate] and at [last] from 2,048 frames before its
-     * end, then [after] its last frame was rendered.
+     * end, then [after] its last frame was rendered; [followed] when that plays another song.
      */
-    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, after: () -> Unit = {}): List<Float> {
+    private fun heardPastItsEnd(rate: Float, last: Float, keepPitch: Boolean, followed: Boolean = false, after: () -> Unit = {}): List<Float> {
         renderedBy(512)
         graph.setRate(rate, 1f, keepPitch)
         val frames = assertNotNull(graph.open(path("first-48-mono.wav"))).frames
@@ -635,13 +636,14 @@ class AvNodeGraphIosTest {
         renderTo(2_048)
         graph.setRate(last, 1f, keepPitch)
         renderTo(0)
-        // The speed unit's own part of the path, less what was rendered past the end.
+        // The path without the output's part, less what was rendered past the end.
         val held = (graph.pathDelayUs - graph.ioBufferUs - AVAudioSession.sharedInstance().outputLatency * 1e6) * 48_000 / 1e6 - past() / last
         val end = output.span.last
         after()
         output.render(64)
         val heard = output.left.drop(output.span.first)
-        assertTrue(output.span.last - end > held - 600, "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, not some $held")
+        // After a change of speed what the unit pulled before it may still come out.
+        assertTrue(output.span.last - end > held - 600 && (followed || rate != last || output.span.last - end < held + 600), "at $rate then $last, pitch kept $keepPitch: ${output.span.last - end} samples in the path, told $held")
         return heard
     }
 
@@ -656,9 +658,26 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `after the output's rate changed a song goes on whole with no new connections`() {
+        for ((rate, name) in listOf(44_100.0 to "first-48-mono.wav", 48_000.0 to "first-44-stereo.wav", 24_000.0 to "first-48-mono.wav")) {
+            told.clear()
+            load(name)
+            engine.setPlayWhenReady(true)
+            output.render(10)
+            engine.tick()
+            output.outputAt(rate)
+            engine.seek(0, 0)
+            playToEnd()
+            val heard = output.assertWholeAfterOldSound((14_400 * rate / 48_000).toInt(), "$name at $rate")
+            assertEquals(0.5, output.tone(heard.first + 1_000, OfflineOutput.TONE * OfflineOutput.RATE / rate).first, 0.02, "$name at $rate")
+            engine.setPlayWhenReady(false)
+        }
+    }
+
+    @Test
     fun `a song of another rate started right after a stop leaves the end of the one before whole`() {
         val whole = heardPastItsEnd(1f, 1f, keepPitch = true).dropLastWhile { abs(it) <= OfflineOutput.HEARD }
-        val both = heardPastItsEnd(1f, 1f, keepPitch = true) {
+        val both = heardPastItsEnd(1f, 1f, keepPitch = true, followed = true) {
             graph.stop(0)
             assertNotNull(graph.open(path("first-44-stereo.wav")))
             graph.schedule(0, path("first-44-stereo.wav"), 0) {}
@@ -741,6 +760,45 @@ class AvNodeGraphIosTest {
     }
 
     @Test
+    fun `a start held in silence is heard whole once let go and waits for no render`() {
+        // From a graph that never ran, then a song at another rate put on in the hold.
+        for ((before, name) in listOf(null to "first-44-stereo.wav", "first-44-stereo.wav" to "first-48-mono.wav")) {
+            load(before ?: name)
+            engine.campHold(true)
+            if (before != null) load(name)
+            assertTrue(graph.running, name)
+            output.render(40)
+            assertEquals(-1, output.span.first, "$name ${output.heard()}")
+            assertEquals(emptyList(), plays, name)
+            val rendered = output.left.size
+            engine.campHold(false)
+            assertEquals(rendered, output.left.size, "$name waited for a render")
+            assertEquals(listOf<Pair<Int, Long?>>(0 to null), plays, name)
+            output.render(80)
+            val heard = output.span
+            assertTrue(heard.first - rendered in 1 until 6_000, "$name ${output.heard()}, asked at $rendered")
+            assertEquals(14_400, heard.count(), 80)
+            engine.setPlayWhenReady(false)
+            output.render(20)
+            output.left.clear()
+            plays.clear()
+        }
+    }
+
+    @Test
+    fun `a graph that renders nothing as it is started is not running and a later play sounds`() {
+        var renders = false
+        graph = AvNodeGraph(fileOf, output.engine) { if (renders) output.render() }
+        engine = slotEngine()
+        assertEquals(false, graph.start())
+        assertEquals(false, graph.running)
+        renders = true
+        load("first-48-mono.wav")
+        playToEnd()
+        assertEquals(14_400, output.span.count(), 40)
+    }
+
+    @Test
     fun `a next song whose song before never started waits and a pause then Play starts that one at its place`() {
         var pauses = 0
         // The first wait runs out, a second one would not.
@@ -817,6 +875,10 @@ class AvNodeGraphIosTest {
         assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "read inside a render")
         renders = 0
         assertEquals(512, clocksApart({ 5_632L + renders * 512 }, { 5_120L + maxOf(renders, 1) * 512 }, { renders++ }), "0 only inside a render")
+        // A render between the two clocks in each of the first two reads: they agree, and count for nothing.
+        renders = 0
+        var inside = 2
+        assertEquals(0, clocksApart({ 5_120L + renders * 512 }, { if (inside-- > 0) renders++; 5_120L + renders * 512 }, { renders++ }), "a render inside two reads that agree")
         // Each read of the one slot finds one more render: the last one is taken as it is.
         var held = 4_608L
         assertEquals(512, clocksApart({ held.also { held += 512 } }, { held - 1_024 }, {}), "a render inside every read")
@@ -827,5 +889,48 @@ class AvNodeGraphIosTest {
     private companion object {
         /** A long song's frames as rendered, at 48 kHz. */
         const val LONG_FRAMES = 388_800
+    }
+
+    @Test
+    fun `a song whose file is gone since it began goes on after a pause and a seek and one never opened is unreadable`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        FileSystem.SYSTEM.copy(longSong(folder, "long-48000-0.wav"), folder / "short-kept.wav")
+        load("short-kept.wav", "short-gone.wav")
+        fun heard(what: String) = assertTrue(mainUntil(each = { output.render() }) { engine.isPlaying }, "not heard $what: $told")
+        engine.setPlayWhenReady(true)
+        heard("at first")
+        FileSystem.SYSTEM.delete(folder / "short-kept.wav")
+        engine.setPlayWhenReady(false)
+        engine.setPlayWhenReady(true)
+        heard("after a pause")
+        engine.seek(0, 4_000)
+        heard("after a seek")
+        assertTrue(engine.positionMs >= 4_000, "at ${engine.positionMs}")
+        assertEquals(listOf("started 1"), told)
+        engine.toNext()
+        assertEquals(listOf("started 1", "started 2", "error next -1"), told.take(3))
+    }
+
+    @Test
+    fun `a song moved between the answer and the open is asked for once more`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        val (was, saved) = listOf(folder / "short-arrived.wav", folder / "short-saved.wav")
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), was)
+        // Save moves it as soon as its place is told.
+        val moving = AvNodeGraph({ if (FileSystem.SYSTEM.exists(was)) was.also { FileSystem.SYSTEM.atomicMove(was, saved) } else saved }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), moving.open("kjbfile://f1"))
+        assertFalse(FileSystem.SYSTEM.exists(was))
+    }
+
+    @Test
+    fun `a song opened in a call and on no slot yet opens again once its file is gone`() {
+        FileSystem.SYSTEM.createDirectories(folder)
+        val at = folder / "short-taken.wav"
+        FileSystem.SYSTEM.copy(fixture("first-48-mono.wav"), at)
+        val held = AvNodeGraph({ at.takeIf(FileSystem.SYSTEM::exists) }, OfflineOutput().engine)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        FileSystem.SYSTEM.delete(at)
+        assertEquals(SongFormat(48_000, 14_400), held.open("kjbfile://f1"))
+        assertNull(held.open("kjbfile://f2"))
     }
 }

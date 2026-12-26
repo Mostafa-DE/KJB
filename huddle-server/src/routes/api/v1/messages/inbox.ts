@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router"
 import { z } from "zod"
-import { listen, readInbox } from "@/data-access/messages"
+import { deleteReadPlays, listen, readInbox } from "@/data-access/messages"
 import { ApiError, apiRoute, eachMailboxOnce, enforceRate, idSchema, json, messageIdSchema } from "@/lib/api"
 import { LIMITS } from "@/lib/limits"
 
@@ -11,6 +11,9 @@ export const inboxSchema = z.object({
     .max(LIMITS.inboxMailboxes)
     .refine(eachMailboxOnce),
   wait: z.number().int().min(0).optional(),
+  // The kinds this phone acks besides cards: `["plays"]` from the KJB after 4.6.0. Anything else reads as none, never a
+  // bad request (D12).
+  acks: z.array(z.string()).optional().catch(undefined),
 })
 
 /**
@@ -20,7 +23,7 @@ export const inboxSchema = z.object({
  */
 export const handleInbox = apiRoute(
   inboxSchema,
-  async ({ mailboxes, wait = 0 }, ip, signal) => {
+  async ({ mailboxes, wait = 0, acks }, ip, signal) => {
     const until = Date.now() + Math.min(wait, LIMITS.inboxWaitMs)
     let holds = wait > 0
     try {
@@ -45,8 +48,11 @@ export const handleInbox = apiRoute(
         )
       : null
     try {
+      // A phone that acks plays asks the next page after the last id of the one before, before it kept it: only its ack
+      // lets them go.
+      if (acks?.includes("plays") !== true) await deleteReadPlays(mailboxes)
       for (;;) {
-        // A phone already gone gets nothing read: plays go once read, so they wait for its next read.
+        // A phone already gone gets nothing read.
         if (signal.aborted) {
           return json(200, { now: Date.now(), mailboxes: mailboxes.map(({ mailbox }) => ({ mailbox, messages: [], more: false })) })
         }
@@ -56,7 +62,7 @@ export const handleInbox = apiRoute(
         if (!stop || left <= 0 || read.some((entry) => entry.messages.length > 0 || entry.more)) {
           return json(200, { now: now.getTime(), mailboxes: read })
         }
-        // Woken by a send, the time up or the phone gone; a play another read took first means a read again.
+        // Woken by a send, the time up or the phone gone.
         if (!landed) {
           await new Promise<void>((resolve) => {
             const timer = setTimeout(done, left)

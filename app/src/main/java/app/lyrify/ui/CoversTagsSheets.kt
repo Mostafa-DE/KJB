@@ -106,6 +106,7 @@ internal fun ReviewSheet(
     LaunchedEffect(album.id, match?.release?.id) { match?.let { tags.date(album.id, it) } }
     LyrifySheet(
         onDismiss = onDismiss,
+        dismissible = applying == null,
         footer = {
             if (applying != null) {
                 ApplyProgress(applying, onStop)
@@ -372,7 +373,7 @@ internal fun SearchSheet(tags: CoversTags, waiting: Waiting, onFound: () -> Unit
 /** A Done row's songs that were left as they were, each with why. */
 @Composable
 internal fun ProblemsSheet(record: AlbumRecord, onDismiss: () -> Unit) {
-    LyrifySheet(onDismiss = onDismiss) {
+    LyrifySheet(onDismiss = onDismiss, room = false) {
         Text(stringResource(R.string.tags_what_changed), style = MaterialTheme.typography.titleLarge)
         Text(pluralStringResource(R.plurals.tags_songs_changed, record.changed, record.changed), style = MaterialTheme.typography.bodyMedium)
         record.problems.forEach { problem ->

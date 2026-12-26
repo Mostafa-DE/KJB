@@ -2,7 +2,12 @@ package app.lyrify
 
 import android.os.SystemClock
 import okio.Path
+import java.io.ByteArrayOutputStream
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.text.Normalizer
+import java.util.zip.DataFormatException
+import java.util.zip.Inflater
 
 actual fun normalize(text: String, form: NormalForm): String = Normalizer.normalize(
     text,
@@ -52,9 +57,17 @@ actual fun newCollator(): Collator = java.text.Collator.getInstance()
 // Nothing more: on the JVM, Okio's FileHandle.flush is already FileDescriptor.sync.
 internal actual fun syncFile(path: Path) = Unit
 
+internal actual fun readIfThere(path: Path): ByteArray? = try {
+    Files.readAllBytes(path.toNioPath())
+} catch (_: NoSuchFileException) {
+    null
+}
+
 actual fun sinceBootNanos(): Long = SystemClock.elapsedRealtimeNanos()
 
 actual fun isLetterCodePoint(codePoint: Int): Boolean = Character.isLetter(codePoint)
+
+internal actual fun regexText(text: String): String = text
 
 actual fun isLetterOrDigitCodePoint(codePoint: Int): Boolean = Character.isLetterOrDigit(codePoint)
 
@@ -68,3 +81,27 @@ actual fun lowerCodePoint(codePoint: Int): Int = Character.toLowerCase(codePoint
 actual fun upperCodePoint(codePoint: Int): Int = Character.toUpperCase(codePoint)
 
 actual fun isLatin(codePoint: Int): Boolean = Character.UnicodeScript.of(codePoint) == Character.UnicodeScript.LATIN
+
+internal actual fun latin1(bytes: ByteArray): String = String(bytes, Charsets.ISO_8859_1)
+
+internal actual fun utf16(bytes: ByteArray, littleEndian: Boolean): String = String(bytes, if (littleEndian) Charsets.UTF_16LE else Charsets.UTF_16BE)
+
+internal actual fun inflate(data: ByteArray, maxBytes: Long): ByteArray? {
+    val inflater = Inflater()
+    return try {
+        inflater.setInput(data)
+        val out = ByteArrayOutputStream()
+        val buffer = ByteArray(8 * 1024)
+        while (!inflater.finished()) {
+            val read = inflater.inflate(buffer)
+            if (read == 0 && (inflater.needsInput() || inflater.needsDictionary())) return null
+            out.write(buffer, 0, read)
+            if (out.size() > maxBytes) return null
+        }
+        out.toByteArray()
+    } catch (_: DataFormatException) {
+        null
+    } finally {
+        inflater.end()
+    }
+}

@@ -3,6 +3,7 @@ package app.lyrify.library.search
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okio.FileSystem
+import platform.Foundation.NSThread
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -26,9 +27,14 @@ class RecentSearchesIosTest {
 
     @Test
     fun `the searches are one per process and are there when KJB starts again`() = runBlocking {
-        val recent = IosSearch.recent { folder }
-        assertSame(recent, IosSearch.recent { error("made twice") })
+        var onMain: Boolean? = null
+        val recent = IosSearch.recent {
+            onMain = NSThread.isMainThread
+            folder
+        }
+        assertSame(recent, IosSearch.recent { folder })
         assertTrue(recent.addAll(listOf("ferry", "lantern")))
+        assertEquals(false, onMain, "the folder is asked for off the main thread")
 
         IosSearch.close()
         assertEquals(listOf("ferry", "lantern"), IosSearch.recent { folder }.state.first { it != null })
