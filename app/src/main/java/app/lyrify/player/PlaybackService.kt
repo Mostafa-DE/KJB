@@ -694,7 +694,7 @@ private class ThumbnailLoader(private val context: Context) : BitmapLoader {
 /** How long the media notification's updates must stop before [NotificationRepost] posts it once more. */
 const val REPOST_QUIET_MS: Long = 1_500
 
-/** How long after its first post [NotificationRepost] posts the notification once more, if no update came between. */
+/** How long after its first post, or an update since that shows nothing new, [NotificationRepost] posts the notification once more. */
 const val REPOST_AGAIN_MS: Long = 4_000
 
 /**

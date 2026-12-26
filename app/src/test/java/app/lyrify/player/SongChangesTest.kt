@@ -28,6 +28,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.CommandButton
 import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
@@ -75,7 +76,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.random.Random
 
 /**
@@ -397,7 +400,7 @@ class SongChangesTest {
         fun items() = core.book.value.current!!.items
         fun same(what: String, act: () -> Unit) {
             assertEquals("before $what: heard", emptyList<String>(), heard)
-            // Far from the song's end, as in [taps]: this seek is the test's own.
+            // Far from the song's end: this seek is the test's own.
             if (playing) tap { onSeekTo(10_000) }
             heard.clear()
             Sent.clear()
@@ -743,51 +746,66 @@ class SongChangesTest {
     fun `a tap posts the whole phone's notification once a change, and twice more only when it shows something new`() = taps(PHONE.size)
 
     /**
-     * Media3 posts the notification once for each change its controller hears (counted here on another controller: changes of
-     * the player that wait together reach them as one, the last state in it) and [more] for new buttons. A cover read late
-     * is one more as the session tells the phone the song again (Media3 1.11.1's MediaSessionLegacyStub), and one more
+     * Media3 posts the notification once for each change its controller hears, new buttons too (counted here on another
+     * controller: changes of the player that wait together reach them as one, the last state in it). A cover read late is
+     * one more as the session tells the phone the song again (Media3 1.11.1's MediaSessionLegacyStub), and may be one more
      * after a post without it, if the notification's own wait for it ends later still (DefaultMediaNotificationProvider).
-     * KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
-     * shows something new ([NotificationRepost]). What the player brings for the tap named [late] comes between those two.
+     * KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it shows something new
+     * ([NotificationRepost]). What the player brings for the tap named [late] comes between those two, and the cover before.
      */
     private fun taps(queued: Int, late: String? = null) {
         queued(queued)
         reachable()
-        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        var changes = 0
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).setListener(object : MediaController.Listener {
+            override fun onMediaButtonPreferencesChanged(controller: MediaController, mediaButtonPreferences: List<CommandButton>) {
+                changes++
+            }
+        }).buildAsync()
         waitFor("the controller") { connecting.isDone }
         settled()
-        var changes = 0
         var heart = "Favourite this song"
         connecting.get().addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) changes++
             }
         })
-        fun posts(what: String, details: Int = 0, more: Int = 0, again: Int = 0, act: () -> Unit) {
+        fun posts(what: String, details: Int = 0, again: Int = 0, act: () -> Unit) {
             Sent.clear()
             changes = 0
             val song = marked()
             val go = CountDownLatch(1)
+            val held = CompletableFuture<Boolean>()
             if (what == late) {
                 val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
-                Handler((playing as ExoPlayer).playbackLooper).post { go.await() }
+                Handler((playing as ExoPlayer).playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
             }
-            act()
-            if (what == late) {
-                repeat(4) { pass(500) }
-                val before = changes
+            try {
+                act()
+                if (what == late) {
+                    waitFor("$what: the song's cover", step = 1) { shown().run { extras.getCharSequence(Notification.EXTRA_TITLE).toString() == marked() && getLargeIcon() != null } }
+                    waitFor("$what: KJB's first post, its second still to come") { toPost() == 1 }
+                }
+            } finally {
                 go.countDown()
-                // Two seconds of the phone's at most until the wait gives up: well before KJB's second post.
-                waitFor("$what: what the player held back", step = 1) { changes > before }
+            }
+            if (what == late) {
+                assertTrue("$what: the player held until KJB's first post", held.get(5, TimeUnit.SECONDS))
+                val posted = Sent.notifications
+                val heard = changes
+                // A look is 1 ms of the phone's and 15 ms or more of the test's: the wait gives up long before KJB's second post.
+                waitFor("$what: what the player held back", step = 1) { changes > heard }
+                repeat(20) { pass(500) }
+                assertEquals("$what: posts for ${changes - heard} late changes, and KJB's second", changes - heard + 1, Sent.notifications - posted)
             }
             repeat(20) { pass(500) }
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
-            val covers = (Sent.metadata.size - 1).coerceIn(0, 1) + Sent.coverless.coerceAtMost(1)
-            assertTrue("$what: ${Sent.notifications} notifications for $changes changes and $covers for a late cover", Sent.notifications in changes + again..changes + more + covers + again)
-            val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION)
-            val buttons = shown.actions.map { it.title.toString() }
-            assertEquals("$what: the song on the notification", marked(), shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            val told = (Sent.metadata.size - 1).coerceAtLeast(0)
+            val named = changes + told + again
+            assertTrue("$what: ${Sent.notifications} notifications for $changes changes, the song told again $told times, ${Sent.coverless} without its cover", Sent.notifications in named..named + Sent.coverless.coerceAtMost(1))
+            val buttons = shown().actions.map { it.title.toString() }
+            assertEquals("$what: the song on the notification", marked(), shown().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
             assertTrue("$what: its buttons $buttons", buttons.containsAll(listOf(if (player.playWhenReady) "Pause" else "Play", heart)))
         }
         posts("Play", again = 2) {
@@ -798,10 +816,10 @@ class SongChangesTest {
         posts("playing on") { }
         posts("a seek") { tap { onSeekTo(10_000) } }
         heart = "Remove from Favourites"
-        posts("the heart", more = 1, again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
+        posts("the heart", again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
         posts("Shuffle") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
         heart = "Favourite this song"
-        posts("Next", details = 2, more = 1, again = 2) { tap { onSkipToNext() } }
+        posts("Next", details = 2, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
 
@@ -826,11 +844,11 @@ class SongChangesTest {
         player.seekToNext()
         pass(1_000)
         waitFor("song 3 ready", step = 0) { player.playbackState == Player.STATE_READY }
-        assertEquals("the song on the notification", "Paper Lantern 3", shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION).extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("the song on the notification", "Paper Lantern 3", shown().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         Sent.clear()
         pass(10_000)
 
-        assertEquals("posts once the Next is over", 2, Sent.notifications)
+        assertEquals("posts once the Next is over", listOf("Paper Lantern 3", "Paper Lantern 3"), Sent.titles)
     }
 
     @Test
@@ -1121,6 +1139,12 @@ class SongChangesTest {
     /** The queue the phone has: how many songs, the first and the last. */
     private fun onPhone() = listOf(Sent.queue.size, Sent.queue.firstOrNull()?.description?.title, Sent.queue.lastOrNull()?.description?.title)
 
+    /** The media notification as the phone has it. */
+    private fun shown(): Notification = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION)
+
+    /** How many of its own posts KJB has still to make. */
+    private fun toPost(): Int = listOf("repost", "left").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }.let { (it as List<*>).size }
+
     /** The song the phone marks as playing in the queue it has. */
     private fun marked() = Sent.queue.getOrNull(Sent.state!!.activeQueueItemId.toInt())?.description?.title
 
@@ -1217,6 +1241,9 @@ class SongChangesTest {
         val metadata = mutableListOf<MediaMetadata>()
         var notifications = 0
 
+        /** The song each of them names. */
+        val titles = mutableListOf<String>()
+
         /** Of those, the ones without the song's cover. */
         var coverless = 0
 
@@ -1234,6 +1261,7 @@ class SongChangesTest {
             queueBytes = 0
             metadata.clear()
             notifications = 0
+            titles.clear()
             coverless = 0
         }
     }
@@ -1278,6 +1306,7 @@ class SongChangesTest {
         override fun notify(tag: String?, id: Int, notification: Notification?) {
             if (id == PLAYER_NOTIFICATION) {
                 Sent.notifications++
+                Sent.titles += notification?.extras?.getCharSequence(Notification.EXTRA_TITLE).toString()
                 if (notification?.getLargeIcon() == null) Sent.coverless++
             }
             super.notify(tag, id, notification)
