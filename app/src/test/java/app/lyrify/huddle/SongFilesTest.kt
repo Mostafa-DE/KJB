@@ -363,6 +363,41 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a saved song deleted since is on no friend's card once the library is read again, and is again once saved anew`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(41).nextBytes(100_000), backgroundScope)
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope)
+        val saved = File(folder.root, "Kit Calloway - Paper Lantern.mp3").apply { writeText("audio") }
+        val row = IncomingFile(fileId, juniper.id, lantern, card.file!!, FileStage.SAVED, saved = saved.path, at = 900)
+        suspend fun shows(rows: Map<String, IncomingFile>, at: String) {
+            withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { files.cards.first { it == rows } } }
+            assertEquals(at, rows, files.cards.value)
+        }
+        files.putIncoming(listOf(row))
+        files.lookAgain()
+        shows(mapOf(fileId to row), "on the disk, the library still to list it")
+        assertTrue(saved.delete())
+        files.lookAgain()
+        shows(emptyMap(), "deleted")
+        assertEquals("a Camp and an ask still know of it", mapOf(fileId to row), files.incoming.value)
+        saved.writeText("audio")
+        files.putIncoming(listOf(row.copy(at = 901)))
+        shows(mapOf(fileId to row.copy(at = 901)), "saved anew")
+    }
+
+    @Test
+    fun `a friend's card a Camp holds says it as it was, the Camp's own copy no file of the library's`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(42).nextBytes(100_000), backgroundScope)
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope)
+        val held = IncomingFile(fileId, juniper.id, lantern, card.file!!, FileStage.OTHER_COPY, at = 900)
+        files.putIncoming(listOf(IncomingFile(fileId, null, lantern, card.file!!, FileStage.SAVED, at = 900, temporary = true, card = held)))
+        files.lookAgain()
+        withContext(Dispatchers.IO) { delay(200) }
+        assertEquals(mapOf(fileId to held), files.cards.value)
+    }
+
+    @Test
     fun `a song still uploading whose links do not come once is tried again, never called expired`() = runTest {
         val bytes = Random(18).nextBytes(2 * Messages.FILE_PART_BYTES.toInt() + 99)
         val server = FakeFiles { 1_000L }

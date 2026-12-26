@@ -1,0 +1,206 @@
+package app.lyrify.player
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.Looper
+import androidx.media3.common.Player
+import androidx.media3.session.MediaSession.ControllerInfo
+import app.lyrify.library.FakeLibrarySource
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
+import app.lyrify.library.Song
+import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
+import app.lyrify.library.song
+import app.lyrify.settings.Settings
+import app.lyrify.stats.PlayEnd
+import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayEvents
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.android.controller.ServiceController
+import org.robolectric.annotation.Config
+import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.time.Duration
+
+/** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class PlaybackServiceTest {
+    @get:Rule
+    val folder = TemporaryFolder()
+
+    private val app: Context = RuntimeEnvironment.getApplication()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val source = FakeLibrarySource()
+    private val told = mutableListOf<PlayEvent>()
+    private lateinit var service: ServiceController<PlaybackService>
+    private lateinit var core: PlayerCore
+
+    /** The session's player, as the notification, the lock screen and a car have it. */
+    private val player: Player get() = checkNotNull(service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))).player
+
+    /** The service with [songs] in its queue, paused on the first; what it tells the play counter goes to [told]. */
+    private fun queued(vararg songs: Song) {
+        source.result = SongsRead.Songs(songs.toList())
+        LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings()), scope, io = Dispatchers.Main, compute = Dispatchers.Main))
+        forget()
+        core = PlayerGraph.core(app)
+        waitFor("the queues") { core.ready.value }
+        core.change { QueueBook().play(songs.map { it.ref }, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+        service = Robolectric.buildService(PlaybackService::class.java, Intent("android.media.browse.MediaBrowserService")).create().bind()
+        waitFor("the queue on the session") { player.mediaItemCount == songs.size && player.playbackState == Player.STATE_READY }
+        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
+        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
+            val counter = events.get(tracker) as PlayEvents
+            events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
+        }
+    }
+
+    /** The player's own graph is made again at its next use. */
+    private fun forget() = listOf("connection", "core", "extras").forEach { PlayerGraph::class.java.getDeclaredField(it).apply { isAccessible = true }.set(PlayerGraph, null) }
+
+    @After
+    fun close() {
+        if (::service.isInitialized) service.destroy()
+        scope.cancel()
+        LibraryGraph.putRepository(null)
+        forget()
+    }
+
+    /** The plays that ended by themselves: each one's id and song. */
+    private fun finished() = told.filterIsInstance<PlayEvent.Ended>().filter { it.how == PlayEnd.FINISHED }.map { it.playId to it.song.path }
+
+    @Test
+    fun `a queue of one song played twice is two plays`() {
+        val lantern = silence("Paper Lantern")
+        queued(lantern)
+        player.seekTo(5_000)
+        pass(500)
+        assertEquals("a seek inside the song playing is no play of its own", 1 to 0, told.count { it is PlayEvent.Seeked } to told.count { it is PlayEvent.Started })
+
+        listOf("first", "second").forEachIndexed { times, name ->
+            player.play()
+            passUntil { finished().size == times + 1 && !player.playWhenReady }
+            assertEquals("plays that finished after the $name", List(times + 1) { lantern.path }, finished().map { it.second })
+        }
+        val plays = finished().map { it.first }
+        assertEquals("a play each", 2, plays.toSet().size)
+        assertTrue("the second was heard", told.any { it is PlayEvent.Position && it.playId == plays[1] && it.playing })
+        assertEquals("one jump, the seek", 1, told.count { it is PlayEvent.Seeked })
+        assertEquals("waits at its start", 0L to false, player.currentPosition to player.playWhenReady)
+    }
+
+    @Test
+    fun `a queue of two songs played to its end is a play of each, and the first waits to be another`() {
+        val songs = listOf(silence("Paper Lantern"), silence("Tide Bell"))
+        queued(*songs.toTypedArray())
+        player.play()
+        passUntil { finished().size == 2 && !player.playWhenReady }
+        assertEquals(songs.map { it.path }, finished().map { it.second })
+        assertEquals("started since the first", listOf(songs[1].path, songs[0].path), told.filterIsInstance<PlayEvent.Started>().map { it.song.path })
+    }
+
+    @Test
+    fun `a paused song whose file moves stays where it is and says no Resumed at`() = moves(playing = false, crossfade = 0)
+
+    @Test
+    fun `a playing song whose file moves goes on where it was and says no Resumed at`() = moves(playing = true, crossfade = 0)
+
+    @Test
+    fun `a playing song whose file moves with Crossfade on goes on where it was and says no Resumed at`() = moves(playing = true, crossfade = 5)
+
+    private fun moves(playing: Boolean, crossfade: Int) {
+        // Long enough for Remember my place, as the library says it.
+        val talk = silence("Night Ferry Talk", seconds = 600, id = 101).copy(durationMs = 700_000)
+        queued(talk)
+        val engine = service.get().playbackEngine
+        engine.setCrossfade(crossfade)
+        val extras = PlayerGraph.extras(app)
+        waitFor("song state") { extras.readable }
+        player.seekTo(AT_MS)
+        pass(500)
+        if (playing) {
+            player.play()
+            waitFor("the music") { player.isPlaying }
+        }
+        // Where it was left another day.
+        extras.change { it.withPlace(talk.ref, LEFT_MS) }
+        val said = mutableListOf<ExtrasSaid>()
+        scope.launch(Dispatchers.Unconfined) { extras.said.collect { said += it } }
+        told.clear()
+        val before = player.currentPosition
+
+        val moved = talk.copy(ref = SongRef(File(folder.newFolder("Archive"), "Night Ferry Talk.wav").path, 101))
+        File(talk.path).copyTo(File(moved.path))
+        source.result = SongsRead.Songs(listOf(moved))
+        source.stampNow = "v1:2"
+        LibraryGraph.repository(app).refresh()
+        waitFor("the moved file on the player") { engine.items.single().localConfiguration?.uri?.path == moved.path }
+        pass(500)
+
+        assertEquals("said", emptyList<ExtrasSaid>(), said)
+        assertTrue("from $before to ${player.currentPosition}", player.currentPosition >= before)
+        assertEquals("jumps the play counter heard of", 0, told.count { it is PlayEvent.Seeked })
+        assertTrue("places it heard of: $told", told.filterIsInstance<PlayEvent.Position>().all { it.positionMs >= before })
+        assertEquals("a place kept for it", setOf(moved.path), extras.state.value.places.keys)
+        if (!playing) assertEquals("the place kept", LEFT_MS, extras.state.value.places[moved.path])
+    }
+
+    /** A made-up song, a file of [seconds] of silence. */
+    private fun silence(title: String, seconds: Int = 20, id: Long? = null): Song {
+        val data = seconds * 16_000
+        val file = folder.newFile("$title.wav")
+        file.writeBytes(
+            ByteBuffer.allocate(44 + data).order(ByteOrder.LITTLE_ENDIAN)
+                .put("RIFF".toByteArray()).putInt(36 + data).put("WAVEfmt ".toByteArray()).putInt(16)
+                .putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16)
+                .put("data".toByteArray()).putInt(data).array(),
+        )
+        return song("Music/$title.wav", durationMs = seconds * 1_000L).copy(ref = SongRef(file.path, id))
+    }
+
+    /** [ms] go by on the phone, and what other threads bring to the main one lands. */
+    private fun pass(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+        repeat(3) {
+            Thread.sleep(5)
+            shadowOf(Looper.getMainLooper()).idle()
+        }
+    }
+
+    /** Until [done], 10 s at most: what is not by then, the test's own assertion says. */
+    private fun passUntil(done: () -> Boolean) {
+        val until = System.nanoTime() + 10_000_000_000
+        while (!done() && System.nanoTime() < until) pass(100)
+    }
+
+    private fun waitFor(what: String, done: () -> Boolean) {
+        passUntil(done)
+        assertTrue("waited 10 s for $what", done())
+    }
+
+    private companion object {
+        /** Where the song is as its file moves, and where Remember my place has it from another day. */
+        const val AT_MS = 30_000L
+        const val LEFT_MS = 400_000L
+    }
+}

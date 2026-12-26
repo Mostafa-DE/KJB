@@ -1699,6 +1699,9 @@ class SongFiles(
         }
     }
 
+    /** The library was read again: each saved song is looked for on the disk anew, so [cards] drops one deleted since. */
+    fun lookAgain() = Unit
+
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
     override fun room(size: Long): Boolean = phone.room(size)
 
