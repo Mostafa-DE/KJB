@@ -15,12 +15,14 @@ compare.py planted-read <old1> <old2> <new> the same with readings, for `read`
 A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too, in `kept` and in `read`; it is
 printed. One that is missing is never excused.
 """
+import collections
 import contextlib
 import hashlib
 import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sqlite3
 import sys
@@ -121,6 +123,16 @@ def show(title, lines):
         print(f"   {line}"[:300])
 
 
+# A song's path, a place in a list, an id: what is one song's, friend's or row's own in a name.
+OWN = re.compile(r"\[.*\]#\d+|/storage/emulated/0/.*\.(?:mp3|m4b)|(?<=/)(?:[a-z]?\d+|[0-9a-f-]{16,})(?=/|$)")
+
+
+def kinds(names):
+    """Print only: all the names, by their kind, and how many of each."""
+    for kind, many in sorted(collections.Counter(OWN.sub("*", name) for name in names).items()):
+        print(f"   by kind: {kind}: {many}")
+
+
 def same(before, after):
     was, now = files(before), files(after)
     bad = [f"gone: {name}" for name in was if name not in now] + [f"new: {name}" for name in now if name not in was]
@@ -171,7 +183,9 @@ def judged(was, now, excused, notes):
         show(why, [f"{name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name in names])
     show("another because the version rose", [f"{name}: {mine[name]} -> {now[name]}" for name in risen])
     show("allowed", allowed)
-    show("only in the new version", [name for name in now if name not in was and not name.startswith(MADE_AGAIN)])
+    alone = [name for name in now if name not in was and not name.startswith(MADE_AGAIN)]
+    show("only in the new version", alone)
+    kinds(alone)
     show("LOST OR CHANGED", bad)
     return not bad
 
@@ -205,7 +219,9 @@ def same_read(was, now, moving, why, phones_own=()):
     show("another because the version rose", [f"{name}: {was[name]} -> {now[name]}" for name in risen])
     show(why, [f"{name}: {was[name]} -> {now[name]}" for name in was if name in moving and name in now and was[name] != now[name]])
     show("the phone's own, left as they are", own)
-    show("read after alone", [name for name in now if name not in was])
+    alone = [name for name in now if name not in was]
+    show("read after alone", alone)
+    kinds(alone)
     show("READ DIFFERENTLY", bad)
     return not bad and len(was) > 10_000
 

@@ -18,7 +18,7 @@ jobs:
   # build, whose Huddle server is huddle.invalid.
   update:
     runs-on: ubuntu-24.04
-    timeout-minutes: 175
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +45,7 @@ jobs:
           keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
-        timeout-minutes: 55
+        timeout-minutes: 45
         run: .github/emulator/update/build.sh mended
       - name: The store tests start without a network too
         timeout-minutes: 5
@@ -54,5 +54,5 @@ jobs:
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
       - name: The update, offline
-        timeout-minutes: 100
+        timeout-minutes: 75
         run: .github/emulator/offline.sh .github/emulator/update.sh

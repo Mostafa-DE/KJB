@@ -41,6 +41,32 @@ set_up() {
   press "Other music apps" "Not now"
   press "You're ready" "Skip tour"
 }
+# playing <when>: KJB's own session says so, within 30 s.
+playing() {
+  local until=$((SECONDS + 30))
+  while :; do
+    alive
+    one dumpsys media_session > "$T/session.txt"
+    [ -s "$T/session.txt" ] || fail "Android's sessions can't be read"
+    grep -A15 "package=$app" "$T/session.txt" | cut -c1-200 > "$T/kjb-session.txt" || true
+    if grep -E 'state=(PLAYING\(3\)|3),' "$T/kjb-session.txt"; then echo "KJB plays, $1"; return 0; fi
+    [ $SECONDS -lt $until ] || break
+    sleep 3
+  done
+  cat "$T/kjb-session.txt"
+  fail "KJB does not play, $1"
+}
+# heard: a song for 30 s, then the screen off and on, all in the process KJB was opened as.
+heard() {
+  playing "asked to"
+  sleep 30; playing "30 s later"
+  phone shell input keyevent KEYCODE_SLEEP; sleep 5
+  [ "$(one dumpsys power | grep -o 'mWakefulness=[A-Za-z]*' | sort -u)" != mWakefulness=Awake ] || fail "the screen did not go off"
+  playing "the screen off"
+  phone shell input keyevent KEYCODE_WAKEUP; phone shell wm dismiss-keyguard; sleep 5
+  playing "the screen on again"
+  echo "still the same process, $process"
+}
 
 real_with_data() {
   local why
@@ -88,6 +114,8 @@ new_with_data() {
   fresh "$T/new.apk" "$T/filled"
   start; stays 180
   words
+  phone shell input keyevent KEYCODE_MEDIA_PLAY
+  heard
 }
 new_from_nothing() {
   local why= on
@@ -99,6 +127,9 @@ new_from_nothing() {
   set_up
   [ -z "$why" ] || fail "KJB crashed at \"$on\": $why"
   songs_listed; stays 60
+  # No queue yet, so its icon's "Shuffle all" starts one.
+  one am start -n $app/app.lyrify.ui.MainActivity -a app.lyrify.action.SHUFFLE_ALL
+  heard
   one cat $data/files/datastore/settings.json > "$T/settings-now.json"
   grep -qE '"setupDone": ?true' "$T/settings-now.json" || fail "the set-up is not done"
   words
