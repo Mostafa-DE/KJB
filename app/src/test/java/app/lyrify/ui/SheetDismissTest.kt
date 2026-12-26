@@ -2,6 +2,7 @@ package app.lyrify.ui
 
 import android.net.Uri
 import android.os.Looper
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -192,6 +193,27 @@ class SheetDismissTest {
         asked = false
         compose.settle()
         assertFalse("its window is gone", ShadowDialog.getLatestDialog().isShowing)
+    }
+
+    @Test
+    fun aSheetSwipedAwayAndStillAskedForComesBackWhole() {
+        show { LyrifySheet(onDismiss = {}) { Text("Wren asks to join") } }
+        compose.settle()
+        fun width() = compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        val whole = width()
+        val back = (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", whole * BACK_SCALE, width(), 0.5f)
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.settle()
+        assertFalse(compose.sheetShows("Wren asks to join"))
+        compose.sheetTimeToComeBack()
+        compose.onNodeWithText("Wren asks to join").assertIsDisplayed()
+        assertEquals("come back", whole, width(), 0.5f)
     }
 
     @Test
