@@ -189,17 +189,28 @@ class ViewLayersTest {
         return rested { nav.open(Page.Artist("Wren")) }
     }
 
-    /** A half swipe begun while the artist page, opened from the player that lies there now, still comes in holds it as one from rest does. */
+    /**
+     * A half swipe begun while the artist page, opened from the player that lies there now, still comes in holds it as one
+     * from rest does: the page finishes coming in under the finger, and the player, on its way back, stays under it.
+     */
     private fun assertHeldWholeWhileItComesIn() {
-        rested { nav.open(Page.Artist("Wren")) }
+        val page = rested { nav.open(Page.Artist("Wren")) }
         val held = moving { halfABackSwipe() }.last()
         assertEquals("from rest the page is whole", 255, held.page)
-        // Before it is drawn at all, then on its way.
-        listOf(1, 5, 12).forEach { frames ->
+        rested { giveUp() }
+        rested { letGo() }
+        // The shell has not heard of the page yet: the swipe is the player's, which closes, so nothing is held.
+        moving(1) { nav.open(Page.Artist("Wren")) }
+        assertEquals("begun 1 frame after it was opened", page, moving { halfABackSwipe() }.last())
+        // Before it is drawn at all, on its way, then whole with the player still leaving.
+        listOf(2, 5, 12, 20).forEach { frames ->
             rested { giveUp() }
             rested { letGo() }
             moving(frames) { nav.open(Page.Artist("Wren")) }
-            assertEquals("begun $frames frames after it was opened", held, moving { halfABackSwipe() }.last())
+            val swiped = moving { halfABackSwipe() }
+            assertEquals("begun $frames frames after it was opened", held, swiped.last())
+            assertEquals("begun $frames frames after it was opened, its bar lies over the player", setOf(255), swiped.map { it.onBar }.toSet())
+            assertEquals("begun $frames frames after it was opened, once whole it hides the player's cover", setOf(held.covers), swiped.filter { it.page == 255 }.map { it.covers }.toSet())
         }
     }
 
