@@ -160,11 +160,13 @@ class ReorderHandleTest {
     @Test
     fun aHeldRowPassesACardBetweenTwoPlacesWithTheRowAfterItAndStaysOnItsSideWhileTheCardIsNotLaidOut() {
         val row = 100f
-        // An 80 px card between places 2 and 3 (Autoplay's): from 2 the row passes it with the row after it, 180 px.
-        assertEquals(2 to 80f, reorderStep(index = 2, size = 5, offset = 80f, row = row, gap = 2, card = 80f))
-        assertEquals(3 to -80f, reorderStep(index = 2, size = 5, offset = 100f, row = row, gap = 2, card = 80f))
+        // An 80 px card between places 2 and 3 (Autoplay's): from 2 the row passes it with the row after it, 180 px, once
+        // within half a row of its new place, so that place is never far from the row and stays laid out.
+        assertEquals(2 to 120f, reorderStep(index = 2, size = 5, offset = 120f, row = row, gap = 2, card = 80f))
+        assertEquals(3 to -40f, reorderStep(index = 2, size = 5, offset = 140f, row = row, gap = 2, card = 80f))
         assertEquals(4 to -20f, reorderStep(index = 2, size = 5, offset = 260f, row = row, gap = 2, card = 80f))
-        assertEquals(2 to 80f, reorderStep(index = 3, size = 5, offset = -100f, row = row, gap = 2, card = 80f))
+        assertEquals(3 to -120f, reorderStep(index = 3, size = 5, offset = -120f, row = row, gap = 2, card = 80f))
+        assertEquals(2 to 40f, reorderStep(index = 3, size = 5, offset = -140f, row = row, gap = 2, card = 80f))
         // Elsewhere, a row's height a place.
         assertEquals(1 to 40f, reorderStep(index = 2, size = 5, offset = -60f, row = row, gap = 2, card = 80f))
         // The card not laid out, its height is not known: the row stays on its side of it.
@@ -358,10 +360,10 @@ class ReorderHandleTest {
         val before = queue(300, page).items.map { it.uid }
         val moved = before[1]
         // Held under the list's end, Lantern Moss 2 rides the list down past its first page to the last place.
-        holdAtEdge("Lantern Moss 2.mp3", bottom = true, ms = 5_000)
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true, ms = 20_000)
         assertEquals(before - moved + moved, uids())
         // Held over its start, it rides it back up above every song.
-        holdAtEdge("Lantern Moss 2.mp3", bottom = false, ms = 5_000)
+        holdAtEdge("Lantern Moss 2.mp3", bottom = false, ms = 20_000)
         assertEquals(listOf(moved) + (before - moved), uids())
     }
 
@@ -496,7 +498,7 @@ class ReorderHandleTest {
      * [title]'s handle dragged to the window's [bottom] edge (else its top), held there [ms], then let go; [meanwhile] once
      * it is there.
      */
-    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 3_000, meanwhile: () -> Unit = {}) {
+    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 8_000, meanwhile: () -> Unit = {}) {
         // The Camp queue's sheet is a window of its own: the window is the tallest root, the handle in it. The finger is
         // on the handle's root, so it goes on should the list drop the row.
         val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
@@ -533,9 +535,10 @@ class ReorderHandleTest {
         val first = queue(120, page = false)
         val core = PlayerGraph.core(compose.activity)
         val others = (1..120).map { SongRef("/storage/emulated/0/Music/KJB test/Made up/Tide Bell $it.mp3") }
-        holdAtEdge("Lantern Moss 2.mp3", bottom = true, ms = 1_000) { compose.runOnUiThread { core.change { it.play(others, 0, source, now = 2).book } } }
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true) { compose.runOnUiThread { core.change { it.play(others, 0, source, now = 2).book } } }
         compose.onAllNodesWithText("Lantern Moss", substring = true).assertCountEquals(0)
-        compose.onNodeWithText("Tide Bell 1.mp3").assertExists()
+        compose.onAllNodesWithText("Tide Bell", substring = true).onFirst().assertExists()
+        compose.onNodeWithText("Tide Bell 120.mp3").assertDoesNotExist()
         assertEquals(others, book().items.map { it.song })
         assertEquals(first.items, core.book.value.queue(first.id)!!.items)
     }

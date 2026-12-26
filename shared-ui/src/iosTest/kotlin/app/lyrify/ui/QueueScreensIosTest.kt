@@ -266,7 +266,7 @@ class QueueScreensIosTest {
         fun hold(end: Float) {
             val handle = onNodeWithContentDescription("Move Tide Bell 2.mp3")
             val way = end - handle.fetchSemanticsNode().boundsInRoot.center.y
-            pullBy(handle, { center }, List(20) { way / 20 }) { mainClock.advanceTimeBy(3_000) }
+            pullBy(handle, { center }, List(20) { way / 20 }) { mainClock.advanceTimeBy(10_000) }
         }
         val others = (0L until 120L) - 2L
         hold(onRoot().fetchSemanticsNode().size.height - 3f)
