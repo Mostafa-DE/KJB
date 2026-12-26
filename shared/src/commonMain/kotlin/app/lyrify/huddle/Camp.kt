@@ -3702,15 +3702,17 @@ class Camp(
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
             // A dedication its host added plain (design 2.3) shows as the song by this member, or as another's dedication of it
             // that the add moved, in its next songs, or as the song by this member playing once newly placed (a Camp that ran
-            // out plays it at once, a new entry even of the song it ended on), by no one from a host that lists this member so. Not on a new host's first
-            // state, from before the dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
+            // out plays it at once, a new entry even of the song it ended on). A song by no one is this member's only while the
+            // list does not name them. Not on a new host's first state, from before the dedication went to it, nor a song
+            // playing or queued before, maybe an earlier add of theirs.
             val old = v.real ?: v.state
             val newlyPlaying = state.hash?.takeIf { hash ->
                 old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
             }
+            fun byMe(by: String?) = by == own || by == null && state.members.none { it.self == own }
             fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) } ||
                 v.hostId == friend.id && own != null &&
-                (state.next.any { it.hash == song.hash && (it.by == null || it.by == own || it.dedication != null) } || newlyPlaying == song.hash && (state.by == null || state.by == own))
+                (state.next.any { it.hash == song.hash && (byMe(it.by) || it.dedication != null) } || newlyPlaying == song.hash && byMe(state.by))
             unplaced.removeAll { placed(it.first) }
             letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
@@ -3760,7 +3762,10 @@ class Camp(
         resolve()
     }
 
-    /** A member's reactions and cues to this phone's Camp: they show here, named by who the list says sent them, and go on with the next states. */
+    /**
+     * A member's reactions and cues to this phone's Camp: they show here, named by who the list says sent them, and go on
+     * with the next states. Cues of one it lists as no one are dropped.
+     */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
         val host = link.huddle().self
         val (floats, cues) = lock.withLock {
