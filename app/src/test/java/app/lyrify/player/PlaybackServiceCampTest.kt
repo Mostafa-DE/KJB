@@ -7,6 +7,7 @@ import android.os.SystemClock
 import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.Lyrify
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampLink
@@ -97,6 +98,9 @@ class PlaybackServiceCampTest {
         source = FakeLibrarySource(SongsRead.Songs(listOf(ferry, tin)))
         val library = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings().let { it.copy(playback = it.playback.copy(skipShortClips = false)) }), scope))
         putBack += { LibraryGraph.putRepository(library) }
+        // Autoplay would put a song after a queue's last one.
+        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = false)) } }
+        putBack += { runBlocking { Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) } } }
         camp = HuddleGraph.camp(app)
         val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
         val real = link.get(camp) as CampLink
@@ -201,6 +205,7 @@ class PlaybackServiceCampTest {
         goOn(1_000)
         assertNull("in the Camp: ${story()}", camp.view.value.away)
         assertEquals("their own song plays on: ${story()}", songs.last().path to true, playing() to engine.isPlaying)
+        assertEquals("no song but their own", songs.map { it.path }, core.book.value.current!!.items.map { it.song.path })
     }
 
     private fun hosts() {
