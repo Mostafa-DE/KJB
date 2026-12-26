@@ -4646,8 +4646,8 @@ class Camp(
     /**
      * The song playing on the timeline now and the next one, looked for on this phone once each: the same audio is this
      * phone's copy; one it has as another version is listed ([CampView.duplicates]); one it lacks is asked of the host
-     * (NEED), or the user told the host sends none. An ask or the host's send can be lost: asked again each [NEED_AGAIN_MS]
-     * while it is one of the two and no card of it came ([cardCame]), [NEEDS_MAX] times each host.
+     * (NEED), or the user told the host sends none, while still in that Camp. An ask or the host's send can be lost: asked
+     * again each [NEED_AGAIN_MS] while it is one of the two and no card of it came ([cardCame]), [NEEDS_MAX] times each host.
      */
     private suspend fun resolve() {
         val player = player ?: return
@@ -4659,7 +4659,7 @@ class Camp(
             if (song.hash in _view.value.copies) continue
             // Settled while this phone's own songs are read: no other look asks meanwhile.
             val looking = Asked(settled = true)
-            val before = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = looking } }
+            val (before, began) = lock.withLock { looked[song.hash].also { if (it == null) looked[song.hash] = looking } to stay }
             if (before == null) {
                 var copy: CampCopy? = null
                 try {
@@ -4680,10 +4680,10 @@ class Camp(
             }
             val host = v.hostId ?: continue
             if (!state.autoSend) {
-                // The look can outlast this phone's stay, its host and its rules: said only in the Camp it was for, as it is now.
+                // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
                 if (before == null && files.playableNow(song.hash) == null) lock.withLock {
                     val now = _view.value
-                    if (now.phase in MEMBER && now.campId == v.campId && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
+                    if (now.phase in MEMBER && now.campId == v.campId && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
                 }
                 continue
             }
