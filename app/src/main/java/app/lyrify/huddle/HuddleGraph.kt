@@ -109,10 +109,14 @@ object HuddleGraph {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }
             val app = context.applicationContext
-            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
+            val phone = PhoneFiles(app)
+            val songs = SongFiles(link, server, server, phone, File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
-            filesStart = scope.launch { songs.start() }
+            filesStart = scope.launch {
+                phone.clearCutShort()
+                songs.start()
+            }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.

@@ -1190,6 +1190,10 @@ class SongFiles(
                     FileStep.FAILED
                 }
             }
+        } catch (e: IOException) {
+            // A disk full meanwhile: the next run asks for room first, and says so when there is none.
+            log("song file: its run stopped (${e::class.simpleName})")
+            FileStep.RETRY
         } finally {
             mutex.unlock()
         }
