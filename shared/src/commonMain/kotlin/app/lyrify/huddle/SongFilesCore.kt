@@ -80,7 +80,8 @@ interface FilePhone {
     /**
      * [part] copied into the kjb folder as "<Artist> - <Title>.<ext>": its path; null when not saved.
      * [chosen] hears that path before anything goes there (c5): false, not written down, saves nothing. [at], a path
-     * written down so by a run stopped part way, is taken again while it holds no song: never a second copy, nor an empty one.
+     * written down so by a run stopped part way, is taken again while it holds no song and, on Android, no hidden copy of it is
+     * there: never a second copy, nor an empty one.
      * [moved] hears that path as soon as the copy is there, before the scan (u6): false, not written down, takes it back.
      */
     suspend fun save(part: Path, song: CardSong, ext: String, at: String? = null, chosen: suspend (String) -> Boolean = { true }, moved: suspend (String) -> Boolean = { true }): String?
@@ -534,6 +535,12 @@ class SongFiles(
 
     /** The PUT links `files/create` gave, for the first upload run in this process. */
     private val links = ConcurrentMap<String, List<String>>()
+
+    /**
+     * The songs the book has as saved, a friend's card a Camp holds too ([IncomingFile.card]); null while it cannot be read.
+     * Asked before [start], for what a save cut short left.
+     */
+    suspend fun saved(): List<IncomingFile>? = book()?.incoming?.flatMap { listOfNotNull(it, it.card) }?.filter { it.stage == FileStage.SAVED }
 
     /**
      * Reads the book, ends what expired, deletes parts left over, and starts again the uploads and downloads under way:
@@ -1108,7 +1115,7 @@ class SongFiles(
 
     /**
      * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
-     * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
+     * when the network did not answer or the disk refused; failed for good when it expired, was tampered with, or is not the song its card says.
      */
     suspend fun receive(fileId: String, turn: FileTurn?, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
         // A book that cannot be read now: tried again, never failed for good (Grok review).
@@ -1196,6 +1203,11 @@ class SongFiles(
                     FileStep.FAILED
                 }
             }
+        } catch (e: IOException) {
+            // A disk full meanwhile: the next run asks for room first, and says so when there is none. Any other error of the
+            // disk is tried again too, till the file expires.
+            log("song file: its run stopped (${e::class.simpleName})")
+            FileStep.RETRY
         } finally {
             mutex.unlock()
         }

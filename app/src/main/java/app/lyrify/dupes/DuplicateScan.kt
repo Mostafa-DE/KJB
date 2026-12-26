@@ -48,10 +48,13 @@ class ContentHasher(
         return hash(file) { keys.partial(file.size, it) }?.let { Slice(it, !needsFull(file.size)) }
     }
 
-    /** All of [file]'s audio, or else every byte of it; null when it cannot be read or is not [AudioFile.size] long. */
-    suspend fun full(file: AudioFile): String? {
+    /**
+     * All of [file]'s audio, or else every byte of it; null when it cannot be read or is not [AudioFile.size] long. Its
+     * format goes by [name].
+     */
+    suspend fun full(file: AudioFile, name: String = File(file.path).name): String? {
         val context = currentCoroutineContext()
-        PayloadHash.of(File(file.path).toPath()) { context.ensureActive() }?.let { return keys.audio(it.format, it.sha256) }
+        PayloadHash.of(File(file.path).toPath(), name = name) { context.ensureActive() }?.let { return keys.audio(it.format, it.sha256) }
         return hash(file) { keys.full(file.size, it) }
     }
 
