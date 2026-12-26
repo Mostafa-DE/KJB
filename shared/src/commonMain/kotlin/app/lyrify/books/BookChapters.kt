@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okio.IOException
 import okio.Path
@@ -130,13 +132,17 @@ internal fun quickTimeChapters(file: PayloadFile): QuickTimeRead {
 class QuickTimeRead(val chapters: List<Chapter>, val count: Long, val durationMs: Long?) {
     /** The chapters past [BookState.MAX_CHAPTERS], which are not read. */
     val leftOut: Int get() = (count - BookState.MAX_CHAPTERS).coerceIn(0, Int.MAX_VALUE.toLong()).toInt()
-
-    /**
-     * The longer of the file's own length and the library's ([knownMs]), as either can be short and would leave the last
-     * chapters out; an mvhd over ten times the library's is broken, and left out.
-     */
-    fun lengthMs(knownMs: Long): Long = maxOf(durationMs?.takeIf { knownMs <= 0 || it <= 10 * knownMs } ?: 0, knownMs)
 }
+
+/**
+ * The length a file's chapters are read in: the library's ([knownMs]), as an end marker a little past the audio is no
+ * chapter, and Next would go to it and finish the book. The file's own ([ownMs]) when the library's is unknown or more than
+ * [END_MARKER_MS] short, which would leave the last chapters out; one over ten times the library's is broken.
+ */
+fun chaptersLengthMs(ownMs: Long?, knownMs: Long): Long = ownMs?.takeIf { if (knownMs <= 0) it > 0 else it > knownMs + END_MARKER_MS && it <= 10 * knownMs } ?: knownMs
+
+/** How far past the audio a file may put its end marker. */
+private const val END_MARKER_MS: Long = 10_000
 
 /**
  * An MP4's Nero chapters (`moov/udta/chpl`), as Media3 reads them on Android: after the version, the flags and one byte more,
@@ -415,8 +421,11 @@ private fun chapterText(bytes: ByteArray, cut: Boolean): String {
 /** Line breaks inside a title, read as one space. */
 private val LINE_BREAKS = Regex("[\r\n\u000B\u000C]+")
 
-/** Three Arabic letters in a row, harakat between them: a word, where Western text read in windows-1256 gives stray ones (accented capitals in a row aside). */
-private val ARABIC_WORD = Regex("(?:[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*){3,}")
+/**
+ * Three Arabic letters in a row, harakat between them: a word, where Western text read in windows-1256 gives stray ones
+ * (accented capitals in a row aside). Not a repeated group: Kotlin/Native's may match fewer, and goes a call deeper a letter.
+ */
+private val ARABIC_WORD = Regex("[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[\u0621-\u063A\u0641-\u064A][\u064B-\u0652]*[\u0621-\u063A\u0641-\u064A]")
 
 private fun ByteArray.u16(at: Int): Int = (this[at].toInt() and 0xFF shl 8) or (this[at + 1].toInt() and 0xFF)
 
@@ -486,11 +495,14 @@ private const val LONG_FILE_MS: Long = 3_600_000
 
 /**
  * Keeps the single files' chapters in `books.json`: [ensure] reads a book's when they are not kept for its file as it is
- * now, once at a time, on [scope] ([reader] works off the main thread). A file that cannot be read keeps nothing and is
- * read again at the next [ensure]. Main thread.
+ * now, once at a time and [AT_ONCE] books together, on [scope] ([reader] works off the main thread). A file that cannot be
+ * read keeps what it had and is read again at the next [ensure]. Main thread.
  */
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
+
+    /** The Books tab asks for every book at once: a read's time limit starts with its turn. */
+    private val turns = Semaphore(AT_ONCE)
 
     private val failing = MutableStateFlow<Set<String>>(emptySet())
 
@@ -506,7 +518,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
             try {
                 store.ready.first { it }
                 if (store.state.value.entryOf(book)?.chaptersStamp == stamp) return@launch
-                val read = reader.read(file.path, file.durationMs)
+                val read = turns.withPermit { reader.read(file.path, file.durationMs) }
                 if (read == null) {
                     // Nothing kept: read again the next time it is asked for.
                     log("books: chapters not read")
@@ -520,6 +532,10 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
             }
         }
     }
+
+    private companion object {
+        const val AT_ONCE = 4
+    }
 }
 
 /**
@@ -527,14 +543,14 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * ([quickTimeChapters]), else its Nero chpl ([neroChapters]), else the chapters of the ID3 tag any file may start with, else
  * a FLAC's comments. The chapters Media3Chapters reads on Android, save an Ogg's, which the iPhone does not play, and those
  * of a few ID3v2.4 tags written against the standard: plain frame sizes, or unsynchronised by the tag's flag alone. [fileOf]
- * is the file a song's stored path names now, null when there is none. In the length of [QuickTimeRead.lengthMs].
+ * is the file a song's stored path names now, null when there is none. In the length of [chaptersLengthMs].
  */
 class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(fileOf(path) ?: return@withContext null).use { file ->
                 val mp4 = quickTimeChapters(file)
-                val lengthMs = mp4.lengthMs(durationMs)
+                val lengthMs = chaptersLengthMs(mp4.durationMs, durationMs)
                 val marks = mp4.chapters.ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
                 ReadChapters(if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), lengthMs) else chaptersInOrder(marks, lengthMs), mp4.leftOut)
             }

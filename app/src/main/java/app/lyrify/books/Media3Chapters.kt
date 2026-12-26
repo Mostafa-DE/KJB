@@ -46,15 +46,14 @@ private fun titleOf(mark: Media3Chapter): String? {
  * [ChapterReader] on its own thread: an MP4's QuickTime chapter track ([quickTimeChapters]), else what Media3's
  * MetadataRetriever reads (an MP4's Nero chpl, ID3 CHAP, Ogg comments). An m4b with both has its QuickTime chapters,
  * even when its chpl says otherwise: they are the ones Apple's players show and its tools write, with no 255-byte titles,
- * and a chpl is most often a copy written beside them. In the longer of the file's own length and MediaStore's
- * ([QuickTimeRead.lengthMs]).
+ * and a chpl is most often a copy written beside them. Either kind in the length of [chaptersLengthMs].
  */
 @OptIn(UnstableApi::class)
 class Media3Chapters(private val context: Context, private val log: (String) -> Unit = {}) : ChapterReader {
     override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
             val mp4 = quickTimeChapters(File(path))
-            ReadChapters(if (mp4.chapters.isEmpty()) media3Chapters(path, durationMs) else chaptersInOrder(mp4.chapters, mp4.lengthMs(durationMs)), mp4.leftOut)
+            ReadChapters(if (mp4.chapters.isEmpty()) media3Chapters(path, durationMs) else chaptersInOrder(mp4.chapters, chaptersLengthMs(mp4.durationMs, durationMs)), mp4.leftOut)
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
             null
@@ -67,7 +66,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
         }
     }
 
-    /** The chapters in every track's metadata entries ([chaptersOf]) as Media3's MetadataRetriever reads them, in the longer of the length it reads and [durationMs]. */
+    /** The chapters in every track's metadata entries ([chaptersOf]) as Media3's MetadataRetriever reads them, the length it reads as the file's own. */
     private fun media3Chapters(path: String, durationMs: Long): List<Chapter> =
         MetadataRetriever.Builder(context, MediaItem.fromUri(Uri.fromFile(File(path)))).build().use { retriever ->
             val groups = retriever.retrieveTrackGroups().get(READ_WAIT_S, TimeUnit.SECONDS)
@@ -75,7 +74,7 @@ class Media3Chapters(private val context: Context, private val log: (String) -> 
                 val group = groups[g]
                 (0 until group.length).flatMap { f -> group.getFormat(f).metadata?.let { metadata -> (0 until metadata.length()).map(metadata::get) }.orEmpty() }
             }
-            chaptersOf(entries, (retriever.retrieveDurationUs().get(READ_WAIT_S, TimeUnit.SECONDS) / 1_000).coerceAtLeast(durationMs))
+            chaptersOf(entries, chaptersLengthMs(retriever.retrieveDurationUs().get(READ_WAIT_S, TimeUnit.SECONDS) / 1_000, durationMs))
         }
 
     private companion object {
