@@ -63,6 +63,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -117,6 +118,8 @@ import app.lyrify.sharedui.book_cover
 import app.lyrify.sharedui.open_queue
 import app.lyrify.sharedui.player_cover
 import app.lyrify.sharedui.player_lyrics_chip
+import app.lyrify.sharedui.player_menu_album
+import app.lyrify.sharedui.player_menu_artist
 import app.lyrify.sharedui.player_no_album
 import app.lyrify.sharedui.player_no_artist
 import app.lyrify.sharedui.player_not_on_phone
@@ -385,16 +388,16 @@ private fun FlipChip(modifier: Modifier, enabled: Boolean, onFlip: () -> Unit) {
 }
 
 /**
- * The title, across the player's whole width, centred on up to two lines (fx5, the owner's 4.2 r4 test: Share and Send
- * squeezed it; they are the "⋯" sheet's first tiles, and a Camp's More), then "Artist · Album" as one line of words, cut
- * at its end so the artist comes whole first: each tag opens its page (a tag of several artists asks which first), in the
- * secondary ink and without an underline; a missing tag shows its placeholder ("No artist", "No album") in the quieter
- * ink and does nothing ([metaLine]). A song that is not on the phone says so. In a Camp (4.5, the owner's mockup) the
- * [react] button ends the title's row (laid out at [onTitleRow]), as much room kept at its start, so the title keeps the middle, on one
- * line, and with it the [face] of who added the song starts the row in that room (design 1B); both reach past the row's
- * top and foot, so the row is no taller than the title and the cover keeps its size. A title or line too long for its
- * width is one line that scrolls the way its words read while the player is [onTop], each song from its start; with
- * Reduce motion it ends in dots as above.
+ * The title, across the player's whole width, centred (fx5, the owner's 4.2 r4 test: Share and Send squeezed it; they are
+ * the "⋯" sheet's first tiles, and a Camp's More), then "Artist · Album" as one line of words, the artist first: each tag
+ * opens its page (a tag of several artists asks which first), in the secondary ink and without an underline; a missing
+ * tag shows its placeholder ("No artist", "No album") in the quieter ink and does nothing ([metaLine]). A song that is
+ * not on the phone says so. In a Camp (4.5, the owner's mockup) the [react] button ends the title's row (laid out at
+ * [onTitleRow]), as much room kept at its start, so the title keeps the middle, and with it the [face] of who added the
+ * song starts the row in that room (design 1B); both reach past the row's top and foot, so the row is no taller than the
+ * title and the cover keeps its size. Each is one line, and one too long for its width scrolls the way its words read
+ * while the player is [onTop], each song from its start; with Reduce motion it ends in dots instead, the title on up to
+ * two lines out of a Camp.
  */
 @Composable
 fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react: (@Composable () -> Unit)? = null, face: (@Composable BoxScope.() -> Unit)? = null, onTop: Boolean = true, onTitleRow: (LayoutCoordinates) -> Unit = {}, onChapters: () -> Unit) {
@@ -414,7 +417,7 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
                     title,
                     style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center,
-                    // One line in a Camp, as the mockup draws it: two in the narrower row would shrink the cover (fx10).
+                    // Two lines only with Reduce motion, and not in a Camp, as the mockup draws it: in its narrower row they would shrink the cover (fx10).
                     maxLines = if (react != null || moves) 1 else 2,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
@@ -483,7 +486,9 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
                 if (album != null) withLink(LinkAnnotation.Clickable("album", tapped) { nav.open(Page.Album(album)) }) { append(name) } else withStyle(SpanStyle(color = colors.outline)) { append(name) }
             }
             if (!moves) {
-                Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text)) {
+                    Text(line, style = MetaStyle, textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                }
                 return@ArtistLink
             }
             // basicMarquee moves only the drawing, so a tap would open the name drawn there before: this line moves its
@@ -494,6 +499,8 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
                 var wide by remember { mutableIntStateOf(0) }
                 var at by remember { mutableFloatStateOf(0f) }
                 val gap = (room / 3f).roundToInt()
+                val toArtist = stringResource(Res.string.player_menu_artist)
+                val toAlbum = stringResource(Res.string.player_menu_album)
                 LaunchedEffect(room, wide, scrolls) {
                     at = 0f
                     if (wide <= room || !scrolls) return@LaunchedEffect
@@ -512,18 +519,23 @@ fun TitleAndLinks(ui: PlayerUi, settings: LibrarySettings, book: BookNow?, react
                     }
                 }
                 CompositionLocalProvider(LocalLayoutDirection provides wordsDirection(line.text)) {
-                    // TalkBack has the line here, in the room it shows in, each name opening its page; the moving words say nothing.
+                    // TalkBack has the line here, in the room it shows in, with an action to each name's page (an action is run by its
+                    // label, and a self-titled album has the artist's name); the moving words say nothing.
                     Box(
                         Modifier.padding(horizontal = 4.dp).onSizeChanged { room = it.width }.clipToBounds().clearAndSetSemantics {
                             text = line
-                            customActions = line.getLinkAnnotations(0, line.length).map { link -> CustomAccessibilityAction(line.substring(link.start, link.end)) { (link.item as LinkAnnotation.Clickable).linkInteractionListener?.onClick(link.item); true } }
+                            customActions = line.getLinkAnnotations(0, line.length).map { range ->
+                                val link = range.item as LinkAnnotation.Clickable
+                                CustomAccessibilityAction(if (link.tag == "artist") toArtist else toAlbum) { link.linkInteractionListener?.onClick(link); true }
+                            }
                         },
                     ) {
                         Row(Modifier.wrapContentWidth(Alignment.Start, unbounded = true).offset { IntOffset(-at.roundToInt(), 0) }) {
                             Text(line, style = MetaStyle, maxLines = 1, onTextLayout = { wide = it.size.width })
                             if (wide > room) {
                                 Spacer(Modifier.width(with(density) { gap.toDp() }))
-                                Text(line, style = MetaStyle, maxLines = 1)
+                                // A finger opens its names too; a keyboard has them in the first.
+                                Text(line, style = MetaStyle, maxLines = 1, modifier = Modifier.focusProperties { canFocus = false })
                             }
                         }
                     }

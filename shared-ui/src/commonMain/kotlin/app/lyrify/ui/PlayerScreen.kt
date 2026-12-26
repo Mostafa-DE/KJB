@@ -254,9 +254,9 @@ fun PlayerView(settings: Settings) {
         }
     }
     val queue = remember(scope) { QueueDrag(scope) }
-    // On top: no view over the player and its queue's panel down. Read in the slots that use it, so the queue starting and
-    // ending recomposes those alone.
-    val onTop by remember(nav, queue) { derivedStateOf { nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown } }
+    // On top: no view over the player, its queue's panel down and no Camp's queue. Read in the slots that use it, so
+    // the queue starting and ending recomposes those alone.
+    val onTop by remember(nav, queue) { derivedStateOf { nav.state.views.lastOrNull() == FullScreen.Player && !queue.shown && campSheet != CampSheet.Queue } }
     val reduced = LocalReducedMotion.current
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
