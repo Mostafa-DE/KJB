@@ -520,7 +520,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                 if (store.state.value.entryOf(book)?.chaptersStamp == stamp) return@launch
                 val read = turns.withPermit { reader.read(file.path, file.durationMs) }
                 if (read == null) {
-                    // Nothing kept: read again the next time it is asked for.
+                    // What it had stays: read again the next time it is asked for.
                     log("books: chapters not read")
                     failing.update { it + book.id }
                     return@launch
