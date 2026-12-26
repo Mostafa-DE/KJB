@@ -17,6 +17,7 @@ import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
 import app.lyrify.books.ChapterReader
+import app.lyrify.books.noChapters
 import app.lyrify.data.LedgerEntry
 import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampLog
@@ -116,6 +117,9 @@ interface UiGraph {
 
     /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
     fun readChapters(book: Book)
+
+    /** The books whose file could not be read for its chapters, by id, for the player's "No chapters" ([noChapters]). */
+    val chaptersFailed: StateFlow<Set<String>>
 
     /** Whether a song's file has chapters, for its sheet's Mark as book. */
     val chapterReader: ChapterReader

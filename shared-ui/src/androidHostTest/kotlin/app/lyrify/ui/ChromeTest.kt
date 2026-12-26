@@ -1196,6 +1196,7 @@ class ChromeTest {
         override fun rememberOnRepeatLine(library: Library): String = error("ChromeTest shows no Library")
 
         override fun readChapters(book: Book) = error("ChromeTest shows no Library")
+        override val chaptersFailed get() = error("ChromeTest reads no books")
         override val chapterReader: ChapterReader get() = error("ChromeTest reads no books")
 
         @Composable

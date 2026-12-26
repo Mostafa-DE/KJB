@@ -173,6 +173,12 @@ private val LATIN_SCRIPT = intArrayOf(
 /** ISO-8859-1 for the iPhone's [latin1]. EmbeddedLyricsParityTest holds this and the two below to the JDK's. */
 internal fun decodeLatin1(bytes: ByteArray): String = CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
 
+/** windows-1252, the Western code page of older Windows tools: U+FFFD for the five bytes it leaves out. */
+internal fun decodeWindows1252(bytes: ByteArray): String = decodeLatin1(bytes)
+
+/** windows-1256, their Arabic one. */
+internal fun decodeWindows1256(bytes: ByteArray): String = decodeLatin1(bytes)
+
 /**
  * UTF-16 for the iPhone's [utf16], as java.nio's UTF_16LE and UTF_16BE decode it: a lone low surrogate, a high surrogate
  * with the unit after it, or what is left at the end is one U+FFFD each.

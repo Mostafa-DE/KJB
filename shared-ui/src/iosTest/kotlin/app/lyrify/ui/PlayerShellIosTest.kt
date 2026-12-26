@@ -177,6 +177,7 @@ class PlayerShellIosTest {
             override val player = this@PlayerShellIosTest.player
             override val extras = this@PlayerShellIosTest.player.extras
             override val books = store
+            override val chaptersFailed = MutableStateFlow(emptySet<String>())
             override val playlists = object : PlaylistStore by IosUiGraph.playlists {
                 override val state = MutableStateFlow(PlaylistsState(playlists = lists))
             }
@@ -888,8 +889,8 @@ class PlayerShellIosTest {
         assertEquals(bookSource(book), player.book.value.current?.source)
         assertEquals(420_000L, player.ui.value?.positionMs)
         waitFor(hasContentDescription("Queue") and inPlayer)
-        // The file here has no chapters.
-        for (button in listOf("Shuffle, off", "Repeat off", "Chapters")) onNode(hasContentDescription(button) and inPlayer).assertDoesNotExist()
+        // The file here has no chapters read yet.
+        for (button in listOf("Shuffle, off", "Repeat off", "Chapters", "No chapters")) onNode(hasContentDescription(button) and inPlayer).assertDoesNotExist()
         waitFor(hasText("Quiet Orchard", substring = true) and inPlayer)
     }
 

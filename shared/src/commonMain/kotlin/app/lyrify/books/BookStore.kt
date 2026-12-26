@@ -28,7 +28,8 @@ import kotlinx.coroutines.withContext
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
  * backup and for a book whose files moved. The place is part [place] at its position, the part known by its path
  * ([partPath]) first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a
- * single file's as read, kept while [chaptersStamp] (its size and change time) holds.
+ * single file's as read, kept while [chaptersStamp] (its size and change time) holds, and [chaptersLeftOut] how many more
+ * it has past [BookState.MAX_CHAPTERS].
  */
 data class BookEntry(
     val id: String,
@@ -42,6 +43,7 @@ data class BookEntry(
     val finished: Boolean = false,
     val chapters: List<Chapter>? = null,
     val chaptersStamp: String? = null,
+    val chaptersLeftOut: Int = 0,
 )
 
 /** Everything `books.json` holds: the books by [BookEntry.id] and the user's [marks]. */
@@ -121,7 +123,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
     /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
-    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>): BookState =
+    fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
         change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */

@@ -41,7 +41,7 @@ class FileChaptersTest {
     private suspend fun read(bytes: ByteArray): List<Chapter>? {
         val file = folder / "book"
         FileSystem.SYSTEM.write(file) { write(bytes) }
-        return FileChapters({ it.toPath() }).read(file.toString(), 12_000)
+        return FileChapters({ it.toPath() }).read(file.toString(), 12_000)?.chapters
     }
 
     // The device fixtures (tools/make_book_fixtures.py)
@@ -69,7 +69,7 @@ class FileChaptersTest {
         val file = folder / "moved"
         FileSystem.SYSTEM.write(file) { write(fixture("lantern-qt-only.m4b")) }
         val chapters = FileChapters({ path -> file.takeIf { path == "kjb-docs:/Lantern Tale.m4b" } })
-        assertEquals(three, chapters.read("kjb-docs:/Lantern Tale.m4b", 12_000), "the file the stored path names")
+        assertEquals(three, chapters.read("kjb-docs:/Lantern Tale.m4b", 12_000)?.chapters, "the file the stored path names")
         assertNull(chapters.read("kjb-docs:/gone.m4b", 12_000), "a stored path that names no file")
     }
 
@@ -82,6 +82,29 @@ class FileChaptersTest {
         }
         assertEquals("Xhapter One", read(changed("lantern-chpl-only.m4b"))?.first()?.title)
         assertEquals(three, read(changed("lantern-both.m4b")))
+    }
+
+    /** [bytes] with [value] in 32 bits [at] bytes into its mvhd's body. */
+    private fun withMvhd(bytes: ByteArray, at: Int, value: Int): ByteArray = bytes.copyOf().also { copy ->
+        val mvhd = (0..bytes.size - 4).single { bytes.decodeToString(it, it + 4) == "mvhd" }
+        Buffer().writeInt(value).readByteArray().copyInto(copy, mvhd + 4 + at)
+    }
+
+    @Test
+    fun `chapters are read within the longer of the library's length and the file's own unless that is broken`() = runTest {
+        for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b")) {
+            // The movie in ms: 12 s long, then other lengths.
+            val file = folder / "book"
+            suspend fun starts(movieMs: Int, libraryMs: Long): List<Long>? {
+                FileSystem.SYSTEM.write(file) { write(withMvhd(withMvhd(fixture(name), 12, 1_000), 16, movieMs)) }
+                return FileChapters({ it.toPath() }).read(file.toString(), libraryMs)?.chapters?.map { it.startMs }
+            }
+            assertEquals(listOf(0L, 4_000L, 8_000L), starts(12_000, 6_000), "$name, the library's length short")
+            assertEquals(listOf(0L, 4_000L, 8_000L), starts(1_000, 12_000), "$name, the file's own short")
+            assertEquals(listOf(0L, 4_000L, 8_000L), starts(60_000, 6_000), "$name, ten times the library's")
+            assertEquals(listOf(0L, 4_000L), starts(60_001, 6_000), "$name, broken")
+            assertEquals(listOf(0L, 4_000L), starts(6_000, 0), "$name, a length the library does not know")
+        }
     }
 
     // Nero lists

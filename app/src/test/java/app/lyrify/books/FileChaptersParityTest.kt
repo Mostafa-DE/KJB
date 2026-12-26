@@ -40,7 +40,7 @@ class FileChaptersParityTest {
         val file = File.createTempFile("kjb-chapters", null)
         try {
             file.writeBytes(bytes)
-            return runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000) }
+            return runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000)?.chapters }
         } finally {
             file.delete()
         }
@@ -51,7 +51,7 @@ class FileChaptersParityTest {
         val entries = media3(file.readBytes()).let { found -> (0 until found.length()).map(found::get) }
         val chapters = chaptersOf(entries, 12_000)
         assertEquals(name, 3, chapters.size)
-        assertEquals(name, chapters, runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000) })
+        assertEquals(name, chapters, runBlocking { FileChapters({ it.toPath() }).read(file.path, 12_000)?.chapters })
     }
 
     @Test

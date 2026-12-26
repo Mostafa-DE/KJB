@@ -205,6 +205,8 @@ internal object IosUiGraph : UiGraph {
 
     override fun readChapters(book: Book) = IosBooks.chapters().ensure(book)
 
+    override val chaptersFailed: StateFlow<Set<String>> get() = IosBooks.chapters().failed
+
     override val chapterReader: ChapterReader get() = IosBooks.reader
 
     override val output: StateFlow<OutputKey> get() = IosPlayerGraph.graph.output

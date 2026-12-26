@@ -62,6 +62,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /** The player's sheets on the iPhone (U3d): the sleep timer, the speed, bookmarks, a book's chapters and the toasts the player sends. */
 @OptIn(ExperimentalTestApi::class)
@@ -82,6 +83,7 @@ class PlayerSheetsIosTest {
             override val extras get() = this@PlayerSheetsIosTest.extras
             override val player get() = this@PlayerSheetsIosTest.player
             override val books get() = this@PlayerSheetsIosTest.books
+            override val chaptersFailed = MutableStateFlow(setOf(library.books.single().id))
         }
     }
     private val item = QueueItem(1, SongRef(SONG))
@@ -234,6 +236,30 @@ class PlayerSheetsIosTest {
         waitForIdle()
         assertEquals(listOf("seekTo 600000"), player.taps)
         assertEquals(1, closed)
+    }
+
+    @Test
+    fun aBooksChaptersEndWithHowManyMoreItHas() = runComposeUiTest {
+        books.change { it.withChapters(library.books.single(), "stamp", chapters, leftOut = 1_200) }
+        setContent { CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme { ChapterSheet(reading) {} } } }
+        waitUntil(timeoutMillis = 10_000) { shows("1,200 more chapters not shown") }
+    }
+
+    @Test
+    fun aBookWhoseFileCouldNotBeReadSaysNoChaptersWhereTheyWouldBeAndOnATap() = runComposeUiTest {
+        books.change { it.withChapters(library.books.single(), "stamp", emptyList()) }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
+                LyrifyTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        SecondaryRow(reading, player, onQueue = {}, onLibrary = {}, book = rememberBookNow(reading))
+                        ToastSlot(Modifier.align(Alignment.BottomCenter))
+                    }
+                }
+            }
+        }
+        onNodeWithContentDescription("No chapters").performClick()
+        waitUntil(timeoutMillis = 10_000) { shows("No chapters") }
     }
 
     @Test

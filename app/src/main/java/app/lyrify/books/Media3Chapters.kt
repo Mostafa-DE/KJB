@@ -50,10 +50,10 @@ private fun titleOf(mark: Media3Chapter): String? {
  */
 @OptIn(UnstableApi::class)
 class Media3Chapters(private val context: Context, private val log: (String) -> Unit = {}) : ChapterReader {
-    override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
+    override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
-            val quickTime = quickTimeChapters(File(path))
-            if (quickTime.isEmpty()) chaptersOf(media3Entries(path), durationMs) else chaptersInOrder(quickTime, durationMs)
+            val quickTime = quickTimeChapters(File(path)).chapters
+            ReadChapters(if (quickTime.isEmpty()) chaptersOf(media3Entries(path), durationMs) else chaptersInOrder(quickTime, durationMs))
         } catch (e: ExecutionException) {
             log("books: chapters not read (${(e.cause ?: e).javaClass.simpleName})")
             null

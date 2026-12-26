@@ -374,9 +374,12 @@ class PlayerExtrasRowTest {
         compose.waitForIdle()
     }
 
-    /** The real player on the first of a book's three chapters, which its file does not name, for [check]. */
-    private fun book(check: (Song) -> Unit) {
-        val part = song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000)
+    /** The real player at the start of a book that is one file, [part], with what books.json [keeps] of it (three chapters its file does not name), for [check]. */
+    private fun book(
+        part: Song = song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000),
+        keeps: BookState.(Book) -> BookState = { withChapters(it, chaptersStamp(part), listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))) },
+        check: (Song) -> Unit,
+    ) {
         val book = Library.of(listOf(part), Settings()).books.single()
         val books = BooksGraph.store(compose.activity)
         compose.waitUntil(30_000) {
@@ -385,7 +388,7 @@ class PlayerExtrasRowTest {
         }
         val before = books.state.value
         try {
-            compose.runOnUiThread { books.change { it.withChapters(book, chaptersStamp(part), listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))) } }
+            compose.runOnUiThread { books.change { it.keeps(book) } }
             player(listOf(part), part) { QueueBook().play(listOf(part.ref), 0, bookSource(book), now = 1).book }
             check(part)
         } finally {
@@ -397,6 +400,49 @@ class PlayerExtrasRowTest {
     fun aBookSaysTheChapterPlayingAndWhichOfHowManyItIs() = book {
         compose.onNodeWithText("Chapter 1").assertExists()
         compose.onNodeWithText("Chapter 1 of 3").assertExists()
+    }
+
+    @Test
+    fun aLongBookReadWithoutChaptersSaysSoWhereChaptersWouldBeAndOnATap() {
+        val night = song("Audiobooks/Long Night.m4b", title = "Long Night", durationMs = 18_000_000)
+        book(night, { withChapters(it, chaptersStamp(night), emptyList()) }) {
+            compose.onAllNodesWithContentDescription(sharedWords("books_chapters")).assertCountEquals(0)
+            compose.onAllNodesWithContentDescription("No chapters").assertCountEquals(1)
+            compose.onNodeWithContentDescription("No chapters").performClick()
+            compose.waitUntil(10_000) { toasts.current?.toast?.text == "No chapters" }
+        }
+    }
+
+    @Test
+    fun aBookSaysNoChaptersOnceItsFileCouldNotBeReadAndNothingBefore() {
+        val orchard = song("Audiobooks/Quiet Orchard.m4b", title = "Quiet Orchard", durationMs = 900_000)
+        book(orchard, { this }) {
+            compose.onAllNodesWithContentDescription("No chapters").assertCountEquals(0)
+            // There is no such file.
+            compose.runOnUiThread { BooksGraph.chapters(compose.activity).ensure(Library.of(listOf(orchard), Settings()).books.single()) }
+            compose.waitUntil("the player says No chapters", 10_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                compose.onAllNodesWithContentDescription("No chapters").fetchSemanticsNodes().isNotEmpty()
+            }
+        }
+    }
+
+    @Test
+    fun theChaptersSheetEndsWithHowManyMoreTheBookHas() {
+        val tide = song("Audiobooks/Low Tide.m4b", title = "Low Tide", durationMs = 900_000)
+        fun BookState.keeping(leftOut: Int) = withChapters(Library.of(listOf(tide), Settings()).books.single(), chaptersStamp(tide), listOf(Chapter(0, 900_000, "Harbour Lights")), leftOut)
+        book(tide, { keeping(1_200) }) {
+            compose.onNodeWithContentDescription(sharedWords("books_chapters")).performClick()
+            compose.waitForIdle()
+            compose.onNodeWithText(sharedWords("books_chapters")).assertExists()
+            compose.onNodeWithText("1,200 more chapters not shown").assertExists()
+            compose.runOnUiThread { BooksGraph.store(compose.activity).change { it.keeping(1) } }
+            compose.waitForIdle()
+            compose.onNodeWithText("1 more chapter not shown").assertExists()
+            compose.runOnUiThread { BooksGraph.store(compose.activity).change { it.keeping(0) } }
+            compose.waitForIdle()
+            compose.onNodeWithText("not shown", substring = true).assertDoesNotExist()
+        }
     }
 
     @Test

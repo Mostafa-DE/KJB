@@ -9,6 +9,9 @@ import app.lyrify.utf16
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -96,9 +99,9 @@ fun chaptersInOrder(marks: List<Chapter>, durationMs: Long): List<Chapter> {
  * [BookState.MAX_CHAPTERS] samples and [Mp4Boxes.MAX_BOXES] box headers, every table read only as far as its box and
  * those samples, nothing past the file's end. The [file] is only read.
  */
-internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
+internal fun quickTimeChapters(file: PayloadFile): QuickTimeRead {
     val boxes = Mp4Boxes(file)
-    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return emptyList()
+    val moov = boxes.children(0, file.size()).firstOrNull { it.type == MOOV } ?: return QuickTimeRead(emptyList(), 0, null)
     val tracks = boxes.children(moov).filter { it.type == TRAK }.map { trak ->
         val inside = boxes.children(trak)
         val chapters = inside.firstOrNull { it.type == TREF }?.let(boxes::children)?.firstOrNull { it.type == CHAP }?.let(boxes::trackIds).orEmpty()
@@ -107,12 +110,19 @@ internal fun quickTimeChapters(file: PayloadFile): List<Chapter> {
     }
     // The audio track's references first: they name the book's chapters. Another track's chap box (a subtitle track's,
     // naming itself, say) is tried only after them, as Media3 takes one from any track.
-    return tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
+    val chapters = tracks.sortedByDescending { it.sound }.flatMap { it.chapters }.distinct().asSequence()
         .mapNotNull { id -> tracks.firstOrNull { it.id == id }?.media }
         .map(boxes::chapterTrack)
         .firstOrNull { it.isNotEmpty() }
         .orEmpty()
+    return QuickTimeRead(chapters, 0, null)
 }
+
+/**
+ * What [quickTimeChapters] reads in an MP4: its chapter track's first [chapters], how many samples that track holds in all
+ * ([count]), and the movie's length ([durationMs], null when its `mvhd` says none).
+ */
+class QuickTimeRead(val chapters: List<Chapter>, val count: Long, val durationMs: Long?)
 
 /**
  * An MP4's Nero chapters (`moov/udta/chpl`), as Media3 reads them on Android: after the version, the flags and one byte more,
@@ -381,11 +391,21 @@ private val SOUN = fourcc("soun")
 /** What makes a single file's kept chapters still its own: its size and change time ([BookEntry.chaptersStamp]). */
 fun chaptersStamp(song: Song): String = "${song.sizeBytes}:${song.modifiedAt ?: 0}"
 
+/** A file's chapters as read, and how many more the file holds past those ([leftOut]: a QuickTime track is read only to [BookState.MAX_CHAPTERS]). */
+data class ReadChapters(val chapters: List<Chapter>, val leftOut: Int = 0)
+
 /** Reads a file's chapters: Media3Chapters on Android, [FileChapters] on the iPhone, made up in tests. */
 fun interface ChapterReader {
     /** The chapters of the file at [path], [durationMs] long; null when it could not be read. */
-    suspend fun read(path: String, durationMs: Long): List<Chapter>?
+    suspend fun read(path: String, durationMs: Long): ReadChapters?
 }
+
+/**
+ * Whether the player says [book] has no chapters: a single file without any kept, whose chapters could not be read
+ * ([failed]: [BookChapters.failed]), or were read and none found in a file over an hour, where a book is expected to
+ * have some. Not while they are still to be read.
+ */
+fun noChapters(book: Book, state: BookState, failed: Set<String>): Boolean = false
 
 /**
  * Keeps the single files' chapters in `books.json`: [ensure] reads a book's when they are not kept for its file as it is
@@ -394,6 +414,11 @@ fun interface ChapterReader {
  */
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
+
+    private val failing = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The books whose file could not be read at the last try, until one works ([noChapters]). */
+    val failed: StateFlow<Set<String>> = failing.asStateFlow()
 
     fun ensure(book: Book) {
         if (book.kind != BookKind.SINGLE) return
@@ -410,7 +435,7 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
                     log("books: chapters not read")
                     return@launch
                 }
-                store.change { it.withChapters(book, stamp, read) }
+                store.change { it.withChapters(book, stamp, read.chapters, read.leftOut) }
             } finally {
                 reading.remove(book.id)
             }
@@ -426,11 +451,11 @@ class BookChapters(private val store: BookStore, private val reader: ChapterRead
  * is the file a song's stored path names now, null when there is none.
  */
 class FileChapters(private val fileOf: (String) -> Path?, private val log: (String) -> Unit = {}) : ChapterReader {
-    override suspend fun read(path: String, durationMs: Long): List<Chapter>? = withContext(Dispatchers.IO) {
+    override suspend fun read(path: String, durationMs: Long): ReadChapters? = withContext(Dispatchers.IO) {
         try {
             PayloadHash.handle(fileOf(path) ?: return@withContext null).use { file ->
-                val marks = quickTimeChapters(file).ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
-                if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs)
+                val marks = quickTimeChapters(file).chapters.ifEmpty { neroChapters(file) }.ifEmpty { EmbeddedLyrics.id3Chapters(file) }
+                ReadChapters(if (marks.isEmpty()) oggChapters(EmbeddedLyrics.flacComments(file), durationMs) else chaptersInOrder(marks, durationMs))
             }
         } catch (e: IOException) {
             log("books: chapters not read (${e::class.simpleName})")

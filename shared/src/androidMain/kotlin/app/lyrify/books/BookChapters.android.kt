@@ -7,4 +7,4 @@ import java.io.IOException
 
 /** [quickTimeChapters] of [file], opened as it is named, as EmbeddedLyrics.android.kt opens a song. Blocking. */
 @Throws(IOException::class)
-fun quickTimeChapters(file: File): List<Chapter> = channel(file).use { quickTimeChapters(it) }
+fun quickTimeChapters(file: File): QuickTimeRead = channel(file).use { quickTimeChapters(it) }
