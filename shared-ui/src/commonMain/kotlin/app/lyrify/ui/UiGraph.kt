@@ -115,7 +115,7 @@ interface UiGraph {
     /** The books: the Books tab, and the speed and the chapter of the one playing ([rememberBookSpeed], [rememberBookNow]). */
     val books: BookStore
 
-    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab. */
+    /** Reads [book]'s chapters into [books] when it is a single file whose own are not kept yet; asked by the Books tab, as the player asks for the one playing itself. */
     fun readChapters(book: Book)
 
     /** The books whose file could not be read for its chapters, by id, for the player's "No chapters" ([noChapters]). */

@@ -27,6 +27,17 @@ class QuickTimeChaptersTest {
     /** Each chapter as (start ms, end ms, title). */
     private fun marks(chapters: List<Chapter>): List<Triple<Long, Long, String?>> = chapters.map { Triple(it.startMs, it.endMs, it.title) }
 
+    /** What the iPhone's reader gives for [bytes] as a file, read off the test's thread as in the app. */
+    private suspend fun readAsFile(bytes: ByteArray, durationMs: Long): ReadChapters? {
+        val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-chapters-${Random.nextLong().toULong()}"
+        try {
+            FileSystem.SYSTEM.write(file) { write(bytes) }
+            return FileChapters({ it.toPath() }).read(file.toString(), durationMs)
+        } finally {
+            FileSystem.SYSTEM.delete(file)
+        }
+    }
+
     private fun fixture(name: String): ByteArray = FileSystem.SYSTEM.read(bookFixtures() / name) { readByteArray() }
 
     private val three = listOf(Chapter(0, 4_000, "Chapter One"), Chapter(4_000, 8_000, "Chapter Two"), Chapter(8_000, 12_000, "Chapter Three"))
@@ -155,14 +166,8 @@ class QuickTimeChaptersTest {
     @Test
     fun `the iPhone's reader says how many chapters of a file it left out`() = runTest {
         val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
-        val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-chapters-${Random.nextLong().toULong()}"
-        try {
-            FileSystem.SYSTEM.write(file) { write(book(many, ticks = List(many.size) { TIMESCALE })) }
-            val read = FileChapters({ it.toPath() }).read(file.toString(), many.size * 1_000L)
-            assertEquals(BookState.MAX_CHAPTERS to 50, read?.let { it.chapters.size to it.leftOut })
-        } finally {
-            FileSystem.SYSTEM.delete(file)
-        }
+        val read = readAsFile(book(many, ticks = List(many.size) { TIMESCALE }), many.size * 1_000L)
+        assertEquals(BookState.MAX_CHAPTERS to 50, read?.let { it.chapters.size to it.leftOut })
     }
 
     @Test
@@ -198,8 +203,8 @@ class QuickTimeChaptersTest {
     }
 
     @Test
-    fun `a title of Arabic letters alone is read however long it is`() {
-        assertEquals("م".repeat(1_024), read(book(listOf(text(ByteArray(1_024) { 0xE3.toByte() })))).single().title)
+    fun `a title of Arabic letters alone is read however long it is`() = runTest {
+        assertEquals("م".repeat(1_024), readAsFile(book(listOf(text(ByteArray(1_024) { 0xE3.toByte() }))), 4_000)?.chapters?.single()?.title)
     }
 
     // This records a known limit, not the wanted result: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.
@@ -470,7 +475,7 @@ private fun book(
 }
 
 /** Writes [value] as 32 bits [at] bytes into the body of the first (or [last]) box of [type] in [bytes]. */
-private fun patch(bytes: ByteArray, type: String, at: Int, value: Long, last: Boolean = false) {
+internal fun patch(bytes: ByteArray, type: String, at: Int, value: Long, last: Boolean = false) {
     val found = find(bytes, type, last)
     u32(value).copyInto(bytes, found + 4 + at)
 }

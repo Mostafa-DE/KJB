@@ -38,17 +38,19 @@ class FileChaptersTest {
 
     private fun fixture(name: String): ByteArray = FileSystem.SYSTEM.read(bookFixtures() / name) { readByteArray() }
 
-    private suspend fun read(bytes: ByteArray): List<Chapter>? {
+    private suspend fun readAll(bytes: ByteArray): ReadChapters? {
         val file = folder / "book"
         FileSystem.SYSTEM.write(file) { write(bytes) }
-        return FileChapters({ it.toPath() }).read(file.toString(), 12_000)?.chapters
+        return FileChapters({ it.toPath() }).read(file.toString(), 12_000)
     }
+
+    private suspend fun read(bytes: ByteArray): List<Chapter>? = readAll(bytes)?.chapters
 
     // The device fixtures (tools/make_book_fixtures.py)
 
     @Test
     fun `an m4b's chapters are read with their start times`() = runTest {
-        for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b", "lantern-both.m4b")) assertEquals(three, read(fixture(name)), name)
+        for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b", "lantern-both.m4b")) assertEquals(ReadChapters(three, leftOut = 0), readAll(fixture(name)), name)
     }
 
     @Test

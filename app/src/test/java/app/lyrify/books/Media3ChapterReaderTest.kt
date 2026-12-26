@@ -45,6 +45,14 @@ class Media3ChapterReaderTest {
     }
 
     @Test
+    fun `a length Media3 reads that is over ten times MediaStore's is not the book's length`() = runTest {
+        for (name in listOf("lantern-chpl-only.m4b", "lantern-chap.mp3", "lantern-chapters.ogg", "lantern-chapters.opus")) {
+            val file = File("src/androidTest/assets/books/$name")
+            assertEquals(name, listOf(listOf(0L, 4_000L, 8_000L), listOf(0L)), listOf(1_500L, 1_100L).map { length -> read(file, length)?.map { it.startMs } })
+        }
+    }
+
+    @Test
     fun `an end marker a second past MediaStore's length is left out`() = runTest {
         for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b")) {
             assertEquals(name, listOf(0L to 4_000L, 4_000L to 7_000L), read(File("src/androidTest/assets/books/$name"), 7_000)?.map { it.startMs to it.endMs })

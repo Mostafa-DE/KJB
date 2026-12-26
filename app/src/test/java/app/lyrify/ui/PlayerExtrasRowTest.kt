@@ -447,7 +447,10 @@ class PlayerExtrasRowTest {
 
     private fun shown(label: String): Boolean = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
 
-    /** The player open on a book nothing is kept of, whose chapters arrive, after a read that fails if [failsFirst]: Chapters takes its place, and the row's other buttons still work. */
+    /**
+     * The player open on a book nothing is kept of, whose chapters arrive, after a read that fails if [failsFirst]: the second
+     * row is drawn again with Chapters, and its other buttons still work. Where the row reads its states isn't told apart here.
+     */
     private fun chaptersArrive(failsFirst: Boolean) {
         val reads = Channel<ReadChapters?>(1)
         lateinit var nav: Navigator
@@ -479,10 +482,10 @@ class PlayerExtrasRowTest {
     }
 
     @Test
-    fun chaptersThatArriveWhileThePlayerIsOpenTakeTheirPlaceAndTheRowsOtherButtonsStillWork() = chaptersArrive(failsFirst = false)
+    fun theSecondRowIsDrawnAgainWithChaptersThatArriveAndItsOtherButtonsStillWork() = chaptersArrive(failsFirst = false)
 
     @Test
-    fun chaptersReadAfterAFailedReadTakeThePlaceOfNoChaptersAndTheRowsOtherButtonsStillWork() = chaptersArrive(failsFirst = true)
+    fun theSecondRowIsDrawnAgainWithChaptersReadAfterAFailedReadAndItsOtherButtonsStillWork() = chaptersArrive(failsFirst = true)
 
     @Test
     fun theChaptersSheetEndsWithHowManyMoreTheBookHas() {

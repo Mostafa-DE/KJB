@@ -599,8 +599,9 @@ enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, 
 /**
  * The second row, left to right (3.1, the user's: the heart in the middle, Library where the sleep timer was, which
  * moved to the "⋯"): Shuffle, Queue, the heart, Library and Repeat. A [book] never shuffles or repeats: Chapters takes
- * Shuffle's place when it has [chapters], and room is kept for what it lacks. Nor does the live Camp's queue ([camp]),
- * which keeps the Camp's order and plays as Repeat off: room is kept for both.
+ * Shuffle's place when it has [chapters], and room is kept for what it lacks (for Chapters, [SecondaryRow] may say
+ * "No chapters" there). Nor does the live Camp's queue ([camp]), which keeps the Camp's order and plays as Repeat off:
+ * room is kept for both.
  */
 @HiddenFromObjC
 fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<PlayerButton> = listOf(

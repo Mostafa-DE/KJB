@@ -269,7 +269,7 @@ class BookStateTest {
         assertEquals(312, state.entryOf(single)?.chaptersLeftOut)
         val text = BooksJson.encode(state)
         assertEquals(state, BooksJson.decode(text))
-        assertEquals(listOf(0, 100_000, 0), listOf("-312", "100000", "100001").map { BooksJson.decode(text.replace("312", it))?.entryOf(single)?.chaptersLeftOut })
+        assertEquals(listOf(0, 100_000, 0), listOf("-312", "100000", "100001").map { BooksJson.decode(text.replace("\"chaptersLeftOut\":312", "\"chaptersLeftOut\":$it"))?.entryOf(single)?.chaptersLeftOut })
     }
 
     @Test

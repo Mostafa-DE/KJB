@@ -4,7 +4,11 @@ package app.lyrify.library
 
 import app.lyrify.NormalForm
 import app.lyrify.books.BookMarks
+import app.lyrify.books.FileChapters
 import app.lyrify.books.IosBooks
+import app.lyrify.books.bookFixtures
+import app.lyrify.books.patch
+import app.lyrify.books.quickTimeChapters
 import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.lyrics.LyricsTagFixtures
@@ -23,6 +27,7 @@ import app.lyrify.player.fixture
 import app.lyrify.player.mainUntil
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
+import app.lyrify.tags.PayloadHash
 import app.lyrify.tags.TagFixtures
 import kotlinx.atomicfu.locks.SynchronizedObject
 import kotlinx.atomicfu.locks.synchronized
@@ -42,6 +47,7 @@ import okio.Buffer
 import okio.ByteString.Companion.toByteString
 import okio.FileSystem
 import okio.Path
+import okio.use
 import platform.AVFoundation.AVAssetResourceLoader
 import platform.AVFoundation.AVAssetResourceLoaderDelegateProtocol
 import platform.AVFoundation.AVAssetResourceLoadingRequest
@@ -351,6 +357,30 @@ class LibraryGraphIosTest {
         val genre = item("gnre", 0, byteArrayOf(0, 18)) + item("©wrt", 1, "x".repeat(136).encodeToByteArray())
         assertEquals(186, genre.size)
         assertTags("Northbound Tide, Mira Solen, Glass Harbour Sessions, Mira Solen, 5, null, 2021, Rock", write("genre.m4a", m4a.copyOf(m4a.size - genre.size) + genre))
+    }
+
+    /**
+     * Whether AVFoundation's length goes past the audio, to the end of a longer chapter track, isn't known here: it is printed,
+     * and only what holds either way is asserted, that a chapter starts within the length the library gives.
+     */
+    @Test
+    fun `a book's chapters start within its length in the library also when its chapter track is longer than its audio`() = runBlocking {
+        val book = bytes(bookFixtures() / "lantern-qt-only.m4b")
+        write("as-long.m4b", book)
+        // Its audio, the first track, cut to 7 s of 22,050 samples in each box that says how long it is: its last chapter, at 8 s, starts after it. The movie is 12 s, as its chapters are.
+        val cut = listOf("tkhd" to 20 to 154_350L, "elst" to 8 to 154_350L, "mdhd" to 16 to 155_374L, "stts" to 8 to 151L, "stts" to 20 to 750L, "stsz" to 8 to 152L, "stsc" to 12 to 152L, "sbgp" to 12 to 152L)
+        write("cut-audio.m4b", book.copyOf().also { bytes -> cut.forEach { (box, value) -> patch(bytes, box.first, box.second, value) } })
+        val listed = songs(AvTagReader())
+        assertEquals(2, listed.size)
+        for (song in listed) {
+            val file = folder / song.fileName
+            val movieMs = PayloadHash.handle(file).use { quickTimeChapters(it).durationMs }
+            val starts = FileChapters({ file }).read(song.path, song.durationMs)?.chapters?.map { it.startMs }
+            println("chapters: ${song.fileName}: AVFoundation's length ${song.durationMs} ms, the movie's $movieMs ms, chapters at $starts")
+            assertEquals(12_000L, movieMs, song.fileName)
+            assertTrue(song.durationMs > 0, "${song.fileName} has a length")
+            assertEquals(listOf(0L, 4_000L, 8_000L).filter { it < song.durationMs }, starts, "${song.fileName}, ${song.durationMs} ms")
+        }
     }
 
     @Test

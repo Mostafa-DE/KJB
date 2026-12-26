@@ -501,7 +501,7 @@ private const val LONG_FILE_MS: Long = 3_600_000
 class BookChapters(private val store: BookStore, private val reader: ChapterReader, private val scope: CoroutineScope, private val log: (String) -> Unit = {}) {
     private val reading = HashSet<String>()
 
-    /** The Books tab asks for every book at once: a read's time limit starts with its turn. */
+    /** The Books tab asks for every book at once. Android's reader has a time limit, which starts with the read's turn. */
     private val turns = Semaphore(AT_ONCE)
 
     private val failing = MutableStateFlow<Set<String>>(emptySet())
