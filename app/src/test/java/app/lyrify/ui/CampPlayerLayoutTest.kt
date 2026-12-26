@@ -5602,7 +5602,8 @@ class CampPlayerLayoutTest {
     @Test
     fun aFriendAskingToJoinTheAppsCampShowsItsNotificationTillKjbIsOpenedOrTheyAreAnswered() {
         val activity = compose.activity
-        val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        val notifications = shadowOf(manager)
         val words = sharedWords("camp_notice_knock")
         fun asks() = notifications.allNotifications.filter { it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == words }
         val part = object : CampPlayer by NotedPlayer() {
@@ -5622,7 +5623,8 @@ class CampPlayerLayoutTest {
             starts()
             knocks(1)
             val shown = asks().single()
-            assertEquals(HuddlePush.CAMP.id, shown.channelId)
+            assertEquals("the channel a phone may have since v4.2", "huddle_camp", shown.channelId)
+            assertEquals("its name in the phone's settings", "Camps", manager.getNotificationChannel("huddle_camp").name)
             assertEquals(activity.getString(R.string.app_name), shown.extras.getString(Notification.EXTRA_TITLE))
             assertEquals("gone by itself with the ask's minute", Camp.ASK_JOIN_MS, shown.timeoutAfter)
             assertEquals("no name on it", emptyList<String>(), shown.extras.keySet().filter { "Kit" in shown.extras.get(it).toString() })
@@ -5634,9 +5636,20 @@ class CampPlayerLayoutTest {
             compose.waitUntil("the Camp ended, the ask goes", 10_000) { asks().isEmpty() }
             starts()
             knocks(3)
+            val up = manager.activeNotifications.single { it.notification.channelId == HuddlePush.CAMP.id }
             val front = AndroidUiGraph(activity, activity.resources, toasts).huddleInFront()
-            assertEquals("KJB opened", 0, asks().size)
-            runBlocking { front.cancelAndJoin() }
+            try {
+                assertEquals("KJB opened", 0, asks().size)
+                // KJB makes its channels again with each notification, so one still deleted at the end says none was shown.
+                manager.deleteNotificationChannel(HuddlePush.CAMP.id)
+            } finally {
+                runBlocking { front.cancelAndJoin() }
+            }
+            // Put up by the test: once Kit's answer takes it away, the app has nothing older left to show.
+            manager.notify(up.id, up.notification)
+            runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
+            compose.waitUntil("Kit answered after KJB was left", 10_000) { asks().isEmpty() }
+            assertTrue("KJB left, the ask seen there isn't shown again", notifications.isChannelDeleted(HuddlePush.CAMP.id))
         }
     }
 

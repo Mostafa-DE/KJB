@@ -299,8 +299,9 @@ interface UiGraph {
     val unmetered: StateFlow<Boolean>
 
     /**
-     * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards and invites show in KJB,
-     * not as notifications, until the job is cancelled. Does nothing on the iPhone, whose Huddle graph follows the front itself.
+     * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards, invites and asks to join
+     * your Camp show in KJB, not as notifications, until the job is cancelled. Does nothing on the iPhone, whose Huddle graph
+     * follows the front itself.
      */
     fun huddleInFront(): Job
 

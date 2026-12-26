@@ -74,7 +74,8 @@ interface PushNotices {
  * KJB then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
  * Huddle ([received]).
  *
- * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
+ * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it, and the Camp's sheet asks for a friend who
+ *   wants to join. A Camp's end takes its invite away always.
  * - Which messages bring one is [noticeOf]'s; the song files ([SongFiles]) are plugged before this part, so [asks] has a WANT's.
  * - A friend asking to join this phone's own Camp needs no wake-up, as the host's KJB runs then: [knocks] shows it.
  * - The address friends' KJB wakes this phone at is [address]'s.

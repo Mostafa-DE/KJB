@@ -41,9 +41,9 @@ class HuddlePushTest {
 
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
-     * come back once made, as Google's does; [stuck]: a minute, cancelled or not; [failDeletes]: that many deletes fail first (no network); [offline]: no
-     * address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's onNewToken, called a second
-     * after a new address is made, as Firebase calls it once a deleted one is made again.
+     * come back once made, as Google's does; [stuck]: a minute, cancelled or not; [failDeletes]: that many deletes fail
+     * first (no network); [offline]: no address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's
+     * onNewToken, called a second after a new address is made, as Firebase calls it once a deleted one is made again.
      */
     private class FakeTokens : PushTokens {
         var made = 0
@@ -323,7 +323,7 @@ class HuddlePushTest {
     }
 
     @Test
-    fun `Huddle's three channels, Camp invites alert, songs from friends as usual, transfers quietly`() {
+    fun `Huddle's three channels, Camps alert, songs from friends as usual, transfers quietly`() {
         assertEquals(
             listOf("huddle_camp" to NotificationManager.IMPORTANCE_HIGH, "huddle_songs" to NotificationManager.IMPORTANCE_DEFAULT, "huddle_transfers" to NotificationManager.IMPORTANCE_LOW),
             HuddlePush.CHANNELS.map { it.id to it.importance },
