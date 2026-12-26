@@ -2415,6 +2415,35 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersPickerSaysItsHostOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrasesTillTheHostUpdates() {
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL - 1)
+        val line = sharedWords("camp_host_old_social", "Kit")
+        assertEquals("Kit needs a KJB update for hearts and phrases", line)
+        fun host(friend: Friend) {
+            runBlocking { assertTrue(storage.change { it.copy(friends = listOf(friend)) }) }
+            compose.waitForIdleAnyTime()
+        }
+        try {
+            host(kit)
+            player()
+            camp(member)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_react"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
+            compose.onNodeWithText(line).assertExists()
+            compose.onNodeWithText(sharedWords("camp_celebrate")).assertDoesNotExist()
+            // The host updates mid-Camp: the player's own campSocial turns the hearts and phrases on.
+            host(kit.copy(level = Messages.SOCIAL_LEVEL))
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(sharedWords("camp_celebrate")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(line).assertDoesNotExist()
+        } finally {
+            runBlocking { storage.change { before } }
+        }
+    }
+
+    @Test
     fun aTouchAnywhereOnThePickerIsThePickersNothingUnderItIsTapped() {
         // rp1 (4.4): the picker opens over the title and the artist, all three rows over the seek bar too. A finger between
         // its round emoji or on its rim is the picker's, never the title's, a link's or the seek bar's under it.

@@ -319,6 +319,26 @@ class CampScreenTest {
     }
 
     @Test
+    fun aReactionFromAMemberWhoIsNotYourFriendShowsTheirFaceByTheNameTheCampGivesThem() {
+        val stranger = me.copy(friends = me.friends.filterNot { it.name == "auk" })
+        val view = member(state = state(members = listOf(CampMember("Auk", CampMemberState.LISTENING, "s-auk"), CampMember("Wren", CampMemberState.LISTENING, "s-wren"))))
+        val auk = campReactor(view, stranger, "s-auk")!!
+        assertEquals(campFaces(view, stranger)[1], auk)
+        assertEquals("Auk", auk.name)
+        assertEquals("s-auk", auk.key, "keyed by who they are, with no photo of theirs")
+        assertFalse(auk.you)
+    }
+
+    @Test
+    fun onTheHostsPhoneAMemberOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrasesAndOnAMembersPhoneNoOneDoes() {
+        val old = me.copy(friends = me.friends.map { if (it.name == "auk") it.copy(level = Messages.SOCIAL_LEVEL - 1) else if (it.name == "kit") it.copy(level = Messages.SOCIAL_LEVEL) else it })
+        // Pip is no friend of the host's, so what their KJB reads is not known: nothing is said of it.
+        val members = state(members = listOf(CampMember("kit", CampMemberState.LISTENING, "s-kit"), CampMember("auk", CampMemberState.LISTENING, "s-auk"), CampMember("Pip", CampMemberState.LISTENING, "s-pip")))
+        assertEquals(listOf(false, false, true, false), campFaces(host(members), old).map { it.oldSocial }, "Kit on 4.5 has them, Auk one before does not")
+        assertTrue(campFaces(member(state = members), old).none { it.oldSocial })
+    }
+
+    @Test
     fun thePickerSFirstRowIsThisPhoneSSixMostSentTiesAndANewPhoneInTheListSOrderTheOthersAfterInTheListSOrder() {
         // A new phone: 4.3's six, then the new twelve, six to a row.
         assertEquals(Messages.CAMP_REACTIONS.chunked(6), campReactionRows(emptyMap()))
