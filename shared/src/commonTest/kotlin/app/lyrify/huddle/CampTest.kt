@@ -4732,7 +4732,9 @@ class CampTest {
                 rooks(it)
             },
         )
-        val said = ways.mapValues { (_, way) ->
+        // The look left over ends before the new stay, as it begins (its own look not yet at the next song), or later.
+        val gaps = (0L..4_000L step 250).toList()
+        val said = ways.flatMap { (name, way) -> gaps.map { name to it to way } }.associate { (at, way) ->
             val (sends, before, goes) = way
             val net = camped(settings = CampSettings(autoSend = sends), members = listOf("kit")) {
                 it["kit"].player.mine = emptyMap()
@@ -4740,15 +4742,17 @@ class CampTest {
             }
             val kit = net["kit"]
             backgroundScope.launch { kit.camp.leave() }
-            runCurrent()
+            wait(at.second)
+            val told = kit.said.size
             goes(net)
             wait(4_000)
             // The look left over has ended by now; the new stay's own is still on.
             val early = "h-lantern" in kit.view.lookedUp
             wait(10_000)
-            early to kit.said.filterIsInstance<CampSaid.NotSending>().map { it.name }
+            at to (early to kit.said.drop(told).filterIsInstance<CampSaid.NotSending>().map { it.name })
         }
-        assertEquals(mapOf("another Camp" to (false to listOf("rook", "rook")), "the same Camp again" to (false to listOf("wren", "wren")), "another Camp from an ask" to (false to listOf("rook", "rook"))), said)
+        val hosts = mapOf("another Camp" to "rook", "the same Camp again" to "wren", "another Camp from an ask" to "rook")
+        assertEquals(emptyMap(), said.filter { (at, heard) -> heard != (false to List(2) { hosts.getValue(at.first) }) }, "a look over early, or not each song once")
     }
 
     @Test
