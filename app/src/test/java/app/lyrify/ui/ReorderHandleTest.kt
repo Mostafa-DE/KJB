@@ -1315,7 +1315,7 @@ class ReorderHandleTest {
             repeat(15) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
         }
         settle()
-        compose.onNodeWithText("Lantern Moss 4").performSemanticsAction(SemanticsActions.OnClick)
+        compose.onNode(SemanticsMatcher("plays Lantern Moss 4") { it.config.getOrNull(SemanticsActions.OnClick)?.label == sharedWords("camp_play_row", "Lantern Moss 4") }).performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(listOf(4L, 5L, 6L), ids())
     }
