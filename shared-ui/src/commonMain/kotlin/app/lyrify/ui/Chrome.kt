@@ -817,7 +817,7 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier = Modifier) {
+private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier) {
     val toast = message.toast
     val up = state.current === message
     // Asked as it happens: the message may have been put behind since this was composed.
@@ -825,7 +825,7 @@ private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Mo
         if (state.current === message) message.dismiss()
     }
     val chrome = LocalChromeColors.current
-    // Its time stops while a finger is on it and starts again, whole, when the finger lifts, as Snackbar's does.
+    // Its time stops while a finger is on it and starts again, whole, when the finger lifts or pulls the sheet under it.
     var held by remember(message) { mutableStateOf(false) }
     LaunchedEffect(message, held, up) {
         if (held || !up) return@LaunchedEffect

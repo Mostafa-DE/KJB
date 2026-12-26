@@ -57,8 +57,6 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.isSpecified
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LocalPinnableContainer
 import androidx.compose.ui.layout.PinnableContainer
@@ -843,9 +841,7 @@ fun QueueHandle(
             .size(48.dp)
             .semantics { contentDescription = label }
             // In a sheet (the Camp queue) a finger on the handle is the handle's, never the sheet's drag down.
-            .pointerInput(fingers) {
-                if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
-            }
+            .marksFingers(fingers)
             .pointerInput(queue.id, uid) {
                 // The gesture also ends when the row leaves the list, so it drops only a song it lifted. The list keeps a held
                 // row, wherever another finger scrolls it, till it has landed: the hold ends as this finger lifts.
