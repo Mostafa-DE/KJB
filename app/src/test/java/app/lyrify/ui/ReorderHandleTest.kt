@@ -516,7 +516,8 @@ class ReorderHandleTest {
         val dy = (if (bottom) window.bottom + over else window.top - over) - from.y
         val held = mutableListOf<Float>()
         val buttons = mutableListOf<Float>()
-        var rode = listOf<Float>()
+        // Where it is in each frame it is held still, at the bottom or not.
+        val still = mutableListOf<Pair<Boolean, List<Float>>>()
         fun look() {
             // None once the list has dropped the row: the order says so.
             compose.onAllNodes(hasContentDescription(sharedWords("queue_move", title))).fetchSemanticsNodes().firstOrNull()?.let { held += it.positionInRoot.y + it.size.height * (1 + LIFT_SCALE) / 2 }
@@ -526,21 +527,23 @@ class ReorderHandleTest {
             step { root.performTouchInput { moveBy(Offset(0f, dy / 20)) } }
             look()
         }
-        fun hold() = repeat((ms / 16).toInt()) { at ->
-            step { if (tremble != 0f) root.performTouchInput { moveBy(Offset(0f, if (at % 2 == 0) tremble else -tremble)) } }
-            look()
+        fun hold(foot: Boolean) {
+            val there = held.size
+            repeat((ms / 16).toInt()) { at ->
+                step { if (tremble != 0f) root.performTouchInput { moveBy(Offset(0f, if (at % 2 == 0) tremble else -tremble)) } }
+                look()
+            }
+            still += foot to held.drop(there)
         }
         compose.mainClock.autoAdvance = false
         try {
             root.performTouchInput { down(from) }
             move(dy)
             step(meanwhile)
-            val there = held.size
-            hold()
-            rode = held.drop(there)
+            hold(bottom)
             if (back) {
                 move((window.height + over * 2) * if (bottom) -1 else 1)
-                hold()
+                hold(!bottom)
             }
             root.performTouchInput { up() }
         } finally {
@@ -554,10 +557,11 @@ class ReorderHandleTest {
         val room = list().fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
         val top = maxOf(room.start, buttons.minOrNull() ?: 0f)
         if (bottom == back) assertTrue("$top: ${held.min()}", held.min() >= top - 1)
-        if (tremble == 0f) {
-            // The list's end padding is under the foot; a queue page's header ends a little under its buttons.
-            val foot = room.endInclusive - 48 * compose.density.density
-            if (bottom) assertTrue("$foot: ${rode.min()}", rode.min() >= foot - 3) else assertTrue("$top: ${rode.max()}", rode.max() <= top + 40)
+        // The list's end padding is under the foot; a queue page's header ends a little under its buttons.
+        val end = room.endInclusive - 48 * compose.density.density
+        if (tremble == 0f) for ((foot, at) in still) {
+            assertEquals("$title was out of the list, at the foot: $foot", (ms / 16).toInt(), at.size)
+            if (foot) assertTrue("$end: ${at.min()}", at.min() >= end - 3) else assertTrue("$top: ${at.max()}", at.max() <= top + 40)
         }
         if (bottom) compose.onAllNodes(hasContentDescription(sharedWords("queue_move", ""), substring = true)).fetchSemanticsNodes().maxOfOrNull { row -> row.parent!!.let { it.positionInRoot.y + it.size.height } }?.let { foot ->
             assertTrue("$foot: ${held.max()}", held.max() <= maxOf(foot, from.y) + 3)
@@ -786,7 +790,7 @@ class ReorderHandleTest {
         compose.mainClock.autoAdvance = true
         settle()
         assertTrue("$title, $rows: $off", off.all { abs(it) < 20 })
-        if (passed != null) assertTrue("$passed: $slid", slid.zipWithNext().count { (one, next) -> next < one - 5 } > 5 && slid.zipWithNext().all { (one, next) -> one - next < 60 })
+        if (passed != null) assertTrue("$passed: $slid", slid.zipWithNext().count { (one, next) -> next < one - 5 } > 5 && slid.zipWithNext().all { (one, next) -> one - next < 60 } && slid.last() <= slid.first() - with(compose.density) { QUEUE_ROW.toPx() })
     }
 
     /** 20 of the queue's own songs, then 30 of Autoplay's, in the Queue sheet ([height] tall): the queues, to put back. */
@@ -977,7 +981,8 @@ class ReorderHandleTest {
         val core = PlayerGraph.core(compose.activity)
         val book = core.book.value
         // Up from the top and down from the foot, several lengths of ride: the last step of some passes a song, or two.
-        for ((title, toward) in listOf("Lantern Moss 200.mp3" to -1f, "Lantern Moss 212.mp3" to 1f)) for (frames in 40..49) {
+        for ((song, toward) in listOf(200 to -1, 212 to 1)) for (frames in 40..49) {
+            val title = "Lantern Moss $song.mp3"
             compose.runOnUiThread { core.change { book } }
             settle()
             list().performScrollToIndex(200)
@@ -992,6 +997,8 @@ class ReorderHandleTest {
             val rode = (stands() - stood) * toward
             assertTrue("$title, $frames frames: $rode", rode > 10_000f)
             liftedAndStands("$title, $frames frames")
+            val went = (uids().indexOf(song.toLong()) - (song - 1)) * toward
+            assertTrue("$title, $frames frames: $went", went > 20)
         }
     }
 

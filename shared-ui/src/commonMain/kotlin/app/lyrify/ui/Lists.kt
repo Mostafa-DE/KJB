@@ -741,7 +741,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
         if (item == from) was = null
     }
 
-    /** The frame after [shown] was composed, so after its layout: from here on the list stands where a finger scrolls it. */
+    /** Called the frame after [shown] was composed, so after its layout: from here on the list stands where a finger scrolls it. */
     fun laid(shown: List<QueueItem>?) {
         if (order == shown) was = null
     }
