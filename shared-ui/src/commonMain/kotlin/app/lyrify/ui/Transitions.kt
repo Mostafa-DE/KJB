@@ -220,13 +220,13 @@ private class InertNode(var takes: () -> Boolean) : Modifier.Node(), PointerInpu
 
 // A back swipe (predictive back, Android 14 and later)
 
-/** What a back swipe takes away: the top [View], the page layer's top [Page] (by its key), or the [Pages] over the views it goes back to. */
+/** What a back swipe takes away: the top [View], the page layer's top [Page] (by its key), or the [Pages], showing one, over the views it goes back to. */
 sealed interface BackTaking {
     data class View(val view: FullScreen) : BackTaking
 
     data class Page(val key: String) : BackTaking
 
-    data class Pages(val views: List<FullScreen>) : BackTaking
+    data class Pages(val page: PageLayer, val views: List<FullScreen>) : BackTaking
 }
 
 /**
@@ -296,7 +296,7 @@ class BackSwipe {
 
     /**
      * Nothing is taken any more, unless a newer swipe has started meanwhile: a swipe cleans up only after itself. How far
-     * it went and faded stays until the next [start]: a page let go of is drawn once more before it lies under the view.
+     * it went and faded stays until the next [start]: a frame drawn before the shell has heard of this shows no whole page.
      */
     fun clear(owner: BackTaking) {
         if (owns(owner)) taking = null

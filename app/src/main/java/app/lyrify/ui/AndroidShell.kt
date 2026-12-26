@@ -263,6 +263,7 @@ fun AppShell(
                     .fillMaxSize()
                     .zIndex(if (overViews) 2f else 0f)
                     .backPeek(swipe) { overViews }
+                    .inertUnless { swipe.pagesTakeTouches(nav.state) }
                     .then(if (state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
             ) {
                 CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerPlace provides if (state.views.isEmpty()) LayerPlace.TOP else LayerPlace.COVERED) {

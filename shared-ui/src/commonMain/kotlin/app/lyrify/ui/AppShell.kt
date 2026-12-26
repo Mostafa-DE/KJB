@@ -80,7 +80,7 @@ import kotlinx.coroutines.withContext
  * scrolling): the dock slides away and fades, the Now bar and the message move down into its place, all by placement
  * only, so the room pages pad by stays the same and their last row stays in reach; with reduced motion nothing slides
  * (the dock fades, the Now bar is put there). Hidden, the dock takes no touch and says nothing to TalkBack. [previewed]:
- * a back swipe takes the page off a view under it, and the bar and the dock stay on the page as they are until it has gone.
+ * a back swipe takes the page off a view under it, and the bar and the dock stay on the page until it has gone.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -130,7 +130,7 @@ fun SharedTransitionScope.BottomChrome(
     val margin = with(density) { DOCK_MARGIN.roundToPx() }
     // The Now bar ends where the dock's bottom was: down by the dock and the gap the bar keeps above it.
     val barShift: Density.() -> IntOffset = { IntOffset(0, (slide.value * (dockHeight + gap)).roundToInt()) }
-    val taking by rememberUpdatedState(!hidden && slot != BottomSlot.NONE)
+    val taking by rememberUpdatedState(!hidden)
     Column(modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(bottom = DOCK_MARGIN)) {
         ToastSlot(Modifier.padding(horizontal = ScreenPadding).offset(barShift), padding = PaddingValues(bottom = TOAST_GAP))
         // While the Now bar grows into the player or the player shrinks into it, the chrome stays where it is: the bar is
@@ -193,16 +193,21 @@ private data class ChromeMoment(val shown: Boolean, val views: List<FullScreen>,
 
 /**
  * The page layer's moves and Back over it: the layer follows every move of [nav]; while a back swipe drives it, the
- * swipe does (a swipe back into the player leaves it to move here, under the player). Whenever no swipe drives it, it
- * converges on the page that is current, whatever a swipe left behind: a page can never stay drawn half way, nor
- * current but hidden under another. Back takes the pages and then the tab history ([backFromPages]); a page's own back
- * (selection, a page's sheet) is composed later and comes first.
+ * swipe does. A swipe back into a view (the player) takes the layer as a whole: it comes to rest on the page taken, under
+ * the finger too, and stays on it until that has faded. Whenever no swipe has it, it converges on the page that is
+ * current, whatever a swipe left behind: a page can never stay drawn half way, nor current but hidden under another. Back
+ * takes the pages and then the tab history ([backFromPages]); a page's own back (selection, a page's sheet) is composed
+ * later and comes first.
  */
 @Composable
 @HiddenFromObjC
 fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: BackSwipe, reduced: Boolean) {
     val state = nav.state
-    val resting = pageLayerOf(state).takeIf { swipe.taking !is BackTaking.Page && swipe.taking !is BackTaking.Pages }
+    val resting = when (val taking = swipe.taking) {
+        is BackTaking.Page -> null
+        is BackTaking.Pages -> taking.page
+        else -> pageLayerOf(state)
+    }
     LaunchedEffect(resting) {
         val target = resting ?: return@LaunchedEffect
         if (pages.currentState != target || pages.targetState != target) pages.animateTo(target)
@@ -223,6 +228,13 @@ fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: 
         }
     }
 }
+
+/**
+ * Whether the pages, with their bar and dock, take touches in [state]: not once a back swipe has let go of them over a
+ * view, for as long as they fade. A tap on them then does nothing, on the view under them neither.
+ */
+@HiddenFromObjC
+fun BackSwipe.pagesTakeTouches(state: NavState): Boolean = taking.let { it !is BackTaking.Pages || it.page == pageLayerOf(state) }
 
 /**
  * The page layer: the shown tab's top page, moving as [pageChange] says (a push or a pop along the screen, another
@@ -367,7 +379,8 @@ fun ViewsBack(nav: Navigator, swipe: BackSwipe, reduced: Boolean) {
  * The views over everything, the newest on top, each arriving and leaving as [viewMotion] says: the player grows out
  * of the Now bar and goes back into it when the bar is on screen ([barOnScreen]), every other view rises. A view that
  * closes stays drawn until it has left ([drawnViews]); the layer under a view dims; a back swipe shrinks the top one.
- * [preview]: the views a back swipe from a page goes back to, drawn under that page at once, without arriving.
+ * [preview]: the views a back swipe from a page goes back to, drawn under that page at once, without arriving; given up,
+ * those only the swipe showed go at once too, without leaving.
  * [barTop]: where the Now bar sits, the end of the player's way into it. A view under another, or under a page, says nothing
  * to VoiceOver and TalkBack; the shell sees to the pages under a view.
  */
@@ -510,7 +523,7 @@ private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLay
     val origin = pageLayerOf(from)
     val dest = pageLayerOf(to)
     val intoViews = to.views.isNotEmpty()
-    val taking = if (intoViews) BackTaking.Pages(to.views) else BackTaking.Page(origin.key)
+    val taking = if (intoViews) BackTaking.Pages(origin, to.views) else BackTaking.Page(origin.key)
     var layers = PageSwipe(origin).started(dest)
     swipe.start(taking)
     return object : ShellBack {

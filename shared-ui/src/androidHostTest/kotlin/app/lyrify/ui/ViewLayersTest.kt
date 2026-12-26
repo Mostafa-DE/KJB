@@ -74,7 +74,7 @@ class ViewLayersTest {
         PagesBack(nav, pages, swipe, false)
         SharedTransitionLayout(Modifier.fillMaxSize().background(Color.Black)) {
             val overViews = swipe.taking is BackTaking.Pages
-            Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { overViews }) {
+            Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { overViews }.inertUnless { swipe.pagesTakeTouches(nav.state) }) {
                 PageLayers(pages, swipe, rtl = false, reduced = false) { shown ->
                     when (shown.stack.lastOrNull()) {
                         null -> Box(Modifier.fillMaxSize().background(Color.Black))
