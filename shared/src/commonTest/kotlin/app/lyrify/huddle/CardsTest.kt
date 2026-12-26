@@ -989,6 +989,101 @@ class CardsTest {
         assertEquals(8_000, Messages.encode(social).size)
     }
 
+    // Who moved the song (who moved): the host's states name who skipped, went back, sought or picked, for a moment.
+
+    private fun move(action: CampAction?, positionMs: Long = 0, song: CardSong? = null) = CampMove("bW92ZS1vbmUtMTIzNDU2Nw", 1_000, auk, action, positionMs, song)
+
+    private val moves = listOf(move(CampAction.NEXT), move(CampAction.PREVIOUS), move(CampAction.SEEK, 83_000), move(null, song = bell), move(CampAction.NEXT).copy(asked = wren))
+
+    @Test
+    fun `a state names who moved the song last a Next a Previous a seek with its place or a pick with its song in one key of its own who moved`() {
+        for (moved in moves) {
+            val state = social.copy(moved = moved)
+            assertEquals<Message?>(state, Messages.decode(Messages.encode(state)))
+            assertEquals(setOf("mv"), qOf(state).keys - qOf(social).keys)
+            assertEquals(8_000, Messages.encode(state).size)
+        }
+        // Who, by their self alone: no name goes with a move, so none a phone gave its friend.
+        assertEquals(
+            listOf(setOf("i", "r", "w", "a"), setOf("i", "r", "w", "a"), setOf("i", "r", "w", "a", "p"), setOf("i", "r", "w", "s"), setOf("i", "r", "w", "a", "q")),
+            moves.map { (qOf(social.copy(moved = it))["mv"] as JsonObject).keys },
+        )
+    }
+
+    @Test
+    fun `the state reader of KJB 4_6_0 and of the first iPhone build takes a state with who moved as the same state without it never failing on the key who moved`() {
+        // Camp460 is v4.6.0's state reader copied from the tag, not today's: Messages.decode is never called on the box.
+        for (moved in moves) {
+            val box = Messages.encode(social.copy(moved = moved))
+            assertTrue(box.decodeToString().contains(""""mv":{"""))
+            assertEquals<Message?>(social, Camp460.decode(box))
+            assertEquals(Camp460.decode(Messages.encode(social)), Camp460.decode(box))
+        }
+    }
+
+    @Test
+    fun `who moved shows only what the wire cleaned the mover's name as every Camp name and a pick's title as every song's who moved`() {
+        val raw = "\u202EAuk\u0007\u2066 " + "x".repeat(300)
+        val sent = social.copy(members = listOf(CampMember(raw, CampMemberState.LISTENING, self = auk)), moved = move(null, song = bell.copy(title = raw)))
+        val read = Messages.decode(Messages.encode(sent)) as Message.CampState
+        val marks = "\u061C\u200E\u200F\u202A\u202B\u202C\u202D\u202E\u2066\u2067\u2068\u2069"
+        val name = read.members.single().name
+        assertEquals(Invites.NAME_MAX, name.length, "capped as every name")
+        assertTrue(name.startsWith("Auk x") && name.none { it.isISOControl() || it in marks }, name)
+        val title = read.moved!!.song!!.title
+        assertEquals(Messages.TEXT_MAX, title.length, "capped as every song's tags")
+        assertTrue(title.startsWith("Auk x") && title.none { it.isISOControl() || it in marks }, title)
+    }
+
+    @Test
+    fun `a move a KJB does not know of no one no time or a pick with no song reads as none never the state around it who moved`() {
+        val head = """{"v":1,"i":"m1","t":1,"k":"camp","q":{"c":"$campId","o":3,"r":1000,"p":0,"b":true"""
+        fun state(q: String) = Messages.decode(boxed("$head$q}}")) as Message.CampState
+        assertEquals(move(CampAction.NEXT), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"next"}""").moved)
+        assertEquals(move(CampAction.SEEK, 83_000), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"seek","p":83000}""").moved)
+        // One who asked that is no one: the skip as the host's own.
+        assertEquals(move(CampAction.NEXT), state(""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"next","q":"no one"}""").moved)
+        for (odd in listOf(
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"shuffle"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"pause"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"a":"next"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","w":"$auk","a":"next"}""",
+            ""","mv":{"r":1000,"w":"$auk","a":"next"}""",
+            ""","mv":{"i":"bW92ZS1vbmUtMTIzNDU2Nw","r":1000,"w":"$auk","a":"seek","p":-5}""",
+            ""","mv":"lots"""",
+        )) assertEquals(state(""), state(odd), odd)
+    }
+
+    @Test
+    fun `who moved never takes a full state over its 8000 bytes as it goes first and whole before any song member or reaction gives way who moved`() {
+        // The fullest state there is (every tag, hash and name at its longest, 20 next songs, 9 members, 12 reactions, who can
+        // join), and the longest move: a pick whose song's tags are as long.
+        val long = "\uD834\uDD1E".repeat(Messages.TEXT_MAX / 2)
+        val longest = CardSong(long, long, long, Long.MAX_VALUE)
+        val most = camp.copy(
+            song = longest, hash = "x".repeat(128), fileId = "Zm9vYmFyYmF6cXV4MTIzNA", by = wren, favourite = true,
+            next = List(20) { CampSong(longest, "x".repeat(128), by = wren, favourite = true) },
+            members = List(9) { CampMember("\uD834\uDD1E".repeat(Invites.NAME_MAX / 2), CampMemberState.STEPPED_OUT, self = wren, getting = true, controls = true) },
+            join = CampJoin.FREE,
+            reactions = List(Messages.CAMP_REACTIONS_MAX) { CampReaction("cmVhY3Qtb25lLTEyMzQ1N${'A' + it}", longestReaction, Long.MAX_VALUE, self = wren) },
+        )
+        val longestMove = CampMove("bW92ZS1vbmUtMTIzNDU2Nw", Long.MAX_VALUE, wren, null, song = longest)
+        for (full in listOf(most, most.copy(reactions = emptyList()), most.copy(next = most.next.take(10)))) {
+            val without = Messages.encode(full)
+            assertEquals(8_000, without.size)
+            for (moved in listOf(longestMove, longestMove.copy(action = CampAction.SEEK, positionMs = Long.MAX_VALUE, song = null))) {
+                val sent = Messages.encode(full.copy(moved = moved))
+                assertEquals(8_000, sent.size)
+                // Kept whole only when the state as it is has room for it; else left out and the rest exactly as without it.
+                val read = (Messages.decode(sent) as Message.CampState).moved
+                if (read == null) assertContentEquals(without, sent) else assertEquals(moved, read)
+            }
+        }
+        assertContentEquals(Messages.encode(most), Messages.encode(most.copy(moved = longestMove)), "over the size: the move goes first")
+        assertEquals(longestMove, (Messages.decode(Messages.encode(camp.copy(moved = longestMove))) as Message.CampState).moved, "with room, kept whole")
+    }
+
     @Test
     fun `a dedication's note is one line of 60 characters at most without the controls that reorder or hide text never cutting an emoji 4_5`() {
         val note = "  this solo\nis yours ‮too " + "🎸".repeat(40)

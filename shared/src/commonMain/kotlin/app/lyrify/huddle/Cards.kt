@@ -150,6 +150,14 @@ data class CampDedication(val to: String, val note: String? = null)
  */
 data class CampGone(val self: String, val bye: String? = null, val at: Long)
 
+/**
+ * Who moved a Camp's song for everyone, in its host's states for a moment (who moved): its random [id], when on the server's
+ * clock ([at]), who ([self], their [HuddleState.self]), and what: a Next, a Previous or a seek to [positionMs] ([action]),
+ * or none for a pick of [song] from the Camp queue. A skip the host let a member have names who [asked] for it, as the
+ * host knew them.
+ */
+data class CampMove(val id: String, val at: Long, val self: String, val action: CampAction?, val positionMs: Long = 0, val song: CardSong? = null, val asked: String? = null)
+
 /** The host's answer to a member's suggestion (4.5, social): the suggestion ADD's message [id], and whether it was [added] (else Not now). */
 data class CampSuggestAnswer(val id: String, val added: Boolean)
 
@@ -286,6 +294,7 @@ sealed interface Message {
         val closing: String? = null,
         val suggestAnswer: CampSuggestAnswer? = null,
         val membersInvite: Boolean = false,
+        val moved: CampMove? = null,
     ) : Message
 
     /**

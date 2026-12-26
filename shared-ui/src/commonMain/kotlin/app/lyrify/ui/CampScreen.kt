@@ -132,6 +132,7 @@ import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -534,7 +535,7 @@ internal fun campAdder(playing: Message.CampState, view: CampView, huddle: Huddl
  * A [loud] swear line glows red, a [dedication] gold.
  */
 @HiddenFromObjC
-data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
+data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false, val name: String? = null, val title: String? = null)
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
@@ -561,6 +562,7 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
         is CampMoment.Thanked -> moment.self
         is CampMoment.NewHost -> moment.self
         is CampMoment.Said -> moment.self
+        is CampMoment.Moved -> return null
         is CampMoment.Closed -> return null
     }
     // Both null: this phone's own, made before it knew who it is.
@@ -594,9 +596,13 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
             CampNote(byes.getOrNull(Messages.CAMP_BYES.indexOf(moment.bye))?.let { getString(Res.string.camp_mic_bye, mic, it) } ?: mic, face, NOTE_MS, announce = true)
         }
         is CampMoment.Said -> cueWords(moment.code, clean)?.let { CampNote(getString(it), face, NOTE_MS, loud = !clean && moment.code in CLEAN_TWINS) }
+        is CampMoment.Moved -> null
         is CampMoment.Closed -> null
     }
 }
+
+@HiddenFromObjC
+fun campWords(note: CampNote, measurer: TextMeasurer, style: TextStyle, width: Int): String = note.words
 
 /**
  * Whether this phone may add songs to [view]'s Camp now ([self] its own, ma1): it hosts, or listens (or paused just for
