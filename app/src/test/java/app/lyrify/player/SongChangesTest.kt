@@ -33,6 +33,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.session.SessionToken
+import app.lyrify.Lyrify
 import app.lyrify.data.SharedWrites
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryReader
@@ -48,6 +49,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -93,6 +95,7 @@ class SongChangesTest {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val connection = PlayerGraph::class.java.getDeclaredField("connection").apply { isAccessible = true }
     private val coreOf = PlayerGraph::class.java.getDeclaredField("core").apply { isAccessible = true }
+    private val graphScope = PlayerGraph::class.java.getDeclaredField("scope").apply { isAccessible = true }
     private val detailsOf by lazy { PlaybackService::class.java.getDeclaredField("details").apply { isAccessible = true } }
     private lateinit var repository: LibraryRepository
     private lateinit var service: ServiceController<PlaybackService>
@@ -145,6 +148,9 @@ class SongChangesTest {
         LibraryGraph.putRepository(null)
         connection.set(PlayerGraph, null)
         coreOf.set(PlayerGraph, null)
+        // What follows the settings and the library for as long as the process lives would keep every test's application, library, queues and players.
+        listOf(Lyrify.background, graphScope.get(PlayerGraph) as CoroutineScope).forEach { it.coroutineContext.cancelChildren() }
+        shadowOf(Looper.getMainLooper()).idle()
         Sent.clear()
         Sent.queue = emptyList()
         Sent.longest = 0
@@ -825,6 +831,7 @@ class SongChangesTest {
         heart = "Favourite this song"
         posts("Next", details = 2, again = true) { tap { onSkipToNext() } }
         posts("Pause", again = true) { tap { onPause() } }
+        connecting.get().release()
     }
 
     @Test
