@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.content.ComponentName
 import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
@@ -87,6 +88,7 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.player.Bookmark
+import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
@@ -173,14 +175,14 @@ class PlayerViewTest {
 
     @Test
     @Config(sdk = [30])
-    fun onAndroid11ThePlayersAndFullLyricsBackdropsAreASoftGradientNeverTheSmallCoverBlownUp() {
+    fun onAndroid11ThePlayersFullLyricsAndLockScreensBackdropsAreNeverTheSmallCoverBlownUp() {
         // Android 11 has no blur (Modifier.blur does nothing below 12): the 192 px cover would show sharp, 1.5 times the width.
-        assertEquals(listOf(0, 0), backdropsAsked())
+        assertEquals(listOf(0, 0, 0), backdropsAsked())
     }
 
     @Test
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
-        assertEquals(listOf(1, 1), backdropsAsked())
+        assertEquals(listOf(1, 1, 1), backdropsAsked())
     }
 
     @Test
@@ -1377,18 +1379,23 @@ class PlayerViewTest {
     private fun SemanticsNodeInteraction.isNotDisplayedYet() = runCatching { assertExists() }.isFailure
 
     /**
-     * How many covers the player's backdrop, then full lyrics' (with [songs] playing from the first), ask Coil for under
+     * How many covers the player's backdrop, then full lyrics', then the lock screen's (with [songs] playing from the first), ask Coil for under
      * the backdrop's own key ([backdropCoverKey]).
      */
     @OptIn(ExperimentalCoilApi::class)
     private fun backdropsAsked(): List<Int> {
+        shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         load()
         val asked = mutableListOf<ImageRequest>()
-        var lyrics by mutableStateOf(false)
+        var at by mutableStateOf("player")
         compose.setContent {
             Shell {
                 CompositionLocalProvider(LocalInspectionMode provides true, LocalAsyncImagePreviewHandler provides AsyncImagePreviewHandler { _, request -> asked += request; AsyncImagePainter.State.Empty }) {
-                    if (lyrics) FullLyricsView() else Backdrop(songs[0].path, null)
+                    when (at) {
+                        "player" -> Backdrop(songs[0].path, null)
+                        "lyrics" -> FullLyricsView()
+                        else -> LockLyricsScreen(LedgerState(), onClose = {})
+                    }
                 }
             }
         }
@@ -1396,9 +1403,10 @@ class PlayerViewTest {
             compose.waitForIdle()
             return asked.filter { request -> songs.any { MemoryCache.Key(request.memoryCacheKey.orEmpty(), request.memoryCacheKeyExtras) == backdropCoverKey(SongArt(it.path)) } }.distinctBy { it.data }.size.also { asked.clear() }
         }
-        val player = count()
-        lyrics = true
-        return listOf(player, count())
+        return listOf("player", "lyrics", "lock").map { screen ->
+            at = screen
+            count()
+        }
     }
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */

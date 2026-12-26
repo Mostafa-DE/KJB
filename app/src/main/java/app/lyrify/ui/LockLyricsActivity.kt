@@ -270,7 +270,7 @@ internal val LockTrack = DarkBrandColors.highlight.copy(alpha = 0.5f)
 internal val LockTimes = LockText
 
 @Composable
-private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
+internal fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
     val context = LocalContext.current
     val core = remember(context) { PlayerGraph.core(context) }
     val connection = remember(context) { PlayerGraph.connection(context) }
