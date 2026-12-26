@@ -254,7 +254,7 @@ class BigQueueDeviceTest {
         first.step = "the song tapped in the list"
         onMain { first.core.switch { it.play(songs.map(Song::ref), START, list, now()) } }
         first.sync()
-        assertTrue("the tapped list never reached the controller", waitFor(10_000) { first.controller.mediaItemCount == QUEUED && first.controller.currentMediaItem?.mediaId == first.current().toString() })
+        assertTrue("the tapped list never reached the controller", waitFor(10_000) { first.controller.mediaItemCount == SESSION_QUEUE_MAX && first.controller.currentMediaItem?.mediaId == first.current().toString() })
         assertTrue("the tapped song never played: ${onMain { first.describe() }}", waitFor(5_000) { first.engine.isPlaying })
         onMain { first.stops.clear() }
         val tone = first.playing
@@ -288,7 +288,7 @@ class BigQueueDeviceTest {
             onMain { second.core.change(change) }
             second.sync()
             // The main thread's queue drained: the playback thread's answers and the controller's update are in.
-            assertTrue("$step: the controller never caught up", waitFor(10_000) { second.controller.mediaItemCount == second.engine.loaded.size && second.controller.currentMediaItem?.mediaId == playing.toString() })
+            assertTrue("$step: the controller never caught up", waitFor(10_000) { second.controller.mediaItemCount == minOf(second.engine.loaded.size, SESSION_QUEUE_MAX) && second.controller.currentMediaItem?.mediaId == playing.toString() })
             slowestMs = maxOf(slowestMs, SystemClock.elapsedRealtime() - started)
             footprint = maxOf(footprint, Runtime.getRuntime().totalMemory())
         }
@@ -326,7 +326,7 @@ class BigQueueDeviceTest {
         assertTrue(waitFor(2_000) { stack.core.ready.value })
         onMain { stack.core.switch { it.play(songs.map(Song::ref), START, QueueSource(SourceKind.SONGS, "songs", "Songs"), System.currentTimeMillis()) } }
         stack.sync()
-        assertTrue("the queue never reached the controller", waitFor(10_000) { stack.controller.mediaItemCount == QUEUED && stack.controller.currentMediaItem?.mediaId == stack.current().toString() })
+        assertTrue("the queue never reached the controller", waitFor(10_000) { stack.controller.mediaItemCount == SESSION_QUEUE_MAX && stack.controller.currentMediaItem?.mediaId == stack.current().toString() })
         onMain { stack.controller.play() }
         assertTrue("never played: ${onMain { stack.describe() }}", waitFor(5_000) { stack.engine.isPlaying })
         val held = onMain { stack.engine.items }
@@ -341,13 +341,13 @@ class BigQueueDeviceTest {
         }
         val times = mutableListOf<Long>()
         repeat(SKIPS) { step ->
-            val target = if (step % 2 == 0) START + 1 else START
+            val target = if (step % 2 == 0) SHOWN_AT + 1 else SHOWN_AT
             val started = SystemClock.elapsedRealtime()
             onMain { if (step % 2 == 0) stack.controller.seekToNextMediaItem() else stack.controller.seekToPreviousMediaItem() }
             assertTrue("skip $step never reached the controller", waitFor(5_000) { stack.controller.currentMediaItemIndex == target })
             times += SystemClock.elapsedRealtime() - started
             // The song that plays as long as it decodes, so its decoded length is known before the next skip.
-            if (target == START) assertTrue("never played again: ${onMain { stack.describe() }}", waitFor(5_000) { stack.engine.isPlaying })
+            if (target == SHOWN_AT) assertTrue("never played again: ${onMain { stack.describe() }}", waitFor(5_000) { stack.engine.isPlaying })
         }
         Log.i(TAG, "PW2 measure: a skip in a $QUEUED-song queue reached the controller in ${times.sorted()[SKIPS / 2]} ms (median of $SKIPS), $timelines new timelines")
         assertEquals("new timelines the controller heard", 0, timelines)
@@ -402,13 +402,13 @@ class BigQueueDeviceTest {
             }
             core.switch { it.play(songs.map(Song::ref), START, QueueSource(SourceKind.SONGS, "songs", "Songs"), System.currentTimeMillis()) }
         }
-        assertTrue("the queue never loaded", waitFor(5_000) { engine.loaded.size == QUEUED && player.currentMediaItemIndex == START })
+        assertTrue("the queue never loaded", waitFor(5_000) { engine.loaded.size == QUEUED && player.currentMediaItemIndex == SHOWN_AT })
         val asked = onMain {
             states = 0
             player.seekToNextMediaItem()
             states
         }
-        assertEquals("the song after", START + 1, onMain { player.currentMediaItemIndex })
+        assertEquals("the song after", SHOWN_AT + 1, onMain { player.currentMediaItemIndex })
         assertEquals("states asked for in the Next's own turn", 1, asked)
     }
 
@@ -418,6 +418,9 @@ class BigQueueDeviceTest {
         /** A library-sized queue: the crash's had 6,906 songs. */
         const val QUEUED = 7_000
         const val START = 3_000
+
+        /** Where song [START] is among the songs the session shows. */
+        const val SHOWN_AT = 50
 
         /** Next and Previous presses measured. */
         const val SKIPS = 21
