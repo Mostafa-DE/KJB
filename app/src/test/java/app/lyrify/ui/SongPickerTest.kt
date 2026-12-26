@@ -157,6 +157,8 @@ class SongPickerTest {
             listOf("No songs yet", "No matches", "0 songs").filterTo(said) { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }
             compose.onAllNodesWithContentDescription("Made-up Tide", substring = true).fetchSemanticsNodes().isNotEmpty()
         }
+        // Nor for a moment after.
+        runCatching { compose.waitUntil(1_000) { listOf("No songs yet", "No matches", "0 songs").filterTo(said) { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() }.isNotEmpty() } }
         assertEquals(emptySet<String>(), said)
     }
 
@@ -173,6 +175,13 @@ class SongPickerTest {
         compose.waitUntil("the songs show", 30_000) {
             said = said || compose.onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty()
             compose.onAllNodesWithContentDescription("Made-up Tide", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        // Nor for a moment after.
+        runCatching {
+            compose.waitUntil(1_000) {
+                said = said || compose.onAllNodesWithText("No matches").fetchSemanticsNodes().isNotEmpty()
+                said
+            }
         }
         assertEquals("No matches shown", false, said)
     }

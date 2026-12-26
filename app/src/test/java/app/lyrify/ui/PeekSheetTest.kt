@@ -925,7 +925,17 @@ class PeekSheetTest {
         val old = wren.copy(id = "f-auk", name = "Auk", level = 1)
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren, old)) } }
         var song by mutableStateOf(tide)
-        compose.setContent { Shell { SendToFriendSheet(listOf(song), CardKind.SONG, null, onDismiss = {}) } }
+        val toasts = ToastState()
+        val sent = mutableListOf<String>()
+        compose.setContent {
+            Shell(toasts = toasts, graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.SENT.also { sent += song.path }
+                    }
+                }
+            }) { SendToFriendSheet(listOf(song), CardKind.SONG, null, onDismiss = {}) }
+        }
         val toAuk = sharedWords("huddle_send_to", "Auk")
         // The switch, and the word that Auk's KJB takes no file.
         fun offered() = compose.onAllNodes(hasText("Send the song file too", substring = true)).fetchSemanticsNodes().size to compose.onAllNodes(hasContentDescription("$toAuk, ${sharedWords("camp_invite_old")}")).fetchSemanticsNodes().size
@@ -934,11 +944,29 @@ class PeekSheetTest {
             assertEquals(title, offer, offered())
         }
         drawn(tide.title, 1 to 1)
-        for (ext in listOf("aif", "aiff", "m4b")) {
+        for (ext in listOf("aif", "aiff", "m4b", "wma")) {
             song = song("Music/Made up/Made-up $ext.$ext")
             drawn("Made-up $ext", 0 to 0)
             assertEquals(ext, 1, compose.onAllNodes(hasContentDescription(toAuk)).fetchSemanticsNodes().size)
         }
+        // To Wren, whose KJB takes files: it goes as a card (nothing can be sealed with Wren's made-up key, so none goes out),
+        // and no file is asked for once the message is gone.
+        compose.onNode(hasContentDescription(sharedWords("huddle_send_to", "Wren"))).performSemanticsAction(SemanticsActions.OnClick)
+        runCatching {
+            compose.waitUntil(5_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                toasts.current != null
+            }
+        }
+        assertEquals(sharedWords("lib_not_saved"), toasts.current?.toast?.text)
+        compose.runOnIdle { toasts.current?.dismiss() }
+        runCatching {
+            compose.waitUntil(1_000) {
+                shadowOf(Looper.getMainLooper()).idle()
+                sent.isNotEmpty()
+            }
+        }
+        assertEquals(emptyList<String>(), sent)
     }
 
     @Test

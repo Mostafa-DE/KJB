@@ -779,10 +779,8 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val picked = sheet.song
             val song = picked?.let { read?.song(it) }
             when {
-                // A library that can't be read says so in the picker; the picked song is back with it.
-                picked == null || library == LibraryState.Unreadable -> SongPickerScreen(ledger.value, onDismiss = close, toSend = true) { onSheet(sheet.copy(song = it.path)) }
-                // Picked while the library is read: Send to waits for it.
-                read == null -> Unit
+                // A library still being read shows the picker, one that can't be read says so there; the picked song is back with it.
+                picked == null || read == null -> SongPickerScreen(ledger.value, onDismiss = close, toSend = true) { onSheet(sheet.copy(song = it.path)) }
                 song != null -> SendToFriendSheet(listOf(song), CardKind.SONG, null, to = sheet.friend, onDismiss = close)
                 // Not in the library (any more): said, and pick again.
                 else -> LaunchedEffect(picked) {

@@ -456,7 +456,7 @@ fun HuddlePage(onBack: (() -> Unit)?) {
                 }
             }
             // A friend's "Ask <name> to send it again" for a song file that expired (item 110), or their "Get <name>'s copy"
-            // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here, or Not now.
+            // with Song requests from friends on Ask me (item 140, fx13): Send, if the song is here and can go, or Not now.
             items(asks.filter { it.friendId in names }, key = { "ask ${it.friendId} ${it.fileId} ${it.song}" }, contentType = { "banner" }) { ask ->
                 val name = names.getValue(ask.friendId)
                 val have by produceState<Boolean?>(null, ask, library) { value = files.canSend(ask) }

@@ -347,7 +347,7 @@ private data class FileBook(
  *   song expired: [askAgain] asks the friend, who [sendAgain]s it.
  * - "Get <name>'s copy" ([getCopy], item 140): a WANT wakes the friend's phone, which [send]s its copy of the song at once
  *   (with "Song requests from friends" on Ask me, an ask on the Huddle page and in a notification first, whose Not now
- *   answers NOT_NOW), or answers NOT_HERE.
+ *   answers NOT_NOW), or answers NOT_HERE: no copy here, or none whose file can go.
  * - With "Download songs friends send me" off, a card's file is [FileStage.HELD] on the server till its end, or till
  *   [download]; one asked for with Get <name>'s copy comes at once. One this phone can't play ([FilePhone.plays]) is HELD either
  *   way, its sender told nothing, and a Camp's failed, without a window too.
@@ -599,7 +599,8 @@ class SongFiles(
     /**
      * Sends [song]'s file to [friendIds] with [note] (for the Camp [campId], or none): the friends below level 2 get the
      * song's card alone at once; the others theirs once the upload is done, or at once for a Camp; a friend on 4.4 at once,
-     * its file on request (u6). [again]: as [cardAgain].
+     * its file on request (u6). A song of a format no KJB takes ([CutFormats]) goes as its card alone, and not at all to a
+     * friend's ask or a Camp. [again]: as [cardAgain].
      */
     suspend fun send(song: Song, friendIds: List<String>, note: String? = null, campId: String? = null, again: Boolean = false): SendAnswer {
         if (song.sizeBytes > Messages.FILE_MAX_BYTES) return SendAnswer.TOO_BIG
@@ -1024,17 +1025,25 @@ class SongFiles(
     /**
      * A friend's "Get <name>'s copy" for [song] (item 140): this phone's copy ([copyOf]) goes at once, as the song the card
      * names, so the friend's card follows its file; with "Song requests from friends" on Ask me, or when it could not go
-     * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy, or none that can go,
-     * the friend's card says it is not here.
+     * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy whose file can go
+     * ([goes]), whatever that setting, the friend's card says it is not here, and their older ask for it goes.
      */
     private suspend fun answer(friend: Friend, song: CardSong) {
+        val ask = ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())
         // A library that could not be read is not one without the song: the owner's Send tries again.
-        val copy = copyOf(song, phone.songs() ?: return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())))
-        if (copy != null && phone.askFirst()) return keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
+        val songs = phone.songs() ?: return keep(ask)
+        // Only of those that can go: [send] looks at the file again, and may find one fit that nobody was asked about.
+        val copy = copyOf(song, songs.filter(::goes))
+        if (copy != null && phone.askFirst()) return keep(ask)
         when (copy?.let { send(it.path, song, listOf(asker(friend)), note = null, campId = null, askers = mapOf(friend.id to song)) }) {
             SendAnswer.SENT -> Unit
-            SendAnswer.REFUSED, SendAnswer.NO_ANSWER -> keep(ResendAsk(friend.id, song, hash = null, fileId = null, at = clock()))
-            null, SendAnswer.TOO_BIG, SendAnswer.NOT_READ -> friends.post(friend.id, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_HERE, song = song) }
+            SendAnswer.REFUSED, SendAnswer.NO_ANSWER -> keep(ask)
+            null, SendAnswer.TOO_BIG, SendAnswer.NOT_READ -> {
+                val told = friends.post(friend.id, wake = false) { id, at -> Message.CampSignal(id, at, campId = null, type = CampSignalType.NOT_HERE, song = song) }
+                // They didn't hear it: kept, so that Not now can tell them.
+                if (told == PostAnswer.REFUSED || told == PostAnswer.NO_ANSWER) return keep(ask)
+                change { book -> book.copy(asks = book.asks.filterNot { it.friendId == friend.id && it.song == song && it.fileId == null }) }
+            }
         }
     }
 
@@ -1044,6 +1053,9 @@ class SongFiles(
      */
     private suspend fun copyOf(song: CardSong, songs: List<Song>): Song? =
         withContext(Dispatchers.Default) { (CardMatcher(songs).match(song) as? Match.Found)?.song }
+
+    /** Whether [copy]'s file can go to a friend: of a format KJB takes, and not too big. */
+    private fun goes(copy: Song): Boolean = CutFormats.reads(copy.path) && copy.sizeBytes <= Messages.FILE_MAX_BYTES
 
     /**
      * This phone's copy of a friend's song file [file], the song [song] (u6), of the few songs that may be it only: a song
@@ -1475,10 +1487,16 @@ class SongFiles(
     override suspend fun onDisk(path: String): Boolean = withContext(io) { phone.isFile(path) }
 
     /**
-     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
-     * Null while the library, or for a RESEND the book, cannot be read, which says nothing either way (fx16).
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. True: its Send can go.
+     * Null while the library, or for a RESEND the book, cannot be read, which says nothing either way (fx16), and for a song
+     * here whose file never goes ([goes]), its ask kept before that was known ([answer]): it is not gone.
      */
-    override suspend fun canSend(ask: ResendAsk): Boolean? = if (ask.fileId == null) phone.songs()?.let { copyOf(ask.song, it) != null } else book()?.let { sentFor(ask, it) != null }
+    override suspend fun canSend(ask: ResendAsk): Boolean? {
+        if (ask.fileId != null) return book()?.let { sentFor(ask, it) != null }
+        val songs = phone.songs() ?: return null
+        if (copyOf(ask.song, songs.filter(::goes)) != null) return true
+        return if (copyOf(ask.song, songs) != null) null else false
+    }
 
     private suspend fun sentFor(ask: ResendAsk, book: FileBook): SentFile? {
         val sent = book.sent.filter { it.fileId == ask.fileId || it.hash == ask.hash }
@@ -1496,7 +1514,7 @@ class SongFiles(
         if (ask !in read.asks) return@withLock null
         val to = friends.friends().filter { it.id == ask.friendId }.map(::asker)
         val answer = if (ask.fileId == null) {
-            phone.songs()?.let { copyOf(ask.song, it) }?.let { send(it.path, ask.song, to, note = null, campId = null, askers = mapOf(ask.friendId to ask.song)) }
+            phone.songs()?.let { copyOf(ask.song, it.filter(::goes)) }?.let { send(it.path, ask.song, to, note = null, campId = null, askers = mapOf(ask.friendId to ask.song)) }
         } else {
             sentFor(ask, read)?.let { send(it.path, it.song, to, note = null, campId = null) }
         }

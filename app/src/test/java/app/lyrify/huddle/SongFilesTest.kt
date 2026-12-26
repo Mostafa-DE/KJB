@@ -76,6 +76,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.security.MessageDigest
@@ -8931,26 +8932,97 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a friend's ask for a song no KJB plays is never answered by its card alone, and stays`() = runTest(timeout = 30.seconds) {
+    fun `a friend's ask for a song no KJB plays, or one over 150 MB, is answered not here and not kept, whatever Song requests from friends says`() = runTest(timeout = 30.seconds) {
+        for (askFirst in listOf(true, false)) for (ext in listOf("wma", "aif", "aiff", "M4B", "mp3")) {
+            val sender = Side("sender-$askFirst-$ext", FakeFiles { 1_000L }, listOf(wren))
+            sender.phone.library += sender.song(Random(92).nextBytes(100_000), at = "Paper Lantern.$ext").let { if (ext == "mp3") tooBig(it) else it }
+            sender.phone.askFirst = askFirst
+            val files = sender.files(backgroundScope)
+            files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+            assertEquals("$ext, Ask me $askFirst", emptyList<ResendAsk>(), files.asks.value)
+            assertEquals("$ext, Ask me $askFirst", listOf(wren.id to CampSignalType.NOT_HERE), sender.friends.posts.map { it.first to (it.third as Message.CampSignal).type })
+            assertEquals("$ext, Ask me $askFirst", emptyList<String>(), sender.friends.cards.map { it.first })
+        }
+    }
+
+    @Test
+    fun `a friend's ask kept before the library could be read, for a song no KJB plays, or one over 150 MB, offers no Send and is never answered by its card alone`() = runTest(timeout = 30.seconds) {
         val kit = friend("f-kit", "Kit", level = Messages.CAMP_LEVEL)
-        val sender = Side("sender", FakeFiles { 1_000L }, listOf(kit))
-        val files = sender.files(backgroundScope)
-        val song = sender.song(Random(90).nextBytes(100_000), at = "Paper Lantern.wma")
-        sender.phone.library += song
+        for (answer in listOf(SendAnswer.NOT_READ, SendAnswer.TOO_BIG)) {
+            val sender = Side("sender-$answer", FakeFiles { 1_000L }, listOf(kit))
+            val files = sender.files(backgroundScope)
+            val song = if (answer == SendAnswer.TOO_BIG) tooBig(sender.song(Random(90).nextBytes(100_000))) else sender.song(Random(90).nextBytes(100_000), at = "Paper Lantern.wma")
+            sender.phone.library += song
+            sender.phone.unreadable = true
+            val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
+            files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
+            val ask = files.asks.value.single()
+            assertEquals(kit.id to remaster, ask.friendId to ask.song)
+            sender.phone.unreadable = false
+            assertNull("no Send, nor a word that the song is gone", files.canSend(ask))
+            assertEquals("the ask's own Send", false, files.sendAgain(ask))
+            assertEquals("sent from the library", answer, files.send(song, listOf(kit.id)))
+            assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
+            assertEquals(listOf(ask), files.asks.value)
+            val answered = ArrayList<Boolean>()
+            files.reply(kit.id, remaster, send = true, done = answered::add).join()
+            assertEquals("its notification's Send", listOf(false), answered)
+        }
+    }
+
+    @Test
+    fun `a friend's ask for a song over 150 MB in the library whose file is smaller by now sends nothing nobody was asked about`() = runTest(timeout = 30.seconds) {
+        for (askFirst in listOf(true, false)) {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender-$askFirst", server, listOf(wren))
+            sender.phone.library += sender.song(Random(93).nextBytes(100_000)).copy(sizeBytes = Messages.FILE_MAX_BYTES + 1)
+            sender.phone.askFirst = askFirst
+            val files = sender.files(backgroundScope)
+            files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+            assertEquals("Ask me $askFirst", emptyList<String>(), server.calls)
+            assertEquals("Ask me $askFirst", emptyList<String>(), sender.friends.cards.map { it.first })
+            assertEquals("Ask me $askFirst", emptyList<ResendAsk>(), files.asks.value)
+            assertEquals("Ask me $askFirst", listOf(CampSignalType.NOT_HERE), sender.friends.posts.map { (it.third as Message.CampSignal).type })
+        }
+    }
+
+    @Test
+    fun `a friend's ask is for the copy that can go, though the kjb folder has one that can't, and a song of 150 MB can`() = runTest(timeout = 30.seconds) {
+        for (askFirst in listOf(true, false)) {
+            val server = FakeFiles { 1_000L }
+            val sender = Side("sender-$askFirst", server, listOf(wren))
+            sender.phone.library += sender.song(Random(94).nextBytes(100_000), at = "kjb/Paper Lantern.wma")
+            sender.phone.library += sender.song(Random(95).nextBytes(100_000)).copy(sizeBytes = Messages.FILE_MAX_BYTES)
+            sender.phone.askFirst = askFirst
+            val files = sender.files(backgroundScope)
+            files.received(wren, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern))
+            if (askFirst) {
+                val ask = files.asks.value.single()
+                assertEquals(emptyList<String>(), server.calls)
+                assertEquals(true, files.canSend(ask))
+                assertEquals(true, files.sendAgain(ask))
+            }
+            assertEquals("Ask me $askFirst", listOf("create"), server.calls)
+            assertEquals("Ask me $askFirst", emptyList<ResendAsk>(), files.asks.value)
+            assertEquals("Ask me $askFirst", 0, sender.friends.posts.size)
+        }
+    }
+
+    @Test
+    fun `a not here that doesn't reach the friend keeps their ask, and one that does takes an older ask for the song away`() = runTest(timeout = 30.seconds) {
+        val sender = Side("sender", FakeFiles { 1_000L }, listOf(wren, juniper))
+        sender.phone.library += sender.song(Random(96).nextBytes(100_000), at = "Paper Lantern.wma")
         sender.phone.askFirst = true
-        val remaster = lantern.copy(album = "Harbour Glass (2015 Remaster)")
-        files.received(kit, Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = remaster))
-        val ask = files.asks.value.single()
-        assertEquals(kit.id to remaster, ask.friendId to ask.song)
-        assertEquals("the ask's own Send", false, files.sendAgain(ask))
-        assertEquals("sent from the library", SendAnswer.NOT_READ, files.send(song, listOf(kit.id)))
-        assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
-        assertEquals(listOf(ask), files.asks.value)
-        // With Send automatically, the friend hears it is not here, as of one too big.
-        sender.phone.askFirst = false
-        files.received(kit, Message.CampSignal("w2", 1_000, null, CampSignalType.WANT, song = remaster))
-        assertEquals(emptyList<String>(), sender.friends.cards.map { it.first })
-        assertEquals(CampSignalType.NOT_HERE, (sender.friends.posts.last().third as Message.CampSignal).type)
+        val files = sender.files(backgroundScope)
+        val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
+        sender.friends.answer = PostAnswer.NO_ANSWER
+        files.received(wren, want)
+        files.received(juniper, want.copy(id = "w2"))
+        assertEquals(listOf(wren.id, juniper.id), files.asks.value.map { it.friendId })
+        sender.friends.answer = PostAnswer.POSTED
+        files.received(wren, want.copy(id = "w3"))
+        assertEquals("Juniper's waits", listOf(juniper.id), files.asks.value.map { it.friendId })
+        assertEquals(List(3) { CampSignalType.NOT_HERE }, sender.friends.posts.map { (it.third as Message.CampSignal).type })
     }
 
     @Test
@@ -9293,6 +9365,9 @@ class SongFilesTest {
             return Song(SongRef(file.path, 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 201_000, 1, null, null, null, "Music/HG/", null, null, bytes.size.toLong(), "audio/mpeg")
         }
     }
+
+    /** [song] with its file, sparse, a byte over what a friend's KJB takes. */
+    private fun tooBig(song: Song): Song = song.copy(sizeBytes = Messages.FILE_MAX_BYTES + 1).also { big -> RandomAccessFile(big.path, "rw").use { it.setLength(big.sizeBytes) } }
 
     /** This phone as an iPhone: what [FolderSource] plays, and whole files alone. */
     private fun Side.iphone(): Side = apply {
