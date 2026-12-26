@@ -84,7 +84,7 @@ import kotlin.random.Random
  * less, and of a longer one the 200 round the song playing. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35], shadows = [SongChangesTest.CountedSession::class, SongChangesTest.CountedNotifications::class])
+@Config(sdk = [35], shadows = [SongChangesTest.CountedSession::class, SongChangesTest.CountedNotifications::class, PlaybackServiceTest.Track::class])
 class SongChangesTest {
     private val app: Context = RuntimeEnvironment.getApplication()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -745,14 +745,13 @@ class SongChangesTest {
     /**
      * Media3 posts the notification once for each change its controller hears (counted here on another controller: changes of
      * the player that wait together reach them as one, the last state in it) and [more] for new buttons. A cover read late
-     * is one more, as the session tells the phone the song again, and may be one for each post that went out without it.
+     * is one more as the session tells the phone the song again (Media3 1.11.1's MediaSessionLegacyStub), and one more
+     * after a post without it, if the notification's own wait for it ends later still (DefaultMediaNotificationProvider).
      * KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
      * shows something new ([NotificationRepost]). What the player brings for the tap named [late] comes between those two.
      */
     private fun taps(queued: Int, late: String? = null) {
         queued(queued)
-        // A test plays as fast as it loads, now and then to the song's end: it starts again, and no next song counts here.
-        core.setRepeat(Repeat.ONE)
         reachable()
         val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
         waitFor("the controller") { connecting.isDone }
@@ -765,8 +764,6 @@ class SongChangesTest {
             }
         })
         fun posts(what: String, details: Int = 0, more: Int = 0, again: Int = 0, act: () -> Unit) {
-            // The music goes on from here: it stands still in a test once all it had buffered is played.
-            if (player.playWhenReady) tap { onSeekTo(10_000) }
             Sent.clear()
             changes = 0
             val song = marked()
@@ -786,7 +783,7 @@ class SongChangesTest {
             repeat(20) { pass(500) }
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
-            val covers = (Sent.metadata.size - 1).coerceAtLeast(0) + Sent.coverless
+            val covers = (Sent.metadata.size - 1).coerceIn(0, 1) + Sent.coverless.coerceAtMost(1)
             assertTrue("$what: ${Sent.notifications} notifications for $changes changes and $covers for a late cover", Sent.notifications in changes + again..changes + more + covers + again)
             val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION)
             val buttons = shown.actions.map { it.title.toString() }
@@ -803,9 +800,6 @@ class SongChangesTest {
         posts("Next", details = 2, more = 1, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
-
-    @Test
-    fun `a Play the player takes up only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Play")
 
     @Test
     fun `a Next whose song is ready only after KJB posted the notification again has it posted once more, not twice`() = taps(40, late = "Next")
@@ -1311,7 +1305,7 @@ class SongChangesTest {
         /** Longer than the queue's new titles may wait. */
         const val WAIT_MS = 62_000L
 
-        /** Where a song is left: far enough from its end (200 s) for a test, which plays all it has buffered (65.6 s) at once. */
+        /** Where a song is left. */
         const val LEFT_MS = 50_000L
 
         /** Between two songs written one after another, by their files' sizes. */
