@@ -187,10 +187,11 @@ songs_listed() {
   open_end "its 7500 songs not listed in 10 minutes"
 }
 start() { opened; songs_listed; }
-# leave <name>: sent to the back, closed once still; its files and log kept.
+# leave <name> [as it is]: sent to the back, closed once still; its files and log kept. As it is: closed on the screen, as
+# KJB sent to the back writes the playing queue's place anew, with the time of that moment.
 leave() {
   screen
-  phone shell input keyevent KEYCODE_HOME
+  [ -n "${2:-}" ] || phone shell input keyevent KEYCODE_HOME
   still
   [ -n "$(one pidof $app || true)" ] || fail "KJB is gone"
   phone shell am force-stop $app

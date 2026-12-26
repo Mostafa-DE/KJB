@@ -100,7 +100,8 @@ back_up() {
   phone exec-out "cat '$card/Music/KJB test/KJB backup '*.zip" > "$T/$1.zip"
   python3 -m zipfile -t "$T/$1.zip" || fail "no whole backup saved"
   echo "$1: $(wc -c < "$T/$1.zip") bytes"
-  leave "$1"
+  # The phone stays as this backup has it: the next one, by the new KJB over it, is made from the same state.
+  leave "$1" "as it is"
 }
 # Android's page opens on the files last used, or not; Downloads has it.
 pick_backup() {
@@ -137,6 +138,66 @@ restore() {
   sleep 3; words
   leave "$name"
   read_by "$1" "$name" "read-$name"
+}
+# await <words>: there within a minute; where it is, in $at.
+await() {
+  local until=$((SECONDS + 60))
+  while [ $SECONDS -lt $until ]; do
+    if at=$(see "$1"); then return 0; fi
+    sleep 2
+  done
+  return 1
+}
+# go <what am start is told>: KJB, on the page it is asked for.
+go() { phone shell am start -W --activity-single-top -n $app/app.lyrify.ui.MainActivity "$@" > /dev/null; sleep 5; }
+# press <words>: tapped once there, without a scroll.
+press() { await "$1" && phone shell input tap $at && sleep 3; }
+# back_on <sheet> <words of it> <button|swipe>: whether Back closes it. If not, a drag down, or KJB closed, for the next look.
+back_on() {
+  if ! await "$2"; then echo "LOOK: $1: not reached"; words; return 0; fi
+  if [ "$3" = swipe ]; then
+    phone shell "s=\$(wm size | tail -1 | sed 's/.*: //'); w=\${s%x*}; h=\${s#*x}; input swipe 2 \$((h / 2)) \$((w / 2)) \$((h / 2)) 200"
+  else
+    phone shell input keyevent KEYCODE_BACK
+  fi
+  sleep 4
+  if see "$2" > /dev/null; then
+    echo "LOOK: Back ($3) did not close $1"; screen
+    swipe 40 90; sleep 3
+    if see "$2" > /dev/null; then echo "LOOK: a drag down did not either"; phone shell am force-stop $app; else echo "LOOK: a drag down did"; fi
+  else
+    echo "LOOK: Back ($3) closed $1"
+  fi
+}
+song_sheet() { go -a app.lyrify.action.FAVOURITES; press "~More for" || true; back_on "a song's sheet" "~Play next" "$1"; }
+player_sheet() { go --es app.lyrify.destination player; press "More options" || true; back_on "the player's sheet" "~Repeat a part" "$1"; }
+# A search's result, its sheet opened while the keyboard is up. The first Back may only put the keyboard away.
+typed_sheet() {
+  go -a app.lyrify.action.SEARCH
+  press "Search songs or artists" || true
+  phone shell input text Paper; sleep 3
+  echo "the keyboard: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
+  press "~More for Paper" || true
+  echo "the keyboard, the sheet open: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
+  back_on "a song's sheet opened over the keyboard" "~Play next" button
+}
+# back_looks <old|new> <with swipes, or nothing>: for the reader and never judged. The last looks are left out after 5 minutes.
+back_looks() {
+  local look from=$SECONDS
+  phone uninstall $app
+  fresh "$T/$1.apk" "$T/filled"
+  start
+  if await "Skip What's new" || await "Skip What's new"; then
+    if [ -n "$2" ]; then back_on "What's new" "Skip What's new" swipe; fi
+    if at=$(see "Skip What's new"); then phone shell input tap $at; sleep 3; fi
+  else
+    echo "LOOK: What's new did not come in 2 minutes"
+  fi
+  song_sheet button; player_sheet button
+  for look in typed_sheet ${2:+"song_sheet swipe" "player_sheet swipe"}; do
+    if [ $((SECONDS - from)) -lt 300 ]; then $look; else echo "LOOK: left out for the time: $look"; fi
+  done
+  echo "these looks took $((SECONDS - from)) s"
 }
 # lock_page: whether KJB's lyrics page is among Android's open pages; the page on top and the lock screen with it.
 lock_page() {
@@ -211,6 +272,24 @@ done
 step "not judged: what a restore by $was leaves behind or reads anew"
 read_by old made-old read-made-old
 python3 "$here/compare.py" restored "$T/read-made-old" "$T/read-$measure" || true
+step "not judged: Back on the sheets"
+swipes=; bar=
+phone shell settings put secure show_ime_with_hard_keyboard 1 || true
+if [ "$(one getprop ro.build.version.sdk)" -ge 33 ]; then
+  swipes=1
+  bar=$(one cmd overlay list | sed -nE 's/^\[x\] (com\.android\.internal\.systemui\.navbar\.[a-z_]+)$/\1/p' | head -1) || true
+  phone shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural || true
+  sleep 5
+  echo "the navigation bar was ${bar:-as Android sets it}; now, 2 for gestures: $(one settings get secure navigation_mode)"
+fi
+for version in old new; do
+  echo "-- Back in the $version version"
+  back_looks $version "$swipes" 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
+done
+if [ -n "$swipes" ]; then
+  if [ -n "$bar" ]; then phone shell cmd overlay enable-exclusive --category "$bar" || true
+  else phone shell cmd overlay disable com.android.internal.systemui.navbar.gestural || true; fi
+fi
 step "not judged: the lyrics over the lock screen, once it is unlocked"
 lyrics_locked 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
 
