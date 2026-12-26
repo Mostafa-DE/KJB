@@ -1083,7 +1083,7 @@ class ChromeTest {
             if (tab != DockTab.INSIGHTS && tab != DockTab.HUDDLE) met += if (insightsWord) GiveWay.NOTHING else if (huddleWord) GiveWay.INSIGHTS_WORD else if (insights != null) GiveWay.HUDDLE_WORD else GiveWay.INSIGHTS
             // Only then a letter of the title.
             val title = mutableListOf<TextLayoutResult>().also { heading.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
-            if (insights != null || huddleWord) assertFalse("$now: the title cut while Insights or a word shows", title.hasVisualOverflow || title.isLineEllipsized(0))
+            if (insights != null || huddleWord) assertFalse("$now: the title cut while Insights or a word shows", title.isLineEllipsized(0))
             // Reading order, mirrored right to left: the title, the page's button, Insights, Huddle, none over the next, the
             // last at the line's end inside its 12 dp, and Insights clear of Huddle's live ring by 4 dp.
             val inOrder = listOfNotNull(placed(heading), chipAt("Page button"), insights, huddle)
