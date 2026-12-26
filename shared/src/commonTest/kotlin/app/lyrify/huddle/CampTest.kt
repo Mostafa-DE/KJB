@@ -7418,6 +7418,27 @@ class CampTest {
     }
 
     @Test
+    fun `a member listed as no one as they dedicate a song to one just gone and named by it is not told it was not added`() = runTest {
+        for (ranOut in listOf(false, true)) {
+            val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs(null)) })
+            val (wren, kit) = listOf("wren", "kit").map { net[it] }
+            kit.player.songs = mapOf(tinSong.path to CampSong(tin.copy(durationMs = 600_000), "h-tin"))
+            wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+            if (ranOut) wait(700_000)
+            assertEquals(ranOut, wren.camp.ranOutAt())
+            net.change("wren", kitIs("s-kit"))
+            // Kit's list still has Rook, whom Wren's has no more: Wren adds the song plain.
+            val listed = kit.view.state!!
+            kit.camp.received(net.friend("kit", "wren"), listed.copy(seq = listed.seq + 1, members = listed.members + listed.members.single { it.name == "auk" }.copy(self = "s-rook", name = "rook")))
+            assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-rook", "for you")))
+            wait(1_000)
+            assertEquals("s-kit" to null, wren.camp.timeline!!.entries.single { it.hash == "h-tin" }.let { it.by to it.dedication })
+            wait(Camp.UNPLACED_MS + 2_000)
+            assertEquals(emptyList(), kit.said.filterIsInstance<CampSaid.NotAdded>(), "ran out: $ranOut")
+        }
+    }
+
+    @Test
     fun `a member's dedicated song still waiting goes to a new host as that host's list names them not as the old one's did`() = runTest {
         for ((old, new) in listOf(null to "s-kit", "s-kit" to null)) {
             val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs(old)) })
