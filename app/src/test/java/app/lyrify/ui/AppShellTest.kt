@@ -1697,7 +1697,7 @@ class AppShellTest {
     /** The open sheet closes by a drag down over half the screen, begun at [at] on [from], and what it lay over, with [under], stays. */
     private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
         val before = checkNotNull(newestNavigator).state
-        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at)
+        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at = at)
         compose.waitUntil("the sheet stays", 10_000) { !said(closeSheet) }
         assertEquals(before, checkNotNull(newestNavigator).state)
         assertTrue(said(under))
