@@ -564,6 +564,8 @@ tasks.withType<Test>().configureEach {
     // TestHostTest reads the hosts the release build names.
     dependsOn("checkReleaseHuddleHost")
     inputs.file(layout.buildDirectory.file("reports/huddle-host-release.txt")).withPathSensitivity(PathSensitivity.NONE).withPropertyName("releaseHuddleHosts")
+    // It reads and runs the scripts too: a change there runs it again.
+    inputs.dir(rootProject.file("tools")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("tools")
     // ProfileKeysTest reads :baselineprofile's sources: a change there runs the tests again instead of reusing a result.
     inputs.dir(rootProject.file("baselineprofile/src/main")).withPathSensitivity(PathSensitivity.RELATIVE).withPropertyName("profileJourneys")
     // The tests that walk the source folders (LogPrivacyTest and more) read :shared's and :shared-ui's too: a change there runs them again.
