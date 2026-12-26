@@ -188,6 +188,7 @@ class QuickTimeChaptersTest {
 
     // Titles without a byte order mark
 
+    /** On Android a pattern that repeats a group passes this too: only the iPhone's regex can tell the two apart. */
     @Test
     fun `a title in an older Windows code page reads as Arabic when it holds an Arabic word and else as Western`() {
         val titles = listOf(
