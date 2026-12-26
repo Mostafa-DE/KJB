@@ -3319,7 +3319,8 @@ class CampPlayerLayoutTest {
         // v4.3 qi1, the owner on 4.2: "add info about the song from whom and is in favourite for this person".
         val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
         val rows = listOf(
-            CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
+            // Your own add, one of your favourites when you added it.
+            campQueueRow(CampSong(lantern, "h-lantern", "s-wren", favourite = true), CampView(), HuddleState(name = "Wren", self = "s-wren"), now = true, local = null),
             CampQueueRow(long, "Juniper", now = false, local = null, favourite = true),
             CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null),
             CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
@@ -3330,9 +3331,10 @@ class CampPlayerLayoutTest {
             }
         }
         compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription(sharedWords("camp_in_your_favourites"), useUnmergedTree = true).assertExists()
         compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Bramwick"), useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(sharedWords("camp_in_favourites", "Bramwick"), useUnmergedTree = true).assertDoesNotExist()
+        // The one small heart is on Juniper's add: a heart on your own would name nobody.
+        compose.onNodeWithContentDescription(sharedWords("camp_in_favourites", ""), useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
         // A long artist is cut on its one line, never who added it, and the heart after them stays in sight (360 dp, font 1.5).
         fun layout(words: String) = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()

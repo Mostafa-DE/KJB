@@ -7,30 +7,40 @@ import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithTag
@@ -39,12 +49,16 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
 import app.lyrify.audio.OutputKey
 import app.lyrify.books.Book
 import app.lyrify.books.BookStore
@@ -979,25 +993,107 @@ class ChromeTest {
         compose.runOnIdle { assertEquals(1, all) }
     }
 
+    /** The header's chip named [name] on screen, not the copies measured only for their width, never placed. */
+    private fun chip(name: String) = compose.onAllNodes(hasContentDescription(name) and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
+
     @Test
-    fun `a main page's header ends with Huddle, opening its page, only where the phone has Huddle`() {
-        listOf(true, false).forEach { huddle ->
-            val nav = Navigator(NavState.start(DockTab.LIBRARY))
-            compose.runOnUiThread {
-                compose.activity.setContent {
-                    CompositionLocalProvider(LocalUiGraph provides FakeGraph(huddle = huddle), LocalNavigator provides nav) {
-                        LyrifyTheme { MainTopBar(DockTab.LIBRARY, under = false, backdrop = null) }
+    fun `a main page's header ends with Insights and Huddle, each opening its page and Back coming back, only where the phone has it`() {
+        val chips = listOf("Insights" to Page.Listening, "Huddle" to Page.Huddle())
+        for ((insights, huddle) in listOf(true to true, true to false, false to true, false to false)) {
+            for ((name, page) in chips) {
+                // From Search both open on another tab, so only the origin they keep brings Back here.
+                val nav = Navigator(NavState.start(DockTab.SEARCH))
+                compose.runOnUiThread {
+                    compose.activity.setContent {
+                        CompositionLocalProvider(LocalUiGraph provides FakeGraph(huddle = huddle, insights = insights), LocalNavigator provides nav) {
+                            LyrifyTheme { MainTopBar(DockTab.SEARCH, under = false, backdrop = null) }
+                        }
+                    }
+                }
+                val has = if (name == "Insights") insights else huddle
+                assertEquals("$name, insights $insights, huddle $huddle", if (has) 1 else 0, chip(name).fetchSemanticsNodes().size)
+                if (has) {
+                    val before = nav.state
+                    chip(name).onFirst().performClick()
+                    compose.runOnIdle {
+                        assertEquals(listOf(page), nav.state.pages)
+                        assertEquals(before, nav.state.back())
                     }
                 }
             }
-            // The copy measured only for its width is in the tree too, never placed.
-            val pill = compose.onAllNodes(hasContentDescription("Huddle") and SemanticsMatcher("placed") { it.layoutInfo.isPlaced })
-            pill.assertCountEquals(if (huddle) 1 else 0)
-            if (huddle) {
-                pill.onFirst().performClick()
-                compose.runOnIdle { assertEquals(listOf<Page>(Page.Huddle()), nav.state.pages) }
+        }
+    }
+
+    /** A header to show: the screen's [width], the root [tab], its font and direction. */
+    private data class Header(val width: Dp, val tab: DockTab, val fontScale: Float = 1f, val rtl: Boolean = false)
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w412dp-h915dp-xxhdpi")
+    fun `on every width and font, both ways round, the header gives way in order and never cuts the title while Insights shows`() {
+        // Wider than a pill with its glyph alone (the chip's 48 dp tap) and narrower than any with a word.
+        val word = 56
+        val graph = FakeGraph(huddle = true, insights = true)
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var shown by mutableStateOf(Header(412.dp, DockTab.LIBRARY))
+        var px = 1f
+        compose.setContent {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val scale = constraints.maxWidth / shown.width.value
+                SideEffect { px = scale }
+                CompositionLocalProvider(
+                    LocalDensity provides Density(scale, shown.fontScale),
+                    LocalLayoutDirection provides if (shown.rtl) LayoutDirection.Rtl else LayoutDirection.Ltr,
+                    LocalUiGraph provides graph,
+                    LocalNavigator provides nav,
+                ) {
+                    LyrifyTheme {
+                        key(shown) {
+                            Box(Modifier.fillMaxWidth().testTag("header")) {
+                                MainTopBar(shown.tab, under = false, backdrop = null, actions = {
+                                    if (shown.tab == DockTab.FAVOURITES || shown.tab == DockTab.HUDDLE) ChromeIconButton(glyph(Glyph.MORE_HORIZ), "Page button", {})
+                                })
+                            }
+                        }
+                    }
+                }
             }
         }
+        fun placed(node: SemanticsNode) = Rect(node.positionInRoot, node.size.toSize())
+        fun chipAt(name: String) = chip(name).fetchSemanticsNodes().singleOrNull()?.let(::placed)
+        compose.waitForIdle()
+        assertTrue("both words at the phone's own font on 412 dp", listOf("Insights", "Huddle").all { (chipAt(it)?.width ?: 0f) > word * px })
+        val met = mutableSetOf<GiveWay>()
+        for (width in listOf(320.dp, 360.dp, 390.dp, 412.dp)) for (font in listOf(1f, 2f)) for (rtl in listOf(false, true)) for (tab in listOf(DockTab.LIBRARY, DockTab.FAVOURITES, DockTab.INSIGHTS, DockTab.HUDDLE)) {
+            val now = Header(width, tab, font, rtl)
+            compose.runOnIdle { shown = now }
+            compose.waitForIdle()
+            val line = placed(compose.onNodeWithTag("header").fetchSemanticsNode())
+            val heading = compose.onNode(isHeading()).fetchSemanticsNode()
+            val insights = chipAt("Insights")
+            val huddle = chipAt("Huddle")
+            // Each one's own root has none of it; Huddle's glyph stays everywhere else.
+            if (tab == DockTab.INSIGHTS) assertNull("$now: Insights on its own root", insights)
+            assertEquals("$now: Huddle", tab != DockTab.HUDDLE, huddle != null)
+            listOfNotNull(insights, huddle).forEach { assertTrue("$now: a tap of $it", it.width >= 48 * px - 1f && it.height >= 48 * px - 1f) }
+            val insightsWord = insights != null && insights.width > word * px
+            val huddleWord = huddle != null && huddle.width > word * px
+            // The order things give way in: Insights' word, then Huddle's word, then the Insights chip.
+            if (insightsWord && huddle != null) assertTrue("$now: Huddle's word gone before Insights' word", huddleWord)
+            if (insights == null && tab != DockTab.INSIGHTS) assertFalse("$now: the Insights chip gone before Huddle's word", huddleWord)
+            if (tab != DockTab.INSIGHTS && tab != DockTab.HUDDLE) met += if (insightsWord) GiveWay.NOTHING else if (huddleWord) GiveWay.INSIGHTS_WORD else if (insights != null) GiveWay.HUDDLE_WORD else GiveWay.INSIGHTS
+            // Only then a letter of the title.
+            val title = mutableListOf<TextLayoutResult>().also { compose.onNode(hasAnyAncestor(isHeading()) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+            if (insights != null || huddleWord) assertFalse("$now: the title cut while Insights or a word shows", title.isLineEllipsized(0))
+            // Reading order, mirrored right to left: the title, the page's button, Insights, Huddle, none over the next, the
+            // last at the line's end inside its 12 dp, and Insights clear of Huddle's live ring by 4 dp.
+            val inOrder = listOfNotNull(placed(heading), chipAt("Page button"), insights, huddle)
+            val reading = if (rtl) inOrder.map { -it.right to -it.left } else inOrder.map { it.left to it.right }
+            reading.zipWithNext().forEach { (before, after) -> assertTrue("$now: $before then $after", after.first >= before.second - 1f) }
+            if (insights != null && huddle != null) assertTrue("$now: $insights then $huddle", (if (rtl) insights.left - huddle.right else huddle.left - insights.right) >= 4 * px - 1f)
+            assertEquals("$now: at the end", 12 * px, if (rtl) inOrder.last().left - line.left else line.right - inOrder.last().right, 1.5f)
+        }
+        assertEquals("each step met", GiveWay.entries.toSet(), met)
     }
 
     @Test
@@ -1065,13 +1161,13 @@ class ChromeTest {
     }
 
     /** A graph of its own, keeping its settings and Favourites, or with [stores] false storing neither; with [readable] false playlists.json can't be read. */
-    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true) : UiGraph {
+    private class FakeGraph(val stores: Boolean = true, huddle: Boolean = false, readable: Boolean = true, insights: Boolean = false) : UiGraph {
         val now = MutableStateFlow(Settings(nav = NavSettings(setupDone = true)))
         val hearts = MutableStateFlow(emptyList<SongRef>())
         override val features = UiFeatures(
             ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
             lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-            insights = false, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
+            insights = insights, huddle = huddle, photos = false, camp = false, sendSongs = false, songFiles = false, player = false, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = false, suggestions = false,
             books = false, newPlaylists = false, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
             lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = false, wakesItself = false, tools = false,
         )

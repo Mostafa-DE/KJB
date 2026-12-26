@@ -61,6 +61,7 @@ import app.lyrify.library.SongRef
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.check_no_artist
 import app.lyrify.sharedui.lib_after_dot
+import app.lyrify.sharedui.lib_favourite
 import app.lyrify.sharedui.lib_mark_plain
 import app.lyrify.sharedui.lib_mark_synced
 import app.lyrify.sharedui.lib_more_for
@@ -84,7 +85,8 @@ import org.jetbrains.compose.resources.stringResource
  * row or on its round check ([onCheck], 48 dp) picks or unpicks it, and a picked row has its own rounded fill
  * ([rowFill]). In a custom order the row starts with its [handle], before the cover, and TalkBack gets the row's
  * [moves]. A suggested song may carry its [reason] in grey under it ([ReasonLine]). The song's length ends the artist's
- * line ([SongLength]).
+ * line ([SongLength]). A favourite song has the coral heart after its artist and lyrics icon, as Camp's queue rows show
+ * theirs.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -116,8 +118,9 @@ fun SongRow(
         LyricsMark.PLAIN -> stringResource(Res.string.lib_mark_plain)
         LyricsMark.NONE -> null
     }
+    val favourite = ui.isFavourite(song)
     // TalkBack says the length in words, "5 minutes 7 seconds".
-    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(Res.string.lib_playing) else null, reason, lengthWords(song.durationMs).ifEmpty { null })
+    val description = songRowWords(title, artist, markWords, note, line?.text, if (marks.playing) stringResource(Res.string.lib_playing) else null, reason, lengthWords(song.durationMs).ifEmpty { null }, if (favourite) stringResource(Res.string.lib_favourite) else null)
     val tapLabel = stringResource(if (selecting) Res.string.lib_select else Res.string.lib_play)
     val holdLabel = if (onLongPress != null) stringResource(Res.string.lib_select) else null
     val tap = rememberWaitingTap(onTap)
@@ -171,21 +174,26 @@ fun SongRow(
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // The artist gives way first, so a note ("3 days ago") and the length after it always show whole.
+                    // The artist gives way first, then the note ("3 days ago"); the lyrics icon, heart and length are measured
+                    // before either, so they always show whole.
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        // Only the song playing has the green dot.
-                        RowMark(playing, reduced) { PlayingDot(Modifier.padding(end = 6.dp)) }
-                        Text(
-                            artist,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        if (note != null) Text(stringResource(Res.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f, fill = false)) {
+                            // Only the song playing has the green dot.
+                            RowMark(playing, reduced) { PlayingDot(Modifier.padding(end = 6.dp)) }
+                            Text(
+                                artist,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (note != null) Text(stringResource(Res.string.lib_after_dot, note), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         // A song with lyrics, synced or plain: the lyrics icon right after its artist.
                         if (marks.lyrics != LyricsMark.NONE) LyricsIcon(Modifier.padding(start = 6.dp))
+                        // On the artist's line, so the title keeps its room. Decorative: the row says "Favourite".
+                        if (favourite) Icon(painterOf(glyph(Glyph.FAVORITE_FILL)), contentDescription = null, tint = if (selected) brand.onHighlightContainer else brand.highlight, modifier = Modifier.padding(start = 6.dp).size(14.dp))
                     }
                     // The song's length at the row's end, before "⋯": small print in the secondary ink, never wrapped or cut.
                     SongLength(song.durationMs, Modifier.padding(start = 8.dp))
@@ -220,12 +228,12 @@ fun SongRow(
 }
 
 /**
- * What TalkBack says for a song's row: its title, artist, lyrics, note, [length] in words and lyrics line, ([playing]) that
- * it plays, and a suggestion's [reason].
+ * What TalkBack says for a song's row: its title, artist, lyrics, ([favourite]) that it is a favourite, note, [length] in
+ * words and lyrics line, ([playing]) that it plays, and a suggestion's [reason].
  */
 @HiddenFromObjC
-fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null): String =
-    listOfNotNull(title, artist, lyrics, note, length, line, playing, reason).joinToString(", ")
+fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null, favourite: String? = null): String =
+    listOfNotNull(title, artist, lyrics, favourite, note, length, line, playing, reason).joinToString(", ")
 
 /**
  * The path of the song KJB's own player has loaded; the shell provides it, so its row shows it playing. A song change

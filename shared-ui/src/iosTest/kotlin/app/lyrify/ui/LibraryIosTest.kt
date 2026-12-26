@@ -343,16 +343,17 @@ class LibraryIosTest {
     }
 
     @Test
-    fun aSongsRowSaysItsLyricsAndLengthAndATapOnMoreOpensItsMenu() = runComposeUiTest {
+    fun aSongsRowSaysItsLyricsAndLengthAndThatItIsAFavouriteAndATapOnMoreOpensItsMenu() = runComposeUiTest {
         val song = Song(SongRef("Music/tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
         val entry = LedgerEntry("Music/tide.mp3", "Made-up Tide", "Wren", durationMs = 200_000, status = LyricsStatus.SYNCED, updatedAt = 0)
         var menus = 0
+        var playlists by mutableStateOf(PlaylistsState())
         coverPort = IosCovers
         setContent {
             val ledger = remember { mutableStateOf(LedgerState(entries = mapOf(entry.path to entry))) }
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides IosUiGraph, LocalLedger provides ledger) {
                 LyrifyTheme {
-                    val ui = remember { LibraryUi(LibraryState.Loading, Settings(), PlaylistsState(), ledger) }
+                    val ui = remember(playlists) { LibraryUi(LibraryState.Loading, Settings(), playlists, ledger) }
                     SongRow(song, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = { menus++ })
                 }
             }
@@ -361,6 +362,9 @@ class LibraryIosTest {
         onNodeWithContentDescription("More for Made-up Tide").performClick()
         waitForIdle()
         assertEquals(1, menus)
+        runOnIdle { playlists = PlaylistsState(favouriteSongs = listOf(song.ref)) }
+        waitForIdle()
+        onNodeWithContentDescription("Made-up Tide, Wren, Synced lyrics, Favourite, 3 minutes 20 seconds").assertExists()
     }
 
     @Test
