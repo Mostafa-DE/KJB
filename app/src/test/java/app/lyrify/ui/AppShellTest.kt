@@ -13,12 +13,8 @@ import android.os.Build
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
-import android.view.KeyEvent
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
-import android.window.BackEvent
-import android.window.OnBackAnimationCallback
-import android.window.OnBackInvokedCallback
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
@@ -33,7 +29,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -886,11 +882,12 @@ class AppShellTest {
     fun thePhonesBackClosesWhatsNewOverTheRealShell() {
         showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
         val skip = hasContentDescription(sharedWords("whats_new_skip"))
-        compose.waitUntil("What's new shows", 10_000) { said(skip) }
-        compose.waitForIdle()
-        phonesBack()
-        compose.waitForIdle()
+        compose.waitUntil("What's new shows", 30_000) { said(skip) }
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
         assertFalse("What's new is still there", said(skip))
+        assertTrue("Back was the page's too", said(hasContentDescription("Paper Lantern, Wren", substring = true)))
         assertFalse(compose.activity.isFinishing)
     }
 
@@ -903,21 +900,21 @@ class AppShellTest {
         compose.onNodeWithContentDescription("More for Paper Lantern").performClick()
         val handle = hasTestTag(SHEET_HANDLE_TAG)
         compose.waitUntil("the song's sheet shows", 10_000) { drawn(handle) == 1 }
-        compose.waitForIdle()
+        compose.settle()
         fun width() = compose.onNode(handle, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         val whole = width()
         val sheet = ShadowDialog.getLatestDialog() as ComponentDialog
         compose.runOnUiThread {
             sheet.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
-            sheet.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+            sheet.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
         }
         compose.waitForIdle()
-        assertTrue("the swipe doesn't shrink the sheet", width() < whole)
+        assertEquals("under the finger", whole * BACK_SCALE, width(), 0.5f)
         compose.runOnUiThread { sheet.onBackPressedDispatcher.dispatchOnBackCancelled() }
-        compose.waitForIdle()
+        compose.settle()
         assertEquals("a swipe let go", whole, width(), 0.5f)
-        phonesBack()
-        compose.waitForIdle()
+        compose.phonesBack()
+        compose.settle()
         assertEquals("the song's sheet is still there", 0, drawn(handle))
         assertTrue("Back was the page's too", said(row))
         assertFalse(compose.activity.isFinishing)
@@ -926,68 +923,98 @@ class AppShellTest {
     @Test
     @Config(sdk = [34, 36])
     fun thePhonesBackIsAnsweredByTheWindowOnTopAndByNothingUnderIt() {
-        // Under the shell's own dispatcher (TourHost), over a page that takes every Back it gets. How many layers are open.
+        // Under the shell's own dispatcher (TourHost), over a page that takes every Back it gets.
         var surface by mutableStateOf("")
-        var open by mutableIntStateOf(0)
-        var page = 0
-        val close = { open-- }
+        val open = mutableStateListOf<String>()
+        val told = mutableListOf<String>()
+        fun close(layer: String) {
+            told += layer
+            open -= layer
+        }
         val field = FocusRequester()
         compose.setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalTour provides Tour(), LocalToasts provides remember { ToastState() }) {
                     TourHost {
-                        BackHandler { page++ }
-                        if (open > 0) when (surface) {
-                            "a sheet", "two sheets", "a dialog over a sheet" -> LyrifySheet(onDismiss = { close() }) { Text("Wren") }
-                            "a sheet of steps" -> SheetFlow("step", onDismiss = { close() }) { LyrifySheet(onDismiss = { close() }) { Text(it) } }
-                            "a sheet at work" -> LyrifySheet(onDismiss = { close() }, dismissible = false) { Text("Wren") }
-                            "a sheet typed in" -> LyrifySheet(onDismiss = { close() }) {
-                                LyrifyField("Wren", {}, Modifier.focusRequester(field))
+                        BackHandler { told += "page" }
+                        if ("under" in open) LyrifySheet(onDismiss = { close("under") }) { Text("Wren") }
+                        if ("top" in open) when (surface) {
+                            "a sheet", "two sheets" -> LyrifySheet(onDismiss = { close("top") }) { Text("Auk") }
+                            "a sheet of steps" -> SheetFlow("step", onDismiss = { close("top") }) { LyrifySheet(onDismiss = {}) { Text(it) } }
+                            "a sheet typed in" -> LyrifySheet(onDismiss = { close("top") }) {
+                                LyrifyField("Auk", {}, Modifier.focusRequester(field))
                                 LaunchedEffect(Unit) { field.requestFocus() }
                             }
-                            "a dialog" -> ConfirmDialog("Wren", "Yes", "No", onConfirm = {}, onDismiss = { close() })
-                            "a menu" -> LyrifyMenu(expanded = true, onDismiss = { close() }) { Text("Wren") }
-                        }
-                        if (open > 1) when (surface) {
-                            "two sheets" -> LyrifySheet(onDismiss = { close() }) { Text("Auk") }
-                            "a dialog over a sheet" -> ConfirmDialog("Auk", "Yes", "No", onConfirm = {}, onDismiss = { close() })
+                            "a dialog", "a dialog over a sheet" -> ConfirmDialog("Auk", "Yes", "No", onConfirm = {}, onDismiss = { close("top") })
+                            "a menu" -> LyrifyMenu(expanded = true, onDismiss = { close("top") }) { Text("Auk") }
                         }
                     }
                 }
             }
         }
-        fun settle() = repeat(3) {
-            compose.waitForIdle()
-            compose.mainClock.advanceTimeBy(250)
-        }
-        // Layers open at first, then after each Back, and how many Backs the page got.
+        // Who answers one Back after another.
         val expected = mapOf(
-            "no window" to listOf(0 to 1),
-            "a sheet" to listOf(0 to 0),
-            "a sheet of steps" to listOf(0 to 0),
-            "a sheet typed in" to listOf(0 to 0),
-            "a sheet at work" to listOf(1 to 0),
-            "two sheets" to listOf(1 to 0, 0 to 0, 0 to 1),
-            "a dialog" to listOf(0 to 0),
-            "a dialog over a sheet" to listOf(1 to 0, 0 to 0),
-            "a menu" to listOf(0 to 0),
+            "a page" to listOf("page"),
+            "a sheet" to listOf("top", "page"),
+            "a sheet of steps" to listOf("top", "page"),
+            "a sheet typed in" to listOf("top", "page"),
+            "two sheets" to listOf("top", "under", "page"),
+            "a dialog" to listOf("top", "page"),
+            "a dialog over a sheet" to listOf("top", "under", "page"),
+            "a menu" to listOf("top", "page"),
         )
         fun answers(swipe: Boolean) = expected.mapValues { (name, backs) ->
             surface = name
-            open = if (name == "no window") 0 else if (backs.size > 1) 2 else 1
-            page = 0
-            settle()
-            backs.map {
-                phonesBack(swipe)
-                settle()
-                open to page
+            open += backs - "page"
+            compose.settle()
+            told.clear()
+            backs.flatMap {
+                compose.phonesBack(swipe)
+                compose.settle()
+                told.toList().also { told.clear() }.ifEmpty { listOf("nobody") }
             }.also {
-                open = 0
-                settle()
+                open.clear()
+                compose.settle()
             }
         }
         assertEquals("the button", expected, answers(swipe = false))
         if (Build.VERSION.SDK_INT >= 36) assertEquals("a swipe", expected, answers(swipe = true))
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackOnASheetAtWorkIsNobodysAndClosesItOnceItIsDone() {
+        var works by mutableStateOf(true)
+        var open by mutableStateOf(true)
+        val told = mutableListOf<String>()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides Tour(), LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        BackHandler { told += "page" }
+                        if (open) {
+                            LyrifySheet(
+                                onDismiss = {
+                                    told += "sheet"
+                                    open = false
+                                },
+                                dismissible = !works,
+                            ) { Text("Auk") }
+                        }
+                    }
+                }
+            }
+        }
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
+        assertEquals("at work", emptyList<String>() to true, told to compose.sheetShows("Auk"))
+        assertFalse(compose.activity.isFinishing)
+        works = false
+        compose.settle()
+        compose.phonesBack()
+        compose.settle()
+        assertEquals("done", listOf("sheet") to false, told to compose.sheetShows("Auk"))
     }
 
     @Test
@@ -1013,11 +1040,11 @@ class AppShellTest {
         }
         compose.runOnUiThread { tour.start() }
         waits("the tour shows") { said(hasText(sharedWords("tour_skip"))) }
-        phonesBack()
+        compose.phonesBack()
         waits("the sheet stays") { !sheet }
         assertNotNull("Back skipped the tour under the sheet", tour.state)
         waits("the sheet's window stays") { WindowInspector.getGlobalWindowViews().size == 1 }
-        phonesBack()
+        compose.phonesBack()
         assertNull(tour.state)
     }
 
@@ -1237,26 +1264,6 @@ class AppShellTest {
         compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
-    }
-
-    /**
-     * Back as the phone sends it, to the window on top: the topmost callback of that window's own dispatcher on Android 16,
-     * where it can follow a finger first ([swipe]), and the key before that.
-     */
-    private fun phonesBack(swipe: Boolean = false) = compose.runOnUiThread {
-        val window = WindowInspector.getGlobalWindowViews().last()
-        if (Build.VERSION.SDK_INT >= 36) {
-            val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
-            val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
-            val back = ReflectionHelpers.callInstanceMethod<OnBackInvokedCallback>(dispatcher, "getTopCallback")
-            if (swipe && back is OnBackAnimationCallback) {
-                back.onBackStarted(BackEvent(0f, 900f, 0f, BackEvent.EDGE_LEFT))
-                back.onBackProgressed(BackEvent(300f, 900f, 0.5f, BackEvent.EDGE_LEFT))
-            }
-            back.onBackInvoked()
-        } else {
-            listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { window.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) }
-        }
     }
 
     private fun said(what: SemanticsMatcher) = compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()

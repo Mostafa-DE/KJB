@@ -1,7 +1,14 @@
 package app.lyrify.ui
 
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Looper
+import android.view.KeyEvent
+import android.view.inspector.WindowInspector
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedCallback
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
@@ -37,6 +44,7 @@ import androidx.compose.ui.test.swipeDown
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ActivityScenario
 import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.BackupSnapshot
@@ -58,6 +66,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -68,6 +77,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.robolectric.util.ReflectionHelpers
 
 /** Every way to put a sheet away but its own buttons. */
 internal val SHEET_WAYS: List<String> = listOf("content", "handle", "scrim", "back")
@@ -94,8 +104,28 @@ internal fun ComposeTestRule.dismissSheet(way: String, text: String) {
     }
 }
 
+/**
+ * Back as the phone sends it, to the window on top: the topmost callback of that window's own dispatcher on Android 16,
+ * where it can follow a finger first ([swipe]), and the key before that.
+ */
+internal fun ComposeTestRule.phonesBack(swipe: Boolean = false) = runOnUiThread {
+    val window = WindowInspector.getGlobalWindowViews().last()
+    if (Build.VERSION.SDK_INT >= 36) {
+        val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
+        val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
+        val back = ReflectionHelpers.callInstanceMethod<OnBackInvokedCallback>(dispatcher, "getTopCallback")
+        if (swipe && back is OnBackAnimationCallback) {
+            back.onBackStarted(BackEvent(0f, 900f, 0f, BackEvent.EDGE_LEFT))
+            back.onBackProgressed(BackEvent(300f, 900f, 0.5f, BackEvent.EDGE_LEFT))
+        }
+        back.onBackInvoked()
+    } else {
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { window.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) }
+    }
+}
+
 /** Well short of the second after which a sheet still asked for comes back. */
-private fun ComposeTestRule.settle() {
+internal fun ComposeTestRule.settle() {
     repeat(3) {
         waitForIdle()
         shadowOf(Looper.getMainLooper()).idle()
@@ -142,6 +172,21 @@ class SheetDismissTest {
     private fun button(words: String): Boolean = compose.onAllNodes(hasText(words) and hasClickAction() and isEnabled()).fetchSemanticsNodes().isNotEmpty()
 
     private fun tap(words: String) = compose.onNode(hasText(words) and hasClickAction()).performClick()
+
+    private fun width() = compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+
+    /** For a sheet at work, which has no handle to measure. */
+    private fun place() = compose.onNodeWithText("Wren asks to join").fetchSemanticsNode().boundsInRoot
+
+    /** A back swipe over the sheet, all the way and still down. */
+    private fun backSwipeAcross() {
+        val back = (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+    }
 
     private fun show(content: @Composable () -> Unit) = compose.setContent {
         CompositionLocalProvider(LocalToasts provides remember { ToastState() }) { LyrifyTheme(content = content) }
@@ -199,17 +244,10 @@ class SheetDismissTest {
     fun aSheetSwipedAwayAndStillAskedForComesBackWhole() {
         show { LyrifySheet(onDismiss = {}) { Text("Wren asks to join") } }
         compose.settle()
-        fun width() = compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
         val whole = width()
-        val back = (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher
-        compose.runOnUiThread {
-            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
-            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
-        }
-        compose.waitForIdle()
+        backSwipeAcross()
         assertEquals("under the finger", whole * BACK_SCALE, width(), 0.5f)
-        compose.runOnUiThread { back.onBackPressed() }
-        compose.settle()
+        compose.putSheetAway("back", "Wren asks to join")
         assertFalse(compose.sheetShows("Wren asks to join"))
         compose.sheetTimeToComeBack()
         compose.onNodeWithText("Wren asks to join").assertIsDisplayed()
@@ -220,16 +258,90 @@ class SheetDismissTest {
     fun aBackSwipeLeavesASheetAtWorkAsItIs() {
         show { LyrifySheet(onDismiss = {}, dismissible = false) { Text("Wren asks to join") } }
         compose.settle()
-        // It has no handle to measure.
-        fun place() = compose.onNodeWithText("Wren asks to join").fetchSemanticsNode().boundsInRoot
         val before = place()
-        val back = (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher
-        compose.runOnUiThread {
-            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
-            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
-        }
-        compose.waitForIdle()
+        backSwipeAcross()
         assertEquals(before, place())
+    }
+
+    @Test
+    fun withReducedMotionASheetDoesNotFollowABackSwipeAndIsPutAwayByIt() {
+        var away = 0
+        show { CompositionLocalProvider(LocalReducedMotion provides true) { LyrifySheet(onDismiss = { away++ }) { Text("Wren asks to join") } } }
+        compose.settle()
+        val before = place()
+        backSwipeAcross()
+        assertEquals(before, place())
+        compose.putSheetAway("back", "Wren asks to join")
+        assertEquals(1 to false, away to compose.sheetShows("Wren asks to join"))
+    }
+
+    @Test
+    fun aSheetWhoseWorkBeginsUnderABackSwipeGrowsBackUnanswered() {
+        var busy by mutableStateOf(false)
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text("Wren asks to join") } }
+        compose.settle()
+        val before = place()
+        backSwipeAcross()
+        assertNotEquals(before, place())
+        busy = true
+        compose.waitForIdle()
+        compose.putSheetAway("back", "Wren asks to join")
+        assertEquals(0 to before, away to place())
+    }
+
+    @Test
+    fun aSheetCaughtEarlyAsBackSlidesItAwayStaysUnanswered() {
+        val words = "Wren asks to join"
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }) { Text(words) } }
+        compose.settle()
+        fun top() = compose.onNodeWithText(words).getUnclippedBoundsInRoot().top
+        val rest = top()
+        val way = compose.onNode(hasContentDescription("Close sheet")).getUnclippedBoundsInRoot().bottom - rest
+        compose.mainClock.autoAdvance = false
+        compose.dismissSheet("back", words)
+        var frames = 0
+        while (top() < rest + way * 0.1f && frames++ < 200) compose.mainClock.advanceTimeByFrame()
+        assertTrue("caught at ${top()}, from $rest", top() in rest + way * 0.1f..rest + way * 0.5f)
+        compose.onNodeWithText(words).performTouchInput {
+            down(center)
+            repeat(5) { moveBy(Offset(0f, -60f)) }
+            up()
+        }
+        compose.mainClock.autoAdvance = true
+        compose.settle()
+        assertEquals(Triple(0, true, rest), Triple(away, compose.sheetShows(words), top()))
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackIsAnsweredOnceWhereNoShellIsDrawn() {
+        var away = 0
+        show { LyrifySheet(onDismiss = { away++ }) { Text("Wren asks to join") } }
+        compose.settle()
+        for ((swipe, answers) in listOf(false to 1, true to 2)) {
+            compose.phonesBack(swipe)
+            compose.settle()
+            assertEquals("a swipe $swipe", answers to false, away to compose.sheetShows("Wren asks to join"))
+            compose.sheetTimeToComeBack()
+        }
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackClosesTheWidgetsAddToPlaylist() {
+        val app = compose.activity.application
+        ActivityScenario.launch<WidgetAddActivity>(Intent(app, WidgetAddActivity::class.java).putExtra(WidgetAddActivity.EXTRA_PATH, "/storage/emulated/0/Music/song.mp3")).use { scenario ->
+            lateinit var sheet: WidgetAddActivity
+            scenario.onActivity { sheet = it }
+            waitFor("its sheet shows") { compose.sheetShows(app.getString(R.string.widget_add)) }
+            compose.settle()
+            assertFalse(sheet.isFinishing)
+            compose.phonesBack()
+            compose.settle()
+            assertTrue("still open", sheet.isFinishing)
+        }
     }
 
     @Test
@@ -256,8 +368,8 @@ class SheetDismissTest {
         val battery = text(R.string.setup_battery_title)
         var asks by mutableStateOf(emptyList<AiAsk>())
         show { AiAskSheets(asks.firstOrNull(), onAllow = {}, onOpenAppInfo = {}, onAllowAddon = {}, onNotNow = { asks = asks.drop(1) }) }
-        // As a double tap, while the sheet still slides away, and once it is away, when Material takes no Back.
-        val again = listOf(0L, 50L, 100L, 300L, 900L).map { "scrim" to it } + listOf(0L, 50L, 100L).map { "back" to it }
+        // As a double tap, while the sheet still slides away, and once it is away, when its window still hears both.
+        val again = listOf("scrim", "back").flatMap { way -> listOf(0L, 50L, 100L, 300L, 900L).map { way to it } }
         val next = again.associateWith { (way, later) ->
             asks = listOf(AiAsk.BATTERY, AiAsk.ADDON)
             compose.settle()

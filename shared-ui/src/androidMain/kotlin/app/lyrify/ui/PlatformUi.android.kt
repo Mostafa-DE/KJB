@@ -392,7 +392,7 @@ internal actual fun SheetWindowExit() {
 
 @Composable
 internal actual fun SheetWindowBack(enabled: Boolean, onBack: suspend (Flow<BackProgress>) -> Unit) {
-    val window = LocalView.current.findViewTreeNavigationEventDispatcherOwner() ?: return
+    val window = LocalView.current.findViewTreeNavigationEventDispatcherOwner() ?: return PredictiveBack(enabled, onBack)
     CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides window) { PredictiveBack(enabled, onBack) }
 }
 

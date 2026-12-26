@@ -8,9 +8,11 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ColorSpace
 import android.os.PowerManager
+import android.view.View
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,6 +21,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -30,6 +33,10 @@ import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventDispatcher
+import androidx.navigationevent.NavigationEventDispatcherOwner
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.photoOf
 import app.lyrify.sharedui.R
@@ -76,6 +83,27 @@ class PlatformUiTest {
             FontFamily(weights.map { Font(R.font.bricolage_grotesque, FontWeight(it), variationSettings = FontVariation.Settings(FontVariation.weight(it), FontVariation.Setting("opsz", 28f))) }),
             displayFont(28),
         )
+    }
+
+    @Test
+    fun `a sheet with no window's owner above it hears Back at the page's`() {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var heard = 0
+        compose.setContent {
+            CompositionLocalProvider(LocalView provides View(compose.activity), LocalNavigationEventDispatcherOwner provides owner) {
+                SheetWindowBack(enabled = true) { swipe ->
+                    swipe.collect {}
+                    heard++
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnUiThread { back.backCompleted() }
+        compose.waitForIdle()
+        assertEquals(1, heard)
     }
 
     /** The iPhone reads the font and drawable folders, the reactions' art and its licence texts (LicencesTest) from iosFont (build.gradle.kts), and nothing else. */
