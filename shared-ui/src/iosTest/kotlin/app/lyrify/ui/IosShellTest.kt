@@ -602,6 +602,30 @@ class IosShellTest {
         closesTheSheetOnly { back.backCompleted() }
     }
 
+    /** A song's sheet closes by a drag down begun at [from], and no page moves. */
+    private fun ComposeUiTest.aDragClosesASongsSheet(from: SemanticsMatcher) {
+        openASongsSheet()
+        val before = checkNotNull(newestNavigator).state
+        closesByADrag(from)
+        assertEquals(before, checkNotNull(newestNavigator).state)
+        onNode(songsMore).assertExists()
+    }
+
+    @Test
+    fun aDragDownFromItsHandleClosesASongsSheet() = onASmallPhone { aDragClosesASongsSheet(hasTestTag(SHEET_HANDLE_TAG)) }
+
+    @Test
+    fun aDragDownFromItsHeadClosesASongsSheet() = onASmallPhone { aDragClosesASongsSheet(sheetHead("Made-up Tide")) }
+
+    @Test
+    fun aDragDownFromATileClosesASongsSheetAtItsTop() = onASmallPhone { aDragClosesASongsSheet(sheetTile) }
+
+    @Test
+    fun aDragDownScrollsASongsSheetThatIsScrolledDownAndClosesNothing() = onASmallPhone {
+        openASongsSheet()
+        scrollsBeforeItCloses()
+    }
+
     @Test
     fun settingsJsonRestoredWithSetupDoneOpensOnTheShell() = runComposeUiTest {
         // U1g: an iCloud restore brings setupDone; the iPhone's onboarding asks nothing, so nothing is left to ask.
