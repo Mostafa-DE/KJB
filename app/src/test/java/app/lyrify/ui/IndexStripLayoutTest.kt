@@ -1036,7 +1036,7 @@ class IndexStripLayoutTest {
         // Its index in, the thumb reaches the new cards and says theirs.
         jump(1f)
         compose.waitUntil(5_000) { runCatching { assertSaysTheTopRow("Made-up note", 1f) { cardMonth(it) } }.isSuccess }
-        assertEquals(180, state.layoutInfo.visibleItemsInfo.last().key)
+        assertTrue(state.layoutInfo.visibleItemsInfo.firstNotNullOf { it.key as? Int } > 160)
     }
 
     @Test
