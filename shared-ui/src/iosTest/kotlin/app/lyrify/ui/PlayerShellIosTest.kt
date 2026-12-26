@@ -724,6 +724,8 @@ class PlayerShellIosTest {
         waitAtRest("the Now bar is said") { said(hasContentDescription("Open the player, Tide Line", substring = true)) }
         runOnUiThread { nav().show(FullScreen.Player) }
         waitForViews(player = true, lyrics = false, at = "the player")
+        val pause = onNode(hasContentDescription("Pause") and inPlayer).fetchSemanticsNode().boundsInRoot.center
+        val asked = player.asked.toList()
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         waitForViews(player = false, lyrics = false, at = "the artist")
         val arrow = onNode(back).fetchSemanticsNode().boundsInRoot.center
@@ -738,14 +740,18 @@ class PlayerShellIosTest {
             assertEquals(listOf(1, 1), listOf(drawn(hasContentDescription("Back")), drawn(playerView)), "the page still fades: it and the player are drawn")
             assertEquals(listOf(false, true), listOf(said(back), said(playerView)), "the player is said, the page is not")
         }
-        for ((what, at) in listOf("Back" to arrow, "the dock" to tab)) {
+        for ((what, at) in listOf("place over the player's Pause" to pause, "Back" to arrow, "dock" to tab)) {
             runWithoutImplicitWait { onRoot().performTouchInput { click(at) } }
             mainClock.advanceTimeByFrame()
-            assertEquals(listOf(FullScreen.Player), nav().state.views, "a tap on the page's $what")
+            assertEquals(listOf(FullScreen.Player) to asked, nav().state.views to player.asked.toList(), "a tap on the page's $what: the views, and what the player was asked")
         }
+        runWithoutImplicitWait { assertEquals(1, drawn(hasContentDescription("Back")), "the page still fades after the taps") }
         mainClock.autoAdvance = true
         waitForViews(player = true, lyrics = false, at = "the page gone")
         assertEquals(listOf(true, false), viewsSaid(), "the page gone")
+        onRoot().performTouchInput { click(pause) }
+        waitForIdle()
+        assertEquals(asked + "pause", player.asked.toList(), "with the page gone a tap there is the player's")
     }
 
     @Test

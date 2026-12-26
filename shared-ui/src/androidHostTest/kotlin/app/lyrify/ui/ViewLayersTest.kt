@@ -45,7 +45,7 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The shell's layers, put together as the phones' shells do but with plain colours for content and no app behind them: a
  * back swipe from a page to the player it was opened from, asked by where each is drawn, frame by frame. Every colour is
- * its own: the player red with an orange cover and a white mark on it, the page blue (an album's darker), the library
+ * its own: the player red with an orange cover and a white mark on it, the pages blue, each a blue of its own, the library
  * black, the bar green. The clock and the main thread's queue are the test's own and
  * go 16 ms on with each frame; [look] draws the window as it stands then.
  */
@@ -78,8 +78,9 @@ class ViewLayersTest {
             Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { overViews }.inertUnless { swipe.pagesTakeTouches(nav.state) }) {
                 PageLayers(pages, swipe, rtl = false, reduced = false) { shown ->
                     when (shown.stack.lastOrNull()) {
-                        null -> Box(Modifier.fillMaxSize().background(Color.Black))
+                        null -> Box(Modifier.fillMaxSize().background(if (shown.tab == DockTab.LIBRARY) Color.Black else Color(0, 0, 80)))
                         is Page.Album -> Box(Modifier.fillMaxSize().background(Color(0, 0, 160)))
+                        is Page.ForYou -> Box(Modifier.fillMaxSize().background(Color(0, 0, 205)))
                         // Its Back and a row, by [BACK] and [ROW].
                         else -> Box(Modifier.fillMaxSize().background(Color.Blue)) {
                             Box(Modifier.fillMaxWidth().height(100.dp).clickable { nav.back() })
@@ -319,6 +320,15 @@ class ViewLayersTest {
             assertEquals("$what closed again", page, rested { letGo() })
         }
         moving(5) { letGo() }
+        val fades = moving { nav.open(Page.Album("Tide")) }
+        assertFadesOffThePlayer(fades.take(fades.indexOfFirst { it.page == 0 } + 1))
+        // Then the player closes into the bar: with its cover below where a page's colour is read, the page is seen there.
+        val uncovered = fades.drop(fades.indexOfFirst { it.page == 0 }).filter { it.covers.orEmpty().getOrElse(1) { 0 } > 620 }
+        assertEquals("an album opened as the page fades is there whole at once", setOf(160), uncovered.map { it.page }.toSet())
+        assertEquals("an album opened as the page fades", listOf(Page.Album("Tide")) to emptyList<FullScreen>(), nav.state.pages to nav.state.views)
+        rested { letGo() }
+        assertEquals("the page opened from the player again", page, rested { nav.open(Page.Artist("Wren")) })
+        moving(5) { letGo() }
         assertEquals("the page opened again as it fades", page, rested { nav.open(Page.Artist("Wren")) })
         assertEquals("the page opened again as it fades", onIt, nav.state.pages)
     }
@@ -331,8 +341,12 @@ class ViewLayersTest {
         val back = moving { letGo() }
         assertEquals("the player alone", 0 to WHOLE, back.last().let { it.page to it.player })
         assertEquals("the swipe is over", null, swipe.taking)
-        val tops = back.mapNotNull { it.player?.get(1) }
-        assertTrue("the player's top only rises: $tops", tops.zipWithNext().all { (one, next) -> next <= one })
+        val seen = back.dropWhile { it.player == null }
+        assertTrue("the player is seen before the page is half gone: ${seen.first()}", seen.first().onBar > 128)
+        val tops = seen.map { it.player?.get(1) }
+        assertEquals("frames without the player once it was seen, of $tops", 0, tops.count { it == null })
+        assertTrue("it is seen on its way: $tops", tops.first() != 0)
+        assertTrue("the player's top only rises: $tops", tops.filterNotNull().zipWithNext().all { (one, next) -> next <= one })
     }
 
     @Test
