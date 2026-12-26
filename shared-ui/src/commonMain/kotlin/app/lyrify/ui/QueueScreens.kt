@@ -46,6 +46,7 @@ import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -313,7 +314,7 @@ fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
-    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }, pinned = "buttons") }
+    val reorder = remember(list) { Reorder(list, pinned = "buttons") }
     SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
@@ -637,7 +638,7 @@ fun QueueSheet(onClose: () -> Unit) {
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
         // Another queue come to play has no song held: its own songs show, and the list stands.
-        val reorder = remember(list, queue.id) { Reorder(list::keepPlace, { list.layoutInfo }) }
+        val reorder = remember(list, queue.id) { Reorder(list) }
         SettleReorder(queue.items, reorder)
         EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> reorder.drag(queue, dy, row) }
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = toastRoom())) {
@@ -823,7 +824,12 @@ private fun QueueSongRow(
     val song = library?.resolver?.find(item.song)
     // A suggestion's reason, after the song before it (Often follows ...).
     val before = queue.items.getOrNull(index - 1)?.let { library?.resolver?.find(it.song) }
-    val reason = song?.takeIf { item.suggested != null && graph.features.suggestions }?.let { graph.rememberReason(it, before) }
+    val found = song?.takeIf { item.suggested != null && graph.features.suggestions }?.let { graph.rememberReason(it, before) }
+    // A row keeps its height while a song is held: grown as its reason comes, it would move the held one off the finger.
+    var kept by remember { mutableStateOf(found) }
+    if (!reorder.holding) kept = found
+    val reason = kept
+    SideEffect { if (found != reason) reorder.grows = true }
     val mark = if (item.suggested != null) stringResource(Res.string.suggest_mark) else null
     val title = song?.let { displayTitle(it, names) } ?: item.song.path.substringAfterLast('/')
     val here = index == queue.index

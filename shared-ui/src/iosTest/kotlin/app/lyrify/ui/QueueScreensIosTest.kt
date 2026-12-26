@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
@@ -269,8 +271,19 @@ class QueueScreensIosTest {
         fun hold(end: Float) {
             val handle = onNodeWithContentDescription("Move Tide Bell 2.mp3")
             val way = end - handle.fetchSemanticsNode().boundsInRoot.center.y
-            // One move more than the way: the first only starts the drag.
-            pullBy(handle, { center }, List(21) { way / 20 }) { mainClock.advanceTimeBy(10_000) }
+            mainClock.autoAdvance = false
+            handle.performTouchInput { down(center) }
+            // A frame after each move, and never waited for idle: the list under a held song asks for frames as long as it
+            // rides. One move more than the way, as the first only starts the drag.
+            repeat(21) {
+                handle.performTouchInput { moveBy(Offset(0f, way / 20)) }
+                Snapshot.sendApplyNotifications()
+                mainClock.advanceTimeByFrame()
+            }
+            mainClock.advanceTimeBy(10_000)
+            handle.performTouchInput { up() }
+            mainClock.autoAdvance = true
+            waitForIdle()
         }
         val others = (0L until 120L) - 2L
         hold(onRoot().fetchSemanticsNode().size.height - 3f)

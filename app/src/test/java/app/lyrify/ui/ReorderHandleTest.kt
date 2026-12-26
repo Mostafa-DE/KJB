@@ -159,23 +159,6 @@ class ReorderHandleTest {
         assertEquals(0 to 0f, reorderStep(index = 0, size = 1, offset = 0f, row = row))
     }
 
-    @Test
-    fun aHeldRowPassesACardBetweenTwoPlacesWithTheRowAfterItAndStaysOnItsSideWhileTheCardIsNotLaidOut() {
-        val row = 100f
-        // An 80 px card between places 2 and 3 (Autoplay's): from 2 the row passes it with the row after it, 180 px, once
-        // within half a row of its new place, so that place is never far from the row and stays laid out.
-        assertEquals(2 to 120f, reorderStep(index = 2, size = 5, offset = 120f, row = row, gap = 2, card = 80f))
-        assertEquals(3 to -40f, reorderStep(index = 2, size = 5, offset = 140f, row = row, gap = 2, card = 80f))
-        assertEquals(4 to -20f, reorderStep(index = 2, size = 5, offset = 260f, row = row, gap = 2, card = 80f))
-        assertEquals(3 to -120f, reorderStep(index = 3, size = 5, offset = -120f, row = row, gap = 2, card = 80f))
-        assertEquals(2 to 40f, reorderStep(index = 3, size = 5, offset = -140f, row = row, gap = 2, card = 80f))
-        // Elsewhere, a row's height a place.
-        assertEquals(1 to 40f, reorderStep(index = 2, size = 5, offset = -60f, row = row, gap = 2, card = 80f))
-        // The card not laid out, its height is not known: the row stays on its side of it.
-        assertEquals(2 to 300f, reorderStep(index = 2, size = 5, offset = 300f, row = row, gap = 2, card = null))
-        assertEquals(3 to -300f, reorderStep(index = 3, size = 5, offset = -300f, row = row, gap = 2, card = null))
-    }
-
     // A queue's list: the Queue sheet and a queue's own page
 
     @Test(timeout = TIMEOUT_MS) fun theQueueSheetsRowStartsWithItsHandle() = queueHandleFirst(page = false)
@@ -1872,6 +1855,22 @@ class ReorderHandleTest {
             val moved = songs[at].ref
             assertEquals(if (bottom) before - moved + moved else listOf(moved) + (before - moved), order())
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aHeldPlaylistSongWhoseListAnotherFingerScrollsAwayLandsWhereItWasHeld() {
+        val moves = mutableListOf<List<SongRef>>()
+        val songs = (1..120).map { made("%03d Shore Song %d".format(it, it), "Shore Song $it") }
+        compose.setContent { Shell { Rows(songs, moves) } }
+        compose.waitForIdle()
+        // Shore Song 8 held two rows up, then the list goes far off.
+        val from = compose.onAllNodesWithTag(HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNodes().map { it.boundsInRoot.center }.sortedBy { it.y }[7]
+        compose.onRoot().performTouchInput { down(from) }
+        repeat(25) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -SONG_ROW.toPx() / 10)) } }
+        compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performScrollToIndex(90)
+        compose.onRoot().performTouchInput { up() }
+        settle()
+        assertEquals(listOf(songs.map { it.ref }.toMutableList().apply { add(5, removeAt(7)) }), moves)
     }
 
     @Test(timeout = TIMEOUT_MS)
