@@ -60,7 +60,7 @@ import org.robolectric.annotation.Config
 
 /**
  * For 4.6.0's own tree alone (release check 1): its real stores write a made-up phone, copied to PHONE_DIR. IDS is the
- * emulator's MediaStore, a line each of a path, a tab and an id. With EMPTY set, a phone set up and nothing more. A plain
+ * emulator's MediaStore, a line each of a path, a tab and an id. With EMPTY set, a phone 4.6.0 (26) was set up on and nothing more. A plain
  * Application, so nothing of KJB's starts by itself.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -79,7 +79,7 @@ class Fill460Test {
         val all = ids.map { (path, id) -> SongRef(path, id) }
         val done = CoroutineScope(Dispatchers.IO).async {
             if (System.getenv("EMPTY") != null) {
-                written("settings", stores.updateSettings { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) })
+                written("settings", stores.updateSettings { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true, whatsNewSeen = 26)) })
                 return@async
             }
             written("playlists", stores.updatePlaylists {
