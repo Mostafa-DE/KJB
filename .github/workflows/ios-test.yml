@@ -1,7 +1,7 @@
 # KJB's iPhone tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
 # pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's and
 # :shared-ui's simulator tests (I-gate a), then the app's launch test (T-I1-1).
-# PROBE, never lands: IosShellTest only, no launch test.
+# PROBE, never lands: IosShellTest and CampIosTest only, no launch test.
 name: iOS tests
 
 on:
@@ -69,7 +69,7 @@ jobs:
         run: >-
           ./gradlew --continue
           -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000
-          :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR" --tests 'app.lyrify.ui.IosShellTest'
+          :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR" --tests 'app.lyrify.ui.IosShellTest' --tests 'app.lyrify.ui.CampIosTest'
       - name: Simulator test cases
         # Each Kotlin test by name, result and time, from the XML of every part (shared/build.gradle.kts splits :shared's
         # tests), then the check that the parts together ran each test of the binary once, and that each passed: a
@@ -99,7 +99,7 @@ jobs:
                       listed.append(suite + line[2:])
                   else:
                       suite = line
-              listed = [test for test in listed if test.startswith("app.lyrify.ui.IosShellTest.")]
+              listed = [test for test in listed if test.startswith(("app.lyrify.ui.IosShellTest.", "app.lyrify.ui.CampIosTest."))]
               print(f"{module}: {len(ran)} tests ran, the binary has {len(listed)}")
               if not listed or sorted(ran) != sorted(listed):
                   bad.append(f"{module}: not run: {sorted(set(listed) - set(ran))[:20]}, not in the binary: {sorted(set(ran) - set(listed))[:20]}, {len(ran) - len(set(ran))} ran twice")
