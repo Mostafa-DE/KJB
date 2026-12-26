@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.vector.VectorPath
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.navigationevent.DirectNavigationEventInput
@@ -227,6 +228,33 @@ class PlatformUiIosTest {
         back.backCompleted()
         mainClock.advanceTimeBy(700)
         assertEquals(1, away)
+    }
+
+    @Test
+    fun `a sheet swiped away and still asked for comes back as wide as before`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var away = 0
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }) { BasicText("Notes") } }
+            }
+        }
+        waitForIdle()
+        fun width() = onNodeWithTag(SHEET_HANDLE_TAG).fetchSemanticsNode().boundsInRoot.width
+        val whole = width()
+        swipe(back, NavigationEvent.EDGE_LEFT)
+        val under = width()
+        runOnUiThread { back.backCompleted() }
+        waitForIdle()
+        assertEquals(1, away, "answers to the swipe")
+        // The second it stays away, and its rise.
+        mainClock.advanceTimeBy(2_500)
+        waitForIdle()
+        onNodeWithText("Notes").assertIsDisplayed()
+        assertEquals(whole, width(), 0.05f, "its handle, $under under the finger")
     }
 
     @Test
