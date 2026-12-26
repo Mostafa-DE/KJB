@@ -76,8 +76,8 @@ import kotlin.random.Random
 
 /**
  * What the phone's own process is handed of a loaded queue, as songs change on the phone and as a person plays: the real
- * service, session and library reader, over a made-up MediaStore. Each hand-over of the queue carries every song of it.
- * Made-up names only.
+ * service, session and library reader, over a made-up MediaStore. Each hand-over of the queue carries every song of it,
+ * so of one longer than 200 the phone gets the 200 round the song playing. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [SongChangesTest.CountedSession::class, SongChangesTest.CountedNotifications::class])
@@ -143,6 +143,372 @@ class SongChangesTest {
         Sent.longest = 0
         Sent.phone = null
         Sent.state = null
+    }
+
+    @Test
+    fun `a queue of 200 songs is handed to the phone`() {
+        queued(200)
+
+        assertEquals(200, Sent.queue.size)
+        assertEquals("Paper Lantern 200", Sent.queue.last().description.title)
+    }
+
+    @Test
+    fun `of the whole phone queued the phone gets the 200 songs round the one playing`() {
+        queued()
+        assertEquals("the first songs", listOf(200, "Paper Lantern 1", "Paper Lantern 200"), onPhone())
+
+        playAt(4_999)
+        assertEquals("round song 5,000", listOf(200, "Paper Lantern 4950", "Paper Lantern 5149"), onPhone())
+        playAt(7_499)
+        assertEquals("round the last song", listOf(200, "Paper Lantern 7301", "Paper Lantern 7500"), onPhone())
+        playAt(0)
+        assertEquals("round the first song", listOf(200, "Paper Lantern 1", "Paper Lantern 200"), onPhone())
+        assertEquals("queues handed over, one a jump", 3, Sent.queues)
+        assertTrue("sent: ${Sent.queueBytes / 1_000} kB", Sent.queueBytes < 400_000)
+    }
+
+    @Test
+    fun `a queue growing past 200 songs and back keeps the songs round the one playing on the phone`() {
+        queued(200)
+        val queue = core.book.value.currentId!!
+        fun grown() = core.edit { book -> book.addTo(queue, listOf(ref(300)))!!.let { it.book to it.uids } }!!.also { pass(500) }
+        val far = grown()
+        assertEquals("a song added 200 songs on", listOf(200, "Paper Lantern 1", "Paper Lantern 200"), onPhone())
+        core.change { it.removeUids(queue, far) }
+        pass(500)
+        assertEquals("queues handed over for a song the phone does not see", 0, Sent.queues)
+
+        playAt(190)
+        val near = grown()
+        assertEquals("a song added near the one playing", listOf(200, "Paper Lantern 2", "Paper Lantern 300"), onPhone())
+        core.change { it.removeUids(queue, near) }
+        pass(500)
+        assertEquals("200 songs again", listOf(200, "Paper Lantern 1", "Paper Lantern 200"), onPhone())
+        assertEquals("queues handed over", 2, Sent.queues)
+    }
+
+    @Test
+    fun `a tap on a song in the car's list plays that song, wherever in the whole phone's queue`() {
+        queued()
+        playAt(4_999)
+        assertEquals("songs in the car's list", 200, Sent.queue.size)
+        listOf(10, 199, 0, 60).forEach { place ->
+            pass(2_000)
+            val tapped = Sent.queue[place]
+            tap { onSkipToQueueItem(tapped.queueId) }
+            assertEquals("the song tapped, $place in the list", tapped.description.title, player.currentMediaItem?.mediaMetadata?.title)
+            assertEquals("the song the car marks", tapped.description.title, marked())
+        }
+        assertEquals("songs in the longest queue handed over", 200, Sent.longest)
+    }
+
+    @Test
+    fun `a tap on the list the car had before the queue moved on plays no wrong song, and two seconds later the song it names`() {
+        queued()
+        val old = Sent.queue[60]
+        core.switch { it.jump(it.currentId!!, 4_999, 2) }
+        pass(500)
+        tap { onSkipToQueueItem(old.queueId) }
+        assertEquals("the song after a tap on the old list", "Paper Lantern 5000", marked())
+        tap { onSkipToNext() }
+        assertEquals("Next", "Paper Lantern 5001", marked())
+
+        pass(2_000)
+        tap { onSkipToQueueItem(Sent.queue[60].queueId) }
+        assertEquals("the song after a tap on the new one", "Paper Lantern 5010", marked())
+
+        // Shuffle at the queue's first song: the first song shown stays, those after it are others.
+        playAt(0)
+        val sorted = Sent.queue[60]
+        core.change { it.toggleShuffle(Random(9)) }
+        pass(500)
+        tap { onSkipToQueueItem(sorted.queueId) }
+        assertEquals("the song after a tap on the list before Shuffle", "Paper Lantern 1", marked())
+    }
+
+    @Test
+    fun `clearing the queue from outside KJB clears it whole, over 200 songs and under, just after it moved on too`() {
+        queued()
+        reachable()
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        waitFor("the controller") { connecting.isDone }
+        val controller = connecting.get()
+        core.switch { it.jump(it.currentId!!, 4_999, 2) }
+        pass(500)
+        controller.clearMediaItems()
+        pass(500)
+        assertEquals("songs left of 7,500", 0, core.book.value.current?.items.orEmpty().size)
+
+        core.change { it.play((1L..40L).map(::ref), 0, QueueSource(SourceKind.ALBUM, "album", ""), now = 3).book }
+        pass(2_500)
+        controller.clearMediaItems()
+        pass(500)
+        assertEquals("songs left of 40", 0, core.book.value.current?.items.orEmpty().size)
+        controller.release()
+    }
+
+    @Test
+    fun `three hundred Nexts and eighty Previouses in the whole phone's queue hand the phone the queue three times`() {
+        queued()
+        playAt(4_999)
+        Sent.clear()
+        repeat(300) { step ->
+            tap { onSkipToNext() }
+            assertEquals("Next ${step + 1}", "Paper Lantern ${5_001 + step}", marked())
+            assertTrue("songs left on both sides at Next ${step + 1}", Sent.state!!.activeQueueItemId in 25L..174L)
+        }
+        assertEquals("queues handed over by 300 Nexts", 2, Sent.queues)
+        repeat(80) { step ->
+            tap { onSkipToPrevious() }
+            assertEquals("Previous ${step + 1}", "Paper Lantern ${5_299 - step}", marked())
+            assertTrue("songs left on both sides at Previous ${step + 1}", Sent.state!!.activeQueueItemId in 25L..174L)
+        }
+        assertEquals("queues handed over by 80 Previouses more", 3, Sent.queues)
+    }
+
+    @Test
+    fun `Next and Previous at the ends of the whole phone's queue go round it, not round the songs the car sees`() {
+        queued()
+        for (shuffled in listOf(false, true)) {
+            if (shuffled) tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) }
+            assertEquals(shuffled, core.book.value.current!!.shuffled)
+            val uids = core.book.value.current!!.items.map { it.uid.toString() }
+            for (repeat in Repeat.entries) {
+                core.setRepeat(repeat)
+                val case = "Repeat $repeat, shuffled $shuffled"
+                playAt(7_499)
+                assertEquals("$case: a song after the last", repeat == Repeat.ALL, player.hasNextMediaItem())
+                assertTrue("$case: Next offered", Sent.state!!.actions and PlaybackState.ACTION_SKIP_TO_NEXT != 0L)
+                tap { onSkipToNext() }
+                assertEquals("$case: Next from the last", uids.first(), player.currentMediaItem!!.mediaId)
+                assertEquals("$case: a song before the first", repeat == Repeat.ALL, player.hasPreviousMediaItem())
+                tap { onSkipToPrevious() }
+                assertEquals("$case: Previous from the first", if (repeat == Repeat.ALL) uids.last() else uids.first(), player.currentMediaItem!!.mediaId)
+                playAt(3_000)
+                assertTrue("$case: songs on both sides", player.hasNextMediaItem() && player.hasPreviousMediaItem())
+                tap { onSkipToNext() }
+                assertEquals("$case: Next", uids[3_001], player.currentMediaItem!!.mediaId)
+                tap { onSkipToPrevious() }
+                assertEquals("$case: Previous", uids[3_000], player.currentMediaItem!!.mediaId)
+            }
+        }
+    }
+
+    @Test
+    fun `the whole phone's queue played to its end goes round with Repeat all, and waits at its first song without`() {
+        queued()
+        listOf(Repeat.ALL to true, Repeat.OFF to false).forEach { (repeat, goesOn) ->
+            core.setRepeat(repeat)
+            playAt(7_499)
+            tap { onSeekTo(195_000) }
+            tap { onPlay() }
+            waitFor("$repeat: the first song") { player.currentMediaItem?.mediaMetadata?.title == "Paper Lantern 1" }
+            pass(500)
+            assertEquals("$repeat: plays on", goesOn, player.playWhenReady)
+            assertEquals("$repeat", listOf(200, "Paper Lantern 1", "Paper Lantern 200"), onPhone())
+            tap { onPause() }
+        }
+    }
+
+    @Test
+    fun `Shuffle on and off with the whole phone queued hand the phone the queue once each`() {
+        queued()
+        playAt(4_999)
+        Sent.clear()
+        tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) }
+        assertEquals("the song playing, first now", "Paper Lantern 5000", Sent.queue.firstOrNull()?.description?.title)
+        assertEquals("Paper Lantern 5000", marked())
+        assertEquals("queues handed over by Shuffle on", 1, Sent.queues)
+
+        tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) }
+        assertEquals("Shuffle off", listOf(200, "Paper Lantern 4950", "Paper Lantern 5149"), onPhone())
+        assertEquals("queues handed over by both", 2, Sent.queues)
+    }
+
+    @Test
+    fun `songs moved, removed and added outside the 200 the phone has hand it nothing`() {
+        queued()
+        playAt(4_999)
+        settled()
+        val queue = core.book.value.currentId!!
+        fun uid(place: Int) = core.book.value.current!!.items[place].uid
+        core.change { it.move(queue, 100, 50) }
+        pass(500)
+        core.change { it.removeUids(queue, setOf(uid(10), uid(11), uid(7_000))) }
+        pass(500)
+        core.change { it.move(queue, 6_000, 20) }
+        pass(500)
+        core.change { it.addTo(queue, listOf(ref(1)))!!.book }
+        pass(500)
+        nothingSent()
+        assertEquals("the song the phone marks", "Paper Lantern 5000", marked())
+
+        tap { onSkipToQueueItem(Sent.queue[60].queueId) }
+        assertEquals("a tap after them", "Paper Lantern 5010", marked())
+        core.change { it.move(queue, it.current!!.index + 2, it.current!!.index + 1) }
+        pass(500)
+        assertEquals("queues handed over for a song moved among the 200", 1, Sent.queues)
+    }
+
+    @Test
+    fun `a song removed or moved in the car's list is that song of the whole phone's queue`() {
+        queued()
+        playAt(4_999)
+        fun titles(places: IntRange) = core.book.value.current!!.items.slice(places).map { it.song.path.substringAfterLast('/').removeSuffix(".wav").removePrefix("Paper Lantern ").toInt() }
+        reachable()
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        waitFor("the controller") { connecting.isDone }
+        val controller = connecting.get()
+        controller.moveMediaItem(60, 62)
+        pass(500)
+        assertEquals("moved", listOf(5_009, 5_011, 5_012, 5_010, 5_013), titles(5_008..5_012))
+        pass(2_000)
+        controller.removeMediaItems(52, 54)
+        pass(500)
+        assertEquals("removed", listOf(5_000, 5_001, 5_004), titles(4_999..5_001))
+        assertEquals("the whole queue but two", 7_498, core.book.value.current!!.items.size)
+        assertEquals("Paper Lantern 5000", marked())
+
+        core.switch { it.jump(it.currentId!!, 0, 2) }
+        pass(500)
+        val before = core.book.value.current!!.items
+        controller.removeMediaItem(0)
+        controller.moveMediaItem(0, 1)
+        pass(500)
+        assertEquals("just after the queue moved on, the songs meant are not known", before, core.book.value.current!!.items)
+        controller.release()
+    }
+
+    @Test
+    fun `with the whole phone queued, the phone's own buttons and Play a song by voice work`() {
+        queued()
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        tap { onPlay() }
+        assertTrue("Play", player.playWhenReady)
+        tap { onSkipToNext() }
+        assertEquals("Next", 1, player.currentMediaItemIndex)
+        assertEquals("Paper Lantern 2", Sent.metadata.last().getString(MediaMetadata.METADATA_KEY_TITLE))
+        tap { onSeekTo(120_000) }
+        assertTrue("a seek, at ${player.currentPosition}", player.currentPosition in 120_000..130_000)
+        tap { onSkipToPrevious() }
+        assertEquals("Previous late in the song", 1, player.currentMediaItemIndex)
+        tap { onSkipToPrevious() }
+        assertEquals("Previous at its start", 0, player.currentMediaItemIndex)
+        tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+        waitFor("the heart") { hearts.value.map { it.path } == listOf(ref(1).path) }
+        tap { onCustomAction(COMMAND_REPEAT, Bundle.EMPTY) }
+        assertEquals(Repeat.ALL, core.repeat.value)
+        tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) }
+        assertEquals("Shuffle", true, core.book.value.current?.shuffled)
+        tap { onPause() }
+        assertEquals("Pause", false, player.playWhenReady)
+        assertEquals("songs in the longest queue handed over", 200, Sent.longest)
+
+        tap { onPlayFromSearch("Paper Lantern 5000", Bundle.EMPTY) }
+        waitFor("the song asked for") { player.playWhenReady && player.currentMediaItem?.mediaMetadata?.title == "Paper Lantern 5000" }
+    }
+
+    @Test
+    fun `with the whole phone queued, the seek bar and the seek buttons outside KJB move inside the song playing`() {
+        queued()
+        playAt(4_999)
+        fun offers(action: Long) = Sent.state!!.actions and action != 0L
+        assertTrue("the seek bar", offers(PlaybackState.ACTION_SEEK_TO))
+        assertTrue("the seek buttons", offers(PlaybackState.ACTION_FAST_FORWARD) && offers(PlaybackState.ACTION_REWIND))
+
+        fun at(what: String, places: LongRange) {
+            assertEquals("the song after $what", "Paper Lantern 5000", player.currentMediaItem?.mediaMetadata?.title)
+            assertTrue("$what: at ${player.currentPosition}", player.currentPosition in places)
+        }
+        tap { onSeekTo(120_000) }
+        at("the seek bar", 120_000L..121_000L)
+        tap { onFastForward() }
+        at("forward", 121_000L..160_000L)
+        tap { onSeekTo(60_000) }
+        tap { onRewind() }
+        at("back", 20_000L..59_000L)
+        assertTrue("a move to a place in the queue", offers(PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM))
+    }
+
+    @Test
+    fun `a controller connected all along keeps the queue as it grows past 200 songs and back`() {
+        queued(200)
+        core.switch { it.jump(it.currentId!!, 99, 2) }
+        reachable()
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        waitFor("the controller") { connecting.isDone }
+        val controller = connecting.get()
+        val queue = core.book.value.currentId!!
+        fun sees() {
+            listOf(Player.COMMAND_GET_TIMELINE, Player.COMMAND_SEEK_TO_MEDIA_ITEM, Player.COMMAND_SEEK_TO_NEXT, Player.COMMAND_SEEK_TO_PREVIOUS).forEach { assertTrue("command $it", controller.isCommandAvailable(it)) }
+            assertEquals("the songs it sees", 200, controller.mediaItemCount)
+            assertEquals("the song it sees", "Paper Lantern 100", controller.currentMediaItem?.mediaMetadata?.title)
+            assertTrue("the phone's own", Sent.state!!.actions and PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM != 0L)
+        }
+        pass(100)
+        sees()
+        val added = core.edit { book -> book.addTo(queue, listOf(ref(300)))!!.let { it.book to it.uids } }!!
+        pass(100)
+        sees()
+        core.change { it.removeUids(queue, added) }
+        pass(100)
+        sees()
+        controller.release()
+    }
+
+    @Test
+    fun `with the whole phone queued, KJB's own screens show it all and a tap on a song plays it`() {
+        queued()
+        reachable()
+        val screens = PlayerGraph.connection(app)
+        screens.attach()
+        val queue = screens.book.value.current!!
+        assertEquals("songs on the Queue page", 7_500, queue.items.size)
+        fun shows(title: String) = waitFor("$title, playing") { screens.ui.value?.let { it.playing && it.song?.title == title } == true }
+
+        screens.jump(queue.id, 4_999)
+        shows("Paper Lantern 5000")
+        screens.next()
+        shows("Paper Lantern 5001")
+        screens.seekTo(90_000)
+        waitFor("the place") { screens.ui.value!!.positionMs >= 90_000 }
+        assertEquals("songs in the longest queue handed over", 200, Sent.longest)
+        screens.detach()
+    }
+
+    @Test
+    fun `with the whole phone queued, a widget's buttons work, and a place it seeks to is the song it has there`() {
+        queued()
+        reachable()
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        waitFor("the widget's controller") { connecting.isDone }
+        val widget = connecting.get()
+        var command = WidgetCommand.PLAY
+        var took = false
+        widget.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (command.took(player.isPlaying, events::contains)) took = true
+            }
+        })
+        listOf(WidgetCommand.PLAY, WidgetCommand.NEXT, WidgetCommand.FORWARD, WidgetCommand.REWIND, WidgetCommand.PREVIOUS, WidgetCommand.NEXT, WidgetCommand.REPEAT, WidgetCommand.SHUFFLE, WidgetCommand.PAUSE).forEach {
+            command = it
+            took = false
+            assertTrue("$it offered", widget.isCommandAvailable(it.offered))
+            it.sendTo(widget)
+            pass(500)
+            assertTrue("$it taken", took)
+        }
+        val playing = player.currentMediaItem!!.mediaId
+        assertEquals("the widget's song", playing, widget.currentMediaItem?.mediaId)
+
+        playAt(4_999)
+        val there = widget.getMediaItemAt(10).mediaId
+        widget.seekTo(10, 5_000)
+        pass(500)
+        assertEquals("the song after a seek by place", there, player.currentMediaItem?.mediaId)
+        assertEquals("songs in the longest queue handed over", 200, Sent.longest)
+        widget.release()
     }
 
     @Test
@@ -215,6 +581,9 @@ class SongChangesTest {
 
     @Test
     fun `a song added to a short queue goes to the phone once`() = added(40, queues = 1)
+
+    @Test
+    fun `a song added to the whole phone's queue is there, and the phone gets nothing`() = added(7_499, queues = 0)
 
     private fun added(queued: Int, queues: Int) {
         queued(queued)
@@ -301,6 +670,17 @@ class SongChangesTest {
         assertEquals("titles still old on the session", 0, (2..101).count { Sent.queue[it - 1].description.title != "Tide Bell $it" })
         assertEquals("the song playing did not change", 0, Sent.metadata.size)
         assertEquals("one post for each queue, none posted again", Sent.queues, Sent.notifications)
+    }
+
+    @Test
+    fun `a hundred songs retagged far from the one playing hand the phone nothing, and are in the queue`() {
+        queued()
+        (1_002L..1_101L).forEach { retag(it, "Tide Bell $it") }
+        pass(WAIT_MS)
+        nothingSent()
+
+        playAt(1_050)
+        assertEquals("titles still old once they are near", 0, (1_002..1_101).count { id -> Sent.queue.none { it.description.title == "Tide Bell $id" } })
     }
 
     @Test

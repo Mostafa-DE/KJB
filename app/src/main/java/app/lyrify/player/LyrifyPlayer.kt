@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -113,6 +114,25 @@ fun sessionCommands(view: SessionView): List<Int> {
     }
 }
 
+/** The most songs of a queue the session shows: Android is sent them all again at each change of one, 3.8 MB for 7,500. */
+const val SESSION_QUEUE_MAX: Int = 200
+
+/** Songs shown before the one playing when the session shows another part of a long queue. */
+private const val SHOWN_BEFORE = 50
+
+/** With fewer songs shown on a side of the one playing, and more in the queue there, the session shows another part. */
+private const val SHOWN_LEFT = 25
+
+/**
+ * The place in a queue of [size] songs of the first one the session shows, [SESSION_QUEUE_MAX] at most, with the song
+ * playing at [index]: [from], as before, while enough of them are left on both sides, as another part is a hand-over.
+ */
+fun shownFrom(from: Int, index: Int, size: Int): Int {
+    val last = (size - SESSION_QUEUE_MAX).coerceAtLeast(0)
+    val kept = from.coerceIn(0, last)
+    return if (index - kept in SHOWN_LEFT until SESSION_QUEUE_MAX - SHOWN_LEFT) kept else (index - SHOWN_BEFORE).coerceIn(0, last)
+}
+
 /** What a book's session leaves out ([sessionCommands]). */
 private val NOT_IN_A_BOOK: Set<Int> = setOf(
     Player.COMMAND_SEEK_TO_PREVIOUS,
@@ -211,6 +231,36 @@ class LyrifyPlayer(
     /** The timeline last handed to the session ([getState]), handed again while the songs and lengths it was made of stay. */
     private var kept: KeptTimeline? = null
 
+    /** The queue's place of the song a controller has at [shown], in the songs last handed out; read before anything moves them. */
+    private fun placeInQueue(shown: Int): Int = if (shown == C.INDEX_UNSET) shown else shown + (kept?.from ?: 0)
+
+    /** The place among the songs handed out from [from] on of the one at [place] in the queue. */
+    private fun placeShown(place: Int, from: Int): Int = place - from
+
+    /**
+     * Where the songs shown begin ([shownFrom]) in [items], the song shown as playing at [index]: they stay the same songs
+     * when the queue changes before them.
+     */
+    private fun fromOf(items: List<MediaItem>, index: Int): Int {
+        val from = kept?.let { last ->
+            if (last.items === items) return@let last.from
+            val first = last.items[last.from].mediaId
+            items.indexOfFirst { it.mediaId == first }.takeIf { it >= 0 } ?: last.from
+        }
+        return shownFrom(from ?: 0, index, items.size)
+    }
+
+    private fun shownOf(items: List<MediaItem>, from: Int): List<MediaItem> = items.subList(from, minOf(from + SESSION_QUEUE_MAX, items.size))
+
+    /** When the songs shown of a long queue last became others or changed their order, by elapsed realtime. */
+    private var movedAt: Long? = null
+
+    /**
+     * Whether a controller may still have the songs shown before: Android names a song only by its place among them, so
+     * for [OLD_PLACES_MS] a pick, a remove or a move does nothing rather than reach another song.
+     */
+    private fun placesMayBeOld(): Boolean = movedAt?.let { SystemClock.elapsedRealtime() - it < OLD_PLACES_MS } == true
+
     init {
         engine.addListener(object : EngineListener {
             override fun onChanged() = changed()
@@ -260,20 +310,25 @@ class LyrifyPlayer(
             .setSeekForwardIncrementMs(skips.forwardMs)
             .setMaxSeekToPreviousPositionMs(MAX_SEEK_TO_PREVIOUS_MS)
         if (items.isEmpty() || view.index < 0) return state.setPlaybackState(Player.STATE_IDLE).build()
-        discontinuity?.let { reason -> state.setPositionDiscontinuity(reason, engine.positionMs) }
-        discontinuity = null
         // The engine's songs as they were (the same list: GaplessEngine keeps it until they change) and the same lengths
         // are the timeline as it was, handed again: nothing to build, and Media3's compare ends at once. Only a song the
         // library has no length for, playing, takes the decoded one ([sessionLengthMs]).
         val decoded = engine.durationMs
         val decodedAt = view.index.takeIf { items[it].mediaMetadata.durationMs == null }?.let { it to decoded }
-        val timeline = kept?.takeIf { it.items === items && it.decodedAt == decodedAt }?.timeline
+        val current = shownIndex
+        val from = fromOf(items, current)
+        kept?.takeIf { maxOf(it.items.size, items.size) > SESSION_QUEUE_MAX && (it.items !== items || it.from != from) }?.let { last ->
+            if (shownOf(last.items, last.from).map { it.mediaId } != shownOf(items, from).map { it.mediaId }) movedAt = SystemClock.elapsedRealtime()
+        }
+        discontinuity?.let { reason -> state.setPositionDiscontinuity(reason, engine.positionMs) }
+        discontinuity = null
+        val timeline = kept?.takeIf { it.items === items && it.from == from && it.decodedAt == decodedAt }?.timeline
         if (timeline != null) {
             state.setPlaylist(timeline, Tracks.EMPTY, null)
         } else {
             state.setPlaylist(
-                items.mapIndexed { i, item ->
-                    val length = sessionLengthMs(item, i == view.index, decoded)
+                shownOf(items, from).mapIndexed { i, item ->
+                    val length = sessionLengthMs(item, i == placeShown(view.index, from), decoded)
                     MediaItemData.Builder(item.mediaId)
                         .setMediaItem(item)
                         .setDurationUs(if (length == C.TIME_UNSET) C.TIME_UNSET else length * 1_000)
@@ -284,11 +339,11 @@ class LyrifyPlayer(
         }
         return state
             .setPlaybackState(engine.playbackState)
-            .setCurrentMediaItemIndex(shownIndex)
+            .setCurrentMediaItemIndex(placeShown(current, from))
             .setContentPositionMs { shownMs }
             .setContentBufferedPositionMs { engine.bufferedMs }
             .build()
-            .also { built -> kept = KeptTimeline(items, decodedAt, built.timeline) }
+            .also { built -> kept = KeptTimeline(items, from, decodedAt, built.timeline) }
     }
 
     override fun handleSetPlayWhenReady(playWhenReady: Boolean): ListenableFuture<*> {
@@ -310,17 +365,25 @@ class LyrifyPlayer(
     override fun handleRelease(): ListenableFuture<*> = Futures.immediateVoidFuture()
 
     override fun handleSeek(mediaItemIndex: Int, positionMs: Long, seekCommand: Int): ListenableFuture<*> {
+        if (seekCommand == Player.COMMAND_SEEK_TO_MEDIA_ITEM && placesMayBeOld()) return Futures.immediateVoidFuture()
         val current = shownIndex
+        val move = moveOf(seekCommand)
+        // Repeat all: Media3 goes round among the songs it is shown, KJB from one end of the queue to the other.
+        val place = when {
+            mediaItemIndex == C.INDEX_UNSET -> mediaItemIndex
+            move == Move.NEXT && mediaItemIndex < currentMediaItemIndex -> 0
+            move == Move.BACK && mediaItemIndex > currentMediaItemIndex -> engine.loaded.lastIndex
+            else -> placeInQueue(mediaItemIndex)
+        }
         // The Camp's tap, from its Timeline's cursor, not this player's queue: a song picked after the one playing is its
         // Next, before it its Previous, the one playing a seek in it (5.3).
-        val move = moveOf(seekCommand)
         val action = when {
-            move == Move.NEXT || move == Move.PICK && mediaItemIndex > current -> CampAction.NEXT
-            move == Move.BACK || move == Move.PICK && mediaItemIndex in 0 until current -> CampAction.PREVIOUS
+            move == Move.NEXT || move == Move.PICK && place > current -> CampAction.NEXT
+            move == Move.BACK || move == Move.PICK && place in 0 until current -> CampAction.PREVIOUS
             else -> CampAction.SEEK
         }
         if (campTap(action, if (action == CampAction.SEEK) positionMs.takeIf { it != C.TIME_UNSET } ?: 0 else null)) return Futures.immediateVoidFuture()
-        val seek = sessionSeek(mediaItemIndex, seekCommand, current)
+        val seek = sessionSeek(place, seekCommand, current)
         // Next from the last song (to the first, or the same song again in a queue of one): a jump Media3 did not plan.
         if (seek.tell) discontinuity = Player.DISCONTINUITY_REASON_SEEK
         val other = if (seek.index != current) engine.loaded.getOrNull(seek.index) else null
@@ -374,18 +437,24 @@ class LyrifyPlayer(
      * leave a member's copy of its Camp queue, which [PlayerCore.change] leaves as it is.
      */
     override fun handleRemoveMediaItems(fromIndex: Int, toIndex: Int): ListenableFuture<*> {
-        if (campEdit((fromIndex until toIndex).map { it - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
+        // All the songs shown: the queue is cleared, whichever part of it a controller sees.
+        val all = fromIndex == 0 && toIndex == mediaItemCount
+        if (!all && placesMayBeOld()) return Futures.immediateVoidFuture()
         // The songs at the indices Media3 checked, in the session's last state: the engine may have moved on since.
-        val uids = (fromIndex until toIndex).mapNotNullTo(HashSet()) { getMediaItemAt(it).mediaId.toLongOrNull() }
+        val taken = kept?.items?.takeIf { all } ?: (fromIndex until toIndex).map(::getMediaItemAt)
+        val uids = taken.mapNotNullTo(HashSet()) { it.mediaId.toLongOrNull() }
+        if (campEdit((fromIndex until toIndex).map { placeInQueue(it) - shownIndex }.filter { it == 0 || it == 1 })) return Futures.immediateVoidFuture()
         core.change { book -> book.currentId?.let { book.removeUids(it, uids) } ?: book }
         return Futures.immediateVoidFuture()
     }
 
     /** A controller's move: the songs move in the queue playing; none in a copy of its Camp queue, the host's ([campEdit]) or a member's ([PlayerCore.change]). */
     override fun handleMoveMediaItems(fromIndex: Int, toIndex: Int, newIndex: Int): ListenableFuture<*> {
-        if (campEdit(emptyList())) return Futures.immediateVoidFuture()
+        if (placesMayBeOld()) return Futures.immediateVoidFuture()
         val loaded = engine.loaded
-        core.change { book -> controllerMove(book, loaded, fromIndex, toIndex, newIndex) }
+        val (from, to, new) = listOf(fromIndex, toIndex, newIndex).map(::placeInQueue)
+        if (campEdit(emptyList())) return Futures.immediateVoidFuture()
+        core.change { book -> controllerMove(book, loaded, from, to, new) }
         return Futures.immediateVoidFuture()
     }
 
@@ -403,8 +472,13 @@ class LyrifyPlayer(
     }
 
     /**
-     * A timeline made of the engine's [items] (that very list), with the place and decoded length of the song playing
-     * when the library has no length for it ([decodedAt], null when it has one).
+     * A timeline made of the engine's [items] (that very list), those shown beginning at [from], with the place and decoded
+     * length of the song playing when the library has no length for it ([decodedAt], null when it has one).
      */
-    private class KeptTimeline(val items: List<MediaItem>, val decodedAt: Pair<Int, Long>?, val timeline: Timeline)
+    private class KeptTimeline(val items: List<MediaItem>, val from: Int, val decodedAt: Pair<Int, Long>?, val timeline: Timeline)
+
+    private companion object {
+        /** How long a car or a watch may take to show the songs it was sent. */
+        const val OLD_PLACES_MS: Long = 2_000
+    }
 }
