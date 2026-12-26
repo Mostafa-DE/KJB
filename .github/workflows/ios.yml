@@ -708,10 +708,13 @@ jobs:
           }
           step keychain keychain initialize
           # Its calls go to the log too: without them it writes Apple's title for an error and not the code word.
-          step signing-files app-store-connect fetch-signing-files app.lyrify.kjb --type IOS_APP_STORE --create --log-api-calls
+          step signing-files app-store-connect fetch-signing-files app.lyrify.kjb --strict-match-identifier --type IOS_APP_STORE --create --log-api-calls
           step certificates keychain add-certificates
           profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
           step profile security cms -D -i "$(ls "$profiles"/*.mobileprovision | head -1)" -o "$RUNNER_TEMP/profile.plist"
+          # The app's own, never one of an identifier that starts like it. The value begins with the team: never print it.
+          profile_app=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile.plist" 2>/dev/null || echo absent)
+          step profile-app test "${profile_app#*.}" = app.lyrify.kjb
           profile_name=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")
           team=$(plutil -extract TeamIdentifier.0 raw "$RUNNER_TEMP/profile.plist")
           cat > "$RUNNER_TEMP/export.plist" <<PLIST
