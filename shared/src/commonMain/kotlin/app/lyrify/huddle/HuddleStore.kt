@@ -347,9 +347,9 @@ object HuddleJson {
 }
 
 /**
- * The backup's Huddle section (plan Q3.3), in every backup (user 2026-11-23): everything Huddle keeps but what waits to
- * go, this phone's own wake-up address, and a song file's key and token (KJB 4.2 spec 6: the right to fetch it is this
- * phone's, and it is gone from KJB's storage within 3 days). With a passphrase the user chose it is sealed with that passphrase's key ([BackupKey], PBKDF2), beside the key's
+ * The backup's Huddle section (plan Q3.3), in every backup (user 2026-11-23): everything Huddle keeps but the Camp log,
+ * what waits to go, this phone's own wake-up address, and a song file's key and token (KJB 4.2 spec 6: the right
+ * to fetch it is this phone's, and it is gone from KJB's storage within 3 days). With a passphrase the user chose it is sealed with that passphrase's key ([BackupKey], PBKDF2), beside the key's
  * salt and rounds: the passphrase is never stored, its key stays on the phone, so automatic backups need no typing, and
  * a new phone brings the friends back with the passphrase (without it the rest of the backup restores and Huddle starts
  * over). Without a passphrase it is plain: the same lines, not sealed, readable by anyone who has the file; a new phone
