@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
 import android.provider.Settings.canDrawOverlays
@@ -250,14 +251,14 @@ class LockLyricsActivity : ComponentActivity() {
     }
 }
 
-/** Light text on the cover's dark blur, whatever the phone's theme: it sits over the lock screen. */
+/** Light text on the cover's dark blur (on Android 11 on [LockInk] alone), whatever the phone's theme: it sits over the lock screen. */
 internal val LockInk = Color(0xFF0A0A0B)
 internal val LockText = Color(0xFFF7F5FF)
 internal val LockMuted = LockText.copy(alpha = 0.55f)
 
 /**
  * The cover under the lock screen, blurred at this opacity, and the ink over it at [LOCK_SCRIM_ALPHA]: dark enough that
- * the muted words and the lines read 4.5:1 over a white cover (ContrastTest).
+ * the muted words and the lines read 4.5:1 over a white cover (ContrastTest). Android 11 draws no cover: darker still.
  */
 internal const val LOCK_COVER_ALPHA = 0.7f
 internal const val LOCK_SCRIM_ALPHA = 0.75f
@@ -270,7 +271,7 @@ internal val LockTrack = DarkBrandColors.highlight.copy(alpha = 0.5f)
 internal val LockTimes = LockText
 
 @Composable
-private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
+internal fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
     val context = LocalContext.current
     val core = remember(context) { PlayerGraph.core(context) }
     val connection = remember(context) { PlayerGraph.connection(context) }
@@ -295,8 +296,8 @@ private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
         if (ui == null) return@Box
         val path = ui.item.song.path
         // The player's backdrop's small cover, in memory once for both: blurred this much, a full-screen one would only
-        // cost decoding and memory (PW1).
-        AsyncImage(model = remember(path, context) { backdropRequest(context, SongArt(path)) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(52.dp).alpha(LOCK_COVER_ALPHA))
+        // cost decoding and memory (PW1). Android 11 has no blur: the dark ground alone.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AsyncImage(model = remember(path, context) { backdropRequest(context, SongArt(path)) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(52.dp).alpha(LOCK_COVER_ALPHA))
         Box(Modifier.fillMaxSize().background(LockInk.copy(alpha = LOCK_SCRIM_ALPHA)))
         LockPage(
             onClose = onClose,
@@ -327,8 +328,9 @@ private fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
 }
 
 /**
- * The page of the lock screen lyrics, over the cover: the [top] band (Back to the lock screen, the song), the [lyrics]
- * between, which scroll by finger as the player's do, and the [bottom] band (the progress bar, the controls, the hint).
+ * The page of the lock screen lyrics, over the cover (on Android 11 the dark ground): the [top] band (Back to the lock
+ * screen, the song), the [lyrics] between, which scroll by finger as the player's do, and the [bottom] band (the
+ * progress bar, the controls, the hint).
  * A swipe up or down of [SWIPE_CLOSE] on either band closes ([onClose]), as do the chevron, Back and unlocking; over the
  * lyrics it scrolls them. The page keeps clear of the system bars and the cutout, and at the top and the bottom of the
  * system's gesture edges too, whatever the navigation mode, so a swipe there stays the system's; the controls band

@@ -5,25 +5,35 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -96,6 +106,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.YearMonth
+import kotlin.math.abs
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -107,6 +118,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -731,6 +743,34 @@ class ChromeTest {
             compose.setContent { Box { FriendGlow(song, Color(0xFF884422), 22.dp) } }
             compose.waitForIdle()
             assertEquals(SongArt("/music/Wren.mp3", null, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on Android 11, which has no blur, a collection's head stands on the page alone and a friend's card on their colour`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        val song = Song(SongRef("/music/Wren.mp3", 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 200_000, null, null, null, null, "Music/", 7, 7, 4_000_000, "audio/mpeg")
+        try {
+            var friend by mutableStateOf(false)
+            compose.setContent { if (friend) Box(Modifier.size(80.dp).testTag("card")) { FriendGlow(song, Color(0xFF884422), 22.dp) } else Box(Modifier.background(Color(0xFF204060)).testTag("page")) { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) } }
+            compose.waitForIdle()
+            assertEquals("a collection's head", emptyList<Any>(), covers.drawn)
+            compose.onNodeWithText("Night Ferry").assertIsDisplayed()
+            // Down the head's side, clear of its words.
+            val page = compose.onNodeWithTag("page").captureToImage().toPixelMap()
+            assertEquals("the page behind the head", setOf(Color(0xFF204060)), (0 until page.height).map { page[1, it] }.toSet())
+            friend = true
+            compose.waitForIdle()
+            assertEquals("a friend's card", emptyList<Any>(), covers.drawn)
+            val middle = compose.onNodeWithTag("card").captureToImage().toPixelMap().let { it[it.width / 2, it.height / 2] }
+            val theirs = lerp(Color(0xFF884422), BrandLilac, 0.25f)
+            assertTrue("$middle for $theirs", listOf(middle.red - theirs.red, middle.green - theirs.green, middle.blue - theirs.blue).all { abs(it) < 0.05f })
         } finally {
             appCovers = old
         }

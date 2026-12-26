@@ -142,8 +142,8 @@ class ContrastTest {
 
     /**
      * The lock screen is dark whatever the phone's theme, over the song's cover blurred under an ink scrim (lane LK
-     * review). Its bar's empty track reads 3:1 on the ink band it sits on, whatever the cover, and the coral played part
-     * 3:1 on the track.
+     * review); on Android 11 over the ink alone. Its bar's empty track reads 3:1 on the ink band it sits on, whatever the
+     * cover, and the coral played part 3:1 on the track.
      */
     @Test
     fun `the lock screen's progress bar reads on its band`() {
@@ -152,7 +152,7 @@ class ContrastTest {
         assertReads("lock played part on the track", DarkBrandColors.highlight, track, 3f)
     }
 
-    /** The lock screen bar's times read 4.5:1 on the scrim over the darkest and the lightest cover. */
+    /** The lock screen bar's times read 4.5:1 on the scrim over the darkest and the lightest cover; Android 11's bare ground lies between. */
     @Test
     fun `the lock screen's times read over any cover`() {
         listOf("black" to Color.Black, "white" to Color.White).forEach { (name, cover) ->
@@ -163,7 +163,8 @@ class ContrastTest {
 
     /**
      * The lock screen's other words (the artist, the hint, "No lyrics yet") and its lines, the one playing, those sung and
-     * those to come, read 4.5:1 on the scrim over the darkest and the lightest cover too (lane LK2 review).
+     * those to come, read 4.5:1 on the scrim over the darkest and the lightest cover too (lane LK2 review);
+     * Android 11's bare ground lies between.
      */
     @Test
     fun `the lock screen's words and lines read over any cover`() {

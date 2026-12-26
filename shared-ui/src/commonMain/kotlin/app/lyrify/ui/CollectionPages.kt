@@ -172,7 +172,8 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
 
 /**
  * The head of a collection page: its art (with the strong shadow), its title, maybe a link (the album's artist), and a
- * line of facts; behind it, [glow]'s cover blurred and faded into the page (the prototype's .abg), from under the top bar.
+ * line of facts; behind it, [glow]'s cover blurred and faded into the page (the prototype's .abg), from under the top bar;
+ * on Android 11, which has no blur, the page alone.
  */
 @Composable
 fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Composable () -> Unit)? = null, glow: SongArt? = null) {
@@ -182,7 +183,7 @@ fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Compo
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
     ) {
-        if (glow != null) HeroGlow(glow)
+        if (glow != null && blurs) HeroGlow(glow)
         Box(Modifier.padding(bottom = 12.dp).shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)) { art() }
         Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
         link?.invoke()
@@ -191,9 +192,9 @@ fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Compo
 }
 
 /**
- * The blurred cover behind a hero: 312 dp from the page's top, wider than the page so its blur has no edge; takes no
- * space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for both: blurred this much,
- * a cover of the glow's full width would only cost decoding and memory (PW1).
+ * The blurred cover behind a hero, none on Android 11 ([blurs]): 312 dp from the page's top, wider than the page so its
+ * blur has no edge; takes no space. Its cover is the player's backdrop's ([backdropArt]), small and in memory once for
+ * both: blurred this much, a cover of the glow's full width would only cost decoding and memory (PW1).
  */
 @Composable
 private fun HeroGlow(cover: SongArt) {
@@ -537,7 +538,7 @@ fun UnknownAlbumPage(ui: LibraryUi, library: Library) {
 /** The side of a hero's art. */
 val HERO = 200.dp
 
-/** The hero's glow (.abg): 312 dp tall, its blurred cover at 150% and 62%; the page's top bar it starts under. */
+/** The hero's glow (.abg), none on Android 11: 312 dp tall, its blurred cover at 150% and 62%; the page's top bar it starts under. */
 private val GLOW_HEIGHT = 312.dp
 private const val GLOW_SCALE = 1.5f
 private const val GLOW_ALPHA = 0.62f

@@ -6,9 +6,14 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaRouter2
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
@@ -62,9 +67,11 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
+import app.lyrify.addon.KjbAddons
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -82,6 +89,7 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.HuddleSocket
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.JdbcHuddleLog
@@ -90,6 +98,7 @@ import app.lyrify.huddle.NoSongFiles
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.RecapSong
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.SocketLink
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.campLink
@@ -113,6 +122,8 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
 import app.lyrify.player.playerUi
+import app.lyrify.settings.DisplaySettings
+import app.lyrify.settings.DockItemSetting
 import app.lyrify.settings.DockStyle
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.HuddleSettings
@@ -126,6 +137,7 @@ import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import java.time.Duration
 import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -156,8 +168,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowLog
+import org.robolectric.shadows.ShadowNetwork
+import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
 import java.io.File
 import app.lyrify.player.PlayerGraph
@@ -818,6 +836,105 @@ class AppShellTest {
     }
 
     @Test
+    @Config(sdk = [30, 31, 32])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun beforeAndroid13TheRealShellOpensAndHearsOfTheDownloadsAddon() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        val downloads = hasContentDescription("Downloads") and isSelectable()
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true), display = DisplaySettings(dock = listOf(DockTab.LIBRARY, DockTab.DOWNLOADS, DockTab.TOOLS).map { DockItemSetting(it, shown = true) })))
+        compose.waitUntil("the bar without the add-on", 10_000) { said(hasContentDescription("Library") and isSelectable()) && !said(downloads) }
+        val addon = KjbAddons.DOWNLOADS.packageName
+        Shadows.shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = addon; applicationInfo = ApplicationInfo().apply { packageName = addon } })
+        app.sendBroadcast(Intent(Intent.ACTION_PACKAGE_ADDED, Uri.parse("package:$addon")))
+        compose.waitUntil("the add-on, just installed, on the bar", 10_000) { said(downloads) }
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [RefusesNetworkCallback::class])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun theRealShellOpensOnAPhoneThatRefusesTheNetworkCallback() = withRefusedNetworkCallback(times = Int.MAX_VALUE) {
+        grantAsAtInstall(compose.activity.application)
+        val closed = runCatching {
+            showShell(Tour(), track = null)
+            compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
+        }.exceptionOrNull()
+        assertNull("KJB closed as it opened", closed)
+    }
+
+    @Test
+    @Config(sdk = [30], shadows = [RefusesNetworkCallback::class])
+    fun aNetworkCallbackThePhoneRefusesIsAskedForAgainEachMinuteTillItIsTakenAndTellsTheSocket() = withRefusedNetworkCallback(times = 2) {
+        val main = Shadows.shadowOf(Looper.getMainLooper())
+        main.idleFor(Duration.ofSeconds(59))
+        assertEquals("not before its minute", 1, RefusesNetworkCallback.refusals)
+        main.idleFor(Duration.ofSeconds(1))
+        assertEquals("refused again", 0 to 0, RefusesNetworkCallback.refusals to RefusesNetworkCallback.taken.size)
+        main.idleFor(Duration.ofMinutes(1))
+        assertEquals("taken", 1, RefusesNetworkCallback.taken.size)
+        assertEquals(
+            "the log's lines: one refusal, not one each minute, and that it was taken",
+            listOf("huddle: the phone refused the network callback, asked again each minute", "huddle: the phone took the network callback"),
+            ShadowLog.getLogsForTag(LOG_TAG).map { it.msg }.filter { "network callback" in it },
+        )
+        val socket = Huddle::class.java.getDeclaredField("socket").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleSocket
+        var left = false
+        socket.open()
+        HuddleSocket::class.java.getDeclaredField("socket").apply { isAccessible = true }.set(
+            socket,
+            object : SocketLink {
+                override fun send(text: String): Boolean = true
+                override fun close(code: Int) = Unit
+                override fun cancel() {
+                    left = true
+                }
+            },
+        )
+        // The phone tells every callback it holds, so one it was never given hears nothing.
+        val phone = Shadows.shadowOf(compose.activity.getSystemService(ConnectivityManager::class.java))
+        val network = ShadowNetwork.newInstance(1)
+        try {
+            phone.networkCallbacks.forEach { it.onAvailable(network) }
+            assertTrue("the socket moves to the new network", left)
+            val wifi = ShadowNetworkCapabilities.newInstance().also { Shadows.shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+            phone.networkCallbacks.forEach { it.onCapabilitiesChanged(network, wifi) }
+            assertTrue("Wi-Fi", HuddleGraph.unmetered.value)
+        } finally {
+            socket.close()
+        }
+    }
+
+    /**
+     * [block] with Huddle's graph made anew as MainActivity makes it, on a phone that refuses its network callback the first
+     * [times]. Then the phone takes it, so no retry is left waiting for a later test, and the graph is put back.
+     */
+    private fun withRefusedNetworkCallback(times: Int, block: () -> Unit) {
+        RefusesNetworkCallback.refusals = times
+        RefusesNetworkCallback.taken.clear()
+        val made = listOf("huddle", "camp", "files", "filesStart", "push", "matcher", "photos", "campLog").map { HuddleGraph::class.java.getDeclaredField(it).apply { isAccessible = true } }
+        val before = made.map { it.get(HuddleGraph) }
+        val unmetered = HuddleGraph.unmetered.value
+        val app = compose.activity.application
+        val main = Shadows.shadowOf(Looper.getMainLooper())
+        made.forEach { it.set(HuddleGraph, null) }
+        try {
+            runBlocking { Lyrify.background.launch { HuddleGraph.huddle(app) }.join() }
+            assertEquals("refused as KJB opened", times - 1, RefusesNetworkCallback.refusals)
+            block()
+        } finally {
+            RefusesNetworkCallback.refusals = 0
+            main.idleFor(Duration.ofMinutes(1))
+            // One more refusal is ready for whoever still asks.
+            RefusesNetworkCallback.refusals = 1
+            main.idleFor(Duration.ofMinutes(1))
+            RefusesNetworkCallback.taken.forEach(app.getSystemService(ConnectivityManager::class.java)::unregisterNetworkCallback)
+            made.zip(before).forEach { (field, value) -> field.set(HuddleGraph, value) }
+            HuddleGraph.unmetered.value = unmetered
+        }
+        assertEquals("taken once, and no retry left", 1 to 1, RefusesNetworkCallback.taken.size to RefusesNetworkCallback.refusals)
+    }
+
+    @Test
     fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
         // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
         // and a song it points at may sit under the bar (Tour.kt dockStop, TourTargets.chrome).
@@ -994,7 +1111,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), settings: Settings = Settings(nav = NavSettings(setupDone = true)), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -1015,7 +1132,7 @@ class AppShellTest {
                 CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalTour provides tour) {
                     TourHost {
                         AppShell(
-                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            settings = settings,
                             onSettings = {},
                             ledger = ledger,
                             counts = emptyMap(),
@@ -1820,5 +1937,26 @@ class MainActivityGraphTest {
         } finally {
             kjb.pause().stop().destroy()
         }
+    }
+}
+
+/** A phone that refuses KJB's network callback the first [refusals] times, as some on Android 11 now and then do. */
+@Implements(ConnectivityManager::class)
+class RefusesNetworkCallback : ShadowConnectivityManager() {
+    @Implementation
+    public override fun registerDefaultNetworkCallback(networkCallback: ConnectivityManager.NetworkCallback) {
+        if (networkCallback.javaClass.name.startsWith("app.lyrify.")) {
+            if (refusals > 0) {
+                refusals--
+                throw SecurityException("Package android does not belong to 10123")
+            }
+            taken += networkCallback
+        }
+        super.registerDefaultNetworkCallback(networkCallback)
+    }
+
+    companion object {
+        var refusals = 0
+        val taken = mutableListOf<ConnectivityManager.NetworkCallback>()
     }
 }
