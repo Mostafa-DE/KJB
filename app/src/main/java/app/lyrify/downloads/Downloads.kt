@@ -291,12 +291,15 @@ object DownloadFolders {
     }
 
     /** [name] in [folder], or "Name (2).ext" and so on when a file already has it. */
-    fun free(folder: File, name: String): File {
+    fun free(folder: File, name: String): File = free(folder, name) { it.exists() }
+
+    /** [free], for a caller to whom more names are [taken]. */
+    fun free(folder: File, name: String, taken: (File) -> Boolean): File {
         val first = File(folder, name)
-        if (!first.exists()) return first
+        if (!taken(first)) return first
         val base = name.substringBeforeLast('.')
         val ext = name.substringAfterLast('.', "")
-        return generateSequence(2) { it + 1 }.map { File(folder, if (ext.isEmpty()) "$base ($it)" else "$base ($it).$ext") }.first { !it.exists() }
+        return generateSequence(2) { it + 1 }.map { File(folder, if (ext.isEmpty()) "$base ($it)" else "$base ($it).$ext") }.first { !taken(it) }
     }
 
     /** The extensions a saved download may have: what yt-dlp makes of audio and video here. */

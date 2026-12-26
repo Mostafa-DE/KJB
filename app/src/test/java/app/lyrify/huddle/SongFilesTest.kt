@@ -7158,8 +7158,10 @@ class SongFilesTest {
         // As HuddleGraph starts them.
         val scanned = CopyOnWriteArrayList<String>()
         val again = receiver.files(backgroundScope)
-        savingPhone(scan = { scanned += it.path }) { throw IOException("refused") }.clearCutShort(again.saved())
+        val phone = savingPhone(scan = { scanned += it.path }) { throw IOException("refused") }
+        val back = phone.clearCutShort(again.saved())
         again.start()
+        back.forEach { phone.scan(it) }
         assertEquals(songs.keys.map { File(it).name }.sorted(), first.parentFile!!.list().orEmpty().sorted())
         songs.forEach { (path, bytes) -> assertArrayEquals(bytes, File(path).readBytes()) }
         assertEquals("the library hears of them", songs.keys.sorted(), scanned.sorted())
@@ -7182,6 +7184,7 @@ class SongFilesTest {
 
         phone.clearCutShort(listOf(row.copy(file = file.copy(hash = "another"))))
         assertFalse("not the song the book has", song.exists())
+        assertTrue("left for the next start", hidden.isFile)
 
         song.writeText("mine")
         phone.clearCutShort(listOf(row))
@@ -7221,26 +7224,105 @@ class SongFilesTest {
         val fenced = File(folder.root, "${SharedWrites.TEST_FOLDER}Music/kjb/${left.single()}").apply { parentFile!!.mkdirs() }.apply { writeText("x") }
         savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(emptyList())
         assertTrue("in the test folder alone", fenced.isFile)
-        // In the app, before the song files start.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().substringAfter("filesStart = scope.launch {").substringBefore("}").let { it.contains("phone.clearCutShort(songs.saved())") && it.substringAfter("phone.clearCutShort(songs.saved())").contains("songs.start()") })
+        // In the app, before the song files start; the library's scan after it.
+        assertEquals(
+            listOf("val back = phone.clearCutShort(songs.saved())", "songs.start()", "back.forEach { phone.scan(it) }"),
+            File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().substringAfter("filesStart = scope.launch {").substringBefore("\n            }").lines().map(String::trim).filterNot { it.isEmpty() || it.startsWith("//") },
+        )
     }
 
     @Test
-    fun `a save under way as KJB starts keeps its hidden copy`() = runBlocking {
+    fun `a save under way as KJB starts keeps its hidden copy, and the clearing waits from its choice of a name`() = runBlocking {
         val part = File(folder.root, "F1.mp3").apply { writeBytes(Random(105).nextBytes(300_000)) }
+        // Gone once the clearing was let past the save.
+        val scrap = File(folder.root, "Music/kjb/.Quiet Pier.mp3.received.part").apply { parentFile!!.mkdirs() }.apply { writeText("x") }
         var clearing: Job? = null
-        lateinit var phone: PhoneFiles
-        phone = savingPhone { synced ->
-            if (clearing == null) {
+        fun waits(at: String) = assertTrue("the clearing waits for the save, $at", clearing!!.isActive && clearing!!.children.none() && scrap.isFile)
+        val phone = savingPhone { waits("at its copy and after its move") }
+        val saved = withTimeout(10_000) {
+            phone.save(part.toOkioPath(), lantern, "mp3", chosen = {
                 // Run here till it first waits: at the save's lock, or, let past it, for its work on another thread, a child of its own.
-                val job = launch(start = CoroutineStart.UNDISPATCHED) { phone.clearCutShort(emptyList()) }.also { clearing = it }
-                assertTrue("the clearing waits for the save", job.isActive && job.children.none())
-                assertEquals("the save's copy", 1, synced.list().orEmpty().size)
-            }
+                clearing = launch(start = CoroutineStart.UNDISPATCHED) { phone.clearCutShort(emptyList()) }
+                waits("as it has its name")
+                true
+            })
         }
-        val saved = withTimeout(10_000) { phone.save(part.toOkioPath(), lantern, "mp3") }
         withTimeout(10_000) { clearing!!.join() }
         assertEquals(300_000L, File(saved!!).length())
+        assertFalse(scrap.exists())
+    }
+
+    /**
+     * A song saved, its last move undone by a flat battery, and another of the same artist and title saved by a job as KJB
+     * starts, before the clearing: both are there. With [stopped] a save of the other failed before, its name written down.
+     */
+    private suspend fun TestScope.savedBeforeTheClearing(stopped: Boolean) {
+        val refusing = savingPhone { throw IOException("refused") }
+        val server = FakeFiles { 1_000L }
+        val receiver = Side("receiver", server, listOf(juniper), FakePhone().apply { real = refusing })
+        val files = receiver.files(backgroundScope)
+        val (undone, other) = listOf(110, 111).map { seed ->
+            val bytes = Random(seed).nextBytes(200_000)
+            val (fileId, card) = sent(server, bytes, backgroundScope, FakePhone().apply { real = refusing })
+            files.received(juniper, Message.Share("m$seed", 2_000, card))
+            fileId to bytes
+        }
+        val song = File(folder.root, "Music/kjb/Kit Calloway - Paper Lantern.mp3")
+        if (stopped) {
+            // Its hidden copy gone right before the move.
+            receiver.phone.real = savingPhone { synced -> synced.listFiles().orEmpty().forEach { assertTrue(it.delete()) } }
+            assertEquals(FileStep.RETRY, files.receive(other.first))
+            receiver.phone.real = refusing
+        }
+        assertEquals(FileStep.DONE, files.receive(undone.first))
+        assertEquals(listOf(song.path, song.path.takeIf { stopped }), listOf(undone, other).map { files.incoming.value.getValue(it.first).saved })
+        assertTrue("the server let it go", undone.first !in server.files)
+        assertTrue(song.renameTo(File(song.parentFile, ".${song.name}.received.part")))
+
+        val again = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, again.receive(other.first))
+        refusing.clearCutShort(again.saved())
+        val second = File(song.parentFile, "Kit Calloway - Paper Lantern (2).mp3")
+        assertEquals(listOf(second.name, song.name), song.parentFile!!.list().orEmpty().sorted())
+        assertArrayEquals("the first, under its name", undone.second, song.readBytes())
+        assertArrayEquals("the other beside it", other.second, second.readBytes())
+    }
+
+    @Test
+    fun `a song saved before KJB has cleared its folder leaves the only copy of one whose last move was undone`() = runTest { savedBeforeTheClearing(stopped = false) }
+
+    @Test
+    fun `a song saved again at the name it had written down leaves the only copy of one saved there since`() = runTest { savedBeforeTheClearing(stopped = true) }
+
+    @Test
+    fun `a hidden copy that cannot be moved back now stays, and is at the next start`() = runBlocking {
+        val bytes = Random(112).nextBytes(100_000)
+        val synced = CopyOnWriteArrayList<File>()
+        val phone = savingPhone { synced += it }
+        val sent = File(folder.root, "F1.mp3").apply { writeBytes(bytes) }
+        val file = SongFile(phone.hash(sent.path, 100_000)!!, "mp3", "F1", host, 100_000, parts = 1, expiresAt = Long.MAX_VALUE)
+        fun left(kjb: File): Pair<File, List<IncomingFile>> {
+            kjb.mkdirs()
+            File(kjb, ".Quiet Pier.mp3.received.part").writeBytes(bytes)
+            return File(kjb, "Quiet Pier.mp3").let { it to listOf(IncomingFile("F1", juniper.id, lantern, file, FileStage.SAVED, saved = it.path)) }
+        }
+
+        val (fenced, itsRow) = left(File(folder.root, "${SharedWrites.TEST_FOLDER}Music/kjb"))
+        assertEquals(emptyList<File>(), savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(itsRow))
+        assertFalse("a write this build may not make", fenced.exists())
+
+        val (song, row) = left(File(folder.root, "Music/kjb"))
+        // The folder takes no change: the move throws.
+        assertTrue(song.parentFile!!.setWritable(false) && !song.parentFile!!.canWrite())
+        val refused = runCatching { phone.clearCutShort(row) }
+        assertTrue(song.parentFile!!.setWritable(true))
+        assertEquals(emptyList<File>(), refused.getOrThrow())
+        assertEquals(listOf(".Quiet Pier.mp3.received.part"), song.parentFile!!.list().orEmpty().toList())
+        assertEquals(emptyList<File>(), synced.toList())
+
+        assertEquals(listOf(song), phone.clearCutShort(row))
+        assertArrayEquals(bytes, song.readBytes())
+        assertEquals("told to stay there", listOf(song.parentFile), synced.toList())
     }
 
     // A song this phone has already (u6). Made-up names only.
