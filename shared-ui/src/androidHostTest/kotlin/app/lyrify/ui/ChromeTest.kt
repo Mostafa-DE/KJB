@@ -1000,11 +1000,12 @@ class ChromeTest {
         val chips = listOf("Insights" to Page.Listening, "Huddle" to Page.Huddle())
         for ((insights, huddle) in listOf(true to true, true to false, false to true, false to false)) {
             for ((name, page) in chips) {
-                val nav = Navigator(NavState.start(DockTab.LIBRARY))
+                // From Search both open on another tab, so only the origin they keep brings Back here.
+                val nav = Navigator(NavState.start(DockTab.SEARCH))
                 compose.runOnUiThread {
                     compose.activity.setContent {
                         CompositionLocalProvider(LocalUiGraph provides FakeGraph(huddle = huddle, insights = insights), LocalNavigator provides nav) {
-                            LyrifyTheme { MainTopBar(DockTab.LIBRARY, under = false, backdrop = null) }
+                            LyrifyTheme { MainTopBar(DockTab.SEARCH, under = false, backdrop = null) }
                         }
                     }
                 }
@@ -1060,7 +1061,7 @@ class ChromeTest {
         fun placed(node: SemanticsNode) = Rect(node.positionInRoot, node.size.toSize())
         fun chipAt(name: String) = chip(name).fetchSemanticsNodes().singleOrNull()?.let(::placed)
         compose.waitForIdle()
-        assertTrue("both words at the phone's own font on 412 dp", chipAt("Insights")!!.width > word * px && chipAt("Huddle")!!.width > word * px)
+        assertTrue("both words at the phone's own font on 412 dp", listOf("Insights", "Huddle").all { (chipAt(it)?.width ?: 0f) > word * px })
         val met = mutableSetOf<GiveWay>()
         for (width in listOf(360.dp, 390.dp, 412.dp)) for (font in listOf(1f, 2f)) for (rtl in listOf(false, true)) for (tab in listOf(DockTab.LIBRARY, DockTab.FAVOURITES, DockTab.INSIGHTS, DockTab.HUDDLE)) {
             val now = Header(width, tab, font, rtl)

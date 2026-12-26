@@ -538,7 +538,7 @@ class AndroidChromeTest {
         assertTrue(parts, "internal fun InsightsButton(word: Boolean, onClick: () -> Unit)" in parts)
         listOf("LyrifyChip(", "selected = false,", "onClick = onClick,", "role = Role.Button,").forEach { assertTrue(button, it in button) }
         assertTrue(button, "leading = { Icon(painterOf(glyph(Glyph.BAR_CHART)), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(GLYPH)) }," in button)
-        assertEquals(glyph(Glyph.BAR_CHART), Tool.INSIGHTS.icon)
+        assertEquals(app.lyrify.sharedui.R.drawable.ic_bar_chart, Tool.INSIGHTS.icon)
         // One Button named Insights; its word is shown, not read a second time.
         assertTrue(button, "val name = stringResource(Res.string.nav_insights)" in button)
         assertTrue(button, "modifier = Modifier.semantics { contentDescription = name }," in button)
