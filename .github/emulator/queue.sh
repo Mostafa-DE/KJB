@@ -80,6 +80,7 @@ retag() {
   phone logcat -d -v tag -s AndroidRuntime:E ActivityManager:E | tr -d '\r' > "$T/faults.txt"
   ! grep -E "Process: $app,|ANR in $app" "$T/faults.txt" || fail "KJB crashed or hung"
   echo "$1 $2 $before $after $system_before $system_after" >> "$T/memory.txt"
+  screen
   phone shell am force-stop $app
 }
 
