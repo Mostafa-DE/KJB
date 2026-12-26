@@ -335,7 +335,7 @@ class BigQueueTest {
                 .setMediaId(item.uid.toString())
                 .setMediaMetadata(
                     MediaMetadata.Builder().setTitle(song.title).setArtist(song.artist).setAlbumTitle(song.album).setAlbumArtist(song.albumArtist)
-                        .setTrackNumber(song.track).setDiscNumber(song.disc).setReleaseYear(song.year).setGenre(song.genre).setDurationMs(song.durationMs)
+                        .setDurationMs(song.durationMs)
                         .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).setIsBrowsable(false).setIsPlayable(true).build(),
                 )
                 .build()

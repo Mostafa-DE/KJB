@@ -239,6 +239,9 @@ interface PlayerPort {
     /** The uids of the songs it holds, in order. */
     val loaded: List<Long>
 
+    /** Whether its song at [at] already is all [item] would be, so handing it over changes nothing it carries. */
+    fun carries(at: Int, item: Projected): Boolean = false
+
     /** The current song's place in [loaded]; -1 for none. */
     val index: Int
 
@@ -281,10 +284,10 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * its place, and so is the one playing when the player is empty and its songs are found only now; a change to the queue
  * playing reaches the player as a few edits ([plan]), however large, so the song playing never stops; a song whose file
  * moved is replaced with its new path ([Edit.Replace]), and one whose tags (an edit's new title) or cover
- * ([coverVersion]: its version in this process, by path) changed is handed again in place ([refreshes]); a jump in the
- * book ([QueueBook.jumps]) moves the player to the current song at its position, and one an edit made
- * ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The player moving on by itself comes back through
- * [QueueBook.at], which leaves the player as it is.
+ * ([coverVersion]: its version in this process, by path) changed is handed again in place ([refreshes]), unless nothing
+ * the player carries of it did ([PlayerPort.carries]); a jump in the book ([QueueBook.jumps]) moves the player to the
+ * current song at its position, and one an edit made ([QueueBook.leftJumps]) through [PlayerPort.jumpAfterEdit]. The
+ * player moving on by itself comes back through [QueueBook.at], which leaves the player as it is.
  *
  * The song playing that leaves (Remove from queue, the trash, a controller's remove, its file gone from the phone) is
  * never taken from under the player: it moves to the queue's song first, and only then the songs change. Media3 goes on
@@ -293,11 +296,19 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * With no song after it staying, [stop] is told before it moves, unless it goes round ([repeat] is the user's Repeat:
  * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]). Its owner stops the player,
  * but may let one put on in its place play on.
+ *
+ * On Android each change to the player's songs sends the phone the queue, so songs' new details alone go at most once in
+ * [DETAILS_EVERY_MS] by [clock], the rest [later], after so many ms (null: none waits any more), unless the song playing or
+ * one beside it, which a Next or Previous starts, has some, or a jump comes: they go with it, as with any other change.
+ * From the last song on to the first (Repeat all, Next) is not beside: that one can start with its old details.
+ * Without [later] none waits.
  */
 class QueueBridge(
     private val port: PlayerPort,
     private val repeat: () -> Repeat = { Repeat.OFF },
     private val coverVersion: (String) -> Int = { 0 },
+    private val clock: () -> Long = { 0 },
+    private val later: ((Long?) -> Unit)? = null,
     /** Told whether a song was put on in its place ([QueueBook.jumps]), as a live Camp's follower does, rather than an edit taking it. */
     private val stop: (putOn: Boolean) -> Unit = {},
 ) {
@@ -311,10 +322,14 @@ class QueueBridge(
     /** What the player was handed for each song it holds, by uid: the song as the library read it, and its cover version. */
     private var handed: Map<Long, Pair<Song, Int>> = emptyMap()
 
+    /** When the songs of the queue loaded last changed, by [clock]; null since its load: a new title in it shows at once. */
+    private var changedAt: Long? = null
+
     fun sync(book: QueueBook, find: (SongRef) -> Song?) {
         val queue = book.current
         if (queue == null) {
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
+            loadedAfresh()
             loadedId = null
             paths = emptyMap()
             handed = emptyMap()
@@ -334,6 +349,7 @@ class QueueBridge(
         // An empty player has no place to keep: songs found only now are loaded at the queue's.
         if (queue.id != loadedId || (port.loaded.isEmpty() && projected.isNotEmpty())) {
             port.load(projected, start, position)
+            loadedAfresh()
             loadedId = queue.id
             jumps = book.jumps
             leftJumps = book.leftJumps
@@ -357,6 +373,7 @@ class QueueBridge(
                 paths = projected.associate { it.uid to it.song.path }
                 handed = now
                 port.load(projected, start, position)
+                loadedAfresh()
                 return
             }
             port.seek(at, position)
@@ -365,17 +382,43 @@ class QueueBridge(
         paths = projected.associate { it.uid to it.song.path }
         if (plan == null) {
             port.load(projected, start, position)
+            loadedAfresh()
             handed = now
             return
         }
-        val edits = plan + refreshes(projected, handed, now, plan)
-        handed = now
-        if (edits.isNotEmpty()) port.applyAll(edits)
+        val places by lazy { port.loaded.withIndex().associate { (at, uid) -> uid to at } }
+        val same = projected.filter { item -> handed[item.uid] != now[item.uid] && places[item.uid]?.let { port.carries(it, item) } == true }
+        val before = handed + same.map { it.uid to now.getValue(it.uid) }
+        val details = refreshes(projected, before, now, plan)
+        val at = projected.indexOfFirst { it.uid == playing }
+        val near = (at - 1..at + 1).mapNotNull { projected.getOrNull(it)?.uid }
+        val wait = changedAt?.takeIf { plan.isEmpty() && !jumped && details.isNotEmpty() && near.all { before[it] == now[it] } }?.let { it + DETAILS_EVERY_MS - clock() } ?: 0L
+        if (later != null && wait > 0) {
+            handed = before
+            later(wait)
+        } else {
+            handed = now
+            val edits = plan + details
+            if (edits.isNotEmpty()) {
+                port.applyAll(edits)
+                changedAt = clock()
+            }
+            later?.invoke(null)
+        }
         if (jumped && !leaves && start >= 0) {
             if (edited) port.jumpAfterEdit(start) else port.seek(start, position)
         }
     }
+
+    /** The queue went to the player whole: nothing waits, and no wait runs. */
+    private fun loadedAfresh() {
+        changedAt = null
+        later?.invoke(null)
+    }
 }
+
+/** How often songs' new details alone may change the player's queue: Android is sent the songs it shows at each change. */
+const val DETAILS_EVERY_MS: Long = 60_000
 
 /**
  * Whether the player stops as the song at [index] of [from] leaves it ([to] holds it no more): no song after it stays,
