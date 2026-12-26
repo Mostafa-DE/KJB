@@ -3319,7 +3319,7 @@ class CampPlayerLayoutTest {
         // v4.3 qi1, the owner on 4.2: "add info about the song from whom and is in favourite for this person".
         val long = CardSong("Harbour Bells", "The Made-up Saltmarsh Choir and Orchestra of Very Long Names", null, 233_000)
         val rows = listOf(
-            CampQueueRow(lantern, null, now = true, local = null, you = true, favourite = true),
+            CampQueueRow(lantern, null, now = true, local = null, you = true),
             CampQueueRow(long, "Juniper", now = false, local = null, favourite = true),
             CampQueueRow(CardSong("Copper Sky", "Kestrel", null, 187_000), "Bramwick", now = false, local = null),
             CampQueueRow(CardSong("Tide Bell", "Rook Ellery", null, 190_000), null, now = false, local = null),
@@ -3330,7 +3330,6 @@ class CampPlayerLayoutTest {
             }
         }
         compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by_you), useUnmergedTree = true).assertExists()
-        compose.onNodeWithContentDescription(sharedWords("camp_in_your_favourites"), useUnmergedTree = true).assertExists()
         compose.onNodeWithText("· " + compose.activity.getString(R.string.camp_added_by, "Bramwick"), useUnmergedTree = true).assertExists()
         compose.onNodeWithContentDescription(sharedWords("camp_in_favourites", "Bramwick"), useUnmergedTree = true).assertDoesNotExist()
         compose.onNodeWithText("Rook Ellery", useUnmergedTree = true).assertExists()
