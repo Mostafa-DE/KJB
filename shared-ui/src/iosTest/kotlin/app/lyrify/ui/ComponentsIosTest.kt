@@ -6,11 +6,19 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
@@ -24,6 +32,8 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.test.v2.runSkikoComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
@@ -301,4 +311,42 @@ internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInj
         mainClock.autoAdvance = true
     }
     waitForIdle()
+}
+
+/** A test on the smallest iPhone's screen, 375 by 667 dp: a song's sheet has more than fits it. */
+@OptIn(ExperimentalTestApi::class)
+internal fun onASmallPhone(test: suspend ComposeUiTest.() -> Unit) = runSkikoComposeUiTest(Size(750f, 1334f), Density(2f)) { test() }
+
+/** What scrolls in a song's sheet and in the player's menu, and in it the head with the song's [title] and a tile. */
+internal val sheetContent = hasScrollAction() and hasAnyDescendant(hasText("Add to…"))
+internal fun sheetHead(title: String) = hasText(title) and hasAnyAncestor(sheetContent)
+internal val sheetTile = hasText("Add to…") and hasAnyAncestor(sheetContent)
+
+/** A finger's drag down by [px] from the middle of [from], in 500 ms. */
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.dragDown(from: SemanticsMatcher, px: Float) = pullBy(onNode(from), { center }, List(31) { px / 31 })
+
+/** The open sheet closes by a drag down over half the screen, begun at [from]. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.closesByADrag(from: SemanticsMatcher) {
+    val scrim = hasContentDescription("Close sheet")
+    dragDown(from, onNode(scrim).fetchSemanticsNode().boundsInRoot.height / 2)
+    waitUntil("the sheet stays", 10_000) { onAllNodes(scrim).fetchSemanticsNodes().isEmpty() }
+}
+
+/** The open sheet, scrolled to its end, scrolls back by a drag down over a third of that, and stays where it is. */
+@OptIn(ExperimentalTestApi::class)
+internal fun ComposeUiTest.scrollsBeforeItCloses() {
+    fun at() = onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+    fun top() = onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top
+    val end = at().maxValue()
+    assertTrue(end > 120, "only $end px to scroll")
+    onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, end) }
+    waitForIdle()
+    assertEquals(end, at().value(), 1f, "at its end")
+    val before = top()
+    dragDown(sheetContent, end / 3)
+    assertTrue(at().value() < end - 20, "it did not scroll: ${at().value()} of $end")
+    onNodeWithContentDescription("Close sheet").assertExists()
+    assertEquals(before, top())
 }

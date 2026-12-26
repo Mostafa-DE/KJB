@@ -14,6 +14,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -934,6 +935,39 @@ class PlayerShellIosTest {
         onNode(hasContentDescription("AirPlay")).assertExists()
         assertEquals(emptyList(), words().filter { "output picker" in it || it == "Play on" })
         assertEquals(asked, player.asked.toList())
+    }
+
+    private fun ComposeUiTest.openThePlayersMenu() {
+        show(graph())
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        tap(hasContentDescription("More options") and inPlayer)
+        waitFor(sheetContent)
+        settle()
+    }
+
+    /** The player's menu closes by a drag down begun at [from], and the player stays. */
+    private fun ComposeUiTest.aDragClosesThePlayersMenu(from: SemanticsMatcher) {
+        openThePlayersMenu()
+        closesByADrag(from)
+        onNode(hasContentDescription("More options") and inPlayer).assertExists()
+    }
+
+    @Test
+    fun aDragDownFromItsHandleClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(hasTestTag(SHEET_HANDLE_TAG)) }
+
+    @Test
+    fun aDragDownFromItsHeadClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(sheetHead("Tide Line")) }
+
+    @Test
+    fun aDragDownFromATileClosesThePlayersMenuAtItsTop() = onASmallPhone { aDragClosesThePlayersMenu(sheetTile) }
+
+    @Test
+    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() = onASmallPhone {
+        openThePlayersMenu()
+        scrollsBeforeItCloses()
     }
 
     @Test
