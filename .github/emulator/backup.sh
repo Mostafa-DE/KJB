@@ -40,7 +40,7 @@ hung() {
   [ -z "$(one pidof $app)" ] || open=$(cat "$T/installed.txt")
   echo "LOOK: System UI isn't responding, at \"$now_at\"; KJB open: ${open/old/4.6.0}"
   hang_why
-  echo "$open|$now_at|it hung $(cat "$T/hung/when.txt")" >> "$T/hangs.txt"
+  echo "$open|$now_at|installed: $(cat "$T/installed.txt"); it hung $(cat "$T/hung/when.txt")" >> "$T/hangs.txt"
   if [ "$(grep -cF "|$now_at|" "$T/hangs.txt")" -gt 3 ]; then red_now "System UI hangs for the 4th time in this stage"; return 0; fi
   if at=$(python3 "$here/page.py" "$T/page.xml" Wait); then echo "LOOK: \"Wait\" tapped"; phone shell input tap $at; sleep 5; fi
 }
@@ -244,9 +244,17 @@ await() {
 go() { phone shell am start -W --activity-single-top -n $app/app.lyrify.ui.MainActivity "$@" > /dev/null; sleep 5; }
 # press <words>: tapped once there, without a scroll.
 press() { await "$1" && phone shell input tap $at && sleep 3; }
-# back_on <sheet> <words of it> <button|swipe>: whether Back closes it. If not, a drag down, or KJB closed, for the next look.
+# back_red <what>: printed; the new version's are kept too, for a look that judges them.
+back_red() { echo "LOOK: $1"; [ "$(cat "$T/installed.txt")" != new ] || echo "$1" >> "$T/back-red.txt"; }
+# back_on <sheet> <words of it> <button|swipe|twice>: whether Back closes it. If not, a drag down, or KJB closed, for the next
+# look. Twice: the keyboard is up, so the first Back may only put that away; the second counts.
 back_on() {
-  if ! await "$2"; then echo "LOOK: $1: not reached"; words; return 0; fi
+  if ! await "$2"; then back_red "$1: not reached"; words; return 0; fi
+  if [ "$3" = twice ]; then
+    phone shell input keyevent KEYCODE_BACK; sleep 4
+    if ! see "$2" > /dev/null; then echo "LOOK: the first Back closed $1"; return 0; fi
+    echo "LOOK: the first Back, the keyboard up, left $1 open"
+  fi
   if [ "$3" = swipe ]; then
     phone shell "s=\$(wm size | tail -1 | sed 's/.*: //'); w=\${s%x*}; h=\${s#*x}; input swipe 2 \$((h / 2)) \$((w / 2)) \$((h / 2)) 200"
   else
@@ -254,7 +262,7 @@ back_on() {
   fi
   sleep 4
   if see "$2" > /dev/null; then
-    echo "LOOK: Back ($3) did not close $1"; screen
+    back_red "Back ($3) did not close $1"; screen
     swipe 40 90; sleep 3
     if see "$2" > /dev/null; then echo "LOOK: a drag down did not either"; phone shell am force-stop $app; else echo "LOOK: a drag down did"; fi
   else
@@ -263,17 +271,20 @@ back_on() {
 }
 song_sheet() { go -a app.lyrify.action.FAVOURITES; press "~More for" || true; back_on "a song's sheet" "~Play next" "$1"; }
 player_sheet() { go --es app.lyrify.destination player; press "More options" || true; back_on "the player's sheet" "~Repeat a part" "$1"; }
-# A search's result, its sheet opened while the keyboard is up. The first Back may only put the keyboard away.
+# A search's result, its sheet opened while the keyboard is up.
 typed_sheet() {
+  local up
   go -a app.lyrify.action.SEARCH
   press "Search songs or artists" || true
   phone shell input text Paper; sleep 3
   echo "the keyboard: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
   press "More for 01 Paper Boat 0.mp3" || true
-  echo "the keyboard, the sheet open: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
-  back_on "a song's sheet opened over the keyboard" "~Play next" button
+  up=$(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')
+  echo "the keyboard, the sheet open: $up"
+  if [[ "$up" = *=true* ]]; then up=twice; else up=button; fi
+  back_on "a song's sheet opened over the keyboard" "~Play next" $up
 }
-# back_looks <old|new> <with swipes, or nothing>: for the reader and never judged. The last looks are left out after 15 minutes.
+# back_looks <old|new> <with swipes, or nothing>: for the reader here, judged by looks.sh. The last looks are left out after 15 minutes.
 back_looks() {
   local look from=$SECONDS
   phone uninstall $app
@@ -283,13 +294,14 @@ back_looks() {
     if [ -n "$2" ]; then back_on "What's new" "Skip What's new" swipe; fi
     if at=$(see "Skip What's new"); then phone shell input tap $at; sleep 3; fi
   else
-    echo "LOOK: What's new did not come in 2 minutes"
+    back_red "What's new: not reached, it did not come in 2 minutes"
   fi
   song_sheet button; player_sheet button
   for look in typed_sheet ${2:+"song_sheet swipe" "player_sheet swipe"}; do
-    if [ $((SECONDS - from)) -lt 900 ]; then $look; else echo "LOOK: left out for the time: $look"; fi
+    if [ $((SECONDS - from)) -lt 900 ]; then $look; else back_red "left out for the time: $look"; fi
   done
   echo "these looks took $((SECONDS - from)) s"
+  touch "$T/backed-$1"
 }
 # lock_page: whether KJB's lyrics page is among Android's open pages; the page on top and the lock screen with it.
 lock_page() {
@@ -330,6 +342,7 @@ after_unlock() {
     [ "$is" = unlocked ] || is="NOT unlocked ($is)"
     echo "LOOK: $1 version, $is by $2, $s s after, the lyrics page: $page"
   done
+  [ "$1" = old ] || echo "$2: $is, the lyrics page ${page%%$'\n'*}" >> "$T/unlocks.txt"
 }
 # plays: whether KJB plays, by Android's own list.
 plays() {
@@ -339,7 +352,7 @@ plays() {
 # lyrics_ready <old|new>: the filled phone, unlocked, with "Show when locked" on; KJB plays songs that have lyrics beside them.
 lyrics_ready() {
   local n song
-  mkdir "$T/locked-$1"
+  mkdir -p "$T/locked-$1"
   cp -r "$T/filled/." "$T/locked-$1"
   python3 -c 'import json, sys
 f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdefault("lyrics", {})["showWhenLocked"] = True; open(f, "w").write(json.dumps(v))' "$T/locked-$1/files/datastore/settings.json"

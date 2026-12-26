@@ -5,8 +5,9 @@ sheet.py place <uiautomator dump> <dpi>: "handle height content tile" in px: the
 its content begins, and its first tile, - when that is out of sight; all but the height from the top of the screen. Exit 1 when
 nothing on the page scrolls.
 sheet.py same <picture before> <picture after>: how much is as before, in % of its rows (screencap without -p).
+sheet.py down <picture before> <picture after>: how many px lower the menu lies, by most of the rows found once in each.
 sheet.py touches <logcat -v time> <app>: which touches Android handed to the app's window, by its own log of them.
-sheet.py both <results>: of each pull but the full finger, whether it ended the same in the new version and in 4.6.0, by the count.
+sheet.py both <results>: of each pull, whether it ended the same in the new version and in 4.6.0, by the count.
 """
 import collections
 import pathlib
@@ -33,6 +34,14 @@ def place(file, dpi):
     print(top - round(11 * dpi / 160), max(box[3] for *_, box in nodes) - top + round(22 * dpi / 160), top, tile)
 
 
+def down(before, after):
+    was, now = ({row: at for at, row in enumerate(picture) if once[row] == 1} for picture in (rows(before), rows(after)) for once in [collections.Counter(picture)])
+    moved = collections.Counter(now[row] - at for row, at in was.items() if row in now)
+    if not moved:
+        sys.exit(1)
+    print(moved.most_common(1)[0][0])
+
+
 def touches(file, app):
     log = re.findall(r"channel '([^']*)'.*publishMotionEvent: .*?\baction=(\w+).*?\beventTime=(\d+)", pathlib.Path(file).read_text(errors="replace"))
     if not log:
@@ -52,8 +61,7 @@ def both(file):
     for line in pathlib.Path(file).read_text().splitlines():
         what, result = line.split(": ", 1)
         version, pull = what.split(", ", 1)
-        if not pull.endswith(", finger"):
-            ends.setdefault(pull, {"new": collections.Counter(), "old": collections.Counter()})[version][result] += 1
+        ends.setdefault(pull, {"new": collections.Counter(), "old": collections.Counter()})[version][result] += 1
     for pull, seen in ends.items():
         new, old = seen["new"], seen["old"]
         known = new and old and not any(result.startswith("NOT ") for result in new + old)
@@ -67,6 +75,8 @@ if sys.argv[1] == "place":
 elif sys.argv[1] == "same":
     same = [was == now for was, now in zip(rows(sys.argv[2]), rows(sys.argv[3]))]
     print(100 * sum(same) // len(same))
+elif sys.argv[1] == "down":
+    down(*sys.argv[2:])
 elif sys.argv[1] == "both":
     both(sys.argv[2])
 else:

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
 # quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
-# they gone once a fingerprint has unlocked the phone? Printed for the reader, nothing is judged. Red only if the looks at the
-# menus could not be made, if KJB stopped responding, or Android's System UI did: with the new KJB open, or four times in a step.
-# Run by offline.sh from the new tree after update/build.sh.
+# they gone once the phone is unlocked, by Android's own word and by a fingerprint? And whether Back closes a sheet. 4.6.0 is
+# printed beside. Judged in the new KJB: every quick swipe closes its menu, Back closes every sheet, the page is gone after each
+# unlock; what was not reached is red too, not green. Red as well if KJB stopped responding, or Android's System UI did: with the
+# new KJB open or none, or four times in a step. Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
@@ -59,8 +60,8 @@ scrolled() {
   done
   return 1
 }
-# pull <held|not held|swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and
-# up, each sent for itself. finger: finger.py's, 400 ms. held and not held go 700 px in 1500 ms, well over 56 dp and under half a
+# pull <held|not held|swipe|slow>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and up,
+# each sent for itself. held and not held go 700 px in 1500 ms, well over 56 dp and under half a
 # menu, by finger.py while its touches reach KJB, else as slow and as swipe; held lies still for 300 ms before the up, not held
 # goes up right after the last move. A picture before and one right after; what Android handed to KJB in $touched,
 # how much of the picture stayed as it was in $alike.
@@ -106,7 +107,7 @@ shut() {
 # look <old|new> <song|player> <kind of pull> <n>: one pull on a menu just opened, in one line; its result goes to the count.
 look() {
   local result told= rest high tile want=40 by="Android's input" what="$1, $2's menu, $3"
-  case "$3" in finger) by=finger.py ;; *held) [ -z "$screen" ] || by=finger.py; what+=" by $by" ;; esac
+  case "$3" in *held) [ -z "$screen" ] || by=finger.py; what+=" by $by" ;; esac
   # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
   [ "$2" = player ] || want=200
   if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
@@ -127,13 +128,16 @@ look() {
       if [ "$3" = slow ]; then
         told="scrolled $far px; $told"
         [ "$now" != "still there" ] || told+="; its first tile is at ${place##* } px now"
+      elif [ "$now" = "still there" ]; then
+        # Where it was before the lift no picture shows: at least so far, as it goes back up from there.
+        told="right after the lift it lay $(python3 "$here/sheet.py" down "$T/0.raw" "$T/1.raw" || echo "not known how many") px lower; $told"
       fi
     fi
   fi
   echo "LOOK: $what, $4: $result; $told"
   if on "$words" > /dev/null; then shut; fi
   # A finger that never arrived is not counted: the same pull again by Android's input.
-  if [ "$by" = finger.py ] && [ -z "$screen" ] && [ "$3" != finger ]; then look "$@"; else echo "$what: $result" >> "$T/results.txt"; fi
+  if [ "$by" = finger.py ] && [ -z "$screen" ]; then look "$@"; else echo "$what: $result" >> "$T/results.txt"; fi
 }
 # looks <old|new>: what is left after 20 minutes is named and left out.
 looks() {
@@ -143,13 +147,12 @@ looks() {
   start
   if await "Skip What's new" || await "Skip What's new"; then phone shell input tap $at; sleep 3
   else echo "What's new did not come in 2 minutes"; fi
-  for kind in held "not held" swipe slow finger; do
-    case "$kind" in swipe | finger) many=8 ;; *) many=4 ;; esac
+  for kind in held "not held" swipe slow; do
+    if [ "$kind" = swipe ]; then many=8; else many=4; fi
     for sheet in player song; do
       menu $sheet
       go "${page[@]}"; see "$under" > /dev/null || true
       for n in $(seq $many); do
-        if [ "$kind" = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
         look "$1" $sheet "$kind" $n
       done
     done
@@ -216,6 +219,7 @@ finger_looks() {
     phone shell input keyevent KEYCODE_SLEEP; sleep 8
     at_point "$1" "the phone dark, time $n"
     by_finger "$1" "the phone dark, time $n"
+    [ "$1" = old ] || echo "a fingerprint, time $n: $(locked), the lyrics page $(sed -n 1p "$T/point.txt")" >> "$T/unlocks.txt"
   done
 }
 
@@ -233,7 +237,8 @@ one getevent -lp > "$T/devices.txt" || true
 screen=$(python3 "$here/finger.py" find "$T/devices.txt") || screen=
 sleep 5
 echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode); the touch screen: ${screen:-none}"
-: > "$T/results.txt"
+red=()
+: > "$T/results.txt"; : > "$T/back-red.txt"; : > "$T/unlocks.txt"
 for version in new old; do
   step "held, quick and slow pulls in the $version version, not judged"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
@@ -241,7 +246,22 @@ done
 step "how often, not judged"
 sort "$T/results.txt" | uniq -c
 python3 "$here/sheet.py" both "$T/results.txt"
-step "the lyrics over the lock screen, unlocked by a fingerprint, not judged"
+for sheet in player song; do
+  gone=$(grep -cx "new, $sheet's menu, swipe: gone" "$T/results.txt" || true)
+  [ "$gone" = 8 ] || red+=("a quick swipe closed the $sheet's menu $gone of 8 times in the new version")
+done
+phone shell settings put secure show_ime_with_hard_keyboard 1 || true
+for version in old new; do
+  step "Back on the sheets, the $version version"
+  back_looks $version swipes 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+done
+[ -e "$T/backed-new" ] || echo "the looks at the new version ended early" >> "$T/back-red.txt"
+[ ! -s "$T/back-red.txt" ] || red+=("Back in the new version: $(paste -sd, "$T/back-red.txt")")
+for version in old new; do
+  step "the lyrics over the lock screen, the $version version"
+  lyrics_locked $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+done
+step "the lyrics over the lock screen, unlocked by a fingerprint"
 pin=1234
 if enrol; then
   for version in old new; do finger_looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true; done
@@ -252,6 +272,14 @@ fi
 phone shell locksettings clear --old $pin || true
 sleep 5
 echo "the PIN and the finger taken away; fingerprints left: $(print_count count || true)"
-[ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
-[ "$(hangs new)" = 0 ] || fail "FINDING: System UI hung with the new version open"
+# The swipes up say nothing of an unlock: KJB's page closes by the first.
+step "the unlocks of the new version"
+cat "$T/unlocks.txt"
+gone=$(grep -cE "^(Android's own word|a fingerprint, time [123]): unlocked, the lyrics page gone$" "$T/unlocks.txt" || true)
+[ "$gone" = 4 ] || red+=("the lyrics page was seen gone after $gone of 4 unlocks of the new version")
+[ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || red+=("the looks at the menus ended early, for the reason above")
+[ "$(hangs none)" = 0 ] || red+=("OPEN: System UI hung with KJB not open")
+[ "$(hangs new)" = 0 ] || red+=("FINDING: System UI hung with the new version open")
+now_at="what is judged"
+[ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the lines are above"
 echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
