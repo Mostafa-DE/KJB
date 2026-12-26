@@ -39,6 +39,17 @@ class TestHostTest {
     }
 
     @Test
+    fun `every script that starts device tests, or says how to, names that runner`() {
+        val starts = File("../tools").listFiles { file -> file.extension == "sh" }!!.associate { script ->
+            val lines = script.readLines()
+            val runner = lines.firstOrNull { it.startsWith("RUNNER=") }.orEmpty().removePrefix("RUNNER=")
+            script.name to lines.filter { "am instrument" in it }.map { it.replace("\"\$RUNNER\"", runner.trim('"')) }
+        }.filterValues { it.isNotEmpty() }
+        assertEquals(setOf("push-librivox-books.sh", "run-book-device-tests.sh"), starts.keys)
+        for ((script, lines) in starts) for (line in lines) assertTrue("$script: $line", Regex(" app\\.lyrify\\.debug\\.test/app\\.lyrify\\.TestRunner( |$)").containsMatchIn(line))
+    }
+
+    @Test
     fun `the iPhone build its launch tests start has none either`() {
         for (key in listOf("Host", "Domain")) assertTrue("Info.plist takes the build's $key", "\n        KJBHuddle$key: \$(KJB_HUDDLE_${key.uppercase()})\n" in project)
         assertEquals(none, hosts(settings.substringBefore("\n      configs:\n")))
