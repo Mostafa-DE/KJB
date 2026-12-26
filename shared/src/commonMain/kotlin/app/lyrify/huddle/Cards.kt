@@ -1049,7 +1049,7 @@ object Messages {
             is Message.Play -> copy(song = song.cut())
             is Message.Now -> copy(song = song.cut())
             is Message.Share -> copy(card = card.copy(songs = card.songs.map { it.cut() }))
-            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) }, moved = moved?.copy(song = moved.song?.cut()))
+            is Message.CampState -> copy(song = song?.cut(), next = next.map { it.copy(song = it.song.cut()) })
             is Message.CampSignal -> copy(song = song?.cut(), songs = songs.map { it.copy(song = it.song.cut()) })
             is Message.Bye, is Message.Profile, is Message.CampReact -> this
         }
