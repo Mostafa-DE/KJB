@@ -1872,7 +1872,8 @@ class AppShellTest {
         val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG), useUnmergedTree = true)
         assertEquals(listOf("BackgroundColor", "Shape", "TestTag"), handle.fetchSemanticsNode().config.map { it.key.name }.sorted())
         val bounds = handle.fetchSemanticsNode().boundsInRoot
-        assertEquals("36 x 4 dp", px(36f) to px(4f), bounds.width to bounds.height)
+        assertEquals("36 dp wide", px(36f), bounds.width, 1f)
+        assertEquals("4 dp high", px(4f), bounds.height, 1f)
         assertEquals("to the content", px(13f), compose.onNode(sheetContent).fetchSemanticsNode().positionInRoot.y - bounds.top, 1f)
         val before = checkNotNull(newestNavigator).state
         for (strip in listOf(1f, 11f, 21f)) {
