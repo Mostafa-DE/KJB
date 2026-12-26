@@ -38,7 +38,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
     ) -> Bool {
         // Huddle starts with KJB, as Android's MainActivity starts it; Firebase and Apple's push only once it has a friend.
-        HuddleGraph_iosKt.startHuddle(firebase: firebase)
+        HuddleGraph_iosKt.startHuddle(firebase: firebase, keys: HuddleKeys())
         PlayerGraph_iosKt.startPlayer()
         return true
     }
@@ -50,6 +50,11 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
         firebase.registered(nil)
     }
+}
+
+/// Where Kotlin keeps what the notification extension reads (NotifyKeys.kt).
+final class HuddleKeys: NotifyKeys {
+    func put(item: String?) -> Bool { NotifyItem.put(item) }
 }
 
 /// Firebase Messaging as Kotlin asks for it (SwiftTokens.kt). Kotlin asks from threads of its own; each step is asked for on the main one, and Firebase may answer on any.

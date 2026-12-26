@@ -611,6 +611,22 @@ class HuddleGraphIosTest {
         }
     }
 
+    /** The items the notification extension was given, null for none left. */
+    private val items = MutableStateFlow<List<String?>>(emptyList())
+    private val keys = NotifyKeys { item -> items.update { it + item }.let { true } }
+
+    @Test
+    fun `KJB's launch gives the notification extension its friends' keys and the last goodbye takes them away`() = runBlocking {
+        befriend()
+        val made = launch(http = online)
+        startHuddle(firebase, keys)
+        assertTrue(mainUntil { items.value.isNotEmpty() }, "nothing given")
+        assertEquals(listOf<String?>("""{"openCamps":false,"asks":true,"friends":[{"box":"in-kit","key":"${HuddleCrypto.encode(key)}","name":"Kit","level":2}]}"""), items.value)
+        assertTrue(made.huddle.remove(kit.id))
+        assertTrue(mainUntil { items.value.size == 2 }, "not taken away")
+        assertNull(items.value.last())
+    }
+
     /** huddle.json's address once it is [push]; huddle.json not to be read at first may be read again up to 16 s later. */
     private suspend fun IosHuddleGraph.addressed(push: String) {
         assertNotNull(withTimeoutOrNull(20_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
@@ -619,7 +635,7 @@ class HuddleGraphIosTest {
     @Test
     fun `KJB with no friend asks Firebase and Apple for nothing at its start nor back in front`() = runBlocking {
         val made = launch(started = true, http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { checkNotNull(made.socket).wanted && made.address != null }, "KJB started")
         post(UIApplicationDidEnterBackgroundNotification)
         post(UIApplicationWillEnterForegroundNotification)
@@ -634,7 +650,7 @@ class HuddleGraphIosTest {
     @Test
     fun `the first friend starts Firebase and the last one gone has the address deleted and none made till the next`() = runBlocking {
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(made.huddle.setName("Wren"))
         val rook = (made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) as Accepted.Joined).friend
         made.addressed("wren-1")
@@ -657,7 +673,7 @@ class HuddleGraphIosTest {
     fun `a new phone whose delete fails at first tells its first friend an address once KJB is opened again`() = runBlocking {
         val made = launch(http = online)
         firebase.fails = 4
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(made.huddle.setName("Wren"))
         assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
         assertTrue(mainUntil { firebase.deletes >= 1 }, "not asked ${firebase.steps}")
@@ -675,7 +691,7 @@ class HuddleGraphIosTest {
     fun `KJB with friends starts Firebase as it is launched and tells them an address Firebase changed meanwhile`() = runBlocking {
         stored("wren-old", "Kit")
         firebase.address = "wren-new"
-        launch(http = online).also { startHuddle(firebase) }.addressed("wren-new")
+        launch(http = online).also { startHuddle(firebase, keys) }.addressed("wren-new")
         assertEquals(0, firebase.deletes)
         assertTrue("register" in firebase.steps)
     }
@@ -689,7 +705,7 @@ class HuddleGraphIosTest {
         val file = (folder / "huddle" / "huddle.json").toString()
         chmod(file, 0u)
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { startedAsked == 1 && made.address != null }, "the front rule is installed")
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(2.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
@@ -707,7 +723,7 @@ class HuddleGraphIosTest {
         firebase.address = "wren-old"
         firebase.fails = 4
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { firebase.deletes == 1 })
         assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push != null } }, "the old address is kept again")
         firebase.fails = null
@@ -723,7 +739,7 @@ class HuddleGraphIosTest {
         // No new address is made meanwhile, which would take the old one's place.
         firebase.apple = false
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { "register" in firebase.steps }, "not deleted: ${firebase.steps}")
         firebase.holdsDelete = true
         // On this thread: its delete is done while the graph's threads are all taken, so what was told before it is looked at after.
@@ -762,7 +778,7 @@ class HuddleGraphIosTest {
         stored("wren-old", "Kit")
         firebase.address = "wren-old"
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { "token" in firebase.steps }, "not started: ${firebase.steps}")
         firebase.address = "wren-new"
         pushToken("wren-new")
@@ -777,7 +793,7 @@ class HuddleGraphIosTest {
         stored("wren-old", "Kit")
         firebase.config = false
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { firebase.steps.isNotEmpty() }, "not asked to start")
         assertFalse(mainUntil(500.milliseconds) { firebase.steps.any { it != "start" } }, "asked ${firebase.steps}")
         assertEquals("wren-old", made.huddle.state.first().push)
