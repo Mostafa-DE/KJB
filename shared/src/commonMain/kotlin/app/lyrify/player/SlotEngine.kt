@@ -170,7 +170,7 @@ class SlotEngine(
     private var opened: Segment? = null
     private var next: Segment? = null
 
-    /** The song playing scheduled for a held start on a graph that renders: let go, only its slot starts. */
+    /** The song playing scheduled for a held start: let go on a graph that still renders, only its slot starts. */
     private var ready: Segment? = null
     private var currentIndex = -1
 
@@ -705,7 +705,11 @@ class SlotEngine(
         if (suppressed || segment.fromFrame == format.frames) return startHeld()
         graph.setGain(0, volume * campGain)
         graph.schedule(0, segment.path, segment.fromFrame) { entry { ended(segment) } }
-        if (campHolding) return run { ready = segment.takeIf { graph.start() } }
+        if (campHolding) {
+            ready = segment
+            graph.start()
+            return
+        }
         play(0, null)
         lookAhead()
     }
