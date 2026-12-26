@@ -817,6 +817,20 @@ class AppShellTest {
         compose.onNodeWithText("Not delivered").assertDoesNotExist()
     }
 
+    /**
+     * The dock listens for the Downloads add-on as KJB opens. Before Android 13 that needs androidx's own permission in
+     * KJB's manifest; never granted here, so the merged manifest alone decides.
+     */
+    @Test
+    @Config(sdk = [30, 31, 32])
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun beforeAndroid13TheRealShellOpensAndHearsOfTheDownloadsAddon() {
+        showShell(Tour(), track = null)
+        compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
+        val heard = Shadows.shadowOf(compose.activity.application).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_PACKAGE_ADDED) }
+        assertTrue("$heard", heard.isNotEmpty())
+    }
+
     @Test
     fun theFirstRunTourFindsSearchToolsAndTheDocksCapsuleOnTheRealShell() {
         // The marks are the shell's to pass (Dock has no defaults for them): without them the tour skips Search and Tools,
