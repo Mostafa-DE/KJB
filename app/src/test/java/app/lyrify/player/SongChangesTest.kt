@@ -791,6 +791,8 @@ class SongChangesTest {
         queued(40)
         tap { onSkipToNext() }
         pass(500)
+        // Media3's own last post of a song comes as it is ready, which another thread decides.
+        waitFor("song 2 ready", step = 0) { player.playbackState == Player.STATE_READY }
         Sent.clear()
         waitFor("the first of the two posts after a Next") { Sent.notifications == 1 }
         pass(REPOST_AGAIN_MS - 100)
@@ -798,6 +800,7 @@ class SongChangesTest {
         SystemClock.sleep(200)
         player.seekToNext()
         pass(1_000)
+        waitFor("song 3 ready", step = 0) { player.playbackState == Player.STATE_READY }
         assertEquals("the song on the notification", "Paper Lantern 3", shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION).extras.getCharSequence(Notification.EXTRA_TITLE).toString())
         Sent.clear()
         pass(10_000)
@@ -1122,11 +1125,12 @@ class SongChangesTest {
         }
     }
 
-    private fun waitFor(what: String, done: () -> Boolean) {
+    /** [step] ms go by between two looks: with 0 only other threads get time. */
+    private fun waitFor(what: String, step: Long = 20, done: () -> Boolean) {
         val until = System.nanoTime() + 30_000_000_000
         while (!done()) {
             assertTrue("waited 30 s for $what", System.nanoTime() < until)
-            pass(20)
+            pass(step)
         }
     }
 
