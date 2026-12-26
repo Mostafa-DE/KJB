@@ -8,8 +8,9 @@ import java.nio.file.Path
 // The java.nio forms :app's callers and tests use (A6b). Each opens a FileChannel at the path as it is: an okio.Path
 // would read a `\` in a file name as a separator (A6b council r1).
 
-fun PayloadHash.of(path: Path, strict: Boolean = false, active: () -> Unit = {}): Payload? =
-    of(path.fileName?.toString().orEmpty(), { channel(path.toFile()) }, strict, active)
+/** [name] tells the format, where the file at [path] bears another for now. */
+fun PayloadHash.of(path: Path, strict: Boolean = false, name: String = path.fileName?.toString().orEmpty(), active: () -> Unit = {}): Payload? =
+    of(name, { channel(path.toFile()) }, strict, active)
 
 fun PayloadHash.slice(path: Path, bytes: Long): PayloadSlice? = slice(path.fileName?.toString().orEmpty(), { channel(path.toFile()) }, bytes)
 

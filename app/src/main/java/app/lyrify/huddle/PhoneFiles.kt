@@ -245,8 +245,10 @@ internal class PhoneFiles(
                         if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
                         return@mapNotNull null
                     }
+                    // Hashed as the song it is: its own name ends in no format, which gives another hash.
+                    val hash = hasher.full(AudioFile(id = 0, path = hidden.path, displayName = song.name, title = "", durationMs = 0, size = hidden.length()), song.name)
                     // Not that song after all, or not read or moved now: left for the next start.
-                    if (rows.none { hash(hidden.path, it.file.size) == it.file.hash } || !writes.allows(SharedWrite.RECEIVED_SAVE, song.path)) return@mapNotNull null
+                    if (rows.none { it.file.hash == hash } || !writes.allows(SharedWrite.RECEIVED_SAVE, song.path)) return@mapNotNull null
                     try {
                         Files.move(hidden.toPath(), song.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
                         song.also { sync(hidden.parentFile!!) }

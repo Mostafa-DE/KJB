@@ -7172,7 +7172,9 @@ class SongFilesTest {
         val song = File(kjb, "Quiet Pier.mp3")
         val hidden = File(kjb, ".Quiet Pier.mp3.received.part").apply { writeBytes(bytes) }
         val phone = savingPhone()
-        val file = SongFile(phone.hash(hidden.path, 100_000)!!, "mp3", "F1", host, 100_000, parts = 1, expiresAt = Long.MAX_VALUE)
+        // As its sender hashed it, under a song's name.
+        val sent = File(folder.root, "F1.mp3").apply { writeBytes(bytes) }
+        val file = SongFile(phone.hash(sent.path, 100_000)!!, "mp3", "F1", host, 100_000, parts = 1, expiresAt = Long.MAX_VALUE)
         val row = IncomingFile("F1", juniper.id, lantern, file, FileStage.SAVED, saved = song.path)
 
         phone.clearCutShort(null)
