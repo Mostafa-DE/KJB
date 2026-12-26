@@ -19,6 +19,7 @@ import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelectable
@@ -883,6 +885,35 @@ class AppShellTest {
         compose.runOnUiThread { phonesBack(ShadowDialog.getLatestDialog()) }
         compose.waitForIdle()
         assertFalse("What's new is still there", said(skip))
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackClosesASongsSheetOverAKeptRootAndABackSwipeShrinksItFirst() {
+        showShell(Tour(), track = null)
+        val row = hasContentDescription("Paper Lantern, Wren", substring = true)
+        compose.waitUntil("Library's song shows", 10_000) { said(row) }
+        compose.onNodeWithContentDescription("More for Paper Lantern").performClick()
+        val handle = hasTestTag(SHEET_HANDLE_TAG)
+        compose.waitUntil("the song's sheet shows", 10_000) { drawn(handle) == 1 }
+        compose.waitForIdle()
+        fun width() = compose.onNode(handle, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
+        val whole = width()
+        val sheet = ShadowDialog.getLatestDialog() as ComponentDialog
+        compose.runOnUiThread {
+            sheet.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            sheet.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        compose.waitForIdle()
+        assertTrue("the swipe doesn't shrink the sheet", width() < whole)
+        compose.runOnUiThread { sheet.onBackPressedDispatcher.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        assertEquals("a swipe let go", whole, width(), 0.5f)
+        compose.runOnUiThread { phonesBack(sheet) }
+        compose.waitForIdle()
+        assertEquals("the song's sheet is still there", 0, drawn(handle))
+        assertTrue("Back was the page's too", said(row))
         assertFalse(compose.activity.isFinishing)
     }
 
