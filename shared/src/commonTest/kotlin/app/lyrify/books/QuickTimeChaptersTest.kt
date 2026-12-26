@@ -188,7 +188,7 @@ class QuickTimeChaptersTest {
         val titles = listOf(
             "Señor" to "5365f16f72", "Größe" to "4772f6df65", "São Paulo" to "53e36f205061756c6f", "niño" to "6e69f16f",
             "À la carte" to "c0206c61206361727465", "Café" to "436166e9", "Café à minuit" to "436166e920e0206d696e756974",
-            "Síðasti kafli" to "53edf061737469206b61666c69", "Ráð" to "52e1f0", "Gæði" to "47e6f069", "Báðir" to "42e1f06972",
+            "Síðasti kafli" to "53edf061737469206b61666c69", "Ráð" to "52e1f0", "Gæði" to "47e6f069", "Báðir" to "42e1f06972", "INTRODUÇÃO" to "494e54524f4455c7c34f",
             "Två" to "5476e5", "É" to "c9", "ß" to "df", "“Intro” – part 1" to "93496e74726f94209620706172742031",
             "الفصل الأول" to "c7e1ddd5e120c7e1c3e6e1", "مقدمة الكتاب" to "e3decfe3c920c7e1dfcac7c8",
             "Chapter 1 مقدمة" to "43686170746572203120e3decfe3c9", "كتاب" to "dfcac7c8", "باب" to "c8c7c8",
