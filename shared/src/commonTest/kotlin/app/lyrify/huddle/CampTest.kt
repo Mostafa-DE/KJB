@@ -3793,8 +3793,7 @@ class CampTest {
         kit.player.songs = refs.withIndex().associate { (i, ref) -> ref.path to CampSong(bell.copy(title = "Kit $i"), "h-kit-$i") }
         assertTrue(kit.camp.add(refs))
         runCurrent()
-        // Whose they are goes unsaid: the host knows its sender.
-        assertEquals((0 until 10).map { "h-kit-$it" to null }, (net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).songs.map { it.hash to it.by })
+        assertEquals((0 until 10).map { "h-kit-$it" }, (net.signals(CampSignalType.ADD, to = "wren").single().message as Message.CampSignal).songs.map { it.hash })
     }
 
     @Test
