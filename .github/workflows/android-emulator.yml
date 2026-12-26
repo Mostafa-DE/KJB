@@ -18,13 +18,7 @@ jobs:
   # minified bench build, whose Huddle server is huddle.invalid.
   backup:
     runs-on: ubuntu-24.04
-<<<<<<< HEAD
-    timeout-minutes: 180
-||||||| 72f66dec3
-    timeout-minutes: 150
-=======
-    timeout-minutes: 140
->>>>>>> proof/emulator-5
+    timeout-minutes: 170
     strategy:
       fail-fast: false
       matrix:
