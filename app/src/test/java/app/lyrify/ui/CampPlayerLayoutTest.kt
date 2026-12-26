@@ -3155,7 +3155,7 @@ class CampPlayerLayoutTest {
                 toasts.current?.toast?.text == words
             }
         }
-        assertEquals(words, toasts.current?.toast?.text)
+        assertEquals("said, with the Camp ${HuddleGraph.camp(compose.activity).view.value.phase}", words, toasts.current?.toast?.text)
     }
 
     /** A phone with Android's [navigation] bar and [gestures] area at its foot, drawn edge to edge as KJB is. */
@@ -5052,7 +5052,7 @@ class CampPlayerLayoutTest {
         val server = Huddle::class.java.getDeclaredField("server").apply { isAccessible = true }
         val real = server.get(huddle) as HuddleServer
         val before = runBlocking { storage.state.first() }
-        val clock = Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock
+        val clock = clock(camp)
         val moments = CopyOnWriteArrayList<CampMoment>()
         val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.moments.collect { moments += it } }
         try {
@@ -5155,6 +5155,8 @@ class CampPlayerLayoutTest {
         compose.waitForIdleAnyTime()
     }
 
+    private fun clock(camp: Camp) = Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock
+
     private fun turns(camp: Camp) = CampTurns(CampFollower { System.nanoTime() }, camp.files, { _, _, _, _ -> null }, wanted = true)
 
     /** What the player was asked in [joinedWithNothingLoaded]. */
@@ -5224,7 +5226,9 @@ class CampPlayerLayoutTest {
             runCatching { shows(header, unmerged = true) }
             assertEquals("Joining, the player: ${camp.view.value.phase}", listOf<FullScreen>(FullScreen.Player), nav.state.views)
             compose.onNode(header, useUnmergedTree = true).assertExists()
-            compose.waitUntil("the server's clock is read", 10_000) { camp.serverNow() != null }
+            // Kit's state makes a listener of this phone as it is heard, on this thread: with fewer samples the clock's own thread
+            // does it later, and the test could go on before the screen draws it.
+            compose.waitUntil("the server's clock is settled", 10_000) { clock(camp).settled }
             joining()
             val kits = state.copy(
                 campId = CAMP_ID, serverMs = camp.serverNow()!!, autoSend = sends, control = control,
@@ -5315,7 +5319,7 @@ class CampPlayerLayoutTest {
             for (label in steps) button(compose.activity.getString(label)).assertIsEnabled()
             // Kit's state can be here before the server's clock is: joining still. A clock read here would end that at its next sample.
             clockSilent = true
-            (Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock).clear()
+            clock(camp).clear()
             camp(camp.view.value.copy(phase = CampPhase.JOINING))
             joining()
             // Nor does your row in Who's in the Camp.
