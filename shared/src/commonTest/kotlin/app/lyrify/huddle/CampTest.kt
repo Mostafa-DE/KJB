@@ -4666,6 +4666,18 @@ class CampTest {
     }
 
     @Test
+    fun `a Camp left or ended while its song is looked for says no more that its host sends none`() = runTest {
+        val said = listOf("left", "ended").associateWith { way ->
+            val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false)) { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
+            assertEquals(CampPhase.LISTENING to false, net["kit"].view.phase to ("h-lantern" in net["kit"].view.lookedUp), way)
+            net[if (way == "left") "kit" else "wren"].camp.leave()
+            wait(10_000)
+            net["kit"].said.filterIsInstance<CampSaid.NotSending>()
+        }
+        assertEquals(mapOf("left" to emptyList(), "ended" to emptyList()), said)
+    }
+
+    @Test
     fun `a member back from a freeze reads what came meanwhile before it asks for a song again`() = runTest {
         for (lost in listOf(0, 1)) {
             val net = camped(members = listOf("kit"), iphones = setOf("kit")) {
