@@ -474,6 +474,30 @@ class OwnPlaybackTest {
     }
 
     @Test
+    fun `an update that shows nothing new starts no posts, and puts off those still to come`() = runTest {
+        var posts = 0
+        val repost = NotificationRepost(backgroundScope) { posts++ }
+        repost.posted(news = false)
+        advanceTimeBy(10 * REPOST_AGAIN_MS)
+        runCurrent()
+        assertEquals("nothing new to post", 0, posts)
+
+        // A song's start, and its buffering done a second later: Android may drop posts until all is quiet.
+        repost.posted()
+        advanceTimeBy(1_000)
+        repost.posted(news = false)
+        advanceTimeBy(REPOST_QUIET_MS - 100)
+        runCurrent()
+        assertEquals("not quiet yet", 0, posts)
+        advanceTimeBy(200)
+        runCurrent()
+        assertEquals(1, posts)
+        advanceTimeBy(REPOST_AGAIN_MS)
+        runCurrent()
+        assertEquals(2, posts)
+    }
+
+    @Test
     fun `the notification is posted once more once its updates stop and again a while later, and its own posts start no other wait`() = runTest {
         var posts = 0
         lateinit var repost: NotificationRepost

@@ -427,7 +427,8 @@ fun mediaItemOf(projected: Projected, settings: LibrarySettings, covers: CoverUr
  * What a song shows on the session and in the browse tree. Its cover is a uri of KJB's cover provider ([covers]): by
  * MediaStore id and signed, never a path, and KJB's default cover for a song without one, so Android Auto (which cannot
  * read MediaStore's audio uris) and the notification always have one; a cover Covers & tags changed is a new uri
- * ([coverUri]). Never artwork bytes.
+ * ([coverUri]). Never artwork bytes, nor a tag Media3 passes to none of them (track, disc, year, genre): a change of one
+ * would send them the queue for nothing.
  */
 @OptIn(UnstableApi::class)
 fun metadataOf(song: Song, settings: LibrarySettings, covers: CoverUris): MediaMetadata = MediaMetadata.Builder()
@@ -435,10 +436,6 @@ fun metadataOf(song: Song, settings: LibrarySettings, covers: CoverUris): MediaM
     .setArtist(song.artist)
     .setAlbumTitle(song.album)
     .setAlbumArtist(song.albumArtist)
-    .setTrackNumber(song.track)
-    .setDiscNumber(song.disc)
-    .setReleaseYear(song.year)
-    .setGenre(song.genre)
     .setDurationMs(song.durationMs.takeIf { it > 0 })
     .setArtworkUri(coverUri(covers, song))
     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
