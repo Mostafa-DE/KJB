@@ -1747,6 +1747,50 @@ class CampPartTest {
     }
 
     @Test
+    fun `in a long queue a controller's pick, remove and move are the songs it was shown, though the player moves as the Camp is asked`() = runTest {
+        val loop = Loop(this, songs = tones(300))
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 249, PLAYLIST, loop.clock()) }
+        val taps = mutableListOf<CampAction>()
+        val edits = mutableListOf<List<Int>>()
+        var taking = true
+        // The player goes to the first song before the Camp says it takes nothing: the session shows other songs by then.
+        fun jumped(): Boolean = false.also { loop.core.switch { it.jump(it.currentId!!, 0, loop.clock()) } }
+        val player = LyrifyPlayer(
+            Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {},
+            campTap = { action, _ -> if (taking) taps.add(action) else jumped() },
+            campEdit = { ahead -> if (taking) edits.add(ahead) else jumped() },
+        )
+        fun shown(): Int {
+            loop.core.switch { it.jump(it.currentId!!, 249, loop.clock()) }
+            shadowOf(Looper.getMainLooper()).idle()
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            return player.currentMediaItemIndex
+        }
+        val at = shown()
+        assertEquals("songs shown", 200, player.mediaItemCount)
+        player.seekTo(at + 1, 0)
+        player.seekTo(at - 1, 0)
+        player.seekTo(at, 0)
+        player.removeMediaItems(at - 1, at + 3)
+        assertEquals(listOf(CampAction.NEXT, CampAction.PREVIOUS, CampAction.SEEK), taps)
+        assertEquals("the song playing and its next", listOf(listOf(0, 1)), edits)
+
+        taking = false
+        player.seekTo(at + 10, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song picked", 259, loop.song)
+        val before = loop.core.book.value.current!!.items
+        player.removeMediaItem(shown() + 3)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song removed", before - before[252], loop.core.book.value.current!!.items)
+        val left = loop.core.book.value.current!!.items
+        shown().let { player.moveMediaItem(it + 5, it + 6) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song moved", left.toMutableList().apply { add(255, removeAt(254)) }, loop.core.book.value.current!!.items)
+        player.release()
+    }
+
+    @Test
     fun `this phone's Camp copy is the host's on its Timeline and every live member's, never with no live Camp nor on a host's own queue`() {
         val copy = Queue("q1", QueueSource(SourceKind.CAMP, "c", "Wren"), emptyList())
         val other = Queue("q2", QueueSource(SourceKind.CAMP, "c0", "Wren"), emptyList())

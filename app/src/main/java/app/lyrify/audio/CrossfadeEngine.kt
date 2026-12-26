@@ -502,6 +502,8 @@ class CrossfadeEngine(
         if (taken) campHold(true)
     }
 
+    override fun carries(at: Int, item: Projected): Boolean = items[at] == itemOf(item)
+
     override fun apply(edit: Edit) = applyAll(listOf(edit))
 
     override fun applyAll(edits: List<Edit>) {

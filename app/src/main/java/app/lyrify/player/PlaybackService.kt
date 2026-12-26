@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.BitmapLoader
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.session.CommandButton
 import androidx.media3.session.DefaultMediaNotificationProvider
@@ -178,6 +179,12 @@ class PlaybackService : MediaLibraryService() {
     /** The notification posted once more after a burst of updates, so the phone's media card catches up ([NotificationRepost]). */
     private val repost = NotificationRepost(scope) { triggerNotificationUpdate() }
 
+    /** What the notification showed at Media3's last update: one that changes none of it starts no posts again. */
+    private var shown: List<Any?> = emptyList()
+
+    /** Songs' new details waiting for the queue's next change ([QueueBridge]). */
+    private var details: Job? = null
+
     /** The session's notifications, kept in the foreground while a Camp is live ([CampNotifications]). */
     private lateinit var notifications: CampNotifications
 
@@ -206,7 +213,16 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of) {
+        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of, clock = SystemClock::elapsedRealtime, later = { ms ->
+            details?.cancel()
+            details = ms?.let {
+                scope.launch {
+                    delay(it)
+                    sync()
+                    player.changed()
+                }
+            }
+        }) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
@@ -296,7 +312,8 @@ class PlaybackService : MediaLibraryService() {
                 .collect(offload::wanted)
         }
         // Covers & tags changed a song's cover: the session's kept covers are read again, and the songs the player holds
-        // are handed to it again at the new cover's uri, so the lock screen, the notification and the car show it now.
+        // are handed to it again at the new cover's uri, so the lock screen, the notification and the car show it (the
+        // other songs' when [QueueBridge] says).
         scope.launch {
             CoverVersions.versions.drop(1).collect {
                 thumbnails.forget()
@@ -321,7 +338,8 @@ class PlaybackService : MediaLibraryService() {
 
     /** Each update Media3 makes to the media notification; once they stop, [repost] posts it once more. */
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void> {
-        repost.posted()
+        val shows = session.player.run { listOf(mediaMetadata, Util.shouldShowPlayButton(this), playerError, availableCommands, session.mediaButtonPreferences) }
+        if (repost.posted(news = shows != shown)) shown = shows
         return super.onUpdateNotificationAsync(session, notifications.foreground(startInForegroundRequired))
     }
 
@@ -444,6 +462,13 @@ class PlaybackService : MediaLibraryService() {
             val queue = core.book.value.current
             val item = queue?.items?.firstOrNull { it.uid == uid } ?: return
             if (!lap) core.change { it.at(uid, core.now()) }
+            // This song's new title may be among those waiting.
+            if (details?.isActive == true) {
+                scope.launch(Dispatchers.Main) {
+                    sync()
+                    player.changed()
+                }
+            }
             // Every song start, each lap of Repeat one too: the place names the song playing.
             savePlace()
             val song = find(item.song)
@@ -669,7 +694,7 @@ private class ThumbnailLoader(private val context: Context) : BitmapLoader {
 /** How long the media notification's updates must stop before [NotificationRepost] posts it once more. */
 const val REPOST_QUIET_MS: Long = 1_500
 
-/** How long after its first post [NotificationRepost] posts the notification once more, if no update came between. */
+/** How long after its first post, or an update since that shows nothing new, [NotificationRepost] posts the notification once more. */
 const val REPOST_AGAIN_MS: Long = 4_000
 
 /**
@@ -681,7 +706,7 @@ const val REPOST_AGAIN_MS: Long = 4_000
  * often with no cover, until the next song. So once [quietMs] go by with no update ([posted]), [post] posts it again,
  * long enough after the last post for Android to let it through, and once more [againMs] later: KJB's other
  * notifications (a download's progress, Covers & tags) count toward the same rate and can have the first dropped too.
- * Its own posts are not updates. Main thread.
+ * Its own posts are not updates, and one that shows no [posted] news only puts off posts still to come. Main thread.
  */
 class NotificationRepost(
     private val scope: CoroutineScope,
@@ -692,13 +717,21 @@ class NotificationRepost(
     private var waiting: Job? = null
     private var posting = false
 
-    /** Media3 updated the notification: the wait starts again. */
-    fun posted() {
-        if (posting) return
+    /** The waits before the posts still to come. */
+    private var left = emptyList<Long>()
+
+    /**
+     * Media3 updated the notification: the wait starts, or starts again; without [news] only for the posts still to
+     * come. False for a post of its own: news that came just before it is Media3's to tell yet.
+     */
+    fun posted(news: Boolean = true): Boolean {
+        if (posting) return false
+        if (news) left = listOf(quietMs, againMs)
         waiting?.cancel()
         waiting = scope.launch {
-            listOf(quietMs, againMs).forEach { ms ->
-                delay(ms)
+            while (left.isNotEmpty()) {
+                delay(left.first())
+                left = left.drop(1)
                 posting = true
                 try {
                     post()
@@ -707,6 +740,7 @@ class NotificationRepost(
                 }
             }
         }
+        return true
     }
 }
 
