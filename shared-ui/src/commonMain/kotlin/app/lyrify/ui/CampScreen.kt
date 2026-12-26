@@ -2023,7 +2023,13 @@ fun CampHost() {
         if (view.phase !in listOf(CampPhase.NONE, CampPhase.ENDED, CampPhase.LEFT)) pending = null
         // A rebuilt screen finishes the end's work at once: the rain has had its time.
         val fresh = pending == null
-        if (fresh && (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT)) return@LaunchedEffect
+        val over = when (view.phase) {
+            // One that ends while this phone still joins says so too: its player may close with it.
+            CampPhase.ENDED -> before in Camp.LIVE
+            CampPhase.LEFT -> before in Camp.LIVE && before != CampPhase.JOINING
+            else -> false
+        }
+        if (fresh && !over) return@LaunchedEffect
         val member = view.phase == CampPhase.ENDED && view.hostId != null
         val player = FullScreen.Player in nav.state.views
         val campId = pending ?: view.campId
