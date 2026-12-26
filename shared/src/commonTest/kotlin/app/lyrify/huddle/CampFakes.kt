@@ -397,8 +397,9 @@ internal class FakeFiles : CampFiles {
     /** Each card sent once more to a friend who asked again ([cardAgain]). */
     val again = mutableListOf<Triple<SongRef, List<String>, String>>()
 
-    /** How often the disk was looked at ([playableNow]). */
+    /** How often the disk was looked at ([playableNow]), and how long each look takes. */
     var looks = 0
+    var looksMs = 0L
 
     /** The next sends the server gives no answer to: no file made, no card. */
     var sendsLost = 0
@@ -451,6 +452,7 @@ internal class FakeFiles : CampFiles {
 
     override suspend fun playableNow(hash: String): SongRef? {
         looks++
+        delay(looksMs)
         return here[hash]?.takeIf { hash !in gone }
     }
 

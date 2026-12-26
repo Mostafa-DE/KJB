@@ -4756,6 +4756,22 @@ class CampTest {
     }
 
     @Test
+    fun `a look that reads the disk as its stay ends says nothing in the new stay of the same Camp`() = runTest {
+        val net = camped(settings = CampSettings(autoSend = false), members = listOf("kit")) {
+            it["kit"].player.mine = emptyMap()
+            it["kit"].files.looksMs = 5_000
+        }
+        val kit = net["kit"]
+        assertTrue(kit.camp.leave())
+        assertTrue(kit.camp.join(camp(net)))
+        val said = listOf(4_900L, 10_000L).map {
+            wait(it)
+            kit.said.filterIsInstance<CampSaid.NotSending>().map { told -> told.name }
+        }
+        assertEquals(listOf(emptyList(), listOf("wren", "wren")), said, "the looks left over ended, and the new stay's own")
+    }
+
+    @Test
     fun `a host that sends no songs is named once for a song though its state comes again and a new host goes on with it`() = runTest {
         val net = camped(settings = CampSettings(autoSend = false), members = listOf("auk", "kit")) { it["auk"].player.mine = it["wren"].player.mine }
         val kit = net["kit"]
