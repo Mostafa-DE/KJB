@@ -692,14 +692,15 @@ class SongChangesTest {
     }
 
     @Test
-    fun `a tap posts a short queue's notification once a change, and again only when it shows something new`() = taps(40)
+    fun `a tap posts a short queue's notification once a change, and twice more only when it shows something new`() = taps(40)
 
     @Test
-    fun `a tap posts the whole phone's notification once a change, and again only when it shows something new`() = taps(PHONE.size)
+    fun `a tap posts the whole phone's notification once a change, and twice more only when it shows something new`() = taps(PHONE.size)
 
     /**
      * Media3 posts the notification once for each change it follows (counted here on the player), [more] for new buttons and
-     * for a cover read late; KJB posts it twice [again] once the taps are over, only if it shows something new ([NotificationRepost]).
+     * for a cover read late; KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
+     * shows something new ([NotificationRepost]).
      */
     private fun taps(queued: Int) {
         queued(queued)
