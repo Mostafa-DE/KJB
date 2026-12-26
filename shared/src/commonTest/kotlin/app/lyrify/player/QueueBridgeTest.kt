@@ -442,6 +442,27 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `their own queue emptied in a live Camp ends the wait for new details and stops once however often it is looked at`() {
+        val versions = mutableMapOf<String, Int>()
+        val waits = mutableListOf<Long?>()
+        val bridge = QueueBridge(port, coverVersion = { versions[it] ?: 0 }, later = { waits += it }, following = { true }, liveCamp = { "camp-1" }) { port.calls += "stop" }
+        val book = QueueBook().play(refs, 0, playlistSource, now = 1).book
+        bridge.sync(book, find)
+        // The first new cover goes at once, the next one waits.
+        for (at in listOf(4, 5)) {
+            versions[songs[at].path] = 1
+            bridge.sync(book, find)
+        }
+        assertEquals(DETAILS_EVERY_MS, waits.last())
+        port.calls.clear()
+
+        val emptied = book.removeUids(book.currentId!!, uidsOf(book))
+        repeat(2) { bridge.sync(emptied, find) }
+        assertEquals(listOf("stop", "load"), port.calls)
+        assertNull(waits.last())
+    }
+
+    @Test
     fun `with nothing after the song playing that leaves Repeat one stops the player too and Repeat all goes round`() {
         // Repeat one: no next song, as the player's Next reads it.
         repeat = Repeat.ONE

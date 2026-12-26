@@ -28,6 +28,7 @@ import app.lyrify.huddle.campPlace
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
@@ -47,6 +48,7 @@ import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,6 +67,7 @@ import org.robolectric.shadows.ShadowAudioTrack
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.file.Files
 import java.time.Duration
 import kotlin.math.sin
 
@@ -91,6 +94,9 @@ class PlaybackServiceCampTest {
     private lateinit var core: PlayerCore
     private lateinit var service: ServiceController<PlaybackService>
     private val engine get() = service.get().playbackEngine
+
+    /** The player the session shows its controllers. */
+    private val controlled get() = (PlaybackService::class.java.getDeclaredField("session").apply { isAccessible = true }.get(service.get()) as MediaSession).player
 
     @Before
     fun start() {
@@ -154,6 +160,21 @@ class PlaybackServiceCampTest {
         return song("Music/$title.wav", title = title, id = id, durationMs = SECONDS * 1_000L).copy(ref = SongRef(file.path, id), sizeBytes = file.length())
     }
 
+    /** [count] more songs on this phone, each a file of its own with the ferry's tone. */
+    private fun more(count: Int): List<Song> {
+        val songs = (1L..count).map { n ->
+            val file = File(folder.root, "Ferry $n.wav")
+            Files.createLink(file.toPath(), File(ferry.path).toPath())
+            song("Music/Ferry $n.wav", title = "Ferry $n", id = 100 + n, durationMs = ferry.durationMs).copy(ref = SongRef(file.path, 100 + n), sizeBytes = file.length())
+        }
+        source.result = SongsRead.Songs(listOf(ferry, tin) + songs)
+        source.stampNow = "v1:2"
+        val library = LibraryGraph.repository(app)
+        library.refresh()
+        waitUntil("the library has them") { (library.state.value as? LibraryState.Ready)?.library?.songs?.size == count + 2 }
+        return songs
+    }
+
     /** The phone's clock and main thread go on with the real clock till [done], for a minute at most. */
     private fun waitUntil(what: String, done: () -> Boolean) {
         val from = System.nanoTime()
@@ -191,11 +212,11 @@ class PlaybackServiceCampTest {
         core.change { it.play(songs.map(Song::ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
     }
 
-    /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the last of them now; [left] from a Camp of its own. */
-    private fun listensOn(id: String, vararg songs: Song, left: Boolean = false) {
-        plays(*songs, at = songs.lastIndex)
+    /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the one [at] now; [left] from a Camp of its own. */
+    private fun listensOn(id: String, vararg songs: Song, at: Int = songs.lastIndex, left: Boolean = false) {
+        plays(*songs, at = at)
         engine.setPlayWhenReady(true)
-        waitUntil("the own songs play") { engine.loaded.size == songs.size && playing() == songs.last().path && engine.isPlaying }
+        waitUntil("the own songs play") { engine.loaded.size == songs.size && playing() == songs[at].path && engine.isPlaying }
         if (left) {
             allClockReads()
             hosts()
@@ -204,14 +225,14 @@ class PlaybackServiceCampTest {
         }
         allClockReads()
         val lantern = CardSong("Paper Lantern", "Kit Calloway", null, 201_000)
-        val at = System.currentTimeMillis()
-        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-$id", at, id, CampSignalType.INVITE, song = lantern, startedAt = at, join = CampJoin.FREE)) }
+        val began = System.currentTimeMillis()
+        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-$id", began, id, CampSignalType.INVITE, song = lantern, startedAt = began, join = CampJoin.FREE)) }
         assertTrue(asked("joined") { camp.join(id) })
-        asked("Kit's state comes") { camp.received(kit, Message.CampState("s-$id", at, id, 1, at, 0, true, lantern, "h-lantern", autoSend = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren")))) }
+        asked("Kit's state comes") { camp.received(kit, Message.CampState("s-$id", began, id, 1, began, 0, true, lantern, "h-lantern", autoSend = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren")))) }
         waitUntil("the Camp drives the player") { camp.view.value.phase == CampPhase.LISTENING && "h-lantern" in camp.view.value.lookedUp && CampPart.following.value }
         goOn(1_000)
         assertNull("in the Camp: ${story()}", camp.view.value.away)
-        assertEquals("their own song plays on: ${story()}", songs.last().path to true, playing() to engine.isPlaying)
+        assertEquals("their own song plays on: ${story()}", songs[at].path to true, playing() to engine.isPlaying)
         assertEquals("no song but their own", songs.map { it.path }, core.book.value.current!!.items.map { it.song.path })
         assertEquals("the queue of the Camp before", left, core.book.value.current!!.source.kind == SourceKind.CAMP)
     }
@@ -312,10 +333,10 @@ class PlaybackServiceCampTest {
         assertEquals(emptyList<PlayEvent>(), runsOut(ownFirst = false))
     }
 
-    /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
-    private fun takenOut(songs: Int, way: String, left: Boolean = false, takes: () -> Unit) {
+    /** The person [takes] the song playing, the one [at] of their own [songs], the last [of] these, out: silent here and paused, till their Play. */
+    private fun takenOut(songs: Int, way: String, left: Boolean = false, of: List<Song> = listOf(ferry, tin), at: Int = songs - 1, takes: () -> Unit) {
         val what = "$way, of $songs"
-        listensOn("camp-$way-$songs", *listOf(ferry, tin).takeLast(songs).toTypedArray(), left = left)
+        listensOn("camp-$way-$songs", *of.takeLast(songs).toTypedArray(), at = at, left = left)
         takes()
         // In the same call: the follower has its turn only after it, and would put other music on.
         assertFalse("$what, stopped before the follower's turn: ${story()}", engine.playWhenReady)
@@ -330,17 +351,87 @@ class PlaybackServiceCampTest {
 
     @Test
     fun `the person's own last song taken out while they listen stops this phone till their Play`() {
-        val session = PlaybackService::class.java.getDeclaredField("session").apply { isAccessible = true }
         for (songs in listOf(1, 2)) {
             takenOut(songs, "removed") { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
             takenOut(songs, "trashed") { core.trashed(setOf(tin.path)) }
-            takenOut(songs, "by a controller") { (session.get(service.get()) as MediaSession).player.run { removeMediaItem(currentMediaItemIndex) } }
+            takenOut(songs, "by a controller") { controlled.run { removeMediaItem(currentMediaItemIndex) } }
         }
     }
 
     @Test
     fun `the person's only song left from a Camp before and taken out in another stops this phone till their Play`() {
         takenOut(1, "removed", left = true) { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
+    }
+
+    @Test
+    fun `a long queue of their own cleared outside KJB goes whole, past the 200 songs shown, and stops this phone till their Play`() {
+        takenOut(300, "cleared", of = more(300), at = 100) {
+            assertEquals("songs shown", 200, controlled.mediaItemCount)
+            controlled.clearMediaItems()
+            assertNull("songs left", core.book.value.current)
+        }
+    }
+
+    @Test
+    fun `every song shown from the one playing on taken out of a long queue of their own is no Pause, the song after them plays`() {
+        val songs = more(300)
+        listensOn("camp-shown-end", *songs.toTypedArray(), at = 100)
+        // Till then a controller may have the songs shown before.
+        goOn(2_000)
+        assertEquals("the song playing, of those shown", 50 to 200, controlled.currentMediaItemIndex to controlled.mediaItemCount)
+        controlled.removeMediaItems(50, 200)
+        goOn(1_000)
+        assertEquals("songs left", 150, core.book.value.current!!.items.size)
+        assertEquals("the song after them: ${story()}", songs[250].path to true, playing() to engine.isPlaying)
+        assertNull("no Pause of theirs: ${story()}", camp.view.value.away)
+    }
+
+    @Test
+    fun `other songs shown of a long queue of their own round the same song are no Pause, and a pick or a remove among those before does nothing`() {
+        listensOn("camp-shown-anew", *more(249).toTypedArray(), tin)
+        goOn(2_000)
+        val first = controlled.getMediaItemAt(0).mediaId
+        core.change { it.removeUids(it.currentId!!, setOf(first.toLong())) }
+        goOn(100)
+        assertNotEquals("the first song shown", first, controlled.getMediaItemAt(0).mediaId)
+        controlled.run { seekTo(currentMediaItemIndex - 1, 0) }
+        controlled.run { removeMediaItem(currentMediaItemIndex) }
+        goOn(2_000)
+        assertEquals("songs left", 249, core.book.value.current!!.items.size)
+        assertEquals("the same song plays on: ${story()}", tin.path to true, playing() to engine.isPlaying)
+        assertNull("no Pause of theirs: ${story()}", camp.view.value.away)
+
+        controlled.run { removeMediaItem(currentMediaItemIndex) }
+        assertFalse("taken out, stopped before the follower's turn: ${story()}", engine.playWhenReady)
+        goOn(1_000)
+        assertEquals("paused here: ${story()}", StepOut.PAUSED, camp.view.value.away)
+    }
+
+    @Test
+    fun `the live Camp's own queue past the 200 songs shown plays on, and can't be cleared outside KJB`() {
+        val earlier = more(250)
+        listensOn("camp-long", tin)
+        controlled.removeMediaItem(0)
+        waitUntil("paused here") { camp.view.value.away == StepOut.PAUSED }
+        engine.setPlayWhenReady(true)
+        waitUntil("other music plays in the Camp's queue") { onLiveCamp(core.book.value.current, CampPart.liveCamp.value) && engine.isPlaying }
+        val song = playing()
+        // As after hours of it: the songs it played before the one playing.
+        core.campWrite { book ->
+            val before = earlier.filter { it.path != song }.mapIndexed { i, one -> QueueItem(book.nextUid + i, one.ref) }
+            Switched(book.copy(queues = book.queues.map { if (it.id == book.currentId) it.copy(items = before + it.items, index = it.index + before.size) else it }, nextUid = book.nextUid + before.size), toRecent = false)
+        }
+        goOn(1_000)
+        val songs = core.book.value.current!!.items
+        assertTrue("songs in it: ${songs.size}", songs.size >= 250)
+        for (what in listOf("longer", "cleared")) {
+            if (what == "cleared") controlled.clearMediaItems()
+            goOn(1_000)
+            assertEquals("$what, songs left", songs.size, core.book.value.current?.items.orEmpty().size)
+            assertEquals("$what, songs shown", 200, controlled.mediaItemCount)
+            assertEquals("$what, the same song plays on: ${story()}", song to true, playing() to engine.isPlaying)
+            assertNull("$what, no Pause of theirs: ${story()}", camp.view.value.away)
+        }
     }
 
     @Test
