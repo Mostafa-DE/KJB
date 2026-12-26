@@ -27,7 +27,8 @@ import javax.xml.parsers.DocumentBuilderFactory
  * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
  * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
  * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the data the
- * server keeps and the uses written down here, and its two purpose strings aren't empty.
+ * server keeps and the uses written down here, and its two purpose strings aren't empty. Its notification extension keeps
+ * to Apple's own modules, logs nothing, asks the server for the inbox alone, and may read KJB's keychain group.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -217,13 +218,11 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `the iPhone's privacy manifest names what the server keeps and these uses and no others`() {
-        // Without the DTD its first lines name, which is on Apple's server.
-        val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
-        val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
+    fun `the iPhone's privacy manifests name what the server keeps and these uses and no others`() {
+        val app = mapOf("FileTimestamp" to listOf("C617.1", "3B52.1", "DDA9.1"), "DiskSpace" to listOf("E174.1"), "UserDefaults" to listOf("CA92.1"))
         // Whole, so a list of tracking domains would show too.
-        val uses = mapOf("FileTimestamp" to listOf("C617.1", "3B52.1", "DDA9.1"), "DiskSpace" to listOf("E174.1"), "UserDefaults" to listOf("CA92.1"))
-        assertEquals(
+        for ((folder, uses) in mapOf("Sources" to app, "Notify" to mapOf("UserDefaults" to listOf("CA92.1")))) assertEquals(
+            folder,
             mapOf(
                 "NSPrivacyTracking" to false,
                 "NSPrivacyCollectedDataTypes" to listOf("EmailsOrTextMessages", "DeviceID").map { type ->
@@ -236,9 +235,33 @@ class SharedSourceRulesTest {
                 },
                 "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
             ),
-            manifest,
+            plistOf("$folder/PrivacyInfo.xcprivacy"),
         )
     }
+
+    @Test
+    fun `the notification extension uses Apple's modules alone and logs nothing and asks for the inbox alone`() {
+        val code = File("../iosApp/Notify").listFiles { file -> file.extension == "swift" }!!.associate { it.name to codeOf(it.readText()) }
+        assertEquals(setOf("Inbox.swift", "NotificationService.swift", "Notice.swift", "NotifyItem.swift"), code.keys)
+        assertEquals(setOf("CryptoKit", "Foundation", "Security", "UserNotifications"), code.values.flatMap { Regex("(?m)^import (\\S+)").findAll(it).map { found -> found.groupValues[1] } }.toSet())
+        val logs = Regex("\\b(print|debugPrint|dump|NSLog|os_log|Logger|OSLog|fputs|assertionFailure|fatalError)\\b")
+        assertEquals(emptyList<String>(), code.flatMap { (name, text) -> logs.findAll(text).map { "$name: ${it.value}" } })
+        assertEquals(listOf("api/v1/messages/inbox"), code.values.flatMap { Regex("\"(api/[^\"]*)\"").findAll(it).map { found -> found.groupValues[1] } })
+    }
+
+    @Test
+    fun `the notification extension may read KJB's keychain group and KJB's own entitlements name none`() {
+        assertEquals(mapOf("keychain-access-groups" to listOf("\$(AppIdentifierPrefix)app.lyrify.kjb")), plistOf("KJBNotify.entitlements"))
+        for (own in listOf("KJB.entitlements", "KJBDebug.entitlements")) assertFalse(own, "keychain" in File("../iosApp/$own").readText())
+        // A group named in code would need the team in it.
+        assertFalse("kSecAttrAccessGroup" in File("../iosApp/Notify/NotifyItem.swift").readText())
+    }
+
+    /** iosApp's [file] without the DTD its first lines name, which is on Apple's server. */
+    private fun plistOf(file: String): Any = plist(
+        DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
+            .newDocumentBuilder().parse(File("../iosApp/$file")).documentElement.parts().single(),
+    )
 
     @Test
     fun `the iPhone app has a text for the camera, the microphone and the Music app, and plays on in the background`() {
