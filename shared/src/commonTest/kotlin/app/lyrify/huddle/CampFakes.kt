@@ -391,7 +391,7 @@ internal class FakeFiles : CampFiles {
     /** Each card a send posts, to whom: none unset ([Net.cards]). */
     var cards: ((friendId: String, card: Card) -> Unit)? = null
 
-    /** Its songs have an ending KJB doesn't send: each goes as this card alone, as its library names it, with no file. */
+    /** Its KJB is older and its songs have an ending KJB doesn't send: each goes as this card alone, as its library names it, with no file. */
     var alone: CardSong? = null
 
     /** Each card sent once more to a friend who asked again ([cardAgain]). */

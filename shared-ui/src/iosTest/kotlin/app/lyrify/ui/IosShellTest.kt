@@ -30,6 +30,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.getBoundsInRoot
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
@@ -177,7 +178,7 @@ class IosShellTest {
     private val own = OwnSettings(library = true)
     private val offline = OfflineGraph()
 
-    /** Library's pager also places the tabs beside the one shown, off the screen. */
+    /** Library's pager also places the tabs beside the one shown, off the screen. A sheet still under the screen counts as on it: [untilInSight]. */
     private val onScreen = SemanticsMatcher("placed on the screen") { it.layoutInfo.isPlaced && !it.boundsInRoot.isEmpty }
 
     @BeforeTest
@@ -468,15 +469,15 @@ class IosShellTest {
     }
 
     /** Till [done], with the clock held: the tour asks for a frame for as long as it shows. */
-    private fun ComposeUiTest.tourWaits(what: String, done: () -> Boolean) = assertTrue(
-        runCatching {
+    private fun ComposeUiTest.tourWaits(what: String, why: () -> String = { "" }, done: () -> Boolean) {
+        val came = runCatching {
             waitUntil(timeoutMillis = 10_000) {
                 mainClock.advanceTimeByFrame()
                 done()
             }
-        }.isSuccess,
-        what,
-    )
+        }.isSuccess
+        if (!came) fail("$what ${why()}")
+    }
 
     @Test
     fun backOverTheTourIsAnInvitesSheetsBeforeTheToursWhicheverCameFirst() = runComposeUiTest {
@@ -508,10 +509,13 @@ class IosShellTest {
         tourWaits("the sheet that came before the tour stays") { !shown(sheet) }
         assertTrue(shown(card), "Back skipped the tour under the sheet")
         openedInvite.value = inviteLink("Rook")
+        tourWaits("no sheet over the tour") { shown(sheet) }
         // Back before the sheet has been in sight answers nothing.
-        tourWaits("no sheet over the tour") { shown(sheet and onScreen) }
+        untilInSight {}
+        fun handle() = onNodeWithTag(SHEET_HANDLE_TAG).getUnclippedBoundsInRoot().top
+        val from = handle()
         runOnUiThread { back.backCompleted() }
-        tourWaits("the sheet that came after the tour stays") { !shown(sheet) }
+        tourWaits("the sheet that came after the tour stays", { "(its handle at $from as Back came and at ${handle()} now, the screen ends at ${onNodeWithContentDescription("Close sheet").getUnclippedBoundsInRoot().bottom}, the tour's card there: ${shown(card)})" }) { !shown(sheet) }
         assertTrue(shown(card), "Back skipped the tour under the later sheet")
         runOnUiThread { back.backCompleted() }
         tourWaits("Back does not skip the tour") { !shown(card) }

@@ -3155,7 +3155,7 @@ class CampPlayerLayoutTest {
                 toasts.current?.toast?.text == words
             }
         }
-        assertEquals(words, toasts.current?.toast?.text)
+        assertEquals("said, with the Camp ${HuddleGraph.camp(compose.activity).view.value.phase}", words, toasts.current?.toast?.text)
     }
 
     /** A phone with Android's [navigation] bar and [gestures] area at its foot, drawn edge to edge as KJB is. */
@@ -5052,7 +5052,7 @@ class CampPlayerLayoutTest {
         val server = Huddle::class.java.getDeclaredField("server").apply { isAccessible = true }
         val real = server.get(huddle) as HuddleServer
         val before = runBlocking { storage.state.first() }
-        val clock = Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock
+        val clock = clock(camp)
         val moments = CopyOnWriteArrayList<CampMoment>()
         val heard = CoroutineScope(Dispatchers.Unconfined).launch { camp.moments.collect { moments += it } }
         try {
@@ -5095,6 +5095,9 @@ class CampPlayerLayoutTest {
     /** Kit as a friend whose mailbox opens here ([sentTo]), on a KJB a Camp takes. */
     private val campKit = friend.copy(id = "f-kit", name = "Kit", self = "s-kit", outKey = HuddleCrypto.encode(ByteArray(HuddleCrypto.KEY_BYTES)), level = Messages.CAMP_LEVEL)
 
+    /** The server tells its clock no more, in [inACampWithKit]. */
+    @Volatile private var clockSilent = false
+
     /**
      * [test] in the app's Camp with Kit a friend, over [book] as this phone's queues, with no live link, so nothing goes on
      * the network; [player] is the player's part the Camp asks. A Camp still on is left, or ended, after it.
@@ -5114,6 +5117,7 @@ class CampPlayerLayoutTest {
                 override fun hold(): Job = Job()
 
                 override suspend fun serverClock(): ClockSample? {
+                    if (clockSilent) return null
                     val sent = SystemClock.elapsedRealtimeNanos()
                     return ClockSample(sent, sent / 1e6 + ahead, sent + 1_000_000)
                 }
@@ -5150,6 +5154,8 @@ class CampPlayerLayoutTest {
         camp.filling(moves.step?.filling == true)
         compose.waitForIdleAnyTime()
     }
+
+    private fun clock(camp: Camp) = Camp::class.java.getDeclaredField("clock").apply { isAccessible = true }.get(camp) as CampClock
 
     private fun turns(camp: Camp) = CampTurns(CampFollower { System.nanoTime() }, camp.files, { _, _, _, _ -> null }, wanted = true)
 
@@ -5220,7 +5226,9 @@ class CampPlayerLayoutTest {
             runCatching { shows(header, unmerged = true) }
             assertEquals("Joining, the player: ${camp.view.value.phase}", listOf<FullScreen>(FullScreen.Player), nav.state.views)
             compose.onNode(header, useUnmergedTree = true).assertExists()
-            compose.waitUntil("the server's clock is read", 10_000) { camp.serverNow() != null }
+            // Kit's state makes a listener of this phone as it is heard, on this thread: with fewer samples the clock's own thread
+            // does it later, and the test could go on before the screen draws it.
+            compose.waitUntil("the server's clock is settled", 10_000) { clock(camp).settled }
             joining()
             val kits = state.copy(
                 campId = CAMP_ID, serverMs = camp.serverNow()!!, autoSend = sends, control = control,
@@ -5309,7 +5317,9 @@ class CampPlayerLayoutTest {
         }
         joinedWithNothingLoaded(sends = true, joining = ::joining) { camp, _, _ ->
             for (label in steps) button(compose.activity.getString(label)).assertIsEnabled()
-            // Kit's state can be here before the server's clock is: joining still.
+            // Kit's state can be here before the server's clock is: joining still. A clock read here would end that at its next sample.
+            clockSilent = true
+            clock(camp).clear()
             camp(camp.view.value.copy(phase = CampPhase.JOINING))
             joining()
             // Nor does your row in Who's in the Camp.
