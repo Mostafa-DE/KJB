@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Color as AndroidColor
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION
 import android.provider.Settings.canDrawOverlays
@@ -295,8 +296,8 @@ internal fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
         if (ui == null) return@Box
         val path = ui.item.song.path
         // The player's backdrop's small cover, in memory once for both: blurred this much, a full-screen one would only
-        // cost decoding and memory (PW1).
-        AsyncImage(model = remember(path, context) { backdropRequest(context, SongArt(path)) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(52.dp).alpha(LOCK_COVER_ALPHA))
+        // cost decoding and memory (PW1). Android 11 has no blur: the dark ground alone.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) AsyncImage(model = remember(path, context) { backdropRequest(context, SongArt(path)) }, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize().blur(52.dp).alpha(LOCK_COVER_ALPHA))
         Box(Modifier.fillMaxSize().background(LockInk.copy(alpha = LOCK_SCRIM_ALPHA)))
         LockPage(
             onClose = onClose,
