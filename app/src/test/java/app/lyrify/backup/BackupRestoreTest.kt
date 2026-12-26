@@ -30,6 +30,7 @@ import app.lyrify.books.Chapter
 import app.lyrify.books.continueBook
 import app.lyrify.books.folderBookId
 import app.lyrify.books.openedAsBook
+import app.lyrify.books.resumeAsBook
 import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
 import app.lyrify.data.LyricsStatus
@@ -267,7 +268,7 @@ class BackupRestoreTest {
         // The backup saves a queue of the songs of one of its recent queues.
         val backup = contents().let { it.copy(queues = it.queues!!.let { book -> book.copy(queues = book.queues + book.queue("q1")!!.copy(id = "q9", name = "Kept"), saved = book.saved + "q9") }) }
 
-        runBlocking { plan(BackupFixtures.library + other, backup).apply(setOf(Section.QUEUES), stores, newId) }
+        runBlocking { plan(BackupFixtures.library + other, backup).apply(setOf(Section.QUEUES), stores, newId, now = RESTORED_AT) }
 
         val book = stores.queues
         assertEquals(recent.map { it.id }, book.recent)
@@ -294,17 +295,17 @@ class BackupRestoreTest {
         val pinned = contents().let { it.copy(queues = it.queues!!.copy(pinned = listOf("q2"))) }
         // An empty phone: the book as it was, pin and all.
         val fresh = MemoryStores()
-        runBlocking { plan(contents = pinned).apply(setOf(Section.QUEUES), fresh, newId) }
+        runBlocking { plan(contents = pinned).apply(setOf(Section.QUEUES), fresh, newId, now = RESTORED_AT) }
         assertEquals(listOf("q2"), fresh.queues.pinned)
         // The pinned queue's only song is not on this phone: the queue stays out, and so does its pin.
         val missing = MemoryStores()
-        runBlocking { plan(BackupFixtures.library - water, pinned).apply(setOf(Section.QUEUES), missing, newId) }
+        runBlocking { plan(BackupFixtures.library - water, pinned).apply(setOf(Section.QUEUES), missing, newId, now = RESTORED_AT) }
         assertEquals(emptyList<String>(), missing.queues.pinned)
         // A phone with a pinned queue of its own: the backup's comes in under a new id, pinned after it.
         val other = song("Music/Salt Road/01 Salt Road.mp3", title = "Salt Road", id = 14)
         val mine = Queue("q1", QueueSource(SourceKind.SONGS, "songs", "Songs"), listOf(QueueItem(1, other.ref)), name = "Mine", updatedAt = T0)
         val stores = MemoryStores(queues = QueueBook(listOf(mine), saved = listOf("q1"), pinned = listOf("q1"), nextId = 2, nextUid = 2))
-        runBlocking { plan(BackupFixtures.library + other, pinned).apply(setOf(Section.QUEUES), stores, newId) }
+        runBlocking { plan(BackupFixtures.library + other, pinned).apply(setOf(Section.QUEUES), stores, newId, now = RESTORED_AT) }
         val book = stores.queues
         assertEquals(listOf("Mine", "Ferry songs"), book.pinned.map { book.queue(it)!!.name })
         assertTrue(book.pinned.all { it in book.saved })
@@ -498,6 +499,9 @@ class BackupRestoreTest {
     /** The Salt Archive's file opened from another app, left 5 minutes in [at]. */
     private fun openedAt(at: Long) = QueueBook().play(listOf(archive.ref), 0, QueueSource(SourceKind.OPENED, "opened", ""), now = 1).book.place(0, 300_000, at)
 
+    /** [openedAt], in Recent. */
+    private fun leftAt(at: Long) = openedAt(at).let { it.copy(currentId = null, recent = listOf(it.currentId!!)) }
+
     @Test
     fun `an Opened file queue left after the restore goes on at its own place, though the backup's book is stamped far ahead`() {
         val stores = MemoryStores()
@@ -565,12 +569,66 @@ class BackupRestoreTest {
     fun `of an Opened file queue and its book in one backup, both stamped far ahead, the one heard last is where it goes on`() {
         fun goesOn(book: Long, queue: Long): Long {
             val stores = MemoryStores()
-            runBlocking { plan(contents = backupOf(archiveAt(book), queues = openedAt(queue))).apply(setOf(Section.QUEUES, Section.BOOKS), stores, newId, now = T0 + 100) }
-            return stores.queues.openedAsBook(shelf, stores.books, { null }, now = T0 + 200)!!.book.current!!.positionMs
+            runBlocking { plan(contents = backupOf(archiveAt(book), queues = leftAt(queue))).apply(setOf(Section.QUEUES, Section.BOOKS), stores, newId, now = T0 + 100) }
+            return stores.queues.resumeAsBook(stores.queues.recent.single(), shelf, stores.books, { null }, now = T0 + 200).book.current!!.positionMs
         }
 
         assertEquals(600_000L, goesOn(book = FAR + 10, queue = FAR))
         assertEquals(300_000L, goesOn(book = FAR, queue = FAR + 10))
+    }
+
+    @Test
+    fun `with this phone's clock set back, the backup's later place of a book still comes in over the one here`() {
+        val stores = MemoryStores(books = BookState(mapOf(archive.path to archiveAt(T0 + 500).copy(place = BookPlace(0, 60_000)))))
+
+        runBlocking { plan(contents = backupOf(archiveAt(T0 + 900))).apply(setOf(Section.BOOKS), stores, newId, now = T0 - 1_000) }
+
+        assertEquals(BookPlace(0, 600_000), stores.books.placeOf(archiveBook))
+        assertEquals(T0 + 501, stores.books.entryOf(archiveBook)?.lastPlayedAt)
+    }
+
+    @Test
+    fun `with this phone's clock set back, Continue names the backup's book over one played earlier here`() {
+        val stores = MemoryStores(books = BookState(mapOf(keeperId to keeperKept.copy(lastPlayedAt = T0 + 500))))
+
+        runBlocking { plan(contents = backupOf(archiveAt(T0 + 900))).apply(setOf(Section.BOOKS), stores, newId, now = T0 - 1_000) }
+
+        assertEquals(archiveBook.title, continueBook(shelf.books, stores.books)?.title)
+    }
+
+    @Test
+    fun `with this phone's clock set back, an Opened file queue left here goes on where the backup's book was heard later`() {
+        val stores = MemoryStores(queues = leftAt(T0 + 500))
+
+        runBlocking { plan(contents = backupOf(archiveAt(T0 + 900))).apply(setOf(Section.BOOKS), stores, newId, now = T0 - 1_000) }
+
+        assertEquals(600_000L, stores.queues.resumeAsBook(stores.queues.recent.single(), shelf, stores.books, { null }, now = T0 - 900).book.current!!.positionMs)
+    }
+
+    @Test
+    fun `on a phone with books of its own and a right clock, a stamp far ahead comes in at the restore's time`() {
+        val stores = MemoryStores(books = BookState(mapOf(keeperId to keeperKept.copy(lastPlayedAt = T0 + 40))))
+
+        runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(T0 + 100, stores.books.entryOf(archiveBook)?.lastPlayedAt)
+    }
+
+    /** The books come in again, at the second restore's time: over a listen, a mark or a speed set in between. */
+    @Test
+    fun `a backup stamped far ahead restored twice adds no second queue or book, and its books keep their order`() {
+        val stores = MemoryStores()
+        val twice = plan(contents = backupOf(archiveAt(FAR + 10), keeperKept.copy(lastPlayedAt = FAR), queues = leftAt(FAR + 5)))
+        fun played() = listOf(keeperBook, archiveBook).map { stores.books.entryOf(it)?.lastPlayedAt }
+
+        runBlocking { twice.apply(setOf(Section.QUEUES, Section.BOOKS), stores, newId, now = T0 + 100) }
+        val queues = stores.queues
+        assertEquals(listOf<Long?>(T0 + 100, T0 + 102), played())
+        runBlocking { twice.apply(setOf(Section.QUEUES, Section.BOOKS), stores, newId, now = T0 + 200) }
+
+        assertEquals(queues, stores.queues)
+        assertEquals(setOf(keeperId, archive.path), stores.books.books.keys)
+        assertEquals(listOf<Long?>(T0 + 200, T0 + 202), played())
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -623,10 +681,10 @@ class BackupRestoreTest {
         val backup = contents(BackupFixtures.zip(BackupFixtures.snapshot.copy(queues = queues)))
         val chosen = setOf(Section.PLAYLISTS, Section.QUEUES)
         // Tide Bell not found yet: the new phone was still reading its songs.
-        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library - bell).apply(chosen, stores, newId, now = RESTORED_AT) }
         assertEquals(listOf(lantern.ref, lantern.ref), stores.playlists.playlists.single { it.name == "Road trip (restored)" }.songs)
 
-        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId) }
+        runBlocking { RestorePlan(backup, BackupFixtures.library).apply(chosen, stores, newId, now = RESTORED_AT) }
 
         assertEquals(listOf("Road trip", "Road trip (restored)", "Night drive"), stores.playlists.playlists.map { it.name })
         assertEquals(listOf(lantern.ref, bell.ref, lantern.ref), stores.playlists.playlists[1].songs)
@@ -794,7 +852,7 @@ class BackupRestoreTest {
         val stores = MemoryStores()
         val contents = contents().copy(plays = null, tooNew = listOf(Section.PLAYS), equalizer = null)
 
-        val result = runBlocking { plan(contents = contents).apply(all, stores, newId) }
+        val result = runBlocking { plan(contents = contents).apply(all, stores, newId, now = RESTORED_AT) }
 
         assertEquals(Section.entries - Section.PLAYS - Section.EQUALIZER, result.restored)
         assertEquals(emptyList<LoggedPlay>(), stores.log.plays)
@@ -807,7 +865,7 @@ class BackupRestoreTest {
         val contents = (BackupBundle.read(zip.inputStream()) as BackupRead.Read).contents
         val stores = MemoryStores(playlists = BackupFixtures.playlists, equalizer = BackupFixtures.equalizer, files = files)
 
-        val result = runBlocking { plan(contents = contents).apply(all, stores, newId) }
+        val result = runBlocking { plan(contents = contents).apply(all, stores, newId, now = RESTORED_AT) }
 
         assertEquals(contents.sections, result.restored)
         assertEquals(emptyList<Section>(), result.failed)

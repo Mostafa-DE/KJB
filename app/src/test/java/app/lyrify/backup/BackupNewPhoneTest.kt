@@ -616,7 +616,7 @@ class BackupNewPhoneTest {
         val retagged = newBell.copy(title = "Tide Bell (Live)")
         val library = newLibrary - newBell + retagged
 
-        val result = runBlocking { RestorePlan(BackupFixtures.contents(OldBackup.zip()), library).apply(Section.entries.toSet(), phone, newId) }
+        val result = runBlocking { RestorePlan(BackupFixtures.contents(OldBackup.zip()), library).apply(Section.entries.toSet(), phone, newId, now = BackupFixtures.RESTORED_AT) }
 
         assertEquals(listOf(Section.PLAYLISTS, Section.QUEUES, Section.PLAYS, Section.BOOKMARKS, Section.SETTINGS), result.restored)
         assertEquals(0, result.notFound)
