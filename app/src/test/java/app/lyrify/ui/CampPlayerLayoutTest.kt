@@ -216,6 +216,7 @@ import kotlin.time.Duration.Companion.seconds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
@@ -3496,7 +3497,7 @@ class CampPlayerLayoutTest {
         ) as Message.CampState
         val long = CampFace(wire.members.single().name, "s-long", you = false, host = false, away = false)
         val kit = CampFace("Kit", "s-kit", you = false, host = false, away = false)
-        fun note(moment: CampMoment) = runBlocking { campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-long" to long, "s-kit" to kit)[self] }, emptyList()) }!!
+        fun note(moment: CampMoment) = runBlocking { campNote(moment, "s-wren", clean = false, social = true, { self -> mapOf("s-long" to long, "s-kit" to kit)[self] }, emptyList()) }.also { assertNotNull("no words for $moment", it) }!!
         var shown by mutableStateOf<IndexedValue<CampNote>?>(null)
         compose.setContent {
             Shell(1f) {
@@ -3536,7 +3537,7 @@ class CampPlayerLayoutTest {
         // Each guitar is a character of two halves.
         val guitars = CampFace("🎸".repeat(Invites.NAME_MAX / 2), "s-guitars", you = false, host = false, away = false)
         val kit = CampFace("Kit", "s-kit", you = false, host = false, away = false)
-        fun note(moment: CampMoment) = runBlocking { campNote(moment, "s-wren", clean = false, social = true, { self -> listOf(long, arabic, guitars, kit).firstOrNull { it.key == self } }, emptyList()) }!!
+        fun note(moment: CampMoment) = runBlocking { campNote(moment, "s-wren", clean = false, social = true, { self -> listOf(long, arabic, guitars, kit).firstOrNull { it.key == self } }, emptyList()) }.also { assertNotNull("no words for $moment", it) }!!
         compose.setContent {
             Shell(2f) {
                 CompositionLocalProvider(LocalLayoutDirection provides direction) {
@@ -3586,6 +3587,13 @@ class CampPlayerLayoutTest {
             }
             assertTrue("40 W's give way at 280 dp", "…" in campWords(note(CampMoment.Moved("camp-1", long.key, CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
+            // What the bubble draws: the cut name, never the whole words that end before what they did.
+            fun drawn(note: CampNote): Bitmap {
+                bubble(note)
+                return compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+            }
+            val skips = listOf(long, kit).map { note(CampMoment.Moved("camp-1", it.key, CampAction.NEXT)) }
+            assertEquals("right to left $rtl", listOf(false, true), skips.map { drawn(it).sameAs(drawn(it.copy(name = null))) })
         }
     }
 

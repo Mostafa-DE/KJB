@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -1030,7 +1031,7 @@ class CardsTest {
         val name = read.members.single().name
         assertEquals(Invites.NAME_MAX, name.length, "capped as every name")
         assertTrue(name.startsWith("Auk x") && name.none { it.isISOControl() || it in marks }, name)
-        val title = read.moved!!.song!!.title
+        val title = assertNotNull(read.moved?.song).title
         assertEquals(Messages.TEXT_MAX, title.length, "capped as every song's tags")
         assertTrue(title.startsWith("Auk x") && title.none { it.isISOControl() || it in marks }, title)
     }

@@ -5857,6 +5857,7 @@ class CampTest {
         auk.camp.control(CampAction.NEXT)
         net["kit"].camp.control(CampAction.NEXT)
         wait(3_000)
+        assertEquals(1, net.moved("wren").size, "${net.moved("wren")}")
         val won = net.moved("wren").single()
         assertEquals(CampAction.NEXT, won[1])
         val (mover, other) = if (won[0] == "s-auk") "auk" to "kit" else "kit" to "auk"
@@ -5911,6 +5912,45 @@ class CampTest {
         assertEquals(listOf(next.target, line.current!!.entryId), listOf(previous.base, previous.target!!.entryId))
         assertEquals(listOf(listOf("s-auk", CampAction.PREVIOUS, 0L, null)), net.moved("kit"))
         assertEquals(emptyList(), net.moved("auk"))
+    }
+
+    @Test
+    fun `a Next held for its song's file shows by who asked for it and states stop naming it 2 s on who moved`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val wren = net["wren"]
+        wren.player.songs = mapOf(tinSong.path to CampSong(ferry, "h-tin"))
+        wren.player.songMs = mapOf(tinSong.path to 600_000L)
+        val line = wren.camp.timeline!!
+        val now = wren.camp.serverNow()!!
+        val added = line.apply(Timeline.Command.Add(listOf(Timeline.Entry(0, ferry)), next = false), now, 0)
+        wren.camp.putLine(added.apply(Timeline.Command.Move(line.nextId, added.entries.first { it.hash == "h-bell" }.id), now, 0), mapOf(line.nextId to tinSong))
+        wait(5_000)
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(500)
+        assertEquals(Timeline.Outcome.HELD, wren.camp.timeline!!.taps.last().outcome)
+        wait(3_000)
+        assertEquals(listOf(listOf("s-auk", CampAction.NEXT, 0L, null)), net.moved("kit"))
+        assertTrue(net.states("kit").any { it.moved != null })
+        val sent = net.states("kit").size
+        wren.camp.changeRules(CampSettings(CampControl.HOST))
+        wait(1_000)
+        val later = net.states("kit").drop(sent)
+        assertTrue(later.isNotEmpty() && later.all { it.moved == null }, "$later")
+    }
+
+    @Test
+    fun `a move heard over 5 s after it was made moves the Camp and shows no one who moved`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE))
+        val kit = net["kit"]
+        kit.link.online = false
+        net["auk"].camp.control(CampAction.NEXT)
+        wait(1_000)
+        val state = net.states("kit").last()
+        val move = assertNotNull(state.moved)
+        kit.camp.received(net.friend("kit", "wren"), state.copy(moved = move.copy(at = move.at - 6_000)))
+        wait(3_000)
+        assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash)
+        assertEquals(emptyList(), net.moved("kit"))
     }
 
     @Test
