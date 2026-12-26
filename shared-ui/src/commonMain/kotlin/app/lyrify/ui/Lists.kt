@@ -653,7 +653,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
     /** The held row's item in the list, in the order shown. */
     private var item = 0
 
-    /** Its item in the layout an order changed under: while it is still there, the list hasn't laid the new order out. */
+    /** Its item in the layout an order changed under, till the frame after the new order is composed ([laid]). */
     private var was: Int? = null
 
     /** The first item its last change moved. */
@@ -741,9 +741,9 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
         if (item == from) was = null
     }
 
-    /** The list has laid [shown] out: from here on it stands where a finger scrolls it. */
+    /** The frame after [shown] was composed, so after its layout: from here on the list stands where a finger scrolls it. */
     fun laid(shown: List<QueueItem>?) {
-        if (order === shown) was = null
+        if (order == shown) was = null
     }
 
     /**
@@ -814,7 +814,7 @@ fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
 /**
  * A queue row's handle (fx15), a 48 dp target at the row's start that TalkBack calls "Move [title]": dragged any way, it
  * lifts the song of [uid] at once with a tick and moves it through [reorder] within the [places] of [queue] it may take
- * (read as the queue is at each move), [row] px its height and the gap to the next; let go, it is moved ([move], from and
+ * (read as the queue is at each move), [row] px its height and any gap to the next; let go, it is moved ([move], from and
  * to) in the queue as it is then ([now], [player]'s by default).
  */
 @Composable

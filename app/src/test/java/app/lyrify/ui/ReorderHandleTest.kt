@@ -500,9 +500,10 @@ class ReorderHandleTest {
     /**
      * [title]'s handle dragged to the window's [bottom] edge (else its top), held there [ms], then [back] at the other edge
      * as long, then let go; [meanwhile] once it is there. In each frame its middle is in the list's room, unless [other]
-     * songs have come in its place by the end.
+     * songs have come in its place by the end; held there still, it stays by the edge. Not so in the [camp]'s: its order is
+     * laid out a frame after the ride's step, and the row shows a place off for that frame.
      */
-    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 8_000, back: Boolean = false, tremble: Float = 0f, other: Boolean = false, meanwhile: () -> Unit = {}) {
+    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 8_000, back: Boolean = false, tremble: Float = 0f, other: Boolean = false, camp: Boolean = false, meanwhile: () -> Unit = {}) {
         // The Camp queue's sheet is a window of its own: the window is the tallest root, the handle in it. The finger is
         // on the handle's root, so it goes on should the list drop the row.
         val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
@@ -516,6 +517,7 @@ class ReorderHandleTest {
         val dy = (if (bottom) window.bottom + over else window.top - over) - from.y
         val held = mutableListOf<Float>()
         val buttons = mutableListOf<Float>()
+        var rode = listOf<Float>()
         fun look() {
             // None once the list has dropped the row: the order says so.
             compose.onAllNodes(hasContentDescription(sharedWords("queue_move", title))).fetchSemanticsNodes().firstOrNull()?.let { held += it.positionInRoot.y + it.size.height * (1 + LIFT_SCALE) / 2 }
@@ -534,7 +536,9 @@ class ReorderHandleTest {
             root.performTouchInput { down(from) }
             move(dy)
             step(meanwhile)
+            val there = held.size
             hold()
+            rode = held.drop(there)
             if (back) {
                 move((window.height + over * 2) * if (bottom) -1 else 1)
                 hold()
@@ -549,7 +553,13 @@ class ReorderHandleTest {
         // The held row's middle never goes past the list's room: at the top its start, or the foot of a queue page's pinned
         // buttons; at the foot where the last song ends, the end padding under it. A row lifted in that padding stays there.
         val room = list().fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
-        if (bottom == back) maxOf(room.start, buttons.minOrNull() ?: 0f).let { top -> assertTrue("$top: ${held.min()}", held.min() >= top - 1) }
+        val top = maxOf(room.start, buttons.minOrNull() ?: 0f)
+        if (bottom == back) assertTrue("$top: ${held.min()}", held.min() >= top - 1)
+        if (!camp && tremble == 0f) {
+            // The list's end padding is under the foot; a queue page's header ends a little under its buttons.
+            val foot = room.endInclusive - 48 * compose.density.density
+            if (bottom) assertTrue("$foot: ${rode.min()}", rode.min() >= foot - 3) else assertTrue("$top: ${rode.max()}", rode.max() <= top + 40)
+        }
         if (bottom) compose.onAllNodes(hasContentDescription(sharedWords("queue_move", ""), substring = true)).fetchSemanticsNodes().maxOfOrNull { row -> row.parent!!.let { it.positionInRoot.y + it.size.height } }?.let { foot ->
             assertTrue("$foot: ${held.max()}", held.max() <= maxOf(foot, from.y) + 3)
         }
@@ -560,8 +570,9 @@ class ReorderHandleTest {
     /** Where the [list] stands. */
     private fun stands() = list().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
 
-    /** The finger lifts, the clock held: from the first layout after it on, as the song settles, the list stands. */
+    /** The finger lifts, the clock held: the list stands where it was, from the lift's own frame on, as the song settles. */
     private fun liftedAndStands(said: String) {
+        val before = stands()
         compose.onRoot().performTouchInput { up() }
         val seen = (1..25).map {
             step {}
@@ -569,8 +580,8 @@ class ReorderHandleTest {
         }
         compose.mainClock.autoAdvance = true
         settle()
-        assertEquals("$said: $seen", setOf(seen.first()), seen.toSet())
-        assertEquals(said, seen.first(), stands())
+        assertEquals("$said, $before: $seen", setOf(before), seen.toSet())
+        assertEquals(said, before, stands())
     }
 
     /**
@@ -676,12 +687,16 @@ class ReorderHandleTest {
         }
     }
 
-    @Test(timeout = TIMEOUT_MS)
-    fun aQueueSongRidesDownPastAutoplaysCardAndBackInAShortSheet() {
-        // As on a phone on its side: the list shows two or three rows, less than the card and a row.
-        val book = autoplayQueue(SHORT_SHEET)
+    // As on a phone on its side: the list shows two or three rows, less than the card and a row.
+    @Test(timeout = TIMEOUT_MS) fun aQueueSongRidesDownPastAutoplaysCardAndBackInAShortSheet() = pastTheCard(SHORT_SHEET, 2, 7, 13, 19)
+
+    // A row and a half: the held row's own place leaves the list as it passes the card. From other places the ride stops there.
+    @Test(timeout = TIMEOUT_MS) fun aQueueSongRidesDownPastAutoplaysCardAndBackInAShorterSheet() = pastTheCard(SHORT_SHEET - 40.dp, 2, 7, 13)
+
+    private fun pastTheCard(height: Dp, vararg songs: Int) {
+        val book = autoplayQueue(height)
         val before = uids()
-        for (moss in listOf(2, 7, 13, 19)) for (back in listOf(false, true)) {
+        for (moss in songs) for (back in listOf(false, true)) {
             compose.runOnUiThread { PlayerGraph.core(compose.activity).change { book } }
             settle()
             scrollTo("Lantern Moss $moss.mp3")
@@ -735,7 +750,8 @@ class ReorderHandleTest {
             compose.runOnUiThread { core.change { book } }
             settle()
             first(item, hidden)
-            dragInHand(title, 0.9f)
+            // With the card the first in sight the list keeps its place, and the song passed slides up over both.
+            dragInHand(title, 0.9f, passed = "Lantern Moss 1.mp3".takeIf { item == 1 })
             assertTrue("$item, $hidden", uids().indexOf(moved) > 0)
         }
         // And on to the end, in the short sheet from its foot.
@@ -746,8 +762,9 @@ class ReorderHandleTest {
         assertEquals(before - moved + moved, uids())
     }
 
-    /** [title] taken [rows] rows down (up under 0) in three moves ([atOnce]: in one frame) and held a moment: in each frame it is under the finger. */
-    private fun dragInHand(title: String, rows: Float, atOnce: Boolean = false) {
+    /** [title] taken [rows] rows down (up under 0) in three moves ([atOnce]: in one frame) and held a moment: in each frame it is under the finger. [passed] is seen on its way up. */
+    private fun dragInHand(title: String, rows: Float, atOnce: Boolean = false, passed: String? = null) {
+        val slid = mutableListOf<Float>()
         val from = handle(title).fetchSemanticsNode().boundsInRoot.center
         val top = handle(title).fetchSemanticsNode().positionInRoot.y
         val dy = with(compose.density) { QUEUE_ROW.toPx() } * rows
@@ -757,17 +774,20 @@ class ReorderHandleTest {
             down(from)
             slop = viewConfiguration.touchSlop * sign(rows)
         }
-        val off = (1..8).map { at ->
+        val off = (1..if (passed == null) 8 else 20).map { at ->
             step {
                 if (atOnce && at == 1) compose.onRoot().performTouchInput { repeat(3) { moveBy(Offset(0f, dy / 3), delayMillis = 0) } }
                 if (!atOnce && at <= 3) compose.onRoot().performTouchInput { moveBy(Offset(0f, dy / 3)) }
             }
+            // None once it is out of sight.
+            if (passed != null) compose.onAllNodes(hasContentDescription(sharedWords("queue_move", passed))).fetchSemanticsNodes().firstOrNull()?.let { slid += it.positionInRoot.y }
             handle(title).fetchSemanticsNode().positionInRoot.y - (top + (if (atOnce) dy else dy * minOf(at, 3) / 3) - slop)
         }
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         settle()
         assertTrue("$title, $rows: $off", off.all { abs(it) < 20 })
+        if (passed != null) assertTrue("$passed: $slid", slid.zipWithNext().count { (one, next) -> next < one - 5 } > 5 && slid.zipWithNext().all { (one, next) -> one - next < 60 })
     }
 
     /** 20 of the queue's own songs, then 30 of Autoplay's, in the Queue sheet ([height] tall): the queues, to put back. */
@@ -955,16 +975,24 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun theListStandsAsASongLetGoMidRideSettles() {
         queue(300, page = false)
-        val title = "Lantern Moss 200.mp3"
-        // From several lengths of ride, so that the last step of some passes a song, or two.
-        for (frames in 40..49) {
-            scrollTo(title)
+        val core = PlayerGraph.core(compose.activity)
+        val book = core.book.value
+        // Up from the top and down from the foot, several lengths of ride: the last step of some passes a song, or two.
+        for ((title, toward) in listOf("Lantern Moss 200.mp3" to -1f, "Lantern Moss 212.mp3" to 1f)) for (frames in 40..49) {
+            compose.runOnUiThread { core.change { book } }
+            settle()
+            list().performScrollToIndex(200)
+            settle()
+            val stood = stands()
             val from = handle(title).fetchSemanticsNode().boundsInRoot.center
             compose.mainClock.autoAdvance = false
             compose.onRoot().performTouchInput { down(from) }
-            repeat(6) { step { compose.onRoot().performTouchInput { moveBy(Offset(0f, -viewConfiguration.touchSlop / 2)) } } }
+            repeat(6) { step { compose.onRoot().performTouchInput { moveBy(Offset(0f, toward * viewConfiguration.touchSlop / 2)) } } }
             repeat(frames) { step {} }
-            liftedAndStands("$frames frames")
+            // The ride has it 20 songs on or more: each counts 500 there.
+            val rode = (stands() - stood) * toward
+            assertTrue("$title, $frames frames: $rode", rode > 10_000f)
+            liftedAndStands("$title, $frames frames")
         }
     }
 
@@ -1066,9 +1094,9 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
         campQueue(host = true, count = 60)
-        holdAtEdge("Lantern Moss 2", bottom = true)
+        holdAtEdge("Lantern Moss 2", bottom = true, camp = true)
         assertEquals((1L..60L) - 2L + 2L, ids())
-        holdAtEdge("Lantern Moss 2", bottom = false)
+        holdAtEdge("Lantern Moss 2", bottom = false, camp = true)
         assertEquals((1L..60L).toList(), ids())
     }
 
