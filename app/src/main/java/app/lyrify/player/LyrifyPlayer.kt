@@ -320,6 +320,8 @@ class LyrifyPlayer(
         kept?.takeIf { maxOf(it.items.size, items.size) > SESSION_QUEUE_MAX && (it.items !== items || it.from != from) }?.let { last ->
             if (shownOf(last.items, last.from).map { it.mediaId } != shownOf(items, from).map { it.mediaId }) movedAt = SystemClock.elapsedRealtime()
         }
+        // The same song at another place (Shuffle, a song before it gone): Media3 hands the phone the songs, not which plays.
+        if (kept != null && currentMediaItem?.mediaId == items[current].mediaId && currentMediaItemIndex != placeShown(current, from)) discontinuity = discontinuity ?: Player.DISCONTINUITY_REASON_INTERNAL
         discontinuity?.let { reason -> state.setPositionDiscontinuity(reason, engine.positionMs) }
         discontinuity = null
         val timeline = kept?.takeIf { it.items === items && it.from == from && it.decodedAt == decodedAt }?.timeline

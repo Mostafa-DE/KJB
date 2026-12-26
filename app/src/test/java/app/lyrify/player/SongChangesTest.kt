@@ -323,7 +323,24 @@ class SongChangesTest {
 
         tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) }
         assertEquals("Shuffle off", listOf(200, "Paper Lantern 4950", "Paper Lantern 5149"), onPhone())
+        assertEquals("the song marked after Shuffle off", "Paper Lantern 5000", marked())
         assertEquals("queues handed over by both", 2, Sent.queues)
+    }
+
+    @Test
+    fun `songs taken out, put in and moved before the one playing leave that one marked on the phone`() {
+        queued(40)
+        playAt(9)
+        settled()
+        val queue = core.book.value.currentId!!
+        core.change { it.removeUids(queue, setOf(it.current!!.items[2].uid)) }
+        pass(500)
+        assertEquals("a song before it gone", "Paper Lantern 10", marked())
+        core.change { it.move(queue, 20, 0) }
+        pass(500)
+        assertEquals("a song moved before it", "Paper Lantern 10", marked())
+        assertEquals("queues handed over", 2, Sent.queues)
+        assertEquals("the song playing did not change", 0, Sent.metadata.size)
     }
 
     @Test
