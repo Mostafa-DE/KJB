@@ -1,6 +1,9 @@
 # Sourced after boot.sh: the phone's songs, KJB filled, its files copied and read. Without the taps, which check 3 brings.
 here="$(cd "$(dirname "$0")" && pwd)/update"
 T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emulated/0
+# Below Android 13 old.apk is not 4.6.0 as it was released (build.sh): every line that names it says so.
+was=4.6.0; [ ! -e "$T/real.apk" ] || was="4.6.0 with its manifest mended"
+export WAS="$was"
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
 fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }
@@ -126,13 +129,17 @@ still() {
   fail "KJB's files never still in 10 minutes"
 }
 said() { phone logcat -d -v tag -s KJB:V AndroidRuntime:E | tr -d '\r'; }
+# What KJB died of, if the log just read says so: the exception's first line.
+died() { sed -nE "/Process: $app,/{n;s/^[^:]*: *//p;q}" "$T/said-now.txt"; }
 # Started, till it has listed the phone's songs: a build that lists none would keep everything and prove nothing.
 start() {
+  local why
   phone logcat -c
   one am start -W -n $app/app.lyrify.ui.MainActivity | tee "$T/start.txt"
   ! grep -q '^Error' "$T/start.txt" || fail "KJB did not start"
   for _ in $(seq 120); do
     said > "$T/said-now.txt"
+    why=$(died); [ -z "$why" ] || fail "KJB crashed: $why"
     if grep -q 'library: 7500 songs read' "$T/said-now.txt"; then grep -m1 'library: 7500' "$T/said-now.txt"; return 0; fi
     sleep 5
   done

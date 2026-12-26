@@ -26,6 +26,8 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 SHOWN = 25
+# Which 4.6.0 it is (kjb.sh).
+WAS = os.environ.get("WAS", "4.6.0")
 # Made again from the songs or the plays, or Android's own: they may differ and even go. Printed, never red. The
 # profile installer keeps the time KJB was last installed, which an update changes.
 MADE_AGAIN = ("databases/search.db", "files/for-you.json", "files/weekly-mix.json", "files/similar-artists.json", "no_backup/", "files/profileInstalled", "files/profileinstaller_")
@@ -140,7 +142,7 @@ def kept(old1, old2, new):
     bad += [f"KJB says it lost data or crashed: {name}" for name in list(files(old2)) + list(files(new)) if any(note in name for note in LOST_NOTES)]
     print(f"{len(mine)} values of the user's")
     show("made again, not judged", made_again)
-    show("changed as 4.6.0 changes them when started again", [name for name in changed if name in moving])
+    show(f"changed as {WAS} changes them when started again", [name for name in changed if name in moving])
     show("another because the version rose", [f"{name}: {mine[name]} -> {now[name]}" for name in risen])
     show("allowed", allowed)
     show("only in the new version", [name for name in now if name not in was and not name.startswith(MADE_AGAIN)])
@@ -185,7 +187,7 @@ def same_read(was, now, moving, why, phones_own=()):
 def read(old1, old2, new):
     first, was = reading(old1), reading(old2)
     moving = {name for name in was if name in first and first[name] != was[name]}
-    return same_read(was, reading(new), moving, "changed as 4.6.0 changes them when started again")
+    return same_read(was, reading(new), moving, f"changed as {WAS} changes them when started again")
 
 
 def last_written(folder, found):
