@@ -718,14 +718,13 @@ class NotificationRepost(
     private var left = emptyList<Long>()
 
     /**
-     * Media3 updated the notification: the wait starts, or starts again; without [news] only a wait there is, for the
-     * posts still to come. False when none starts, as for a post of its own: news that came just before it is Media3's
-     * to tell yet.
+     * Media3 updated the notification: the wait starts, or starts again; without [news] only for the posts still to
+     * come. False for a post of its own: news that came just before it is Media3's to tell yet.
      */
     fun posted(news: Boolean = true): Boolean {
-        if (posting || !news && waiting?.isActive != true) return false
-        waiting?.cancel()
+        if (posting) return false
         if (news) left = listOf(quietMs, againMs)
+        waiting?.cancel()
         waiting = scope.launch {
             while (left.isNotEmpty()) {
                 delay(left.first())
