@@ -46,6 +46,7 @@ import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampAsk
 import app.lyrify.huddle.CampClock
 import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampCue
 import app.lyrify.huddle.CampFollower
 import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPlayer
@@ -2415,6 +2416,35 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aMembersPickerSaysItsHostOnAKjbBefore45NeedsAnUpdateForHeartsAndPhrasesTillTheHostUpdates() {
+        val storage = Huddle::class.java.getDeclaredField("storage").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleStorage
+        val before = runBlocking { storage.state.first() }
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL - 1)
+        val line = sharedWords("camp_host_old_social", "Kit")
+        assertEquals("Kit needs a KJB update for hearts and phrases", line)
+        fun host(friend: Friend) {
+            runBlocking { assertTrue(storage.change { it.copy(friends = listOf(friend)) }) }
+            compose.waitForIdleAnyTime()
+        }
+        try {
+            host(kit)
+            player()
+            camp(member)
+            compose.waitUntil(10_000) { compose.onAllNodes(hasContentDescription(sharedWords("camp_react"))).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithContentDescription(sharedWords("camp_react")).performClick()
+            compose.onNodeWithTag(CAMP_PICKER_TAG).assertExists()
+            compose.onNodeWithText(line).assertExists()
+            compose.onNodeWithText(sharedWords("camp_celebrate")).assertDoesNotExist()
+            // The host updates mid-Camp: the player's own campSocial turns the hearts and phrases on.
+            host(kit.copy(level = Messages.SOCIAL_LEVEL))
+            compose.waitUntil(10_000) { compose.onAllNodesWithText(sharedWords("camp_celebrate")).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithText(line).assertDoesNotExist()
+        } finally {
+            runBlocking { storage.change { before } }
+        }
+    }
+
+    @Test
     fun aTouchAnywhereOnThePickerIsThePickersNothingUnderItIsTapped() {
         // rp1 (4.4): the picker opens over the title and the artist, all three rows over the seek bar too. A finger between
         // its round emoji or on its rim is the picker's, never the title's, a link's or the seek bar's under it.
@@ -3371,11 +3401,11 @@ class CampPlayerLayoutTest {
 
     @Test
     fun eachCampMomentSaysSection10sWordsFromItsSendersFaceForItsTimeAndTalkBackHearsJoinsLeavesDedicationsAndTheNewHost() {
-        // 4.5 (design 2.6, 5.2 and 10): you are Wren; your own moments, and one named by no one, are You.
+        // 4.5 (design 2.6, 5.2 and 10): you are Wren; your own moments are You, one by no one nobody's.
         val resources = compose.activity.resources
         val auk = CampFace("Auk", "f-auk", you = false, host = false, away = false)
         val wren = CampFace("Wren", "s-wren", you = true, host = true, away = false)
-        fun note(moment: CampMoment, clean: Boolean = false, social: Boolean = true) = runBlocking { campNote(moment, "s-wren", clean, social, { self -> mapOf("s-auk" to auk, "s-wren" to wren)[self] }, BYE_WORDS.map { getString(it) }) }
+        fun note(moment: CampMoment, clean: Boolean = false, social: Boolean = true, self: String? = "s-wren") = runBlocking { campNote(moment, self, clean, social, { self -> mapOf("s-auk" to auk, "s-wren" to wren)[self] }, BYE_WORDS.map { getString(it) }) }
         assertEquals(CampNote("Auk's in 🤘", auk, 3_400, announce = true, reply = "hello"), note(CampMoment.Joined("camp-1", "s-auk")))
         // Say hi only where its cue goes: a Camp whose host is on 4.4 has no social side.
         assertEquals(CampNote("Auk's in 🤘", auk, 3_400, announce = true), note(CampMoment.Joined("camp-1", "s-auk"), social = false))
@@ -3384,7 +3414,15 @@ class CampPlayerLayoutTest {
         // An unknown code reads as none.
         assertEquals("Auk left", note(CampMoment.Left("camp-1", "s-auk", "later"))?.words)
         assertEquals(CampNote("Auk: Grabbing a drink 🍺", auk, 3_400), note(CampMoment.Break("camp-1", "s-auk")))
-        assertEquals(CampNote("You: Grabbing a drink 🍺", wren, 3_400), note(CampMoment.Break("camp-1", null)))
+        assertEquals(CampNote("You: Grabbing a drink 🍺", wren, 3_400), note(CampMoment.Break("camp-1", "s-wren")))
+        // Your own, made while this phone does not know who it is.
+        assertEquals(CampNote("You: Grabbing a drink 🍺", null, 3_400), note(CampMoment.Break("camp-1", null), self = null))
+        // From one the host lists as no one: a phrase says its words with no face, the rest nothing.
+        assertEquals(CampNote("Turn it up 🔊", null, 3_400), note(CampMoment.Said("camp-1", null, "up")))
+        assertEquals(
+            List(5) { null },
+            listOf(CampMoment.Break("camp-1", null), CampMoment.Back("camp-1", null), CampMoment.Celebrated("camp-1", null, "cheers"), CampMoment.Thanked("camp-1", null, "h-lantern"), CampMoment.Dedicated("camp-1", null, "s-wren", null, "h-lantern")).map { note(it)?.words },
+        )
         assertEquals(CampNote("Auk: Back in the pit 🤘", auk, 3_400), note(CampMoment.Back("camp-1", "s-auk")))
         assertEquals(CampNote("Auk lost connection. KJB brings them back.", auk, 3_400), note(CampMoment.Lost("camp-1", "s-auk")))
         assertEquals(CampNote("Auk is back in sync", auk, 3_400), note(CampMoment.Found("camp-1", "s-auk")))
@@ -3410,6 +3448,7 @@ class CampPlayerLayoutTest {
         assertNull(note(CampMoment.Closed("camp-1", "show")))
         assertNull(note(CampMoment.Said("camp-1", "s-auk", "boo")))
         assertNull(note(CampMoment.Joined("camp-1", "s-moss")))
+        assertNull(note(CampMoment.Said("camp-1", "s-moss", "up")))
         assertEquals("Say hi 🤘", sharedWords("camp_say_hi"))
         assertEquals("❤️ Thanks", sharedWords("camp_thanks"))
     }
@@ -4382,6 +4421,35 @@ class CampPlayerLayoutTest {
             compose.waitForIdle()
             assertEquals(0, bubbles())
             assertEquals(listOf(sharedWords("camp_cue_riff"), sharedWords("camp_dedicates_you", "Auk")), notes.map { it.words })
+        }
+    }
+
+    @Test
+    fun whatAMemberListedAsNoOneSaysIsNeverYoursOnAMembersPhoneNorSaidOnTheHosts() {
+        val camp = HuddleGraph.camp(compose.activity)
+        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.SOCIAL_LEVEL)
+        val auk = Friend("f-auk", "Auk", "o-auk", "i-auk", "ok", "ik", "j-auk", addedAt = 1, self = "s-auk", level = Messages.SOCIAL_LEVEL)
+        fun cues(self: String?, vararg codes: String) = codes.mapIndexed { at, code -> CampCue("$self-$code", code, camp.serverNow()!! - 100 + at, self) }
+        headerReading(flowOf(HuddleState(name = "Wren", self = "s-wren", friends = listOf(kit, auk)))) { notes ->
+            // What the header says up to Auk's phrase, the last of each phone's.
+            fun heard(from: Int): List<Pair<String, String?>> {
+                compose.waitUntil(5_000) { notes.drop(from).lastOrNull()?.words == sharedWords("camp_cue_solo") }
+                return notes.drop(from).map { it.words to it.face?.name }
+            }
+            // Wren in Kit's Camp, whose host is on 4.6.0 and passes on what names no one.
+            camp(member)
+            runBlocking { camp.received(kit, state.copy(seq = 2, cues = cues(null, "drink", "back", "cheers", "thanks", "riff") + cues("s-auk", "solo").map { it.copy(at = it.at + 50) })) }
+            val asMember = heard(0)
+            // Wren hosts Auk and Kit, whose KJB says it is Wren.
+            camp(hosting)
+            Camp::class.java.getDeclaredField("invited").apply { isAccessible = true }.set(camp, setOf("f-kit", "f-auk"))
+            runBlocking {
+                for (friend in listOf(auk, kit.copy(self = "s-wren"))) camp.received(friend, Message.CampSignal("join-${friend.id}", 0, campId, CampSignalType.JOIN))
+                camp.received(kit.copy(self = "s-wren"), Message.CampReact("r-kit", 0, campId, emptyList(), cues("kit", "drink", "back", "cheers", "thanks", "riff")))
+                camp.received(auk, Message.CampReact("r-auk", 0, campId, emptyList(), cues("auk", "solo")))
+            }
+            val auks = sharedWords("camp_cue_solo") to "Auk"
+            assertEquals("a member's phone, the host's", listOf(sharedWords("camp_cue_riff") to null, auks) to listOf(auks), asMember to heard(asMember.size))
         }
     }
 

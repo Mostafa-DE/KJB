@@ -188,6 +188,7 @@ import app.lyrify.sharedui.camp_host
 import app.lyrify.sharedui.camp_host_controls
 import app.lyrify.sharedui.camp_host_newer
 import app.lyrify.sharedui.camp_host_old
+import app.lyrify.sharedui.camp_host_old_social
 import app.lyrify.sharedui.camp_hosting
 import app.lyrify.sharedui.camp_hosting_you
 import app.lyrify.sharedui.camp_join
@@ -527,22 +528,24 @@ internal fun campAdder(playing: Message.CampState, view: CampView, huddle: Huddl
 }
 
 /**
- * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for someone this phone
- * no longer knows; the bubble shows it unless its tail points at theirs), for [ms]; TalkBack hears it when it should
- * [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
- * gold.
+ * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for one the host lists
+ * as no one, or for you while this phone does not know who it is; the bubble shows it unless its tail points at theirs),
+ * for [ms]; TalkBack hears it when it should [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks).
+ * A [loud] swear line glows red, a [dedication] gold.
  */
 @HiddenFromObjC
 data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
- * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi in a Camp with its
- * [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
- * [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
- * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
- * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
- * phone never knew. A goodbye's line is its words in [byes] ([BYE_WORDS] as read).
+ * their self ([faceOf]); your own moments are You's, those made before this phone knew who it is too, which name no one.
+ * Any other that names no one is from a member the host lists so: a phrase says its words with no face, the rest nothing.
+ * A join offers Say hi in a Camp with its [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and
+ * shows [DEDICATION_YOURS_MS], another [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications
+ * and the new host, never phrases, celebrations, drinks or lost connections. A phrase is in the reader's words
+ * ([cueWords], [clean]). None for the closing line ([CampRainHost]), this phone's own new mic (the Camp says so,
+ * [CampHost]), a code no phone knows, or someone this phone never knew. A goodbye's line is its words in [byes]
+ * ([BYE_WORDS] as read).
  */
 @HiddenFromObjC
 suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, byes: List<String>): CampNote? {
@@ -560,9 +563,10 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
         is CampMoment.Said -> moment.self
         is CampMoment.Closed -> return null
     }
-    val you = who == null || who == self
-    val face = (who ?: self)?.let(faceOf)
-    val name = if (you) getString(Res.string.camp_you) else face?.name ?: return null
+    // Both null: this phone's own, made before it knew who it is.
+    val you = who == self
+    val face = who?.let(faceOf)
+    val name = if (you) getString(Res.string.camp_you) else face?.name ?: if (who == null && moment is CampMoment.Said) "" else return null
     return when (moment) {
         is CampMoment.Joined -> CampNote(getString(Res.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello".takeIf { social })
         is CampMoment.Left -> CampNote(
@@ -1453,7 +1457,8 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
  * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
  * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
- * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
+ * ([onClose]). A member whose host is before 4.5 reads in their place that the host needs a KJB update for them.
+ * The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
@@ -1597,6 +1602,14 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
                     ) { ReactionEmoji(emoji, 0, 26.dp) }
                 }
             }
+        } else if (view.phase != CampPhase.HOSTING) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Text(
+                stringResource(Res.string.camp_host_old_social, view.hostName.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
         }
     }
 }
