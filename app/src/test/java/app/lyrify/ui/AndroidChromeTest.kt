@@ -266,8 +266,8 @@ class AndroidChromeTest {
     fun `the header gives way in order, Insights' word, then Huddle's word, then the Insights chip, and only then a letter of the title`() {
         // Measured from the app's fonts at the largest font (Android 14's 200%) on a 360 dp phone: 328 dp between the
         // header's paddings, Huddle's pill with its word 137 dp; a title is the logo, its gap and the words whole. A pill
-        // with its glyph alone is the chip's 48 dp tap. Insights' pill with its word is not measured yet (no device): 152 dp
-        // at 200% and 102 at 100%, Huddle's 97 at 100%, are estimates from Huddle's; the rule is what is pinned here.
+        // with its glyph alone is the chip's 48 dp tap. Insights' 152 dp at 200% and 102 at
+        // 100%, and Huddle's 97 at 100%, are estimates; ChromeTest draws the pills, the rule is what is pinned here.
         // Before Huddle, Insights keeps the top bar's 4 dp item gap, so its live ring never draws over it: the header gives
         // Insights' widths with that gap in them.
         val line = 328

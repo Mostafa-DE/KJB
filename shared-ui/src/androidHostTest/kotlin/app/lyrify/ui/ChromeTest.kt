@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -1063,7 +1064,7 @@ class ChromeTest {
         compose.waitForIdle()
         assertTrue("both words at the phone's own font on 412 dp", listOf("Insights", "Huddle").all { (chipAt(it)?.width ?: 0f) > word * px })
         val met = mutableSetOf<GiveWay>()
-        for (width in listOf(360.dp, 390.dp, 412.dp)) for (font in listOf(1f, 2f)) for (rtl in listOf(false, true)) for (tab in listOf(DockTab.LIBRARY, DockTab.FAVOURITES, DockTab.INSIGHTS, DockTab.HUDDLE)) {
+        for (width in listOf(320.dp, 360.dp, 390.dp, 412.dp)) for (font in listOf(1f, 2f)) for (rtl in listOf(false, true)) for (tab in listOf(DockTab.LIBRARY, DockTab.FAVOURITES, DockTab.INSIGHTS, DockTab.HUDDLE)) {
             val now = Header(width, tab, font, rtl)
             compose.runOnIdle { shown = now }
             compose.waitForIdle()
@@ -1082,7 +1083,7 @@ class ChromeTest {
             if (insights == null && tab != DockTab.INSIGHTS) assertFalse("$now: the Insights chip gone before Huddle's word", huddleWord)
             if (tab != DockTab.INSIGHTS && tab != DockTab.HUDDLE) met += if (insightsWord) GiveWay.NOTHING else if (huddleWord) GiveWay.INSIGHTS_WORD else if (insights != null) GiveWay.HUDDLE_WORD else GiveWay.INSIGHTS
             // Only then a letter of the title.
-            val title = mutableListOf<TextLayoutResult>().also { heading.config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+            val title = mutableListOf<TextLayoutResult>().also { compose.onNode(hasAnyAncestor(isHeading()) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
             if (insights != null || huddleWord) assertFalse("$now: the title cut while Insights or a word shows", title.isLineEllipsized(0))
             // Reading order, mirrored right to left: the title, the page's button, Insights, Huddle, none over the next, the
             // last at the line's end inside its 12 dp, and Insights clear of Huddle's live ring by 4 dp.

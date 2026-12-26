@@ -431,15 +431,14 @@ class LibraryListsTest {
     }
 
     @Test
-    fun `the length ends the artist's line before the menu, small and on one line, and the artist gives way first so a note fits too (the wiring, read from the source)`() {
+    fun `the length ends the artist's line before the menu, small and on one line (the wiring, read from the source)`() {
         // No Compose renderer on the JVM: the format and the words are the tests above.
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
         // The length and its words as every row shows them (SongLength, lengthWords: LN2).
         assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null }, "))
-        // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
-        // first, a note never.
+        // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves. What gives way first is
+        // measured in LibrarySmoothnessTest.
         val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
-        assertTrue(shrinking.contains("modifier = Modifier.weight(1f, fill = false)"))
         assertTrue(shrinking.contains("if (note != null) Text(stringResource(Res.string.lib_after_dot, note)"))
         assertTrue(shrinking.contains("LyricsIcon(Modifier.padding(start = 6.dp))"))
         assertFalse(row.contains("listOfNotNull(artist, note)"))

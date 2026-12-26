@@ -963,8 +963,8 @@ fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boole
 
 /**
  * The Camp queue (flow 8): shared by everyone ([text] says who controls it), the song playing first with the bars, each
- * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3), then who it is
- * for (4.5). On the host's
+ * with who added it after its artist, on one line, and a heart when it is one of their favourites (v4.3; not on your own
+ * add), then who it is for (4.5). On the host's
  * Camp queue each row is a queue's row (v4.3): the next songs start with their [handle], which moves a song through
  * [reorder] under the song playing (TalkBack's Move up and Move down, [onMove]), a tap plays it now ([onPlay], by its place in [rows])
  * and the X takes it out ([onOut]), the song playing's too (tl3), each on its own song whatever order a drag shows; the
