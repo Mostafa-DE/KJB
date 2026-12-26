@@ -162,8 +162,9 @@ gets covers from the Cover Art Archive and archive.org.
   them.
 - KJB uses Google's Firebase to wake your phone when a friend sends you something. Google sees that a wake-up came,
   never from whom, or what your friend sent. On Android the wake-up is empty, and KJB then fetches what came from its
-  own server, locked. On iPhone Apple's push service delivers it, it always says the same, and KJB fetches what came
-  once you open it. Without Google Play services there are no wake-ups; KJB gets what came when you open it.
+  own server, locked. On iPhone Apple's push service delivers it, it always says the same, and your phone then
+  fetches what came itself, so the notification can say who sent what. Without Google Play services there are no
+  wake-ups; KJB gets what came when you open it.
 - Your friends' KJB knows your phone's Firebase address, locked, and gets a new one when a friend leaves. The server
   passes it to Google to wake your phone and never stores it; it keeps only a fingerprint of it in memory until it next
   restarts, to count wake-ups. To give your phone that address, Google is told which version of KJB you have and, on
