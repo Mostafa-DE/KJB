@@ -1942,11 +1942,15 @@ class Camp(
      * A member's songs added, in their order, once each song and dedication, none of its host's states has had yet (waiting on their file, or on one
      * before them): they go again to a new host, which the old one's wait never reaches (cf2). Each with when it went, or
      * when this phone's upload of its file last went on: one none has had for [UNPLACED_MS] since is let go ([letGo]), said not added.
-     * Its [CampSong.by] is this phone's self when the host's list named it as the song went, null when it did not.
+     * Its [CampSong.by] is this phone's self when the host's list named it as the song went, null from the first host whose
+     * list did not.
      */
     private val unplaced = ArrayList<Pair<CampSong, Long>>()
 
-    /** A member's songs let go from [unplaced]: waited on no more, they still go again to a new host till a state has one (cf2). */
+    /**
+     * A member's songs let go from [unplaced], each with its [CampSong.by] as there: waited on no more, they still go again
+     * to a new host till a state has one (cf2).
+     */
     private val letGo = ArrayList<CampSong>()
 
 
@@ -3077,7 +3081,7 @@ class Camp(
         val added = adding.mapNotNull { song -> player.campSong(song)?.let { song to it.copy(dedication = dedicated) } }.distinctBy { it.second.hash }
         if (added.isEmpty()) return false
         if (serverNow()?.let { campPlace(state, it) == null } == true) player.asked()
-        val named = huddle.self.takeIf { self -> _view.value.state?.members.orEmpty().any { it.self == self } }
+        val named = huddle.self.takeIf { self -> state.members.any { it.self == self } }
         val songs = added.map { it.second.copy(by = named) }
         // Waiting from before it goes: the host's state with them may come before its answer.
         val going = songs.map { it to nowMs() }
@@ -3093,8 +3097,8 @@ class Camp(
             unplaced += going
         }
         val sent = sendAdd(v.hostId ?: return false, v.campId, songs)
-        // These very songs, however restamped or let go meanwhile; the same song added again on its way stays. The rows
-        // they replaced wait again.
+        // These very songs, let go meanwhile or not (one a new host's list did not name is a copy by then, and stays); the
+        // same song added again on its way stays. The rows they replaced wait again.
         if (!sent) lock.withLock {
             unplaced.removeAll { (song, _) -> songs.any { it === song } }
             letGo.removeAll { song -> songs.any { it === song } }
@@ -3705,9 +3709,10 @@ class Camp(
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
             // A dedication its host added plain (design 2.3) shows as the song by this member, or as another's dedication of it
             // that the add moved, in its next songs, or as the song by this member playing once newly placed (a Camp that ran
-            // out plays it at once, a new entry even of the song it ended on). A song by no one is this member's only when the
-            // list did not name them as theirs went: the host keeps who added it from then. Not on a new host's first state,
-            // from before the dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
+            // out plays it at once, a new entry even of the song it ended on). A song by no one is this member's only when a
+            // host's list did not name them as theirs went to it: who added a song stays as it was then, at a new host too. Not
+            // on a new host's first state, from before the dedication went to it, nor a song playing or queued before, maybe an
+            // earlier add of theirs.
             val old = v.real ?: v.state
             val newlyPlaying = state.hash?.takeIf { hash ->
                 old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
@@ -3722,15 +3727,14 @@ class Camp(
                 // A host keeps one dedication of a member's at a time (design 2.3): the newest, the one this member means, goes
                 // on, the others plain, as the new host would place them. Each still waited on has its time again with it.
                 val newest = unplaced.lastOrNull { it.first.dedication != null }?.first ?: letGo.lastOrNull { it.dedication != null }
-                val named = own.takeIf { state.members.any { it.self == own } }
-                // One row a song: another of the newest's song would be a second entry when both wait for its file. Each goes
-                // as this host's list names this phone; one that stays the same stays the very one [add] finds again.
+                // One row a song: another of the newest's song would be a second entry when both wait for its file. Each is by
+                // no one from the first host whose list does not name this phone, never back: the old host may have added it so.
                 fun kept(song: CampSong) = when {
                     song === newest -> song
                     song.hash == newest?.hash -> null
                     song.dedication == null -> song
                     else -> song.copy(dedication = null)
-                }?.let { if (it.by == named) it else it.copy(by = named) }
+                }?.let { if (it.by == null || state.members.any { member -> member.self == own }) it else it.copy(by = null) }
                 val waiting = unplaced.mapNotNull { (song, _) -> kept(song)?.let { it to nowMs() } }.distinctBy { it.first.hash to it.first.dedication }
                 val stillGone = letGo.mapNotNull(::kept).distinctBy { it.hash to it.dedication }.filter { song -> waiting.none { it.first.hash == song.hash && it.first.dedication == song.dedication } }
                 unplaced.clear()

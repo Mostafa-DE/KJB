@@ -7464,20 +7464,22 @@ class CampTest {
     }
 
     @Test
-    fun `a member's dedicated song still waiting is placed by no one at a new host whose list does not name them`() = runTest {
-        val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true))
-        val kit = net["kit"]
-        kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
-        assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-auk", "for you")))
-        wait(1_000)
-        // Handed to Kit straight: a member who takes over lists no one without a self.
-        val listed = kit.view.state!!
-        val first = listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = null) else it })
-        val rook = net.friend("kit", "rook")
-        kit.camp.received(rook, first)
-        kit.camp.received(rook, first.copy(seq = first.seq + 1, next = listOf(CampSong(tin, "h-tin")) + first.next))
-        assertEquals("f-rook", kit.view.hostId)
-        assertTrue(kit.camp.add(listOf(copperMoon), CampDedication("s-auk", "and this")), "Kit may dedicate again, the first one placed")
+    fun `a named member's dedicated song still waiting is placed by no one at a new host only where its list does not name them`() = runTest {
+        for (listedAs in listOf("s-kit", null)) {
+            val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true))
+            val kit = net["kit"]
+            kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"), copperMoon.path to CampSong(bell, "h-copper"))
+            assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-auk", "for you")))
+            wait(1_000)
+            // Handed to Kit straight: a member who takes over lists no one without a self.
+            val listed = kit.view.state!!
+            val first = listed.copy(seq = listed.seq + 10, members = listed.members.map { if (it.name == "kit") it.copy(self = listedAs) else it })
+            val rook = net.friend("kit", "rook")
+            kit.camp.received(rook, first)
+            kit.camp.received(rook, first.copy(seq = first.seq + 1, next = listOf(CampSong(tin, "h-tin")) + first.next))
+            assertEquals("f-rook", kit.view.hostId)
+            assertEquals(listedAs == null, kit.camp.add(listOf(copperMoon), CampDedication("s-auk", "and this")), "Kit may dedicate again, the first one placed: listed as $listedAs")
+        }
     }
 
     @Test
