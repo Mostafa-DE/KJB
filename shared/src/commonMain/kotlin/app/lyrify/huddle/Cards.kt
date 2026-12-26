@@ -1344,7 +1344,7 @@ fun cardMatchers(
 
 /** The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played ([cardPaths]). */
 fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> =
-    emptyList()
+    cards.filter { path in cardPaths(it, incoming, matcher) }.map { it.id }
 
 /**
  * The ids of [cards] that the counted plays of the play [log] played after each card came: those Huddle missed while it did
@@ -1353,7 +1353,6 @@ fun playedCards(path: String, cards: List<Received>, incoming: Map<String, Incom
  * card, or when the log cannot be read.
  */
 suspend fun playedCards(log: PlayLogStore, read: Long?, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): Pair<List<String>, Long>? {
-    if (cards.size >= 0) return null
     val from = cards.minOfOrNull { it.at } ?: return null
     // The last write before the plays: one written while they are read is read again at the next pass, never missed.
     val last = log.writes() ?: return null
