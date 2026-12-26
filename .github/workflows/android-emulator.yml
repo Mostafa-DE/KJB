@@ -1,0 +1,61 @@
+# KJB dev's device tests on an emulator: a proof pushed by hand, no part of any landing.
+# No secret, no environment, no cache, no artifact, and Google's own sdkmanager alone: what the steps print is the result.
+name: Android emulator
+
+on:
+  push:
+    branches: ['proof/emulator-*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Whether each Android of the release's checks starts here with no network, and runs KJB's arm64 code.
+  images:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [30, 33, 36]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Emulator and image
+        run: .github/emulator/install.sh ${{ matrix.api }}
+      - name: Started offline
+        run: .github/emulator/offline.sh .github/emulator/probe.sh
+
+  # The device tests' runner stops an installed KJB dev that names a server, and lets the plain one run.
+  guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: KJB dev with a named host, then plain
+        run: |
+          build() { ./gradlew --init-script .github/gradle/central-mirror.init.gradle.kts "$@"; }
+          hosts() { grep HUDDLE_ app/build/generated/source/buildConfig/debug/app/lyrify/BuildConfig.java; }
+          build -PhuddleHost=named.invalid :app:assembleDebug
+          hosts
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/named.apk"
+          build :app:assembleDebug :app:assembleDebugAndroidTest
+          hosts
+          [ "$(hosts | grep -c '"huddle.invalid"')" = 2 ]
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/plain.apk"
+          cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/test.apk"
+      - name: Emulator and image
+        run: .github/emulator/install.sh 30
+      - name: Named stops, plain runs
+        run: .github/emulator/offline.sh .github/emulator/guard.sh
