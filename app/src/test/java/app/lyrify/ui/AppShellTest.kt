@@ -864,7 +864,6 @@ class AppShellTest {
     @Config(sdk = [30], shadows = [RefusesNetworkCallback::class])
     fun aNetworkCallbackThePhoneRefusesIsAskedForAgainEachMinuteTillItIsTakenAndTellsTheSocket() = withRefusedNetworkCallback(times = 2) {
         val main = Shadows.shadowOf(Looper.getMainLooper())
-        assertEquals("refused as KJB opened, one more to come", 1, RefusesNetworkCallback.refusals)
         main.idleFor(Duration.ofSeconds(59))
         assertEquals("not before its minute", 1, RefusesNetworkCallback.refusals)
         main.idleFor(Duration.ofSeconds(1))
@@ -906,7 +905,9 @@ class AppShellTest {
         val before = made.map { it.get(HuddleGraph) }
         made.forEach { it.set(HuddleGraph, null) }
         try {
-            runBlocking { Lyrify.background.launch { HuddleGraph.huddle(compose.activity.applicationContext) }.join() }
+            val app = compose.activity.application
+            runBlocking { Lyrify.background.launch { HuddleGraph.huddle(app) }.join() }
+            assertEquals("refused as KJB opened", times - 1, RefusesNetworkCallback.refusals)
             block()
         } finally {
             made.zip(before).forEach { (field, value) -> field.set(HuddleGraph, value) }
