@@ -4,11 +4,16 @@ T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emul
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
 fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }
+# Whether the phone was awake, and which window had the focus. Printed for the reader, never judged.
+screen() {
+  { one dumpsys power; one dumpsys window; } 2>&1 | grep -oE 'mWakefulness=[A-Za-z]+|mCurrentFocus=.*|mFocusedApp=.*' | sort -u | cut -c1-200 | sed 's/^/screen: /' || true
+}
 # However it ends early: the step, the command, and the last KJB and Android said. All of it is made up.
 stopped() {
   local code=$?
   if [ "$code" != 0 ]; then
     [ -n "$said_why" ] || echo "RED at \"$now_at\": exit $code of $last, its own words above"
+    screen
     echo "-- KJB's and Android's last words"
     phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
     echo "-- the emulator"; tail -5 "$T/emulator.log" || true
@@ -136,6 +141,7 @@ start() {
 }
 # leave <name>: sent to the back, closed once still; its files and log kept.
 leave() {
+  screen
   phone shell input keyevent KEYCODE_HOME
   still
   [ -n "$(one pidof $app || true)" ] || fail "KJB is gone"
