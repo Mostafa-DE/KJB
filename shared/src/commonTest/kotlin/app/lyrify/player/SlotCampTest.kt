@@ -23,6 +23,7 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
