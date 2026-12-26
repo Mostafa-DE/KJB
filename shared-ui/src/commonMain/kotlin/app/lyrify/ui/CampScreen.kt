@@ -188,6 +188,7 @@ import app.lyrify.sharedui.camp_host
 import app.lyrify.sharedui.camp_host_controls
 import app.lyrify.sharedui.camp_host_newer
 import app.lyrify.sharedui.camp_host_old
+import app.lyrify.sharedui.camp_host_old_social
 import app.lyrify.sharedui.camp_hosting
 import app.lyrify.sharedui.camp_hosting_you
 import app.lyrify.sharedui.camp_join
@@ -1453,7 +1454,8 @@ fun CampPickerLayer(view: CampView, social: Boolean, open: Boolean, onOpen: (Boo
  * row that scrolls across: the six lines, the swear lines or with Clean words on their clean twins ([cueWords]), Skip? for
  * a member (one a song as the Camp plays it, greyed once asked until another plays; one that does not reach the host says
  * so and stays), then Celebrate with 🍻 and 🤘; a tap sends its cue and closes it
- * ([onClose]). The player hangs it from the title row ([CampPickerLayer]);
+ * ([onClose]). A member whose host is before 4.5 reads in their place that the host needs a KJB update for them.
+ * The player hangs it from the title row ([CampPickerLayer]);
  * rows that do not fit scroll inside it. A touch anywhere on it is its own, between its round emoji too, never what is
  * under it. Each emoji holds still on its Noto art's first frame and plays it once a tap ([ReactionEmoji]); TalkBack
  * reads each button by name. Composed for the whole Camp and shown while [open], so the settings and the Huddle are as a
@@ -1597,6 +1599,14 @@ fun CampReactionPicker(view: CampView, social: Boolean, open: Boolean, more: Boo
                     ) { ReactionEmoji(emoji, 0, 26.dp) }
                 }
             }
+        } else if (view.phase != CampPhase.HOSTING) {
+            HorizontalDivider(color = BrandLilac.copy(alpha = 0.1f))
+            Text(
+                stringResource(Res.string.camp_host_old_social, view.hostName.orEmpty()),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            )
         }
     }
 }

@@ -7207,9 +7207,13 @@ class CampTest {
             it.change("kit") { huddle -> huddle.copy(self = "s-wren") }
         })
         assertTrue(net["kit"].camp.react("❤️"))
+        assertTrue(net["kit"].camp.cue("riff"))
         wait(1_500)
         assertEquals(listOf("s-auk", null), net["auk"].view.state!!.members.sortedBy { it.name }.map { it.self })
-        for (name in listOf("wren", "auk")) assertEquals(listOf(null to "❤️"), net[name].shown.map { it.self to it.emoji }, name)
+        for (name in listOf("wren", "auk")) {
+            assertEquals(listOf(null to "❤️"), net[name].shown.map { it.self to it.emoji }, name)
+            assertEquals(listOf(CampMoment.Said(camp(net), null, "riff")), net.moments<CampMoment.Said>(name), name)
+        }
     }
 
     @Test

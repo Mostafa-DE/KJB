@@ -197,6 +197,7 @@ import app.lyrify.sharedui.camp_let_in
 import app.lyrify.sharedui.camp_listening
 import app.lyrify.sharedui.camp_lost
 import app.lyrify.sharedui.camp_member_controls
+import app.lyrify.sharedui.camp_member_old_social
 import app.lyrify.sharedui.camp_members
 import app.lyrify.sharedui.camp_members_add
 import app.lyrify.sharedui.camp_members_add_text
@@ -1204,8 +1205,8 @@ private fun CampLineChips(codes: List<String>, words: List<StringResource>, none
  * On the host's phone ([onControl]), while only the host controls, a member has Let them control, or Take back; and
  * below them all, Invite a friend ([onInvite], cj1). In place of where they are, one grabbing a drink or lost connection
  * (4.5); a member's own row in a Camp with its social side toggles their drink ([onDrink]), and another's offers Add
- * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2). Names wrap, never cut; TalkBack reads each row
- * as one, its buttons apart.
+ * friend, Requested or Accept by its [CampFace.meet] ([onAddFriend], F2); one on a KJB before 4.5 needs an update for
+ * hearts and phrases ([CampFace.oldSocial]). Names wrap, never cut; TalkBack reads each row as one, its buttons apart.
  */
 @Composable
 fun CampMembersSheet(faces: List<CampFace>, getting: Boolean?, onControl: ((CampFace, Boolean) -> Unit)? = null, onInvite: (() -> Unit)? = null, onDrink: ((Boolean) -> Unit)? = null, onAddFriend: ((CampFace) -> Unit)? = null, onDismiss: () -> Unit) {
@@ -1233,6 +1234,7 @@ fun CampMembersSheet(faces: List<CampFace>, getting: Boolean?, onControl: ((Camp
                                 else -> Res.string.camp_listening
                             }?.let { stringResource(it) },
                             stringResource(Res.string.camp_member_controls).takeIf { face.controls },
+                            stringResource(Res.string.camp_member_old_social).takeIf { face.oldSocial },
                         ).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
