@@ -469,7 +469,7 @@ fun FolderPage(ui: LibraryUi, library: Library, path: String) {
     val reduced = LocalReducedMotion.current
     // The strip goes by the folder's own songs, the rows under its subfolders; by the subfolders when it has no songs of its
     // own.
-    SongListFrame(ui, songs, source, loaded = sorted != null, index = if (folder.songs.isEmpty()) rememberListIndex(folder.rows) { IndexKey.Name(it.names.first()) } else rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, source, loaded = sorted != null, index = if (folder.songs.isEmpty()) rememberListIndex(folder.rows, rowKey = { it.folder.path }) { IndexKey.Name(it.names.first()) } else rememberSongIndex(own, sort.key, ui.settings.library), topBar = { under, backdrop ->
         CollectionTopBar(folder.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.FOLDER, path), alwaysTitle = true) {
             // Audiobooks: Mark as book and Not a book for the folder's own files ([BookFolderRow]), above Hide folder.
             FolderMenu(folder, onHidden = { nav.back() }, more = if (graph.features.books && folder.songs.isNotEmpty()) ({ close -> BookFolderRow(folder, library, close) }) else null)
