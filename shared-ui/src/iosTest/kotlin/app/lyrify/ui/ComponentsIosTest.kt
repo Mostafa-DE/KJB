@@ -313,9 +313,9 @@ internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInj
     waitForIdle()
 }
 
-/** A test on the smallest iPhone's screen, 375 by 667 dp: a song's sheet has more than fits it. */
+/** A test on the smallest iPhone's screen, 375 by 667 dp, its text [fontScale] as large: a song's sheet has more than fits it. */
 @OptIn(ExperimentalTestApi::class)
-internal fun onASmallPhone(test: suspend ComposeUiTest.() -> Unit) = runSkikoComposeUiTest(Size(750f, 1334f), Density(2f)) { test() }
+internal fun onASmallPhone(fontScale: Float = 1f, test: suspend ComposeUiTest.() -> Unit) = runSkikoComposeUiTest(Size(750f, 1334f), Density(2f, fontScale)) { test() }
 
 /** What scrolls in a song's sheet and in the player's menu, and in it the head with the song's [title] and a tile. */
 internal val sheetContent = hasScrollAction() and hasAnyDescendant(hasText("Add to…"))

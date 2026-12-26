@@ -965,7 +965,7 @@ class PlayerShellIosTest {
     fun aDragDownFromATileClosesThePlayersMenuAtItsTop() = onASmallPhone { aDragClosesThePlayersMenu(sheetTile) }
 
     @Test
-    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() = onASmallPhone {
+    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() = onASmallPhone(fontScale = 1.5f) {
         openThePlayersMenu()
         scrollsBeforeItCloses()
     }

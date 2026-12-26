@@ -621,7 +621,7 @@ class IosShellTest {
     fun aDragDownFromATileClosesASongsSheetAtItsTop() = onASmallPhone { aDragClosesASongsSheet(sheetTile) }
 
     @Test
-    fun aDragDownScrollsASongsSheetThatIsScrolledDownAndClosesNothing() = onASmallPhone {
+    fun aDragDownScrollsASongsSheetThatIsScrolledDownAndClosesNothing() = onASmallPhone(fontScale = 1.5f) {
         openASongsSheet()
         scrollsBeforeItCloses()
     }
