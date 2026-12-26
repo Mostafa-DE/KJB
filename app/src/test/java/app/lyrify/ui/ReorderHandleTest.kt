@@ -1120,28 +1120,36 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun aCampQueueSongsListStandsWhereAnotherFingerScrollsItThoughTheQueueChanges() {
+    fun aCampQueueSongAtRestStaysOutOfSightWhereAnotherFingerScrollsItsList() {
         campQueue(host = true, count = 60)
         val camp = HuddleGraph.camp(compose.activity)
-        for (at in 0..5) {
-            list().performScrollToIndex(45)
-            settle()
-            var stood = 0f
-            var later = 0f
-            holdAtEdge("Lantern Moss ${50 - at}", bottom = false, ms = 48) {
-                // Mid-ride, the finger still from here on: another one scrolls to the queue's end, and a friend adds a song.
-                repeat(20 + at) { step {} }
-                step { list().performScrollToIndex(ids().lastIndex) }
-                step {}
-                stood = stands()
-                val line = Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(camp) as Timeline
-                runBlocking { camp.putLine(line.copy(entries = line.entries + Timeline.Entry(61L + at, CardSong("Tide Bell $at", "Made-up Band", null, 600_000), "h-${61 + at}"), nextId = 62L + at), emptyMap()) }
-                repeat(5) { step { shadowOf(Looper.getMainLooper()).idle() } }
-                later = stands()
-            }
-            assertTrue("$stood", stood > 10_000f)
-            assertEquals("Lantern Moss ${50 - at}", stood, later)
-        }
+        list().performScrollToIndex(30)
+        settle()
+        val node = handle("Lantern Moss 34").fetchSemanticsNode()
+        val root = compose.onAllNodes(isRoot())[compose.onAllNodes(isRoot()).fetchSemanticsNodes().indexOfFirst { it.root === node.root }]
+        val from = node.boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        root.performTouchInput { down(from) }
+        // Its last move passes the next song; then it rests.
+        repeat(4) { step { root.performTouchInput { moveBy(Offset(0f, CAMP_ROW.toPx() / 4)) } } }
+        repeat(5) { step {} }
+        step { list().performScrollToIndex(ids().lastIndex) }
+        repeat(3) { step {} }
+        val stood = stands()
+        val line = Camp::class.java.getDeclaredField("line").apply { isAccessible = true }.get(camp) as Timeline
+        runBlocking { camp.putLine(line.copy(entries = line.entries + Timeline.Entry(61, CardSong("Tide Bell", "Made-up Band", null, 600_000), "h-61"), nextId = 62), emptyMap()) }
+        repeat(5) { step { shadowOf(Looper.getMainLooper()).idle() } }
+        val added = stands()
+        // The finger that holds it moves again.
+        repeat(5) { step { root.performTouchInput { moveBy(Offset(0f, 2f)) } } }
+        val moved = stands()
+        root.performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertTrue("$stood", stood > 8_000f)
+        assertEquals(listOf(stood, stood), listOf(added, moved))
+        assertEquals((1L..61L) - 34L - 35L, ids() - 34L - 35L)
+        assertTrue(ids().indexOf(34L) > ids().indexOf(35L))
     }
 
     @Test(timeout = TIMEOUT_MS)

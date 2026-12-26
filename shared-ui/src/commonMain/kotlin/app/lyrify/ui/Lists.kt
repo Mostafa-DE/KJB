@@ -26,9 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -43,6 +43,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -655,6 +656,9 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
     /** Its item in the layout an order changed under: while it is still there, the list hasn't laid the new order out. */
     private var was: Int? = null
 
+    /** The first item that order may have changed. */
+    private var top = 0
+
     private var places: (Queue) -> IntRange = { it.items.indices }
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
@@ -706,14 +710,19 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
             }
             card?.let { it + (song?.let { it.size + list.layoutInfo.mainAxisItemSpacing.toFloat() } ?: row) }
         }
-        val place = to + within.first
-        if (place != at) {
+        val into = to + within.first
+        if (into != at) {
             // Autoplay's card goes over the held row, or back under it, as that passes the first Autoplay song.
             val under = if (first == null || autoplay == null) null else rows.indexOfFirst { it.uid == first }.let { if (it < at) it else it - 1 }
-            val card = if (under == null) 0 else (if (place > under) 1 else 0) - (if (at > under) 1 else 0)
+            val card = if (under == null) 0 else (if (into > under) 1 else 0) - (if (at > under) 1 else 0)
+            val moved = rows.toMutableList().apply { add(into, removeAt(at)) }
+            // A held Autoplay song takes the card along past the queue's own songs, from the item over it or to there.
+            val along = !own && moved.indexOfFirst { it.suggested == Suggested.AUTOPLAY } != rows.indexOfFirst { it.suggested == Suggested.AUTOPLAY }
+            val upper = minOf(item, item + into - at + card) - if (along) 1 else 0
+            top = if (was == null) upper else minOf(top, upper)
             was = was ?: item
-            item += place - at + card
-            order = rows.toMutableList().apply { add(place, removeAt(at)) }
+            item += into - at + card
+            order = moved
         }
         offset = left
         place()
@@ -725,12 +734,17 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
      */
     fun place() {
         val from = was ?: return
-        if (list.layoutInfo.visibleItemsInfo.any { it.key == held && it.index != from }) return
-        // The rows over the change (Autoplay's card goes with the row under it) stand: kept by them, the others slide.
-        // With none in view the list is asked for the held row itself.
+        if (held == null) return
+        // With the first row in view at or over the change, that row's place kept moves the held one by just the rows it
+        // passed, and the others slide. Else the list is asked for the held row itself.
         val drawn = drawn
-        if (drawn == null || list.firstVisibleItemIndex < minOf(from, item)) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
+        if (drawn == null || list.firstVisibleItemIndex <= top) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
         if (item == from) was = null
+    }
+
+    /** The list has laid [shown] out: from here on it stands where a finger scrolls it. */
+    fun laid(shown: List<QueueItem>?) {
+        if (order === shown) was = null
     }
 
     /**
@@ -781,7 +795,16 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
  */
 @Composable
 fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
-    if (reorder.order != null) SideEffect { reorder.place() }
+    // Once for each order, as it is composed; by the next frame it is laid out.
+    DisposableEffect(reorder.order) {
+        reorder.place()
+        onDispose {}
+    }
+    LaunchedEffect(reorder.order) {
+        val shown = reorder.order
+        withFrameNanos {}
+        reorder.laid(shown)
+    }
     LaunchedEffect(items, reorder.held) {
         val shown = reorder.order ?: return@LaunchedEffect
         if (reorder.held != null) {
