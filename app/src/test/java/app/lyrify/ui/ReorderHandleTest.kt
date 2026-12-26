@@ -1098,6 +1098,24 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aCampQueueSongDraggedDownAndHeldStillIsMovedAndItsSheetStaysWhereItIs() {
+        campQueue(host = true)
+        fun title() = compose.onNodeWithText(sharedWords("camp_queue_title")).getUnclippedBoundsInRoot().top
+        val rest = title()
+        handle("Lantern Moss 2").performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+            advanceEventTime(300)
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", rest, title())
+        handle("Lantern Moss 2").performTouchInput { up() }
+        settle()
+        assertEquals(rest, title())
+        assertEquals(listOf(1L, 3L, 4L, 2L, 5L, 6L), ids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
         campQueue(host = true, count = 60)
         holdAtEdge("Lantern Moss 2", bottom = true)

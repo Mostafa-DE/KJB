@@ -1791,8 +1791,8 @@ class AppShellTest {
         closesByADrag(closeSheet, songsMore) { Offset(centerX, (handle - 9.dp.toPx()) / 2) }
     }
 
-    /** The open sheet itself pulled [down] px, then [back] up, by a finger that rests for [rest] ms before the lift; its content [scrolled] by so many px before. */
-    private class Pull(val down: Float, val back: Float = 0f, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16)
+    /** The open sheet itself pulled [down] px, then [back] up, by a finger that rests for [rest] ms before the lift; its content [scrolled] by so many px before. By its content, or by the strip around its handle: [strip] dp below the card's top edge, [beside] dp from its middle. */
+    private class Pull(val down: Float, val back: Float = 0f, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16, val strip: Float? = null, val beside: Float = 0f)
 
     /** Which of [pulls] close the open sheet; one that doesn't leaves it where it was. [more] opens it again. */
     private fun closing(more: SemanticsMatcher, pulls: Map<String, Pull>): List<String> {
@@ -1805,7 +1805,10 @@ class AppShellTest {
             compose.waitForIdle()
             assertEquals("$what: scrolled", pull.scrolled, at(), 1f)
             val rest = top()
-            dragDown(closeSheet, pull.scrolled + pull.down + slop, back = pull.back, rest = pull.rest, step = pull.step) { Offset(centerX, height * 0.4f) }
+            dragDown(closeSheet, pull.scrolled + pull.down + slop, back = pull.back, rest = pull.rest, step = pull.step) {
+                // The card begins 9 dp over its handle.
+                Offset(centerX + pull.beside.dp.toPx(), pull.strip?.let { rest + (it - 9).dp.toPx() } ?: (height * 0.4f))
+            }
             compose.mainClock.advanceTimeBy(2_000)
             compose.waitForIdle()
             val open = said(closeSheet)
@@ -1841,6 +1844,47 @@ class AppShellTest {
             "a third left of a scroll, 20 px up, still" to Pull(third, back = 20f, scrolled = 144f),
         )
         assertEquals(emptyList<String>(), closing(more, pulls))
+    }
+
+    private fun closesByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41, strip = 11f),
+            "a third, still for 300 ms" to Pull(third, strip = 11f),
+            "57 dp" to Pull(px(57f), strip = 11f),
+            "the strip's top edge" to Pull(third, strip = 1f),
+            "the strip's bottom edge" to Pull(third, strip = 21f),
+            "beside the handle" to Pull(third, strip = 11f, beside = -100f),
+        )
+        assertEquals(pulls.keys.toList(), closing(more, pulls))
+    }
+
+    private fun staysByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f), strip = 11f),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0, strip = 11f),
+            "a third, 20 px up, still" to Pull(third, back = 20f, strip = 11f),
+        )
+        assertEquals(emptyList<String>(), closing(more, pulls))
+    }
+
+    /** The open sheet's handle: nothing for TalkBack to read or do, its strip 22 dp high, and a tap anywhere on it does nothing. */
+    private fun theHandleOnlyDrags() {
+        val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG), useUnmergedTree = true)
+        assertEquals(listOf(SemanticsProperties.TestTag.name), handle.fetchSemanticsNode().config.map { it.key.name })
+        val bounds = handle.fetchSemanticsNode().boundsInRoot
+        assertEquals("36 x 4 dp", px(36f) to px(4f), bounds.width to bounds.height)
+        assertEquals("to the content", px(13f), compose.onNode(sheetContent).fetchSemanticsNode().positionInRoot.y - bounds.top, 1f)
+        val before = checkNotNull(newestNavigator).state
+        for (strip in listOf(1f, 11f, 21f)) {
+            compose.onNode(closeSheet).performTouchInput { click(Offset(centerX, bounds.top + (strip - 9).dp.toPx())) }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitForIdle()
+            assertTrue("a tap $strip dp down", said(closeSheet))
+            assertEquals(bounds, handle.fetchSemanticsNode().boundsInRoot)
+            assertEquals(before, checkNotNull(newestNavigator).state)
+        }
+        // TalkBack's way to close it.
+        assertNotNull(compose.onNode(closeSheet).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
     }
 
     /** The content of the open sheet, scrolled down, flung to its top by a quick short finger: the sheet stays where it is. */
@@ -1893,6 +1937,36 @@ class AppShellTest {
         openThePlayersMenu()
         staysByPullsThatDoNotCount(playersMore)
         staysByAFlingToItsTop()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        openASongsSheet()
+        closesByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        openThePlayersMenu()
+        closesByItsHandle(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aSongsSheetsHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openASongsSheet()
+        theHandleOnlyDrags()
+        staysByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun thePlayersMenusHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openThePlayersMenu()
+        theHandleOnlyDrags()
+        staysByItsHandle(playersMore)
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */
