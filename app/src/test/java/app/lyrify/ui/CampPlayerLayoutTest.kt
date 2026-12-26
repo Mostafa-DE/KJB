@@ -1412,9 +1412,10 @@ class CampPlayerLayoutTest {
         // Each name still opens its page from TalkBack: by its link in the words, and by its action.
         val node = compose.onNodeWithText(meta()).fetchSemanticsNode()
         assertEquals(listOf("artist", "album"), node.config[SemanticsProperties.Text].single().getLinkAnnotations(0, meta().length).map { (it.item as LinkAnnotation.Clickable).tag })
+        val actions = node.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+        assertEquals("an action for each name", listOf(MARQUEE_ARTIST, "An Album"), actions.map { it.label })
         for ((name, page) in listOf(MARQUEE_ARTIST to Page.Artist(MARQUEE_ARTIST), "An Album" to Page.Album(albumKey(marqueeSong)!!))) {
-            val action = node.config[SemanticsActions.CustomActions].single { it.label == name }
-            compose.runOnIdle { action.action() }
+            compose.runOnIdle { actions.single { it.label == name }.action() }
             compose.runOnIdle { assertEquals(name, page, marqueeNav.state.pages.last()) }
         }
     }

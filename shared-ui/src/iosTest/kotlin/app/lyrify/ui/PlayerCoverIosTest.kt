@@ -152,8 +152,8 @@ class PlayerCoverIosTest {
         showTitle()
         val said = onNodeWithText("Wren · Harbour Glass").fetchSemanticsNode().config
         assertEquals(listOf("Wren · Harbour Glass"), said[SemanticsProperties.Text].map { it.text })
-        val actions = said[SemanticsActions.CustomActions]
-        assertEquals(listOf("Wren", "Harbour Glass"), actions.map { it.label })
+        val actions = said.getOrElse(SemanticsActions.CustomActions) { emptyList() }
+        assertEquals(listOf("Wren", "Harbour Glass"), actions.map { it.label }, "an action for each name")
         runOnIdle { actions.forEach { it.action() } }
         assertEquals(listOf(Page.Artist("Wren"), Page.Album(checkNotNull(albumKey(song)))), nav.state.pages)
     }
