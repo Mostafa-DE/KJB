@@ -1380,8 +1380,7 @@ class IndexStripLayoutTest {
     }
 
     /**
-     * Waits for the thumb to say [says]: its index is worked out off the main thread, after the rows show. The app has that
-     * lag too: right after a page is read the thumb may name another month for a moment, which these waits pass over.
+     * Waits for the thumb to say [says]: its first index is worked out off the main thread, after the rows show.
      */
     private fun awaitThumb(says: String) {
         var said = emptyList<String>()
