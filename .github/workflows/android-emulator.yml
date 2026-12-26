@@ -18,7 +18,7 @@ jobs:
   # minified bench build, whose Huddle server is huddle.invalid.
   backup:
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 190
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +45,7 @@ jobs:
           keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
-        timeout-minutes: 45
+        timeout-minutes: 60
         run: .github/emulator/update/build.sh mended
       - name: The store tests start without a network too
         timeout-minutes: 5

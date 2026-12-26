@@ -222,7 +222,8 @@ f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdef
   while read -r song; do phone push "$T/lines.lrc" "$song.lrc" < /dev/null > /dev/null; done < "$T/play.txt"
   opened
   for n in $(seq 36); do said > "$T/said-now.txt"; ! grep 'library: 7500 songs read' "$T/said-now.txt" || break; sleep 5; done
-  phone shell input keyevent KEYCODE_MEDIA_PLAY
+  # By the bar's button: a media key reaches nobody on a phone where nothing has played yet.
+  if n=$(see "Play"); then phone shell input tap $n; fi
   for n in $(seq 10); do
     sleep 3
     one dumpsys media_session | grep -A15 "package=$app" > "$T/kjb-session.txt"
