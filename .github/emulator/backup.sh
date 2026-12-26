@@ -42,11 +42,23 @@ logged() {
 }
 
 # in_kjb: before the first tap after a start, till KJB's own page is there in two looks 5 s apart. What's new, which comes by
-# itself once after an update, is skipped by its own button.
+# itself once after an update, is skipped by its own button. Before that, for the reader and never judged: does Back put it
+# away, or a drag down, as they would for a person?
 in_kjb() {
-  local calm=0 pressed=0 from=$SECONDS
-  while [ $((SECONDS - from)) -lt 60 ]; do
-    if at=$(see "Skip What's new"); then
+  local calm=0 pressed=0 asked=0 from=$SECONDS
+  while [ $((SECONDS - from)) -lt 120 ]; do
+    if [ $asked = 0 ] && see "Skip What's new" > /dev/null; then
+      asked=1; calm=0
+      echo "What's new is there $((SECONDS - opened)) s after the start"; screen
+      phone shell input keyevent KEYCODE_BACK; sleep 4
+      if see "Skip What's new" > /dev/null; then
+        echo "LOOK: Back did not close What's new"; screen
+        swipe 40 90; sleep 4
+        if see "Skip What's new" > /dev/null; then echo "LOOK: a drag down did not either"; else echo "LOOK: a drag down did"; fi
+      else
+        echo "LOOK: Back closed What's new"
+      fi
+    elif at=$(see "Skip What's new"); then
       echo "What's new lies over the page $((SECONDS - opened)) s after the start: its Skip pressed"
       phone shell input tap $at; pressed=$((pressed + 1)); calm=0
     elif see Tools > /dev/null; then
@@ -56,8 +68,8 @@ in_kjb() {
     fi
     sleep 5
   done
-  [ $pressed -lt 2 ] || lost "What's new doesn't close: its Skip pressed $pressed times in 60 s"
-  lost "KJB's own page not there in 60 s"
+  [ $pressed -lt 2 ] || lost "What's new doesn't close: its Skip pressed $pressed times in 120 s"
+  lost "KJB's own page not there in 120 s"
 }
 # Tools, Settings, Backup: its rows shown.
 backup_rows() {
