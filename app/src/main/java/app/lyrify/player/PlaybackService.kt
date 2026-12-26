@@ -206,9 +206,12 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of) {
-            engine.setPlayWhenReady(false)
-            parts.forEach(ServicePart::queueStopped)
+        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of) { putOn ->
+            // A live Camp's follower puts its next song on: a pause here would be the person's own, and this phone away from the Camp.
+            if (!putOn || !CampPart.following.value) {
+                engine.setPlayWhenReady(false)
+                parts.forEach(ServicePart::queueStopped)
+            }
         }
         player = LyrifyPlayer(mainLooper, engine, core, skips = ::skips, sync = ::sync, beforeSeek = { to ->
             heardSoFar()
