@@ -5,8 +5,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.doubleClick
@@ -35,6 +38,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -64,6 +68,7 @@ import app.lyrify.settings.SongList
 import app.lyrify.settings.SortAlbums
 import app.lyrify.settings.SortArtists
 import app.lyrify.settings.SortSongs
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -280,6 +285,39 @@ class LibraryIosTest {
         }
         waitUntil(timeoutMillis = 10_000) { stored.isNotEmpty() }
         assertEquals(listOf(listOf(songs[1], songs[0], songs[2]).map { it.ref }), stored)
+    }
+
+    @Test
+    fun theStripJumpsToALettersFirstRowWhileTheIndexOfRowsJustAddedIsWorkedOut() = runComposeUiTest {
+        val all = ('A'..'Z').flatMap { letter -> List(12) { "$letter made-up song ${it + 1}" } }
+        var names by mutableStateOf(all.filter { it < "N" })
+        val state = LazyListState()
+        val held = CompletableDeferred<Unit>()
+        setContent {
+            LyrifyTheme {
+                val shown = names
+                val index = rememberListIndex(shown, rowKey = { it }) {
+                    if (shown.size == all.size) runBlocking { held.await() }
+                    IndexKey.Name(it)
+                }
+                IndexedList(index, state, PaddingValues()) {
+                    LazyColumn(Modifier.fillMaxSize(), state = state) { items(shown, key = { it }) { Text(it, Modifier.height(64.dp)) } }
+                }
+            }
+        }
+        try {
+            waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Jump to a letter").fetchSemanticsNodes().size == 1 }
+            names = all
+            waitForIdle()
+            assertEquals(all.size, state.layoutInfo.totalItemsCount)
+            // "#" is the first stop, so F is the seventh.
+            onNodeWithContentDescription("Jump to a letter").performSemanticsAction(SemanticsActions.SetProgress) { it(6f) }
+            waitForIdle()
+            assertEquals("F made-up song 1", state.layoutInfo.visibleItemsInfo.first().key)
+            assertEquals("F", onNodeWithContentDescription("Jump to a letter").fetchSemanticsNode().config[SemanticsProperties.StateDescription])
+        } finally {
+            held.complete(Unit)
+        }
     }
 
     @Test

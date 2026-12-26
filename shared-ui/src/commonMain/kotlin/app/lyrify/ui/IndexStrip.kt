@@ -273,18 +273,21 @@ fun stripEnd(bars: Int, cutout: Int): Int = maxOf(bars, cutout)
 
 private const val LONG_SCREENS = 4L
 
-/** The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change; null until the first is. */
+/**
+ * The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change;
+ * null until the first is. [rowKey]: each row's key, the one its list keys its items by.
+ */
 @Composable
-fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, key: (T) -> IndexKey?): ListIndex? {
+fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, rowKey: (T) -> Any?, key: (T) -> IndexKey?): ListIndex? {
     val index by produceState<ListIndex?>(null, rows, *keys) {
         value = withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
     }
     return index
 }
 
-/** The index of a song page's [songs] in their [sort] ([songIndexKey]). */
+/** The index of a song page's [songs] in their [sort] ([songIndexKey]), its rows keyed by path ([songRowKeys]). */
 @Composable
-fun rememberSongIndex(songs: List<Song>, sort: SortSongs?, settings: LibrarySettings): ListIndex? = rememberListIndex(songs, sort, settings) { songIndexKey(it, sort, settings) }
+fun rememberSongIndex(songs: List<Song>, sort: SortSongs?, settings: LibrarySettings): ListIndex? = rememberListIndex(songs, sort, settings, rowKey = { it.path }) { songIndexKey(it, sort, settings) }
 
 /** What the strip reads of a lazy list or grid, and how it moves it. */
 @Stable

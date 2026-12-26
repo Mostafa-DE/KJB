@@ -186,7 +186,7 @@ fun PlaylistPage(ui: LibraryUi, library: Library, id: String) {
     val reduced = LocalReducedMotion.current
     val rows = rememberLazyListState()
     val reorder = rememberSongReorder(rows, ordered, { entries.map { it.place } }) { shown -> actions.arrange(playlist, shown) }
-    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, index = rememberSongIndex(songs, order.key, ui.settings.library), topBar = { under, backdrop ->
+    SongListFrame(ui, songs, QueueSource(SourceKind.PLAYLIST, id, playlist.name), state = rows, loaded = sorted != null, index = rememberListIndex(entries, order.key, ui.settings.library, rowKey = { it.key }) { songIndexKey(it.song, order.key, ui.settings.library) }, topBar = { under, backdrop ->
         CollectionTopBar(playlist.name, under, backdrop, ui, heart = FavouriteCollection(CollectionKind.PLAYLIST, id)) {
             Box {
                 ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.lib_more_playlist), { menu = true })
@@ -459,7 +459,7 @@ fun FavouritesPage(ui: LibraryUi, library: Library, root: Boolean) {
     }
     SongPageFrame(ui, songs, QueueSource(SourceKind.FAVOURITES, "favourites", ""), topBar = { under, backdrop -> CollectionTopBar(title, under || heroUnder, backdrop, ui, root = root) }, loaded = loaded) { list, padding ->
         // A long list of songs has the strip or the handle, as every page of songs does (item 146).
-        val index = rememberListIndex(songs, order.key, ui.settings.library, ui.playlists.favouriteAdded) { song ->
+        val index = rememberListIndex(entries, order.key, ui.settings.library, ui.playlists.favouriteAdded, rowKey = { it.key }) { (_, song) ->
             if (order.key == SortSongs.RECENTLY_ADDED) IndexKey.Added(ui.playlists.favouriteAdded[song.path] ?: song.addedAt) else songIndexKey(song, order.key, ui.settings.library)
         }
         if (tabs.isEmpty()) {
