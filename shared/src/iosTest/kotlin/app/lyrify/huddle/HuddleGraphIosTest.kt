@@ -1873,13 +1873,15 @@ class HuddleGraphIosTest {
 
     /**
      * Live links to a server that never answers, open once [opens] says so; each cancel is told in [calls], and each close, done
-     * with no answer once [closes] says so.
+     * with no answer once [closes] says so. The first cancel's time is kept in [dropped], and [atDrop] is done first in it.
      */
     private inner class LiveLinks : SocketPort {
         val opening = MutableStateFlow(0)
         val opens = MutableStateFlow(true)
         val opened = MutableStateFlow(0)
         val closes = MutableStateFlow(false)
+        val dropped = MutableStateFlow<TimeSource.Monotonic.ValueTimeMark?>(null)
+        var atDrop: () -> Unit = {}
         private val server = CoroutineScope(Dispatchers.Default)
 
         override fun open(url: String, headers: Map<String, String>, subprotocol: String, events: SocketEvents): SocketLink = object : SocketLink {
@@ -1894,7 +1896,10 @@ class HuddleGraphIosTest {
                 }
             }
 
-            override fun cancel() = calls.update { it + "cancel" }
+            override fun cancel() {
+                if (dropped.compareAndSet(null, TimeSource.Monotonic.markNow())) atDrop()
+                calls.update { it + "cancel" }
+            }
         }.also { link ->
             opening.update { it + 1 }
             server.launch {
@@ -1942,13 +1947,39 @@ class HuddleGraphIosTest {
         launch(started = true, sockets = links)
         assertTrue(mainUntil { links.opening.value > 0 }, "no live link")
 
+        leftOpening(links)
+    }
+
+    @Test
+    fun `a live link still opening that two closers drop at once is dropped by each once and no more`() = runBlocking {
+        befriend()
+        val links = LiveLinks()
+        links.opens.value = false
+        val made = launch(started = true, sockets = links)
+        assertTrue(mainUntil { links.opening.value > 0 }, "no live link")
+        // The graph has heard that the socket is held, so it hears it let go too.
+        mainTurn()
+        val link = assertNotNull(made.link.value)
+        // The second closer begins on the main queue after this, and finds the link as if it had looked just before the first dropped it.
+        scope.launch(Dispatchers.Main) { usleep(200_000u) }
+        links.atDrop = { made.link.value = link }
+
+        leftOpening(links)
+    }
+
+    /** KJB leaves the front with its one link of [links] still opening: closed, dropped 3 s later at the soonest, then left alone. */
+    private fun leftOpening(links: LiveLinks) {
         val left = TimeSource.Monotonic.markNow()
         post(UIApplicationDidEnterBackgroundNotification)
         assertEquals(listOf("asked"), tasks, "before iOS can stop KJB")
         assertTrue(mainUntil(20.seconds) { tasks == listOf("asked", "given back") }, "$tasks")
-        val took = left.elapsedNow()
+        val took = assertNotNull(links.dropped.value, "not dropped") - left
         assertTrue(took >= 3.seconds, "dropped after $took")
-        assertEquals(listOf("close 1000", "cancel"), calls.value.filter { it == "close 1000" || it == "cancel" })
+        assertFalse(mainUntil(500.milliseconds) { "cancel" in calls.value.takeLastWhile { it != "given back" } }, "dropped after iOS's time")
+        assertEquals(1, links.opening.value, "links opened")
+        // Two closers, the notice of leaving and the socket let go, may both drop it: the second cancel does nothing.
+        val told = calls.value.filter { it == "close 1000" || it == "cancel" }
+        assertTrue(told == listOf("close 1000", "cancel") || told == listOf("close 1000", "cancel", "cancel"), "$told")
     }
 
     @Test
