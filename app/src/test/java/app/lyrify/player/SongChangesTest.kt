@@ -698,14 +698,20 @@ class SongChangesTest {
     fun `a tap posts the whole phone's notification once a change, and twice more only when it shows something new`() = taps(PHONE.size)
 
     /**
-     * Media3 posts the notification once for each change it follows (counted here on the player), [more] for new buttons and
+     * Media3 posts the notification once for each change its controller hears (counted here on another controller: changes of
+     * the player that wait together reach them as one, the last state in it), [more] for new buttons and
      * for a cover read late; KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it
      * shows something new ([NotificationRepost]).
      */
     private fun taps(queued: Int) {
         queued(queued)
+        reachable()
+        val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
+        waitFor("the controller") { connecting.isDone }
+        settled()
         var changes = 0
-        player.addListener(object : Player.Listener {
+        var heart = "Favourite this song"
+        connecting.get().addListener(object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) changes++
             }
@@ -721,12 +727,18 @@ class SongChangesTest {
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
             assertTrue("$what: ${Sent.notifications} notifications for $changes changes", Sent.notifications in changes + again..changes + more + again)
+            val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION)
+            val buttons = shown.actions.map { it.title.toString() }
+            assertEquals("$what: the song on the notification", marked(), shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertTrue("$what: its buttons $buttons", buttons.containsAll(listOf(if (player.playWhenReady) "Pause" else "Play", heart)))
         }
         posts("Play", again = 2) { tap { onPlay() } }
         posts("playing on") { }
         posts("a seek") { tap { onSeekTo(10_000) } }
+        heart = "Remove from Favourites"
         posts("the heart", more = 1, again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
         posts("Shuffle") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
+        heart = "Favourite this song"
         posts("Next", details = 2, more = 2, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
     }
