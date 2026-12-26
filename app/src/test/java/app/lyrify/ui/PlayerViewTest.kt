@@ -1,9 +1,14 @@
 package app.lyrify.ui
 
+import android.app.Application
 import android.app.KeyguardManager
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
@@ -75,6 +80,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -154,7 +160,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowKeyguardManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -206,6 +215,48 @@ class PlayerViewTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(lock.get().isFinishing)
         lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 32, 34, 36])
+    fun theLockScreensLyricsStayWhileThePhoneIsLockedAndCloseOnceItIsUnlocked() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        shadowOf(app).setComponentNameAndServiceForBindService(ComponentName(app, PlaybackService::class.java), null)
+        load()
+        shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).setup()
+        assertFalse("closed as it opened over the locked phone", lock.get().isFinishing)
+        lockScreensSongShows()
+        app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("closed while the phone is locked", lock.get().isFinishing)
+        // Below Android 13 a receiver that isn't exported asks the lock screen for a permission of KJB's; from 13 on its
+        // flag counts, which Robolectric ignores.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val exported = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }.map { it.flags and Context.RECEIVER_EXPORTED != 0 }
+            assertEquals("not exported: from Android 13 on the lock screen's word is kept from the page", listOf(true), exported)
+        }
+        lockScreenSaysUnlocked()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("the lock screen said that the phone is unlocked, and the page is still there", lock.get().isFinishing)
+        lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 32, 34, 36], shadows = [UnlockedOnceAsked::class])
+    fun theLockScreensLyricsCloseWhenThePhoneIsUnlockedWhileTheyOpen() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        load()
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).create()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("the phone was never unlocked", keyguard.isKeyguardLocked)
+        assertTrue("still there though the phone was unlocked as it opened", lock.get().isFinishing)
+        lock.destroy()
+        assertFalse("closed, and its receiver is still registered", shadowOf(app).registeredReceivers.any { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) })
     }
 
     @Test
@@ -1474,5 +1525,25 @@ class PlayerViewTest {
         const val WALL_CLOCK_MS = 1_000_000_000_000L
         // A ring's share as drawn: its rounded ends, and up to half a second behind.
         const val RING_OFF = 0.045f
+    }
+}
+
+/** Android's lock screen says that the phone is unlocked: SystemUI, an app of its own. */
+private fun lockScreenSaysUnlocked() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val systemUi = "com.android.systemui"
+    shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = systemUi; applicationInfo = ApplicationInfo().apply { packageName = systemUi } })
+    app.createPackageContext(systemUi, 0).sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+}
+
+/** A phone unlocked right after it was asked and said that it is locked: Android's word of it reaches only who listens by then. */
+@Implements(KeyguardManager::class)
+class UnlockedOnceAsked : ShadowKeyguardManager() {
+    @Implementation
+    public override fun isKeyguardLocked(): Boolean = super.isKeyguardLocked().also { locked ->
+        if (locked) {
+            setKeyguardLocked(false)
+            lockScreenSaysUnlocked()
+        }
     }
 }

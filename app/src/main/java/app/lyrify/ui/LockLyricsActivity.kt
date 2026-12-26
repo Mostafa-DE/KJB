@@ -230,9 +230,15 @@ class LockLyricsActivity : ComponentActivity() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            // Unlocking is told by Android's lock screen, an app with a uid of its own; no other app may send either.
+            ContextCompat.RECEIVER_EXPORTED,
         )
         listening = true
+        // Unlocked while it opened (a finger that wakes and unlocks the phone): said before this listened.
+        if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            close()
+            return
+        }
         val ledger = LedgerRepository(this)
         // No ToastSlot over the lock screen: a message there drops at once.
         setKjbContent(ToastState.Detached) {
