@@ -535,8 +535,11 @@ class SongFiles(
     /** The PUT links `files/create` gave, for the first upload run in this process. */
     private val links = ConcurrentMap<String, List<String>>()
 
-    /** The songs the book has as saved; null while it cannot be read. Asked before [start], for what a save cut short left. */
-    suspend fun saved(): List<IncomingFile>? = book()?.incoming?.filter { it.stage == FileStage.SAVED }
+    /**
+     * The songs the book has as saved, a friend's card a Camp holds too ([IncomingFile.card]); null while it cannot be read.
+     * Asked before [start], for what a save cut short left.
+     */
+    suspend fun saved(): List<IncomingFile>? = book()?.incoming?.flatMap { listOfNotNull(it, it.card) }?.filter { it.stage == FileStage.SAVED }
 
     /**
      * Reads the book, ends what expired, deletes parts left over, and starts again the uploads and downloads under way:

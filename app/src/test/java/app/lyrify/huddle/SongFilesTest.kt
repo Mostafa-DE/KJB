@@ -7445,6 +7445,57 @@ class SongFilesTest {
         assertEquals("told to stay there", listOf(song.parentFile), synced.toList())
     }
 
+    @Test
+    fun `a saved song whose last move a flat battery undid is there again though a Camp held its card as KJB stopped once more`() = runBlocking {
+        for (came in listOf(false, true)) {
+            val at = if (came) "the Camp's copy here" else "the Camp's copy still to come"
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val stopped = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            try {
+                withTimeout(60_000) {
+                    val bytes = Random(if (came) 114 else 113).nextBytes(200_000)
+                    val server = FakeFiles { 1_000L }
+                    val (fileId, card) = sent(server, bytes, scope, FakePhone().apply { real = savingPhone() })
+                    val sent = card.file!!
+                    server.files.getValue(fileId).tokens += "t-camp"
+                    val receiver = Side("receiver-$came", server, listOf(juniper), FakePhone().apply { real = savingPhone() })
+                    val files = receiver.files(scope)
+                    files.received(juniper, Message.Share("m1", 2_000, card))
+                    assertEquals(at, FileStep.DONE, files.receive(fileId))
+                    val saved = files.incoming.value.getValue(fileId)
+                    val song = File(saved.saved!!)
+                    val hidden = File(song.parentFile, ".${song.name}.received.part")
+                    assertTrue(song.renameTo(hidden))
+
+                    // KJB starts, and a Camp plays the song before it is back. KJB stops again.
+                    if (!came) server.downloadsLeft = 0
+                    val camp = receiver.files(stopped)
+                    camp.fetch(sent.copy(campId = "k".repeat(22), token = "t-camp"), CampFetch.TEMPORARY)
+                    val row = camp.incoming.first { rows -> rows[fileId]?.let { it.card != null && (it.stage == FileStage.SAVED) == came } == true }.getValue(fileId)
+                    stopped.coroutineContext.job.cancelAndJoin()
+                    assertEquals("$at, the saved card held aside", saved, row.card)
+                    assertTrue("$at, the song still to be moved back", hidden.isFile)
+
+                    // No row's and no held card's.
+                    File(song.parentFile, ".Nobody.mp3.received.part").writeText("x")
+                    val again = receiver.files(scope, io = Dispatchers.Unconfined)
+                    savingPhone().start(again)
+                    assertEquals("$at, the song alone", listOf(song.name), song.parentFile!!.list().orEmpty().toList())
+                    assertArrayEquals(at, bytes, song.readBytes())
+                    assertEquals("$at, the Camp's row its card again", saved, again.incoming.value[fileId])
+                    assertEquals("$at, played from there", SongRef(song.path), again.playable(sent.hash))
+                    assertEquals("$at, on its card", saved, withTimeoutOrNull(5_000) { again.cards.first { it[fileId] == saved } }?.get(fileId))
+                    assertEquals("$at, the Camp's own copy gone", emptyList<String>(), listOf(receiver.dir, File(receiver.root, "camp")).flatMap { it.list().orEmpty().toList() })
+                    assertTrue("$at, its token given back", "t-camp" in server.ackTokens)
+                    assertTrue(song.delete())
+                }
+            } finally {
+                stopped.cancel()
+                scope.cancel()
+            }
+        }
+    }
+
     // A song this phone has already (u6). Made-up names only.
 
     @Test
