@@ -16,6 +16,9 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,9 +27,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.TouchInjectionScope
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -35,12 +40,16 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeRight
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -443,6 +452,134 @@ class SheetDismissTest {
             compose.sheetTimeToComeBack()
         }
     }
+
+    @Test
+    fun aSheetAtWorkPulledDownByAFingerThatRestsGoesBackUpUnanswered() {
+        var away = 0
+        var busy by mutableStateOf(true)
+        val words = "Wren asks to join"
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text(words, Modifier.height(400.dp)) } }
+        compose.settle()
+        val sheet = compose.onNodeWithText(words)
+        val rest = place().top
+        fun pull(back: Int = 0, up: Int = 0, at: TouchInjectionScope.() -> Offset = { center }, held: () -> Unit = {}) {
+            sheet.performTouchInput { down(at()) }
+            (List(20) { 8 } + List(back) { -2 }).forEach { way ->
+                sheet.performTouchInput { moveBy(Offset(0f, way.dp.toPx())) }
+                compose.waitForIdle()
+            }
+            val pulled = place().top - rest
+            assertTrue("pulled $pulled px only", pulled > with(compose.density) { 100.dp.toPx() })
+            held()
+            sheet.performTouchInput {
+                advanceEventTime(300)
+                repeat(up) { moveBy(Offset(0f, -0.5f.dp.toPx())) }
+                up()
+            }
+            compose.settle()
+        }
+        pull()
+        assertEquals("by its content", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        // At work it has no handle to find: the strip's middle is 13 dp over the content.
+        pull(at = { topCenter - Offset(0f, 13.dp.toPx()) })
+        assertEquals("by its strip", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        // A control: a sheet at work goes back up whatever the lift was.
+        pull(up = 2)
+        assertEquals("1 dp up as it lifts", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+
+        // The work ends under a finger that moved up and rests: the sheet goes back up. Without the move up that pull puts it away.
+        fun workEnds() {
+            busy = false
+            compose.settle()
+        }
+        pull(back = 5, held = ::workEnds)
+        assertEquals("moved up", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        busy = true
+        compose.settle()
+        pull(held = ::workEnds)
+        assertEquals("not moved up", 1 to false, away to compose.sheetShows(words))
+    }
+
+    /** A sheet with a footer and more content than fits it, scrolled by [scroll]. */
+    private fun showScrolled(toasts: ToastState, scroll: ScrollState, onDismiss: () -> Unit) {
+        compose.setContent {
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                LyrifyTheme { LyrifySheet(onDismiss = onDismiss, scroll = scroll, footer = { Text("Done", Modifier.fillMaxWidth().height(48.dp)) }) { Text("Notes", Modifier.height(2_000.dp)) } }
+            }
+        }
+        compose.settle()
+    }
+
+    private fun handleTop() = compose.onNodeWithTag(SHEET_HANDLE_TAG).fetchSemanticsNode().positionInRoot.y
+
+    @Test
+    fun aPullOfAMessageThatRestsClosesASheetScrolledDownAndASwipeStillDismissesTheMessage() {
+        var away = 0
+        val toasts = ToastState()
+        val scroll = ScrollState(300)
+        showScrolled(toasts, scroll) { away++ }
+        val rest = handleTop()
+        val scope = CoroutineScope(Dispatchers.Main)
+        fun kept() = compose.onAllNodesWithText("Kept").fetchSemanticsNodes().isNotEmpty()
+        fun say() {
+            compose.runOnUiThread { scope.launch { toasts.show("Kept") } }
+            compose.waitUntil("the message shows", 10_000) { kept() }
+        }
+        say()
+        compose.onNodeWithText("Kept").performTouchInput { swipeRight() }
+        // By the test's clock, and before the 3 s it would leave by itself after.
+        val by = compose.mainClock.currentTime + 2_500
+        while (kept() && compose.mainClock.currentTime < by) compose.mainClock.advanceTimeByFrame()
+        assertFalse("the message stays", kept())
+        assertEquals(Triple(0, rest, 300), Triple(away, handleTop(), scroll.value))
+        say()
+        val message = compose.onNodeWithText("Kept")
+        message.performTouchInput { down(center) }
+        repeat(20) {
+            message.performTouchInput { moveBy(Offset(0f, 8.dp.toPx())) }
+            compose.waitForIdle()
+        }
+        message.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        compose.waitUntil("the sheet stays", 10_000) { away == 1 }
+        scope.cancel()
+    }
+
+    /** A sheet scrolled by [scroll] with a message on it, one finger on its [first] and one on its footer both moved 80 dp down: it goes no further than one of them. */
+    private fun goesWithOneFingerOf(first: String, scroll: Int) {
+        val toasts = ToastState()
+        showScrolled(toasts, ScrollState(scroll)) {}
+        val scope = CoroutineScope(Dispatchers.Main)
+        compose.runOnUiThread { scope.launch { toasts.show("Kept") } }
+        compose.waitUntil("the message shows", 10_000) { compose.onAllNodesWithText("Kept").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitForIdle()
+        val rest = handleTop()
+        val scrim = compose.onNodeWithContentDescription("Close sheet")
+        fun middle(of: String) = compose.onNodeWithText(of).fetchSemanticsNode().boundsInRoot.center.y
+        val fingers = listOf(if (first == "Notes") rest + with(compose.density) { 60.dp.toPx() } else middle(first), middle("Done"))
+        scrim.performTouchInput {
+            fingers.forEachIndexed { finger, y -> down(finger, Offset(centerX, y)) }
+        }
+        repeat(10) {
+            scrim.performTouchInput {
+                updatePointerBy(0, Offset(0f, 8.dp.toPx()))
+                updatePointerBy(1, Offset(0f, 8.dp.toPx()))
+                move()
+            }
+            compose.waitForIdle()
+        }
+        val went = with(compose.density) { (handleTop() - rest).toDp().value }
+        assertTrue("$went dp", went in 40f..80f)
+        scope.cancel()
+    }
+
+    @Test
+    fun aSecondFingerOnTheFooterDoesNotAddItsWayToTheFirstOnes() = goesWithOneFingerOf("Notes", scroll = 0)
+
+    @Test
+    fun aFingerOnAMessageAndOneOnTheFooterDoNotAddUpOnASheetScrolledDown() = goesWithOneFingerOf("Kept", scroll = 300)
 
     @Test
     fun aSheetThatCannotBePutAwayFlickedDownAsItRisesIsNotLeftUnseen() {

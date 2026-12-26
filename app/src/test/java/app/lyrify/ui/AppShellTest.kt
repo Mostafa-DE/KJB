@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.activity.BackEventCompat
@@ -67,6 +68,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -1671,16 +1673,30 @@ class AppShellTest {
         compose.waitForIdle()
     }
 
-    /** A finger's drag down by [px] from [at] on [from], in [moves] 16 ms apart, what it drags laid out after each. */
-    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
+    /**
+     * A finger's drag down by [px] from [at] on [from], in [moves] [step] ms apart, what it drags laid out after each; then
+     * [turn] px up and half of that down again, [pause] ms still, [back] px up in [backs] moves, and the lift after [rest]
+     * ms; [held] runs before the lift and [lifted] before a frame is drawn after it.
+     */
+    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, turn: Float = 0f, back: Float = 0f, backs: Int = 5, pause: Long = 0, rest: Long = 0, step: Long = 16, held: () -> Unit = {}, lifted: () -> Unit = {}, at: TouchInjectionScope.() -> Offset = { center }) {
         compose.mainClock.autoAdvance = false
         try {
             compose.onNode(from).performTouchInput { down(at()) }
-            repeat(moves) {
-                compose.onNode(from).performTouchInput { moveBy(Offset(0f, px / moves)) }
+            val way = List(moves) { px / moves } + if (turn > 0f) List(5) { -turn / 5 } + List(5) { turn / 10 } else emptyList()
+            (way + if (back > 0f) List(backs) { -back / backs } else emptyList()).forEachIndexed { n, by ->
+                compose.onNode(from).performTouchInput {
+                    // In the move's own block: a wait alone in one is lost.
+                    if (n == way.size) advanceEventTime(pause)
+                    moveBy(Offset(0f, by), step)
+                }
                 compose.waitForIdle()
             }
-            compose.onNode(from).performTouchInput { up() }
+            held()
+            compose.onNode(from).performTouchInput {
+                advanceEventTime(rest)
+                up()
+            }
+            lifted()
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -1690,7 +1706,7 @@ class AppShellTest {
     /** The open sheet closes by a drag down over half the screen, begun at [at] on [from], and what it lay over, with [under], stays. */
     private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
         val before = checkNotNull(newestNavigator).state
-        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at)
+        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2, moves, at = at)
         compose.waitUntil("the sheet stays", 10_000) { !said(closeSheet) }
         assertEquals(before, checkNotNull(newestNavigator).state)
         assertTrue(said(under))
@@ -1782,6 +1798,343 @@ class AppShellTest {
         // Its card's top edge is 9 dp over its handle.
         val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNode().boundsInRoot.top
         closesByADrag(closeSheet, songsMore) { Offset(centerX, (handle - 9.dp.toPx()) / 2) }
+    }
+
+    /**
+     * The open sheet itself pulled [down] px, [turn] up and half of that down again, then after [pause] ms [back] up in
+     * [backs] moves, by a finger that rests for [rest] ms before the lift, with what happens while it is [held] and [on] px
+     * more down after that; its content [scrolled] by so many px before. By its content, by the strip around its handle, [strip] dp below the card's top edge
+     * and [beside] dp from its middle, or by [what] doesn't scroll: its footer, a message.
+     */
+    private data class Pull(val down: Float, val turn: Float = 0f, val back: Float = 0f, val backs: Int = 5, val pause: Long = 0, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16, val strip: Float? = null, val beside: Float = 0f, val what: SemanticsMatcher? = null, val held: () -> Unit = {}, val on: Float = 0f)
+
+    /** Which of [pulls] close the open sheet, never drawn higher on its way than it was let go; one that doesn't leaves it where it was. [open] opens it again, [content] is what scrolls in it, and [ready] runs before each. */
+    private fun closing(pulls: Map<String, Pull>, content: SemanticsMatcher = sheetContent, ready: () -> Unit = {}, open: () -> Unit): List<String> {
+        val slop = ViewConfiguration.get(compose.activity).scaledTouchSlop
+        // Null once it has left, which can be before the scrim has.
+        fun top() = compose.onAllNodes(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y
+        return pulls.filter { (what, pull) ->
+            if (!said(closeSheet)) open()
+            fun at() = compose.onNode(content).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            compose.onNode(content).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, pull.scrolled - at()) }
+            compose.waitForIdle()
+            assertEquals("$what: scrolled", pull.scrolled, at(), 1f)
+            ready()
+            val rest = checkNotNull(top())
+            fun goneOrBack() = !said(closeSheet) || top()?.let { abs(it - rest) <= 1f } == true
+            val still = pull.what?.let { compose.onNode(it).fetchSemanticsNode().boundsInRoot.center.y }
+            val tops = mutableListOf<Float>()
+            dragDown(closeSheet, (if (still == null) pull.scrolled else 0f) + pull.down + slop, turn = pull.turn, back = pull.back, backs = pull.backs, pause = pull.pause, rest = pull.rest, step = pull.step, held = {
+                val at = checkNotNull(top())
+                pull.held()
+                assertEquals("$what: under the finger till it lifts", at, top())
+                if (pull.on > 0f) {
+                    compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, pull.on)) }
+                    compose.waitForIdle()
+                    assertEquals("$what: follows it on", at + pull.on, checkNotNull(top()), 1f)
+                }
+            }, lifted = {
+                do {
+                    top()?.let { tops += it }
+                    compose.mainClock.advanceTimeByFrame()
+                } while (tops.size < 600 && !goneOrBack())
+            }) {
+                // The card begins 9 dp over its handle.
+                Offset(centerX + pull.beside.dp.toPx(), still ?: pull.strip?.let { rest + (it - 9).dp.toPx() } ?: (height * 0.4f))
+            }
+            compose.waitUntil("$what: gone or back, not ${top()?.minus(rest)} px under its place", 10_000) { goneOrBack() }
+            compose.waitForIdle()
+            val open = said(closeSheet)
+            if (open) assertEquals("$what: back in its place", rest, checkNotNull(top()), 1f) else assertEquals("$what: up before it left, of $tops", tops.first(), tops.min(), 1f)
+            !open
+        }.keys.toList()
+    }
+
+    /** [px] of this screen for [dp]. */
+    private fun px(dp: Float) = with(compose.density) { dp.dp.toPx() }
+
+    /** About a third of the sheet, well short of half. */
+    private val third get() = compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height * 0.3f
+
+    private fun closesByPullsThatRest(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41),
+            "a third, still for 300 ms" to Pull(third),
+            "a third left of a slow finger that scrolled first" to Pull(third, scrolled = 144f, rest = 150, step = 150),
+            "57 dp" to Pull(px(57f)),
+            "a third, a tremble of 1.9 dp up" to Pull(third, back = px(1.9f)),
+        )
+        assertEquals(pulls.keys.toList(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun staysByPullsThatDoNotCount(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f)),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0),
+            "a third, 20 px up, still" to Pull(third, back = 20f),
+            "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f)),
+            "a third, all of it up again, still" to Pull(third, back = third),
+            "a third left of a scroll, 20 px up, still" to Pull(third, back = 20f, scrolled = 144f),
+            // The scroll's own fling: Material has the sheet back up before anything of KJB's is asked.
+            "a third left of a scroll, 1 dp up as it lifts" to Pull(third, back = px(1f), pause = 300, rest = 0, scrolled = 144f),
+        )
+        assertEquals(emptyList<String>(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun closesByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41, strip = 11f),
+            "a third, still for 300 ms" to Pull(third, strip = 11f),
+            "57 dp" to Pull(px(57f), strip = 11f),
+            "the strip's top edge" to Pull(third, strip = 1f),
+            "the strip's bottom edge" to Pull(third, strip = 21f),
+            "beside the handle" to Pull(third, strip = 11f, beside = -100f),
+            "a third, a tremble of 1.9 dp up" to Pull(third, back = px(1.9f), strip = 11f),
+        )
+        assertEquals(pulls.keys.toList(), closing(pulls) { openTheSheet(more) })
+    }
+
+    private fun staysByItsHandle(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f), strip = 11f),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0, strip = 11f),
+            "a third, 20 px up, still" to Pull(third, back = 20f, strip = 11f),
+            "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f), strip = 11f),
+        )
+        assertEquals(emptyList<String>(), closing(pulls) { openTheSheet(more) })
+    }
+
+    /**
+     * A finger that goes up as it lifts: the open sheet closes while that is less than 2 dp, in however many moves, and goes
+     * back up from there on. By each of [grips]; the rest as [closing] has it.
+     */
+    private fun closesByALiftThatGoesUpLessThan2Dp(grips: Map<String, Pull>, content: SemanticsMatcher = sheetContent, ready: () -> Unit = {}, open: () -> Unit) {
+        val closes = grips.flatMap { (by, grip) ->
+            listOf(0L, 300L).flatMap { pause ->
+                listOf(0.5f, 1f, 1.9f).flatMap { up ->
+                    listOf(1, 2, 5).map { backs -> "$by, still for $pause ms, $up dp up in $backs" to grip.copy(back = px(up), backs = backs, pause = pause, rest = 0) }
+                }
+            } + listOf(
+                "$by, a flick of 40 dp down" to grip.copy(down = px(40f), step = 4, rest = 0),
+                "$by, 10 dp up and 5 down again, 1 dp up" to grip.copy(turn = px(10f), back = px(1f), pause = 300, rest = 0),
+            )
+        }
+        val deep = compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height * 0.55f
+        val stays = grips.flatMap { (by, grip) ->
+            listOf(
+                "$by, 2.1 dp up in 1" to grip.copy(back = px(2.1f), backs = 1, pause = 300, rest = 0),
+                "$by, 2.1 dp up in 5" to grip.copy(back = px(2.1f), pause = 300, rest = 0),
+                "$by, 10 dp up and 5 down again, 2.1 dp up" to grip.copy(turn = px(10f), back = px(2.1f), pause = 300, rest = 0),
+                "$by, 6 dp up" to grip.copy(back = px(6f), backs = 3, pause = 300, rest = 0),
+                "$by, 12 dp up with no rest" to grip.copy(back = px(12f), rest = 0),
+                "$by, over half its way down, 6 dp up" to grip.copy(down = deep, back = px(6f), backs = 3, pause = 300, rest = 0),
+                "$by, 54 dp left, 1 dp up" to grip.copy(down = px(55f), back = px(1f), pause = 300, rest = 0),
+            )
+        }
+        assertEquals(closes.map { it.first }, closing((closes + stays).toMap(), content, ready, open))
+    }
+
+    /** The open sheet's handle: nothing for TalkBack to read or do, its strip 22 dp high and no reach above the card, and a tap anywhere on it does nothing. */
+    private fun theHandleOnlyDrags() {
+        val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG), useUnmergedTree = true)
+        assertEquals(listOf("BackgroundColor", "Shape", "TestTag"), handle.fetchSemanticsNode().config.map { it.key.name }.sorted())
+        val bounds = handle.fetchSemanticsNode().boundsInRoot
+        assertEquals("36 dp wide", px(36f), bounds.width, 1f)
+        assertEquals("4 dp high", px(4f), bounds.height, 1f)
+        assertEquals("to the content", px(13f), compose.onNode(sheetContent).fetchSemanticsNode().positionInRoot.y - bounds.top, 1f)
+        val before = checkNotNull(newestNavigator).state
+        for (strip in listOf(1f, 11f, 21f)) {
+            compose.onNode(closeSheet).performTouchInput { click(Offset(centerX, bounds.top + (strip - 9).dp.toPx())) }
+            // Time for what it might have begun.
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitUntil("a tap $strip dp down: open and in its place", 10_000) { said(closeSheet) && handle.fetchSemanticsNode().boundsInRoot == bounds }
+            assertEquals(before, checkNotNull(newestNavigator).state)
+        }
+        // Compose widens a small touch area to 48 dp, where nothing else is hit.
+        for (above in listOf(1f, 6f, 12f)) {
+            compose.onNode(closeSheet).performTouchInput { down(Offset(centerX, bounds.top - (9 + above).dp.toPx())) }
+            repeat(10) {
+                compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, 10.dp.toPx())) }
+                compose.waitForIdle()
+            }
+            assertEquals("a finger from $above dp above the card", bounds, handle.fetchSemanticsNode().boundsInRoot)
+            compose.onNode(closeSheet).performTouchInput { cancel() }
+            compose.waitForIdle()
+        }
+        // TalkBack's way to close it.
+        assertNotNull(compose.onNode(closeSheet).fetchSemanticsNode().config.getOrNull(SemanticsActions.OnClick))
+    }
+
+    /** The content of the open sheet, scrolled down, flung to its top by a quick short finger: the sheet stays where it is. */
+    private fun staysByAFlingToItsTop() {
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).getUnclippedBoundsInRoot().top
+        val before = top()
+        compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 144f) }
+        compose.waitForIdle()
+        assertEquals("scrolled", 144f, at(), 1f)
+        dragDown(sheetContent, ViewConfiguration.get(compose.activity).scaledTouchSlop + 60f, moves = 3)
+        compose.waitUntil("flung to its top", 10_000) { at() == 0f }
+        // Time for what is left of the fling.
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertTrue(said(closeSheet))
+        assertEquals(before, top())
+    }
+
+    // Large text on a short screen, so both sheets have enough to scroll.
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        closesByPullsThatRest(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        closesByPullsThatRest(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aSongsSheetPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        staysByPullsThatDoNotCount(songsMore)
+        staysByAFlingToItsTop()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun thePlayersMenuPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        staysByPullsThatDoNotCount(playersMore)
+        staysByAFlingToItsTop()
+    }
+
+    private val infoContent = hasScrollAction() and hasAnyDescendant(isHeading() and hasText("Song info"))
+
+    /** From a song's open sheet to its info, which has a footer. */
+    private fun toItsInfo() {
+        compose.onNode(hasText("Song info")).performScrollTo().performClick()
+        compose.waitUntil("its info shows", 10_000) { said(hasText("Edit tags")) && !said(sheetContent) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aLiftThatGoesUpLessThan2DpClosesASongsSheet() {
+        openASongsSheet()
+        closesByALiftThatGoesUpLessThan2Dp(mapOf("content" to Pull(third), "handle" to Pull(third, strip = 11f))) { openTheSheet(songsMore) }
+    }
+
+    /** A song's info open in the shell, for [pulls] that get what says a message, what readies each with "Kept" on it, and what opens it again. */
+    private fun onASongsInfoWithAMessage(pulls: (say: (String) -> Unit, ready: () -> Unit, open: () -> Unit) -> Unit) {
+        RuntimeEnvironment.setFontScale(2f)
+        val toasts = ToastState()
+        showShell(Tour(), track = null, toasts = toasts)
+        val scope = CoroutineScope(Dispatchers.Main)
+        val say: (String) -> Unit = { words -> compose.runOnUiThread { scope.launch { toasts.show(words) } } }
+        val open = {
+            openTheSheet(songsMore)
+            toItsInfo()
+        }
+        open()
+        pulls(say, {
+            say("Kept")
+            compose.waitUntil("the message shows", 10_000) { said(hasText("Kept")) }
+            compose.waitForIdle()
+        }, open)
+        scope.cancel()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aLiftThatGoesUpLessThan2DpClosesASongsInfoByItsFooterAndAMessage() = onASongsInfoWithAMessage { _, ready, open ->
+        val grips = mapOf("footer" to Pull(third, scrolled = 144f, what = hasText("Edit tags")), "message" to Pull(third, scrolled = 144f, what = hasText("Kept")))
+        closesByALiftThatGoesUpLessThan2Dp(grips, infoContent, ready, open)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfAMessageThatLeavesUnderTheFingerClosesASongsInfo() = onASongsInfoWithAMessage { _, ready, open ->
+        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), on = px(40f), held = {
+            compose.mainClock.advanceTimeBy(3_300)
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(200)
+            assertFalse("the message has left", said(hasText("Kept")))
+        })
+        assertEquals(listOf("still for 3.5 s"), closing(mapOf("still for 3.5 s" to pull), infoContent, ready, open))
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfAMessageThatANewerOneReplacesClosesASongsInfo() = onASongsInfoWithAMessage { say, ready, open ->
+        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), held = {
+            say("Newer")
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(300)
+            assertEquals("the newer one alone", true to false, said(hasText("Newer")) to said(hasText("Kept")))
+        })
+        assertEquals(listOf("a newer message"), closing(mapOf("a newer message" to pull), infoContent, ready, open))
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullOfItsFooterCountsWhereverItsContentIsScrolledTo() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        toItsInfo()
+        val button = hasText("Edit tags")
+        val pulls = listOf(0f, 144f).flatMap { scrolled ->
+            listOf(
+                "$scrolled px, a third, still" to Pull(third, scrolled = scrolled, what = button),
+                "$scrolled px, 57 dp, still" to Pull(px(57f), scrolled = scrolled, what = button),
+                "$scrolled px, 55 dp, still" to Pull(px(55f), scrolled = scrolled, what = button),
+                "$scrolled px, a third, 20 px up, still" to Pull(third, back = 20f, scrolled = scrolled, what = button),
+            )
+        }.toMap()
+        val closed = closing(pulls, infoContent) {
+            openTheSheet(songsMore)
+            toItsInfo()
+        }
+        assertEquals(listOf("0.0 px, a third, still", "0.0 px, 57 dp, still", "144.0 px, a third, still", "144.0 px, 57 dp, still"), closed)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        openASongsSheet()
+        closesByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        openThePlayersMenu()
+        closesByItsHandle(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun aSongsSheetsHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openASongsSheet()
+        theHandleOnlyDrags()
+        staysByItsHandle(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h914dp-420dpi")
+    fun thePlayersMenusHandleOnlyDragsItAndLessThan56DpOrAMoveUpGoesBack() {
+        openThePlayersMenu()
+        theHandleOnlyDrags()
+        staysByItsHandle(playersMore)
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */

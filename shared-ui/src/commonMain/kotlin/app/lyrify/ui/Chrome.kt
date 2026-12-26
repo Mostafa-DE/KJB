@@ -785,7 +785,7 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * composed and one alone shows the message, by where its layer lies ([LocalLayerPlace]): one raised under an open sheet
  * appears in the sheet, and never under a view. Put the slot after the content it floats over, so it draws on top. A newer
  * message replaces the one shown at once, unless that one [Toast.holds] its place: the old one fades, the new one rises in
- * (the prototype's toastIn).
+ * (the prototype's toastIn). [pill] goes on the message itself, as the slot has no height to touch.
  */
 @Composable
 fun ToastSlot(
@@ -793,6 +793,7 @@ fun ToastSlot(
     padding: PaddingValues = PaddingValues(0.dp),
     float: ToastFloat = ToastFloat.UP,
     state: ToastState = LocalToasts.current,
+    pill: Modifier = Modifier,
 ) {
     val slot = rememberUpdatedState(LocalLayerPlace.current)
     DisposableEffect(state) {
@@ -820,7 +821,7 @@ fun ToastSlot(
         label = "toast",
         modifier = modifier.floatOver(float, gap),
     ) { message ->
-        if (message != null) ToastPill(message, state)
+        if (message != null) ToastPill(message, state, pill)
     }
 }
 
@@ -841,7 +842,7 @@ private fun Modifier.floatOver(float: ToastFloat, gap: Int): Modifier = layout {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier = Modifier) {
+private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Modifier) {
     val toast = message.toast
     val up = state.current === message
     // Asked as it happens: the message may have been put behind since this was composed.
@@ -849,7 +850,7 @@ private fun ToastPill(message: ToastState.Shown, state: ToastState, modifier: Mo
         if (state.current === message) message.dismiss()
     }
     val chrome = LocalChromeColors.current
-    // Its time stops while a finger is on it and starts again, whole, when the finger lifts, as Snackbar's does.
+    // Its time stops while a finger is on it and starts again, whole, when the finger lifts or pulls the sheet under it.
     var held by remember(message) { mutableStateOf(false) }
     LaunchedEffect(message, held, up) {
         if (held || !up) return@LaunchedEffect

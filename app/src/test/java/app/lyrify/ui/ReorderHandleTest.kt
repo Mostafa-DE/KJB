@@ -1098,6 +1098,68 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aCampQueueSongDraggedDownAndHeldStillIsMovedAndItsSheetStaysWhereItIs() {
+        campQueue(host = true)
+        fun title() = compose.onNodeWithText(sharedWords("camp_queue_title")).getUnclippedBoundsInRoot().top
+        val rest = title()
+        handle("Lantern Moss 2").performTouchInput {
+            down(center)
+            repeat(25) { moveBy(Offset(0f, CAMP_ROW.toPx() / 10)) }
+            advanceEventTime(300)
+        }
+        compose.waitForIdle()
+        assertEquals("under the finger", rest, title())
+        handle("Lantern Moss 2").performTouchInput { up() }
+        settle()
+        assertEquals(rest, title())
+        assertEquals(listOf(1L, 3L, 4L, 2L, 5L, 6L), ids())
+    }
+
+    /** A member's Camp queue of [songs] pulled 240 dp by Add a song, which the host takes away under the finger, is closed after the lift; if it [follows], it stays under the finger till then, also as that moves on. */
+    private fun closesByAddASongTakenAway(songs: Int, follows: Boolean) {
+        var open by mutableStateOf(true)
+        campQueue(host = false, next = (2..songs).toList()) { if (open) CampSheetsHost(CampSheet.Queue) { open = false } }
+        val view = HuddleGraph.camp(compose.activity).view.value
+        fun adds(may: Boolean) = camp(view.copy(state = checkNotNull(view.state).copy(membersAdd = may)))
+        fun top() = compose.onAllNodesWithTag(SHEET_HANDLE_TAG).fetchSemanticsNodes().firstOrNull()?.positionInRoot?.y
+        adds(true)
+        settle()
+        val add = compose.onNodeWithText(sharedWords("camp_add_song")).fetchSemanticsNode().boundsInRoot.center.y
+        val scrim = compose.onNodeWithContentDescription("Close sheet")
+        if (songs > 10) compose.onNode(hasScrollToIndexAction()).performScrollToIndex(5)
+        scrim.performTouchInput { down(Offset(centerX, add)) }
+        repeat(30) {
+            scrim.performTouchInput { moveBy(Offset(0f, 8.dp.toPx())) }
+            compose.waitForIdle()
+        }
+        val pulled = checkNotNull(top())
+        adds(false)
+        settle()
+        compose.onNodeWithText(sharedWords("camp_add_song")).assertDoesNotExist()
+        if (follows) {
+            assertEquals("under the finger", pulled, top())
+            scrim.performTouchInput { moveBy(Offset(0f, 40.dp.toPx())) }
+            compose.waitForIdle()
+            assertEquals("follows it on", pulled + with(compose.density) { 40.dp.toPx() }, checkNotNull(top()), 1f)
+        }
+        scrim.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        settle()
+        compose.mainClock.advanceTimeBy(2_000)
+        settle()
+        assertEquals("closed", false to null, open to top())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aCampQueueScrolledDownPulledByAddASongThatIsTakenAwayMeanwhileCloses() = closesByAddASongTakenAway(songs = 40, follows = true)
+
+    /** A control: its card gets smaller, and Material itself puts away a sheet pulled this far, under the finger. */
+    @Test(timeout = TIMEOUT_MS)
+    fun aShortCampQueuePulledByAddASongThatIsTakenAwayMeanwhileCloses() = closesByAddASongTakenAway(songs = 3, follows = false)
+
+    @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
         campQueue(host = true, count = 60)
         holdAtEdge("Lantern Moss 2", bottom = true)

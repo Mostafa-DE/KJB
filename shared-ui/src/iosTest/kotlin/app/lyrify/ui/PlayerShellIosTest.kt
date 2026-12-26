@@ -948,9 +948,9 @@ class PlayerShellIosTest {
     }
 
     /** The player's menu closes by a drag down begun at [from], and the player stays. */
-    private fun ComposeUiTest.aDragClosesThePlayersMenu(from: SemanticsMatcher) {
+    private fun ComposeUiTest.aDragClosesThePlayersMenu(from: SemanticsMatcher, part: Float = 0.5f, rest: Long = 0) {
         openThePlayersMenu()
-        closesByADrag(from)
+        closesByADrag(from, part, rest)
         onNode(hasContentDescription("More options") and inPlayer).assertExists()
     }
 
@@ -959,6 +959,12 @@ class PlayerShellIosTest {
 
     @Test
     fun aDragDownFromItsHeadClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(sheetHead("Tide Line")) }
+
+    @Test
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(hasTestTag(SHEET_HANDLE_TAG), part = 0.3f, rest = 300) }
+
+    @Test
+    fun aPullOfItsHeadThatRestsBeforeTheLiftClosesThePlayersMenu() = onASmallPhone { aDragClosesThePlayersMenu(sheetHead("Tide Line"), part = 0.3f, rest = 300) }
 
     @Test
     fun aDragDownFromATileClosesThePlayersMenuAtItsTop() = onASmallPhone { aDragClosesThePlayersMenu(sheetTile) }
