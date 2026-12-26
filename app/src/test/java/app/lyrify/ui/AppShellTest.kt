@@ -1,6 +1,7 @@
 package app.lyrify.ui
 
 import android.app.Application
+import android.app.Dialog
 import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
@@ -9,10 +10,13 @@ import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaRouter2
+import android.os.Build
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
+import android.view.KeyEvent
 import android.view.WindowManager
+import android.window.OnBackInvokedCallback
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.animation.SharedTransitionLayout
@@ -870,6 +874,19 @@ class AppShellTest {
     }
 
     @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackClosesWhatsNewOverTheRealShell() {
+        showShell(Tour(), track = null, settings = Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 1)))
+        val skip = hasContentDescription(sharedWords("whats_new_skip"))
+        compose.waitUntil("What's new shows", 10_000) { said(skip) }
+        compose.waitForIdle()
+        compose.runOnUiThread { phonesBack(ShadowDialog.getLatestDialog()) }
+        compose.waitForIdle()
+        assertFalse("What's new is still there", said(skip))
+        assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
     fun backOverTheTourIsFirstForWhatOpenedBesideTheShellAndNeverForTheShell() {
         val tour = Tour()
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
@@ -994,7 +1011,7 @@ class AppShellTest {
     }
 
     /** The real shell with [tour] over it, while another app's [track] is the one followed; KJB's own player has nothing loaded. */
-    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
+    private fun showShell(tour: Tour, track: CurrentTrack?, huddle: Huddle? = null, ledger: LedgerState = LedgerState(), playlistStore: PlaylistStore? = null, toasts: ToastState = ToastState(), settings: Settings = Settings(nav = NavSettings(setupDone = true)), setContent: (@Composable () -> Unit) -> Unit = compose::setContent, change: (UiGraph) -> UiGraph = { it }, has: (UiFeatures) -> UiFeatures = { it }) {
         // The shell's player connects to the session's controller: here the service binds to nothing (ReorderHandleTest).
         Shadows.shadowOf(compose.activity.application).setComponentNameAndServiceForBindService(ComponentName(compose.activity, PlaybackService::class.java), null)
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -1015,7 +1032,7 @@ class AppShellTest {
                 CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides graph, LocalTour provides tour) {
                     TourHost {
                         AppShell(
-                            settings = Settings(nav = NavSettings(setupDone = true)),
+                            settings = settings,
                             onSettings = {},
                             ledger = ledger,
                             counts = emptyMap(),
@@ -1085,6 +1102,20 @@ class AppShellTest {
         compose.runOnUiThread { mark.onTap!!() }
         compose.waitForIdle()
         compose.onNodeWithContentDescription(compose.activity.getString(R.string.companion_close)).assertExists()
+    }
+
+    /**
+     * Back as the phone sends it to the window in front, [dialog]'s: the callback on top in that window's own dispatcher
+     * where KJB's Back is one (Android 16), and the key before that.
+     */
+    private fun phonesBack(dialog: Dialog) {
+        if (Build.VERSION.SDK_INT >= 36) {
+            val root = ReflectionHelpers.callInstanceMethod<Any>(dialog.window!!.decorView, "getViewRootImpl")
+            val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
+            ReflectionHelpers.callInstanceMethod<OnBackInvokedCallback>(dispatcher, "getTopCallback").onBackInvoked()
+        } else {
+            listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { dialog.window!!.decorView.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) }
+        }
     }
 
     private fun said(what: SemanticsMatcher) = compose.onAllNodes(what).fetchSemanticsNodes().isNotEmpty()
