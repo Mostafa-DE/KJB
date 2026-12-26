@@ -640,6 +640,7 @@ class SongFiles(
             }
         }
         giveBack(book()?.owed.orEmpty())
+        sweep()
     }
 
     /**
@@ -1087,7 +1088,7 @@ class SongFiles(
                     // Listen first: into the listen folder, unless it was asked for, which is saved as Always keep saves it.
                     val made = IncomingFile(
                         file.fileId, friend.id, song, file, next, saved = copy?.path, at = clock(), lyrics = message.lyrics.takeIf { copy?.path == null }, had = copy?.path != null, yes = wanted,
-                        listen = false,
+                        listen = how == ReceivedSongs.LISTEN_FIRST && !wanted && next == FileStage.WAITING,
                     )
                     book.copy(incoming = if (parked) book.incoming.map { if (it.fileId == file.fileId) it.copy(card = made) else it } else book.incoming.filterNot { it.fileId == file.fileId } + made, wants = wants, owed = nextOwed.takenBack(file.fileId, token))
                 } ?: return // Not kept: nothing to fetch (Grok review).
@@ -2168,7 +2169,7 @@ class SongFiles(
             when {
                 // Saved by a landing KJB stopped before the book said so: the card's own download now, which [finish] ends (c5).
                 row.stage in UNDER_WAY && row.saved != null && !row.temporary -> card.copy(stage = row.stage, saved = row.saved, listen = false)
-                card.stage == FileStage.HELD && (card.yes || how != ReceivedSongs.ASK_FIRST) && phone.plays(card.file.ext) && card.file.expiresAt > clock() -> card.copy(stage = FileStage.WAITING, listen = false)
+                card.stage == FileStage.HELD && (card.yes || how != ReceivedSongs.ASK_FIRST) && phone.plays(card.file.ext) && card.file.expiresAt > clock() -> card.copy(stage = FileStage.WAITING, listen = how == ReceivedSongs.LISTEN_FIRST && !card.yes)
                 else -> card
             }
         } ?: row.takeUnless { it.temporary }
