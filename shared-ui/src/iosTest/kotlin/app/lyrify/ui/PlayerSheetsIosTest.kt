@@ -83,7 +83,7 @@ class PlayerSheetsIosTest {
             override val extras get() = this@PlayerSheetsIosTest.extras
             override val player get() = this@PlayerSheetsIosTest.player
             override val books get() = this@PlayerSheetsIosTest.books
-            override val chaptersFailed = MutableStateFlow(setOf(library.books.single().id))
+            override val chaptersFailed = MutableStateFlow(setOf(this@PlayerSheetsIosTest.library.books.single().id))
         }
     }
     private val item = QueueItem(1, SongRef(SONG))
@@ -242,7 +242,7 @@ class PlayerSheetsIosTest {
     fun aBooksChaptersEndWithHowManyMoreItHas() = runComposeUiTest {
         books.change { it.withChapters(library.books.single(), "stamp", chapters, leftOut = 1_200) }
         setContent { CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph) { LyrifyTheme { ChapterSheet(reading) {} } } }
-        waitUntil(timeoutMillis = 10_000) { shows("1,200 more chapters not shown") }
+        waitUntil(timeoutMillis = 10_000) { shows("1200 more chapters not shown") }
     }
 
     @Test

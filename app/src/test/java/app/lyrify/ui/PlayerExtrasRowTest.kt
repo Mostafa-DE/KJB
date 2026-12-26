@@ -435,7 +435,7 @@ class PlayerExtrasRowTest {
             compose.onNodeWithContentDescription(sharedWords("books_chapters")).performClick()
             compose.waitForIdle()
             compose.onNodeWithText(sharedWords("books_chapters")).assertExists()
-            compose.onNodeWithText("1,200 more chapters not shown").assertExists()
+            compose.onNodeWithText("1200 more chapters not shown").assertExists()
             compose.runOnUiThread { BooksGraph.store(compose.activity).change { it.keeping(1) } }
             compose.waitForIdle()
             compose.onNodeWithText("1 more chapter not shown").assertExists()

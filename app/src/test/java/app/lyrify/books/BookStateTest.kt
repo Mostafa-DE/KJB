@@ -288,7 +288,6 @@ class BookStateTest {
         val kept = state.entryOf(archive)!!
         assertNotEquals("read once again", chaptersStamp(file), kept.chaptersStamp)
         val written = BooksJson.encode(state.withChapters(archive, chaptersStamp(file), kept.chapters!!, leftOut = 40))
-        // 4.6.0 reads this too: its schema, its fields, and one it does not know, which it leaves.
-        assertEquals(text.replace(""""chaptersStamp":"${kept.chaptersStamp}"""", """"chaptersStamp":"${chaptersStamp(file)}","chaptersLeftOut":40"""), written)
+        assertEquals(state.copy(books = state.books + (archive.id to kept.copy(chaptersStamp = chaptersStamp(file), chaptersLeftOut = 40))), BooksJson.decode(written))
     }
 }

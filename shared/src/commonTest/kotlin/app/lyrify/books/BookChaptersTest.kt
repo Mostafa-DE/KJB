@@ -196,7 +196,7 @@ class BookChaptersTest {
     fun `chapters 4_6_0 kept are read once again and the book's place and speed and finish stay as they were`() = runTest {
         val file = single.parts.single()
         val old = BookEntry(
-            single.id, "Lantern Keeper", parts = listOf(file.path), place = BookPlace(0, 7_000), partPath = file.path, speed = Speed(1.5f), lastPlayedAt = 6,
+            single.id, "Lantern Keeper", single.author, listOf(file.path), BookPlace(0, 7_000), partPath = file.path, speed = Speed(1.5f), lastPlayedAt = 6,
             chapters = listOf(Chapter(0, 99_000, "Se\uFFFDor"), Chapter(4_000, 12_000, null)), chaptersStamp = "${file.sizeBytes}:${file.modifiedAt ?: 0}",
         )
         var result: ReadChapters? = null
