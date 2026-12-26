@@ -90,14 +90,56 @@ looks() {
   echo "LOOK: What's new after a drag down: $(whats_new)"
 }
 
-# by_key <when> <command>: a media key, for the reader and never judged. Android gives it to the app that made sound last, or to
-# the receiver it keeps of that app; on a phone where nothing has played yet, to nobody.
-by_key() {
-  phone shell "$2"; sleep 5
+# state: of KJB's session, in $state.
+state() {
   one dumpsys media_session > "$T/session.txt"
-  echo "LOOK: $1, $2: $(grep -A15 "package=$app" "$T/session.txt" | sed -nE 's/.*PlaybackState \{(state=[^,]*),.*/\1/p')"
-  sed -nE 's/^ *((Media button session is|Last MediaButtonReceiver:) .*)/   \1/p' "$T/session.txt" | cut -c1-200
+  [ -s "$T/session.txt" ] || fail "Android's sessions can't be read"
+  state=$(grep -A15 "package=$app" "$T/session.txt" | sed -nE 's/.*PlaybackState \{state=([^,]*),.*/\1/p' || true)
 }
+is_playing='^(PLAYING\(3\)|3)$'; is_paused='^(PAUSED\(2\)|2)$'
+# by_key <when> <state> <seconds> <command>: a media key, and KJB's state before it and once it is as asked or the time is over.
+# Android gives the key to the app that made sound last, or to the receiver it keeps of that app; on a phone where nothing has
+# played yet, to nobody.
+by_key() {
+  local before until
+  state; before=$state
+  phone shell "$4"; until=$((SECONDS + $3))
+  while sleep 2; state; ! [[ "$state" =~ $2 ]] && [ $SECONDS -lt $until ]; do :; done
+  echo "LOOK: $1, $4: state ${before:-none}, then ${state:-none}"
+  sed -nE 's/^ *((Media button session is|Last MediaButtonReceiver:) .*)/   \1/p' "$T/session.txt" | cut -c1-200
+  screen
+}
+# nothing_played: for the reader and never judged, with What's new open and with it away.
+nothing_played() {
+  local is; is=$(whats_new)
+  by_key "nothing played yet, What's new $is" "$is_playing" 10 "input keyevent KEYCODE_MEDIA_PLAY"
+  by_key "nothing played yet, What's new $is" "$is_playing" 10 "cmd media_session dispatch play"
+}
+skip_whats_new() { if [ "$(whats_new)" = there ]; then press "What's new" "Skip What's new"; fi; }
+# by_button: the bar's own Play, as a person's first one on a phone must be. It says Pause if a key did reach KJB.
+by_button() { state; if [[ "$state" =~ $is_playing ]]; then echo "a key has started it"; else press "KJB" "Play"; fi; }
+song_sheet() {
+  one am start -n $app/app.lyrify.ui.MainActivity -a app.lyrify.action.FAVOURITES; sleep 3
+  press "Favourites" "~More for"
+  for _ in $(seq 5); do
+    if page && python3 "$here/page.py" "$T/page.xml" "~Play next" > /dev/null; then return 0; fi
+    sleep 2
+  done
+  words; fail "no song's sheet"
+}
+# headset <what is open> [function that opens it]: Pause and then Play by the key, as a headset sends them, once KJB has played.
+# The new KJB must do both. The sheet is opened in between: a page that moves with the song can't always be read.
+judged=yes
+headset() {
+  by_key "KJB has played" "$is_paused" 30 "input keyevent KEYCODE_MEDIA_PAUSE"
+  [ $judged = no ] || [[ "$state" =~ $is_paused ]] || fail "Pause by the key: KJB is not paused"
+  ${2:-}
+  by_key "KJB has played and is paused, $1" "$is_playing" 30 "input keyevent KEYCODE_MEDIA_PLAY"
+  [ $judged = no ] || [[ "$state" =~ $is_playing ]] || fail "Play by the key, $1: KJB does not play"
+  alive
+}
+# printed <name> <function>: 4.6.0 beside the new one, for the reader. Nothing in it is red.
+printed() { step "$1"; (trap told EXIT; judged=no; "$2") 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true; }
 
 real_with_data() {
   local why
@@ -140,23 +182,40 @@ real_from_nothing() {
     echo "FINDING: the real 4.6.0, new on the phone, did not crash, through the set-up and 60 s in the shell"
   fi
 }
+old_never_played() {
+  local why= on
+  none_there
+  fresh "$T/old.apk" "$T/filled"
+  start; stays 30
+  nothing_played
+  skip_whats_new
+  nothing_played
+}
 new_with_data() {
   local why= on
   none_there
   fresh "$T/new.apk" "$T/filled"
   start; stays 180
   words
-  by_key "nothing played yet, What's new $(whats_new)" "input keyevent KEYCODE_MEDIA_PLAY"
-  by_key "the same" "cmd media_session dispatch play"
+  nothing_played
   looks
-  if [ "$(whats_new)" = there ]; then press "What's new" "Skip What's new"; fi
-  by_key "nothing played yet, What's new $(whats_new)" "input keyevent KEYCODE_MEDIA_PLAY"
-  by_key "the same" "cmd media_session dispatch play"
-  # The bar's own button, as a person's first Play on a phone must be. It says Pause if a key above did reach KJB.
-  if grep -A15 "package=$app" "$T/session.txt" | grep -E 'state=(PLAYING\(3\)|3),' > /dev/null; then echo "a key has started it"; else press "KJB" "Play"; fi
+  skip_whats_new
+  nothing_played
+  by_button
   heard
-  by_key "KJB has played" "input keyevent KEYCODE_MEDIA_PAUSE"
-  by_key "KJB has played, paused" "input keyevent KEYCODE_MEDIA_PLAY"
+  headset "no sheet open"
+  headset "a song's sheet open" song_sheet
+}
+old_has_played() {
+  local why= on
+  none_there
+  fresh "$T/old.apk" "$T/filled"
+  start; stays 30
+  skip_whats_new
+  by_button
+  playing "asked to"
+  headset "no sheet open"
+  headset "a song's sheet open" song_sheet
 }
 new_from_nothing() {
   local why= on
@@ -182,6 +241,9 @@ new_from_nothing() {
 part "the real 4.6.0, set up and with data, crashes as it starts" real_with_data
 part "the new KJB installed over the crashed real 4.6.0" new_over_it
 part "the real 4.6.0, new on the phone" real_from_nothing
+# Before the new one: once a KJB has played, Android keeps its receiver, and uninstalling does not end that.
+printed "not judged: $was, a media key before anything has played" old_never_played
 part "the new KJB, set up and with data" new_with_data
+printed "not judged: $was, Play by its button, then by a media key" old_has_played
 part "the new KJB, new on the phone" new_from_nothing
 none_there
