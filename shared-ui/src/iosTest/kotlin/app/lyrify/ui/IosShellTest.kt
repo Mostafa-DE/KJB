@@ -60,6 +60,7 @@ import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -522,9 +523,8 @@ class IosShellTest {
         mainClock.autoAdvance = true
     }
 
-    @Test
-    fun backClosesASongsSheetOpenedInsideTheShellAndItsPageStays() = runComposeUiTest {
-        // As backOverTheTour..., but the sheet is a page's own: under the tour's dispatcher and its root's.
+    /** The shell with a song's sheet open from Library, under the tour's and the page's own dispatchers, and what sends it Back. */
+    private fun ComposeUiTest.openASongsSheet(): DirectNavigationEventInput {
         own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true))))
         val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
         val graph = object : UiGraph by offline {
@@ -539,15 +539,67 @@ class IosShellTest {
                 IosApp()
             }
         }
-        val more = hasContentDescription("More for Made-up Tide") and onScreen
-        val sheet = hasContentDescription("Close sheet")
-        waitFor(more)
-        onNode(more).performClick()
-        waitFor(sheet)
+        waitFor(songsMore)
+        onNode(songsMore).performClick()
+        waitFor(openSheet)
         waitForIdle()
-        runOnUiThread { back.backCompleted() }
-        waitUntil(timeoutMillis = 10_000) { onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
-        onNode(more).assertExists()
+        return back
+    }
+
+    private val songsMore = hasContentDescription("More for Made-up Tide") and onScreen
+    private val openSheet = hasContentDescription("Close sheet")
+
+    private fun ComposeUiTest.handleWidth() = onNodeWithTag(SHEET_HANDLE_TAG).fetchSemanticsNode().boundsInRoot.width
+
+    /** A finger's swipe from the left edge, half way and still down. */
+    private fun ComposeUiTest.halfASwipe(back: DirectNavigationEventInput) {
+        runOnUiThread {
+            back.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
+            back.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
+        }
+        waitForIdle()
+    }
+
+    /** [end] closes the song's sheet, and Back went no further than that. */
+    private fun ComposeUiTest.closesTheSheetOnly(end: () -> Unit) {
+        val before = checkNotNull(newestNavigator).state
+        runOnUiThread { end() }
+        waitForIdle()
+        waitUntil("the sheet stays", 10_000) { onAllNodes(openSheet).fetchSemanticsNodes().isEmpty() }
+        assertEquals(before, checkNotNull(newestNavigator).state)
+        onNode(songsMore).assertExists()
+    }
+
+    @Test
+    fun aWholeBackClosesASongsSheetAndMovesNoPage() = runComposeUiTest {
+        val back = openASongsSheet()
+        closesTheSheetOnly { back.backCompleted() }
+    }
+
+    @Test
+    fun aBackSwipeOverASongsSheetShrinksIt() = runComposeUiTest {
+        val back = openASongsSheet()
+        val whole = handleWidth()
+        halfASwipe(back)
+        assertTrue(handleWidth() < whole - 0.5f, "its handle was $whole wide and is ${handleWidth()} under the finger")
+    }
+
+    @Test
+    fun aBackSwipeLetGoLeavesASongsSheetAsWideAsBefore() = runComposeUiTest {
+        val back = openASongsSheet()
+        val whole = handleWidth()
+        halfASwipe(back)
+        val under = handleWidth()
+        runOnUiThread { back.backCancelled() }
+        waitForIdle()
+        assertEquals(whole, handleWidth(), 0.05f, "its handle, $under under the finger")
+    }
+
+    @Test
+    fun aBackSwipeCarriedThroughClosesASongsSheetAndMovesNoPage() = runComposeUiTest {
+        val back = openASongsSheet()
+        halfASwipe(back)
+        closesTheSheetOnly { back.backCompleted() }
     }
 
     @Test
