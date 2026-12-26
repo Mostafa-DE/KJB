@@ -39,6 +39,11 @@ ready() {
   step "root, and the date"
   reach root
   phone logcat -G 16M
+  # A dark or locked screen takes the focus from KJB, and with it What's new and every tap.
+  phone shell settings put system screen_off_timeout 86400000
+  phone shell svc power stayon true
+  phone shell input keyevent KEYCODE_WAKEUP
+  phone shell wm dismiss-keyguard
   phone shell settings put global auto_time 0
   # Google's look at an app sent by adb wants a network.
   phone shell settings put global verifier_verify_adb_installs 0
