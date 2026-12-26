@@ -56,6 +56,9 @@ interface CampHold {
     /** The Camp's follower drives the player: not for a member away on their own music. */
     val following: Boolean
 
+    /** This phone is out of the live Camp on the person's Pause: their Play brings it back, with nothing loaded too. */
+    val paused: Boolean
+
     /** KJB came to the front or left it: the cap counts the time in the background alone. */
     fun front(on: Boolean)
 
@@ -182,7 +185,7 @@ class PhoneStates(
     /** The person's Play, [tapped] in KJB or pressed on the lock screen or headphones. */
     fun play(tapped: Boolean = false) {
         this.tapped = tapped
-        if (engine.loaded.isEmpty()) return playOnceLoaded()
+        if (engine.loaded.isEmpty() && camp?.paused != true) return playOnceLoaded()
         if (!phone.activate()) return refused(held)
         stops = 0
         start(tapped = tapped)
@@ -191,14 +194,15 @@ class PhoneStates(
     /**
      * The queues or the library are not read yet: a Play waits [LOAD_MS] for its songs and no longer. They may come at the
      * phone's first unlock, hours later, and KJB never starts by itself then. In the background the task lasts as long, but iOS
-     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1).
+     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1). Away from
+     * a Camp on the person's Pause, told only now, the Play is the Camp's, as in [play].
      */
     private fun playOnceLoaded() {
         loading?.cancel()
         if (!front) beginTask()
         val until = nowMs() + LOAD_MS
         loading = scope.launch {
-            while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
+            while (engine.loaded.isEmpty() && camp?.paused != true && nowMs() < until) delay(LOAD_LOOK_MS)
             loading = null
             // KJB may have been suspended in the wait.
             if (nowMs() < until) play(tapped) else log("a Play found no song to play")

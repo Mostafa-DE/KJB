@@ -192,7 +192,10 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) listeners.forEach { it.onEnded() }
+                if (playbackState != Player.STATE_ENDED) return
+                // The pause at the last song's end ([setPauseAtEndOfItems]) comes with the end, and is told, with its reason, only after it.
+                if (heardPlay && !player.playWhenReady) pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                listeners.forEach { it.onEnded() }
             }
 
             override fun onPlayerError(error: PlaybackException) {

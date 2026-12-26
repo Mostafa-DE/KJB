@@ -222,6 +222,7 @@ class PlayerGraphIosTest {
         override val view = MutableStateFlow(CampView())
         override val liveCamp = MutableStateFlow<String?>(null)
         override var following = false
+        override var paused = false
 
         /** What the Camp was asked to take, and whether it does. */
         val taps = mutableListOf<Pair<CampAction, Long?>>()
@@ -1398,6 +1399,7 @@ class PlayerGraphIosTest {
         val camp = object : CampHold {
             override val holds = true
             override val following = true
+            override val paused = false
             override val spareMs = PhoneStates.TASK_SPARE_MS
 
             override fun front(on: Boolean) = Unit
@@ -1689,6 +1691,24 @@ class PlayerGraphIosTest {
         until("on the first song alone") { player.engine.loaded.size == 1 }
         pump()
         assertEquals(false, player.engine.playWhenReady, "played on by itself")
+    }
+
+    @Test
+    fun `the person's only song taken out while a Camp's follower drives the player is their Pause and their Play is asked of the Camp`() {
+        camp.following = true
+        songs = listOf(song("Music/long-48000-0.wav"))
+        val player = player()
+        until("the queues read") { player.core.ready.value }
+        player.playAll()
+        until("playing") { player.playing.value }
+        player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        until("empty") { player.engine.loaded.isEmpty() }
+        assertEquals(PausedBy.USER to false, player.states.pausedFor to player.engine.playWhenReady)
+        assertEquals(false, player.engine.pausedAtEnd, "read as the player's own pause")
+        camp.following = false
+        camp.paused = true
+        player.setPlayWhenReady(true)
+        assertEquals(true, player.engine.playWhenReady, "the Play waits for a song")
     }
 
     @Test

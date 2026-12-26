@@ -1073,6 +1073,9 @@ sealed interface CampSaid {
     /** "<host> didn't let you in this time" (cm1). */
     data class NotLetIn(val name: String) : CampSaid
 
+    /** "<host>'s Camp isn't open any more": its host ended it or made it Invite only while this phone still joined. */
+    data class NotOpen(val name: String) : CampSaid
+
     /** "<name> added <song>", or "<name> added <song> and [more] more" (ma1). */
     data class Added(val name: String, val song: CardSong, val more: Int = 0) : CampSaid
 
@@ -3919,7 +3922,7 @@ class Camp(
         val v = _view.value
         when {
             signal.type == CampSignalType.INVITE -> invited(friend, signal)
-            signal.type == CampSignalType.END -> ended(signal.campId, signal.closing)
+            signal.type == CampSignalType.END -> ended(friend, signal.campId, signal.closing)
             signal.campId == null || signal.campId != v.campId -> Unit
             v.phase == CampPhase.HOSTING -> hostHeard(friend, signal)
             signal.type == CampSignalType.HAND_OVER && friend.id == v.hostId && v.phase in MEMBER -> {
@@ -3985,11 +3988,12 @@ class Camp(
         if (keeps) changed(player = false)
     }
 
-    private suspend fun ended(campId: String?, closing: String?) {
+    private suspend fun ended(friend: Friend, campId: String?, closing: String?) {
         lock.withLock {
             val v = _view.value
             val left = v.invites.filterNot { it.campId == campId }
-            // A join still waiting (asking an Ask to join host, cm1) only puts the invite away: Invite only took it back.
+            // A join still waiting (asking an Ask to join host, cm1) only puts the invite away: Invite only took it back, or the
+            // host ended it. The two send the same END, so what is said is true of both.
             val joining = v.campId == campId && v.phase == CampPhase.JOINING
             val over = v.campId == campId && v.phase in MEMBER && !joining
             if (joining) {
@@ -4008,6 +4012,7 @@ class Camp(
                 else -> v.phase
             }
             _view.update { it.copy(phase = phase, invites = left, waiting = false, micTo = it.micTo.takeIf { phase != CampPhase.NONE }) }
+            if (joining) _said.tryEmit(CampSaid.NotOpen(v.hostName ?: friend.shownName))
         }
     }
 

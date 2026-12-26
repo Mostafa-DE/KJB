@@ -209,6 +209,7 @@ import app.lyrify.sharedui.camp_not_added_said
 import app.lyrify.sharedui.camp_not_joined
 import app.lyrify.sharedui.camp_not_let_in
 import app.lyrify.sharedui.camp_not_now
+import app.lyrify.sharedui.camp_not_open
 import app.lyrify.sharedui.camp_not_sending
 import app.lyrify.sharedui.camp_on_count
 import app.lyrify.sharedui.camp_open
@@ -1989,6 +1990,7 @@ fun CampHost() {
                 is CampSaid.Brought -> getString(Res.string.camp_brought, said.by, said.name)
                 is CampSaid.Asked -> getString(Res.string.camp_bring_asked, said.host)
                 is CampSaid.NotLetIn -> getString(Res.string.camp_not_let_in, said.name)
+                is CampSaid.NotOpen -> getString(Res.string.camp_not_open, said.name)
                 CampSaid.NoAnswer -> getString(Res.string.huddle_no_answer)
                 is CampSaid.Friends -> getString(Res.string.huddle_joined, said.name)
                 is CampSaid.RequestSent -> getString(Res.string.camp_request_sent, said.name)
@@ -2023,7 +2025,13 @@ fun CampHost() {
         if (view.phase !in listOf(CampPhase.NONE, CampPhase.ENDED, CampPhase.LEFT)) pending = null
         // A rebuilt screen finishes the end's work at once: the rain has had its time.
         val fresh = pending == null
-        if (fresh && (before !in listOf(CampPhase.HOSTING, CampPhase.LISTENING, CampPhase.STEPPED_OUT) || view.phase != CampPhase.ENDED && view.phase != CampPhase.LEFT)) return@LaunchedEffect
+        val over = when (view.phase) {
+            // One that ends while this phone still joins says so too: its player may close with it.
+            CampPhase.ENDED -> before in Camp.LIVE
+            CampPhase.LEFT -> before in Camp.LIVE && before != CampPhase.JOINING
+            else -> false
+        }
+        if (fresh && !over) return@LaunchedEffect
         val member = view.phase == CampPhase.ENDED && view.hostId != null
         val player = FullScreen.Player in nav.state.views
         val campId = pending ?: view.campId

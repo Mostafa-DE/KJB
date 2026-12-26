@@ -294,8 +294,13 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * with the next song after an edit takes the one playing, but with none it ends there (STATE_ENDED), and the service
  * would take that for the queue played to its end: the song heard to its end, a book's last part finishing the book.
  * With no song after it staying, [stop] is told before it moves, unless it goes round ([repeat] is the user's Repeat:
- * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]). Its owner stops the player,
- * but may let one put on in its place play on.
+ * Repeat all, never for a book), so the player waits where the queue does ([stopsAsItLeaves]).
+ *
+ * A stop is the person's own Pause to a live Camp's follower, which then puts nothing on till their Play. So while it
+ * drives the player ([following]), [stop] is told only where the person took the song out, never as the follower put
+ * another on in its place or as its file is gone; and also for the only song of a queue of their own, which the follower
+ * would fill at once, one left from an earlier Camp too (the live Camp's, [liveCamp], emptied takes this phone out of the
+ * Camp by itself).
  *
  * On Android each change to the player's songs sends the phone the queue, so songs' new details alone go at most once in
  * [DETAILS_EVERY_MS] by [clock], the rest [later], after so many ms (null: none waits any more), unless the song playing or
@@ -309,12 +314,16 @@ class QueueBridge(
     private val coverVersion: (String) -> Int = { 0 },
     private val clock: () -> Long = { 0 },
     private val later: ((Long?) -> Unit)? = null,
-    /** Told whether a song was put on in its place ([QueueBook.jumps]), as a live Camp's follower does, rather than an edit taking it. */
-    private val stop: (putOn: Boolean) -> Unit = {},
+    private val following: () -> Boolean = { false },
+    private val liveCamp: () -> String? = { null },
+    private val stop: () -> Unit = {},
 ) {
     private var loadedId: String? = null
     private var jumps: Long = 0
     private var leftJumps: Long = 0
+
+    /** The queue last seen. Whether it is the live Camp's is asked as it is emptied: a Camp may end, and another begin, with no [sync] between. */
+    private var seen: Queue? = null
 
     /** The path the player was handed for each song it holds, by uid. */
     private var paths: Map<Long, String> = emptyMap()
@@ -328,6 +337,7 @@ class QueueBridge(
     fun sync(book: QueueBook, find: (SongRef) -> Song?) {
         val queue = book.current
         if (queue == null) {
+            if (following() && !onLiveCamp(seen, liveCamp()) && port.loaded.isNotEmpty()) stop()
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
             loadedAfresh()
             loadedId = null
@@ -335,6 +345,7 @@ class QueueBridge(
             handed = emptyMap()
             return
         }
+        seen = queue
         val projected = projection(queue, find)
         // Read before any song is handed over: a cover changed meanwhile is handed again at the next sync.
         val now = projected.associate { it.uid to (it.song to coverVersion(it.song.path)) }
@@ -367,7 +378,8 @@ class QueueBridge(
         if (leaves) {
             // The song playing leaves: the player moves to the queue's song before any edit, stopped first when it would
             // end there. A song it does not hold yet: the queue loads there.
-            if (stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop(jumped && !edited)
+            val takenOut = queue.items.none { it.uid == playing } && (!jumped || edited)
+            if ((takenOut || !following()) && stopsAsItLeaves(port.loaded, port.index, projected, round = repeat() == Repeat.ALL && !inBook(queue))) stop()
             val at = projected.getOrNull(start)?.let { port.loaded.indexOf(it.uid) } ?: -1
             if (at < 0) {
                 paths = projected.associate { it.uid to it.song.path }

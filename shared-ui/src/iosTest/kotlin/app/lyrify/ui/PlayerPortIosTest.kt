@@ -40,6 +40,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -384,24 +385,26 @@ class PlayerPortIosTest {
         }
     }
 
-    @Test
-    fun aTapOnASongInACampAsksFirstAndTheCampsSongAndQueueReadAsTheyAreNamed() {
+    private val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
+    private val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
+
+    /** This phone, [songs] in its library, in Wren's Camp, whose song [tide] it has or not ([here]); [before] it joins. */
+    private fun inWrensCamp(here: Boolean, songs: List<Song> = emptyList(), before: (IosPlayerPort) -> Unit = {}, test: (made: IosHuddleGraph, player: IosPlayerGraph, port: IosPlayerPort) -> Unit) {
         val own = OwnSettings(library = true)
         own.start()
-        val tide = CardSong("Tide Line", "Kit Calloway", "Harbour Glass", 201_000)
-        val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
         // Wren sent the Camp's song before: its file is here, and the library has not read it yet.
         val saved = IncomingFile("song-file-tideline-000", friend.id, tide, SongFile("h-tide", "mp3", "song-file-tideline-000", "kjb-huddle.test", 4, 1, 4_000_000_000_000), FileStage.SAVED, saved = "kjb-docs:/Tide Line.mp3", at = now())
         befriend(own)
-        FileSystem.SYSTEM.write(own.folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
+        if (here) FileSystem.SYSTEM.write(own.folder / "huddle" / "huddle-files.json") { writeUtf8("""{"incoming":[${Json.encodeToString(IncomingFile.serializer(), saved)}]}""") }
         val made = IosHuddleGraph(own.folder, own.songs, IosLibraryGraph.graph(), flowOf(Settings()), flowOf(emptyList()), "kjb-huddle.test", "kjb.test", "4.6.0", server(), sockets = null)
-        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(emptyList(), Settings())))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(songs, Settings())))
         val player = IosPlayerGraph(library, { null }, IosBooks.store(), IosBooks.chapters(), flowOf(Settings()), own.folder, newNodes = { Silent() }, newPhone = { Quiet }, shareablePlays = {}, tellPlaying = {})
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         val port = IosPlayerPort(player, library, scope, IosBooks.store())
         try {
             player.attach(made, flowOf(emptyList()))
-            assertTrue(mainUntil(20.seconds) { player.core.ready.value && saved.fileId in made.files.incoming.value }, "the queues and the files read")
+            assertTrue(mainUntil(20.seconds) { player.core.ready.value && (!here || saved.fileId in made.files.incoming.value) }, "the queues and the files read")
+            before(port)
             val joined = made.scope.async {
                 made.camp.received(friend, Message.CampSignal("m1", now(), campId, CampSignalType.INVITE, song = tide, startedAt = now(), join = CampJoin.FREE))
                 made.camp.join(campId)
@@ -409,23 +412,42 @@ class PlayerPortIosTest {
             assertTrue(mainUntil(20.seconds) { joined.isCompleted }, "no answer")
             assertTrue(runBlocking { joined.await() }, "not joined")
             made.scope.launch {
-                made.camp.received(friend, Message.CampState("m2", now(), campId, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk"))))
+                made.camp.received(friend, Message.CampState("m2", now(), campId, seq = 1, serverMs = now(), positionMs = 0, playing = true, song = tide, hash = "h-tide", autoSend = here, members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk"))))
             }
             assertTrue(mainUntil(20.seconds) { made.camp.view.value.phase == CampPhase.LISTENING && port.liveCamp.value == campId }, "${made.camp.view.value}")
-            // The library lacks it, so its tags are the ones it came with.
-            assertTrue(mainUntil(20.seconds) { port.ui.value?.named?.title == tide.title }, "the Camp's song on: ${port.ui.value?.named} of ${port.book.value.current}")
-            assertTrue(mainUntil(20.seconds) { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }, "${port.queues.value}")
-
-            val tapped = listOf(SongRef("kjb-docs:/Glass Kite.mp3"))
-            port.play(tapped, 0, picked)
-            assertEquals(tapped, port.campPick.value?.songs)
-            assertEquals(SourceKind.CAMP, port.book.value.current?.source?.kind)
+            test(made, player, port)
         } finally {
             scope.cancel()
             val closed = player.close()
             assertTrue(mainUntil(20.seconds) { closed.isCompleted }, "the player not closed")
             runBlocking { made.close() }
             own.close()
+        }
+    }
+
+    @Test
+    fun aTapOnASongInACampAsksFirstAndTheCampsSongAndQueueReadAsTheyAreNamed() = inWrensCamp(here = true) { _, _, port ->
+        // The library lacks it, so its tags are the ones it came with.
+        assertTrue(mainUntil(20.seconds) { port.ui.value?.named?.title == tide.title }, "the Camp's song on: ${port.ui.value?.named} of ${port.book.value.current}")
+        assertTrue(mainUntil(20.seconds) { port.queues.value.any { it.camp == campId && it.name.startsWith("Wren's Camp") } }, "${port.queues.value}")
+
+        val tapped = listOf(SongRef("kjb-docs:/Glass Kite.mp3"))
+        port.play(tapped, 0, picked)
+        assertEquals(tapped, port.campPick.value?.songs)
+        assertEquals(SourceKind.CAMP, port.book.value.current?.source?.kind)
+    }
+
+    @Test
+    fun thePlayAfterThePersonsOnlySongWasTakenOutInACampIsTheCamps() {
+        val kite = Song(SongRef("kjb-docs:/Glass Kite.mp3"), "Glass Kite", "Rook Ellery", null, null, 201_000, null, null, null, null, "", null, null, 4, "audio/mpeg")
+        inWrensCamp(here = false, listOf(kite), before = { it.play(listOf(kite.ref), 0, picked) }) { made, player, port ->
+            assertTrue(mainUntil(20.seconds) { made.camp.view.value.run { filling && "h-tide" in lookedUp } }, "set-up: their own song plays on: ${made.camp.view.value}")
+            assertEquals(listOf(kite.ref), port.book.value.current?.items?.map { it.song }, "set-up: it alone")
+            player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+            assertTrue(mainUntil(5.seconds) { made.camp.view.value.away == StepOut.PAUSED }, "their Pause: ${made.camp.view.value}")
+            player.setPlayWhenReady(true)
+            assertTrue(mainUntil(5.seconds) { made.camp.view.value.away == null }, "the Camp took no Play: ${made.camp.view.value}")
+            assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)
         }
     }
 }

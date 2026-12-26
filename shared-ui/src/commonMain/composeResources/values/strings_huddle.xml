@@ -415,6 +415,7 @@
     <string name="camp_host_old">Host needs KJB 4.4</string>
     <!-- cj1: the host invites more friends while the Camp runs, from Who's in the Camp. -->
     <string name="camp_not_let_in">%1$s didn't let you in this time</string>
+    <string name="camp_not_open">%1$s's Camp isn't open any more.</string>
     <!-- F1: a member asks the host (%1$s) to invite friends; the host is never told more than who asked for whom. -->
     <string name="camp_bring_asked">Asked %1$s</string>
     <!-- "Wren wants to invite Auk": a member's ask, to the host. -->

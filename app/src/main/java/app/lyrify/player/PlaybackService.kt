@@ -222,7 +222,7 @@ class PlaybackService : MediaLibraryService() {
                     player.changed()
                 }
             }
-        }) {
+        }, following = { CampPart.following.value }, liveCamp = { CampPart.liveCamp.value }) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }
