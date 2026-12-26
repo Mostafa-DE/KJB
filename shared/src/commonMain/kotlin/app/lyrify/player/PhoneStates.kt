@@ -163,12 +163,13 @@ class PhoneStates(
     /** A call's end told meanwhile, with leave to resume or not: what it asks for is done after them. */
     private var callEnd: Boolean? = null
 
-    /** When a start last made the engine run or wait for the Camp's next song, or the Camp's silence run. */
+    /** When a start, a held one too, last made the engine run or wait for the Camp's next song, or the Camp's silence run. */
     private var startedMs = 0L
 
     /**
-     * The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. Counted anew after a
-     * longer run, the person's Play, a call's end that plays on, and once KJB is opened.
+     * The stops in a row, each before the engine had run for [PLAYED_MS]; past [MAX_RETRIES] KJB gives up. Counted anew at the
+     * person's Play, a call's end that plays on, once KJB is opened, and after a longer run: at its stop, unless held in
+     * front, or at the Camp's next Play ([campPlay]).
      */
     private var stops = 0
 
@@ -231,12 +232,14 @@ class PhoneStates(
     /**
      * The Camp's own Play, [release] letting its held start go or beginning the hold. False: the phone keeps the sound, or
      * KJB waits for the person; nothing changed, and nothing is told. The Camp asks again and again, so it takes no other
-     * app's sound the person did not ask KJB for ([yields]). And [stops] stays till the person opens KJB, also through a new
-     * output while the Camp holds in front: an engine iOS keeps stopping would go on for ever otherwise. The log then tells
-     * those stops also of an engine that never ran. An engine that starts in none of its tries ends paused for the phone.
+     * app's sound the person did not ask KJB for ([yields]). And [stops] stays unless the engine ran for [PLAYED_MS], also
+     * through a new output while the Camp holds in front: an engine iOS keeps stopping would go on for ever otherwise. The log
+     * then tells those stops also of an engine that never ran. An engine that starts in none of its tries ends paused for the
+     * phone.
      */
     fun campPlay(release: () -> Unit = {}): Boolean {
         if (untilPerson || yields && phone.othersSound || !phone.activate()) return false
+        if (engine.running && nowMs() - startedMs >= PLAYED_MS) stops = 0
         start(release = release)
         return true
     }
@@ -357,8 +360,13 @@ class PhoneStates(
         // The Camp's silence stopped with the engine.
         camp?.stop()
         // Only the stop of a start KJB made counts: the silence's in the background, or a player's with a song open. A hold in
-        // front makes none, and leaves the count as it is.
-        if (!holds || !front) stops = if ((holds || engine.stalled) && nowMs() - startedMs < PLAYED_MS) stops + 1 else 0
+        // front makes one for a held start alone ([settled]), and never counts anew.
+        val soon = nowMs() - startedMs < PLAYED_MS
+        stops = when {
+            holds && front -> if (engine.campHolding && soon) stops + 1 else stops
+            (holds || engine.stalled) && soon -> stops + 1
+            else -> 0
+        }
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
@@ -376,8 +384,16 @@ class PhoneStates(
     private fun settled(tries: Int, tapped: Boolean) {
         // The player paused itself, its last sound perhaps still going out.
         if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
-        // A seek or another song started it, or the Camp's hold in front will.
-        if (engine.running || holds && front) return endTask()
+        // A seek or another song started it.
+        if (engine.running) return endTask()
+        if (holds && front) {
+            // Else a held start's let-go would be late by its song's load.
+            if (tries > 0 && engine.campHolding) {
+                engine.playAgain()
+                startedMs = nowMs()
+            }
+            return endTask()
+        }
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && routed().kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         // It waits for the Camp's next song.
