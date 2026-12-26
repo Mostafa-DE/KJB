@@ -158,7 +158,8 @@ fun PlayerCore.switchAsBook(library: () -> Library?, books: BookStore, move: Mov
  * The "Opened file" queue playing, left on a book's file, as that book's own queue ([playBook]): the library's file, or the
  * library's song a cache copy is ([copyOf], by its name and size). It goes on where it was listened to last: the queue's
  * own place when it played after the place `books.json` ([state]) keeps (since 3.1.0 an opened book kept nothing there),
- * else the book's place; when that is stamped after [now], the one of the two further on in book order. Null when nothing changes: another queue, music, an unmatched copy, the library not read.
+ * else the book's place; when that is stamped after [now], the one of the two further on in book order. Null when
+ * nothing changes: another queue, music, an unmatched copy, the library not read.
  */
 fun QueueBook.openedAsBook(library: Library?, state: BookState, copyOf: (SongRef) -> Song?, now: Long): Switched? =
     current?.let { openedAsBook(it, library, state, copyOf, now) }
