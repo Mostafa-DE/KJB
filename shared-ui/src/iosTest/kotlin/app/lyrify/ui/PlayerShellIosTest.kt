@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
@@ -32,13 +33,11 @@ import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.text.LinkAnnotation
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
@@ -605,7 +604,7 @@ class PlayerShellIosTest {
         for (link in listOf("artist", "album")) {
             waitFor(links) { "for the $link" }
             waitForIdle()
-            onNode(links).performFirstLinkClick { (it.item as? LinkAnnotation.Clickable)?.tag == link }
+            onNode(links).performTouchInput { click(if (link == "artist") centerLeft + Offset(8 * density, 0f) else centerRight - Offset(8 * density, 0f)) }
             waitFor(hasContentDescription("Paper Lantern", substring = true) and onScreen) { "on the $link's page" }
             val page = nav().state.pages.single()
             assertTrue(if (link == "artist") page == Page.Artist("Kit Calloway") else page is Page.Album, "$page")
