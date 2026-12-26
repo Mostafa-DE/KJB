@@ -393,6 +393,54 @@ class SlotCampTest {
         assertFalse(kit.engine.playWhenReady)
     }
 
+    /** In the Camp, its song not here: the last of this phone's own [songs] plays on. */
+    private suspend fun TestScope.listensOn(songs: List<SongRef>): IPhone = invited(has = listOf(2, 3)).also { kit ->
+        kit.core.change { it.play(songs, songs.lastIndex, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        runCurrent()
+        kit.states.play()
+        wait(5_000)
+        kit.joins()
+        wait(10_000)
+        assertTrue(kit.camp.view.value.filling)
+        assertTrue(kit.engine.isHeard)
+    }
+
+    @Test
+    fun `a member's own last song taken out while it plays on for a Camp's song not here is their Pause till their Play or a Rejoin`() = runTest {
+        val ways = mapOf<String, (QueueBook) -> QueueBook>(
+            "removed" to { it.remove(it.currentId!!, it.current!!.current!!.uid)!!.book },
+            "trashed" to { it.forget(setOf(refs[3].path)) },
+            "by a controller" to { it.removeUids(it.currentId!!, setOf(it.current!!.current!!.uid)) },
+        )
+        for (songs in listOf(listOf(refs[3]), refs.drop(2))) for ((way, takes) in ways) for (rejoins in listOf(false, true)) {
+            val what = "$way, of ${songs.size}, rejoins $rejoins"
+            val kit = listensOn(songs)
+            kit.core.change(takes)
+            wait(10_000)
+            assertFalse(kit.engine.playWhenReady, what)
+            assertEquals(StepOut.PAUSED, kit.camp.view.value.away, what)
+            if (rejoins) kit.camp.rejoin() else kit.states.play()
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, what)
+            assertTrue(kit.engine.isHeard, what)
+        }
+    }
+
+    @Test
+    fun `the file of a member's own last song gone from the phone is no Pause of theirs`() = runTest {
+        for (songs in listOf(listOf(refs[3]), refs.drop(2))) {
+            val kit = listensOn(songs)
+            kit.away = true
+            kit.sync(kit.core.book.value)
+            wait(1_000)
+            kit.away = false
+            kit.sync(kit.core.book.value)
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, "of ${songs.size}")
+            assertTrue(kit.engine.isHeard, "of ${songs.size}")
+        }
+    }
+
     @Test
     fun `a song added in a call to a Camp that ran out is heard once the call is over and with no leave to resume once KJB is opened`() = runTest {
         for (mayResume in listOf(true, false)) {

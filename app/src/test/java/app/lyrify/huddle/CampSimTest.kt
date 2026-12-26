@@ -29,6 +29,7 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.campCard
+import app.lyrify.player.campCopy
 import app.lyrify.player.campIntents
 import app.lyrify.player.campMusic
 import app.lyrify.player.campPlaysOn
@@ -320,7 +321,7 @@ class CampSimTest {
 
             // The player as the service has it: the queues kept nowhere, KJB's engine over fake players, the bridge between.
 
-            private val core = PlayerCore(
+            private val core: PlayerCore = PlayerCore(
                 object : QueueStorage {
                     override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
 
@@ -330,6 +331,7 @@ class CampSimTest {
                 },
                 scope.backgroundScope,
                 wall = { now },
+                copy = { campCopy(camp.view.value, it, playing = it.id == core.book.value.currentId) },
             )
             private val slots = mutableListOf<FakeSlot>()
 
@@ -550,7 +552,9 @@ class CampSimTest {
 
             fun userPlay() = engine.setPlayWhenReady(true)
 
-            /** The user takes the song playing out of the queue. */
+            /** The user takes every song out of the queue playing, or only the one playing: false when refused. */
+            fun userEmpties() = core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+
             fun userTakesOutPlaying() = core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
 
             /** The songs of the user's own queue ([plays]). */
@@ -1422,6 +1426,16 @@ class CampSimTest {
     @Test
     fun `a song the Camp played before is heard on every phone when a member adds it once the Camp ran out`() = runTest(timeout = 60.seconds) {
         assertEquals(emptyList<String>(), addedAgain(by = "kit", lagMs = 0))
+    }
+
+    @Test
+    fun `a member cannot take the Camp's songs out of the queue here, and the Camp plays on`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000)
+        val kit = sim["kit"]
+        assertFalse("refused", kit.userEmpties())
+        sim.run(10_000)
+        assertNull(kit.camp.view.value.away)
+        assertTrue("the Camp's song", kit.span(sim.now - 8_000, sim.now).all { it.hash == "h-ferry" })
     }
 
     @Test

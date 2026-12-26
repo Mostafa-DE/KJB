@@ -499,6 +499,28 @@ class CampPartTest {
     }
 
     @Test
+    fun `a real ExoPlayer that pauses at the last song's end is no person's Pause as its end is told`() {
+        // Media3 tells the end before the pause that came with it and its reason; the follower steps as the end is told.
+        val real = RealPlayer()
+        try {
+            val told = mutableListOf<Pair<Boolean, PausedBy>>()
+            real.engine.addListener(object : EngineListener {
+                override fun onEnded() {
+                    told += real.engine.playWhenReady to pausedBy(real.engine.pausedFor)
+                }
+            })
+            real.engine.setPauseAtEndOfItems(true)
+            real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
+            real.ready()
+            real.engine.setPlayWhenReady(true)
+            real.step(4_000)
+            assertEquals(listOf(false to PausedBy.CAMP), told)
+        } finally {
+            real.release()
+        }
+    }
+
+    @Test
     fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is (fx6 item 4, P3-8)`() {
         // Council round 4 (Fable P3-8): the run-on into the Camp's next song lets the pause at the end go. ExoPlayer reads a
         // song's last samples ahead of playing them; with the pause on it marks the song's stream final then

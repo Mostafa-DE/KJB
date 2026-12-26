@@ -4302,8 +4302,8 @@ class CampPlayerLayoutTest {
         compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
         camp(member.copy(phase = CampPhase.JOINING, state = null))
         camp(member.copy(phase = CampPhase.LEFT, state = null))
-        compose.waitForIdle()
-        Thread.sleep(3_500)
+        // As long as a recap may take to open ([aCampEndedOrLeftInThePlayerOpensItsRecapOverIt]).
+        runCatching { compose.waitUntil(10_000) { nav.state.views.size > 1 } }
         compose.runOnIdle { assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views) }
     }
 

@@ -4,10 +4,16 @@ import android.app.Application
 import android.media.AudioTrack
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.huddle.Camp
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampLink
+import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampMemberState
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSignalType
+import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.ClockSample
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleGraph
@@ -71,9 +77,11 @@ class PlaybackServiceCampTest {
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
     private val putBack = mutableListOf<() -> Unit>()
     private var movedAt = System.nanoTime()
+    private val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
 
     private lateinit var ferry: Song
     private lateinit var tin: Song
+    private lateinit var source: FakeLibrarySource
     private lateinit var camp: Camp
     private lateinit var core: PlayerCore
     private lateinit var service: ServiceController<PlaybackService>
@@ -83,13 +91,13 @@ class PlaybackServiceCampTest {
     fun start() {
         ferry = tone("Ferry", 440, id = 1)
         tin = tone("Tin Roof", 330, id = 2)
-        val library = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(SongsRead.Songs(listOf(ferry, tin))), flowOf(Settings().let { it.copy(playback = it.playback.copy(skipShortClips = false)) }), scope))
+        source = FakeLibrarySource(SongsRead.Songs(listOf(ferry, tin)))
+        val library = LibraryGraph.putRepository(LibraryRepository(source, flowOf(Settings().let { it.copy(playback = it.playback.copy(skipShortClips = false)) }), scope))
         putBack += { LibraryGraph.putRepository(library) }
         camp = HuddleGraph.camp(app)
         val link = Camp::class.java.getDeclaredField("link").apply { isAccessible = true }
         val real = link.get(camp) as CampLink
         val ahead = System.currentTimeMillis() - SystemClock.elapsedRealtime()
-        val kit = Friend("f-kit", "Kit", "o-kit", "i-kit", "ok", "ik", "j-kit", addedAt = 1, self = "s-kit", level = Messages.CAMP_LEVEL)
         link.set(camp, object : CampLink by real {
             override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer = PostAnswer.POSTED
 
@@ -112,8 +120,9 @@ class PlaybackServiceCampTest {
         putBack += { service.destroy() }
         core = PlayerGraph.core(app)
         waitUntil("the queues are read") { core.ready.value }
-        core.change { QueueBook().play(listOf(ferry.ref, tin.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
-        putBack += { core.change { QueueBook() } }
+        plays(ferry, tin, at = 0)
+        // Its counters stay: ids given twice would be taken for the queue of the test before.
+        putBack += { core.change { QueueBook(nextId = it.nextId, nextUid = it.nextUid) } }
         // The app's one Camp outlives a test: over before its queue and its link are put back.
         putBack += { asked("the Camp is over") { camp.leave() } }
         waitUntil("the player has the queue") { engine.loaded.size == 2 }
@@ -166,6 +175,26 @@ class PlaybackServiceCampTest {
         return runBlocking { answer.await() }
     }
 
+    private fun plays(vararg songs: Song, at: Int) {
+        core.change { it.play(songs.map(Song::ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
+    }
+
+    /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the last of them now. */
+    private fun listensOn(id: String, vararg songs: Song) {
+        plays(*songs, at = songs.lastIndex)
+        engine.setPlayWhenReady(true)
+        waitUntil("the own songs play") { engine.loaded.size == songs.size && playing() == songs.last().path && engine.isPlaying }
+        val lantern = CardSong("Paper Lantern", "Kit Calloway", null, 201_000)
+        val at = System.currentTimeMillis()
+        asked("Kit's invite comes") { camp.received(kit, Message.CampSignal("i-$id", at, id, CampSignalType.INVITE, song = lantern, startedAt = at, join = CampJoin.FREE)) }
+        assertTrue(asked("joined") { camp.join(id) })
+        asked("Kit's state comes") { camp.received(kit, Message.CampState("s-$id", at, id, 1, at, 0, true, lantern, "h-lantern", autoSend = false, members = listOf(CampMember("Wren", CampMemberState.LISTENING, "s-wren")))) }
+        waitUntil("the Camp drives the player") { camp.view.value.phase == CampPhase.LISTENING && "h-lantern" in camp.view.value.lookedUp && CampPart.following.value }
+        goOn(1_000)
+        assertNull("in the Camp: ${story()}", camp.view.value.away)
+        assertEquals("their own song plays on: ${story()}", songs.last().path to true, playing() to engine.isPlaying)
+    }
+
     private fun hosts() {
         assertTrue(asked("the Camp starts") { camp.start(listOf("f-kit"), CampSettings()) })
         waitUntil("the Camp drives the player") { camp.view.value.phase == CampPhase.HOSTING && CampPart.following.value }
@@ -201,6 +230,53 @@ class PlaybackServiceCampTest {
         assertNull("back in the Camp: ${story()}", camp.view.value.away)
         assertEquals("the ferry: ${story()}", ferry.path, playing())
         assertTrue("heard: ${story()}", engine.isPlaying)
+    }
+
+    /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
+    private fun takenOut(songs: Int, way: String, takes: () -> Unit) {
+        val what = "$way, of $songs"
+        listensOn("camp-$way-$songs", *listOf(ferry, tin).takeLast(songs).toTypedArray())
+        takes()
+        goOn(2_000)
+        assertFalse("$what, silent: ${story()}", engine.playWhenReady)
+        assertEquals("$what, paused here: ${story()}", StepOut.PAUSED, camp.view.value.away)
+        engine.setPlayWhenReady(true)
+        waitUntil("$what, their Play brings them back") { camp.view.value.away == null && engine.isPlaying }
+        asked("the Camp is over") { camp.leave() }
+        waitUntil("the Camp lets the player go") { !CampPart.following.value }
+    }
+
+    @Test
+    fun `the person's own last song taken out while they listen stops this phone till their Play`() {
+        val session = PlaybackService::class.java.getDeclaredField("session").apply { isAccessible = true }
+        for (songs in listOf(1, 2)) {
+            takenOut(songs, "removed") { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
+            takenOut(songs, "trashed") { core.trashed(setOf(tin.path)) }
+            takenOut(songs, "by a controller") { (session.get(service.get()) as MediaSession).player.run { removeMediaItem(currentMediaItemIndex) } }
+        }
+    }
+
+    @Test
+    fun `an Undo of the person's own last song taken out puts it back and starts nothing`() {
+        listensOn("camp-undo", ferry, tin)
+        val undo = core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) }
+        waitUntil("paused here") { camp.view.value.away == StepOut.PAUSED }
+        undo!!.undo()
+        goOn(2_000)
+        assertEquals("back in the queue: ${story()}", listOf(ferry.path, tin.path), core.book.value.current?.items?.map { it.song.path })
+        assertFalse("silent: ${story()}", engine.playWhenReady)
+        assertEquals("paused here: ${story()}", StepOut.PAUSED, camp.view.value.away)
+    }
+
+    @Test
+    fun `the file of the person's own last song gone from the phone is no Pause of theirs`() {
+        listensOn("camp-gone", tin)
+        source.result = SongsRead.Songs(listOf(ferry))
+        source.stampNow = "v1:2"
+        LibraryGraph.repository(app).refresh()
+        waitUntil("other music plays for the Camp's song") { playing() == ferry.path && engine.isPlaying }
+        goOn(1_000)
+        assertNull("in the Camp: ${story()}", camp.view.value.away)
     }
 
     private companion object {
