@@ -156,8 +156,8 @@ data class CampSuggestAnswer(val id: String, val added: Boolean)
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
  * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
- * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
- * owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
+ * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none or none that can
+ * go, and [NOT_NOW], the owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
  * the song, and a WANT with the file, it needs it; only ever to the 4.4 phone that sent the card. [HERE] (4.3, cm1): a
  * member tells its host it is still in the Camp, with the [hash] of the song it is getting, if any; only to a host at
  * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.

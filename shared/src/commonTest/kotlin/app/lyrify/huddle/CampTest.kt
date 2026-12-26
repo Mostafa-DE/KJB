@@ -4282,7 +4282,7 @@ class CampTest {
 
     @Test
     fun `a member asks no more for a song once a card of it came with its file or without`() = runTest {
-        // A host whose song has an ending no KJB plays sends the song's card alone, each time it is asked.
+        // A host on an older KJB whose song has an ending no KJB plays sends the song's card alone, each time it is asked.
         val file = SongFile("h-lantern", "flac", "f".repeat(22), "files.example", 30_000_000, 30, 1)
         for (withFile in listOf(false, true)) {
             val net = camped(members = listOf("kit"))
