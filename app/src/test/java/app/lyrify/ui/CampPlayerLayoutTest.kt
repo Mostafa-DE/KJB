@@ -1,5 +1,8 @@
 package app.lyrify.ui
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.content.ComponentName
@@ -55,6 +58,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -65,10 +69,12 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleServer
 import app.lyrify.huddle.Kind
+import app.lyrify.huddle.PhoneNotices
 import app.lyrify.huddle.PostAnswer
 import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.Timeline
@@ -5590,6 +5596,44 @@ class CampPlayerLayoutTest {
             assertNull(all(), camp.view.value.away)
             assertEquals(all(), listOf<FullScreen>(FullScreen.Player), nav.state.views)
             button(sharedWords("camp_end")).assertIsEnabled()
+        }
+    }
+
+    @Test
+    fun aFriendAskingToJoinTheAppsCampShowsItsNotificationTillKjbIsOpenedOrTheyAreAnswered() {
+        val activity = compose.activity
+        val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        val words = sharedWords("camp_notice_knock")
+        fun asks() = notifications.allNotifications.filter { it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == words }
+        val part = object : CampPlayer by NotedPlayer() {
+            override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 0, playing = true, next = emptyList(), queue = listOf(lantern to songs[0]))
+        }
+        shadowOf(activity.application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PhoneNotices(activity).knocked()
+        assertEquals("without the permission", 0, asks().size)
+        shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        inACampWithKit(songsPlaying, part) { camp ->
+            fun knocks(times: Int) {
+                runBlocking { withTimeout(30.seconds) { camp.received(campKit, Message.CampSignal("m-join-$times", 0, camp.view.value.campId, CampSignalType.JOIN)) } }
+                assertEquals("Kit asks", listOf("Kit"), camp.view.value.knocks.map { it.name })
+                compose.waitUntil("Kit's ask shows, time $times", 10_000) { asks().size == 1 }
+            }
+            runBlocking { assertTrue("the Camp starts", withTimeout(30.seconds) { camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }) }
+            knocks(1)
+            val shown = asks().single()
+            assertEquals(HuddlePush.CAMP.id, shown.channelId)
+            assertEquals("no name on it", emptyList<String>(), shown.extras.keySet().filter { "Kit" in shown.extras.get(it).toString() })
+            assertEquals("its tap", MainActivity::class.java.name, shadowOf(shown.contentIntent).savedIntent.component?.className)
+            val front = AndroidUiGraph(activity, activity.resources, toasts).huddleInFront()
+            assertEquals("KJB opened", 0, asks().size)
+            runBlocking { front.cancelAndJoin() }
+            for (times in 2..3) {
+                runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
+                compose.waitUntil("Kit answered, its ask goes", 10_000) { asks().isEmpty() }
+                knocks(times)
+            }
+            runBlocking { withTimeout(30.seconds) { camp.end() } }
+            compose.waitUntil("the Camp ended, the ask goes", 10_000) { asks().isEmpty() }
         }
     }
 

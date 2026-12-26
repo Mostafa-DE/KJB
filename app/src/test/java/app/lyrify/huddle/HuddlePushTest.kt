@@ -4,6 +4,7 @@ import android.app.NotificationManager
 import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -74,10 +75,12 @@ class HuddlePushTest {
         }
     }
 
-    /** The notifications a phone shows, and the Camps whose invite went. */
+    /** The notifications a phone shows, the Camps whose invite went, and what became of the one of friends asking to join its own. */
     private class Shown : PushNotices {
         val notices = ArrayList<PushNotice>()
         val over = ArrayList<String>()
+        val knocks = ArrayList<String>()
+        var beforeKnocked: () -> Unit = {}
 
         override fun show(notice: PushNotice) {
             notices += notice
@@ -85,6 +88,15 @@ class HuddlePushTest {
 
         override fun campOver(campId: String) {
             over += campId
+        }
+
+        override fun knocked() {
+            beforeKnocked()
+            knocks += "knocked"
+        }
+
+        override fun knockOver() {
+            knocks += "over"
         }
     }
 
@@ -217,6 +229,58 @@ class HuddlePushTest {
         juniper.huddle.post(wrenOnJuniper.id, wake = true) { id, at -> Message.CampSignal(id, at, campId, CampSignalType.INVITE, song = lantern, startedAt = at) }
         wren.huddle.sync()
         assertEquals(listOf(PushNotice.CampStarted(juniperOnWren.id, "Juniper", campId, lantern)), wren.shown.notices)
+    }
+
+    @Test
+    fun `a friend asking to join the Camp shows while KJB is not in front, each once, till none asks or KJB is opened`() = runTest {
+        val wren = phone("Wren")
+        val hosting = CampView(CampPhase.HOSTING, campId)
+        val camp = MutableStateFlow(hosting)
+        fun asks(vararg names: String) {
+            camp.value = hosting.copy(knocks = names.map { CampKnock("f-$it", it) })
+            runCurrent()
+        }
+        fun told(why: String, vararg what: String) {
+            assertEquals(why, what.toList(), wren.shown.knocks)
+            wren.shown.knocks.clear()
+        }
+        backgroundScope.launch { wren.push.knocks(camp) }
+        runCurrent()
+        told("one that a KJB Android ended left behind goes", "over")
+        asks("Kit")
+        told("Kit asks", "knocked")
+        camp.value = camp.value.copy(waiting = true)
+        runCurrent()
+        told("another change of the Camp")
+        asks("Kit", "Rook")
+        told("Rook asks too", "knocked")
+        asks("Kit")
+        told("Rook answered, Kit still asks")
+        asks()
+        told("none asks", "over")
+        asks("Kit")
+        told("Kit asks again", "knocked")
+
+        val front = wren.push.inFront()
+        told("KJB opened, before anything else runs", "over")
+        asks("Kit", "Rook")
+        told("in front the Camp asks by itself")
+        front.cancel()
+        runCurrent()
+        told("KJB left with both asks seen")
+        asks("Kit", "Rook", "Auk")
+        told("Auk asks", "knocked")
+    }
+
+    @Test
+    fun `an ask to join that shows just as KJB comes to the front goes`() = runTest {
+        val wren = phone("Wren")
+        val camp = MutableStateFlow(CampView(CampPhase.HOSTING, campId, knocks = listOf(CampKnock("f-kit", "Kit"))))
+        // KJB opens on the main thread once the ask was weighed, with nothing shown yet to take away.
+        wren.shown.beforeKnocked = { wren.push.inFront() }
+        backgroundScope.launch { wren.push.knocks(camp) }
+        runCurrent()
+        assertEquals(listOf("over", "knocked", "over"), wren.shown.knocks)
     }
 
     @Test

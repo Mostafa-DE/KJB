@@ -125,6 +125,7 @@ object HuddleGraph {
             push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value, openCamps = { Lyrify.settings(app).settings.first().huddle.openCamps }).also { notifications ->
                 made.plug(notifications)
                 scope.launch { notifications.address.keep() }
+                scope.launch { notifications.knocks(camp!!.view) }
             }
         }
     }.also { huddle = it }
