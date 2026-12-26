@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Two questions on KJB's menus, in the new KJB and in 4.6.0: how often a quick swipe down closes one, and what a slow drag does to
-# one scrolled equally far. Printed for the reader, nothing is judged. Red only if the looks could not be made. Run by offline.sh
-# from the new tree after update/build.sh.
+# Three questions on KJB's menus, in the new KJB and in 4.6.0: whether a finger held still before its lift closes one, how often a
+# quick swipe down does, and what a slow drag does to one scrolled equally far. Printed for the reader, nothing is judged. Red only
+# if the looks could not be made. Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
@@ -37,7 +37,7 @@ opened() {
 # scrolled <px>: the content pushed up by so much, 5 px more or less, and at rest; how far it is, by its first tile, in $far.
 scrolled() {
   local content top was way slip=21 _
-  read -r _ content top <<< "$place"
+  read -r _ _ content top <<< "$place"
   far=0
   for _ in 1 2 3 4 5 6 7 8; do
     was=$far way=$(($1 - far))
@@ -57,19 +57,23 @@ scrolled() {
   done
   return 1
 }
-# pull <swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and up, each sent
-# for itself. finger: finger.py's, 400 ms. A picture before and one right after; what Android handed to KJB in $touched.
+# pull <held|lifted|swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and
+# up, each sent for itself. finger: finger.py's, 400 ms. held and lifted go 700 px, well over 56 dp and under half a menu: held as
+# slow, then still for 300 ms before the up; lifted as swipe, in 1500 ms, so that the up follows the last move. A picture before
+# and one right after; what Android handed to KJB in $touched.
 pull() {
-  local n line ms=
+  local n line ms= hold= end=$to
+  case "$1" in held | lifted) end=$((from + 700)) ;; esac
+  [ "$1" != held ] || hold="sleep 0.3; "
   phone logcat -c || true
   if [ "$1" = finger ]; then
     python3 "$here/finger.py" play $x $from $to 400 1080 2400 ${screen#* } | phone shell "screencap $shots/0.raw; cat > ${screen%% *}; screencap $shots/1.raw"
   else
-    line="input swipe $x $from $x $to 400"
-    if [ "$1" = slow ]; then
+    line="input swipe $x $from $x $end $([ "$1" = lifted ] && echo 1500 || echo 400)"
+    if [ "$1" = slow ] || [ "$1" = held ]; then
       line="input motionevent DOWN $x $from"
-      for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $x $((from + (to - from) * n / 20))"; done
-      line+="; input motionevent UP $x $to"
+      for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $x $((from + (end - from) * n / 20))"; done
+      line+="; ${hold}input motionevent UP $x $end"
     fi
     # The phone's shell counts in 32 bits: the difference is taken here.
     ms=$(one "screencap $shots/0.raw; a=\$(date +%s%N); $line; b=\$(date +%s%N); screencap $shots/1.raw; echo \$b - \$a" | tail -1)
@@ -79,7 +83,7 @@ pull() {
   phone logcat -d -v time -s InputTransport:D > "$T/touches.txt" || true
   touched=$(python3 "$here/sheet.py" touches "$T/touches.txt" $app)
   for n in 0 1; do phone exec-out "cat $shots/$n.raw" > "$T/$n.raw"; done
-  told="picture 1 is $(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
+  told="pulled $((end - from)) px; picture 1 is $(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
 }
 # become: what the menu has become, in $now. Still there only in two looks, 2 s apart.
 become() {
@@ -95,9 +99,9 @@ shut() {
     go "${page[@]}"; see "$under" > /dev/null || true
   fi
 }
-# look <old|new> <song|player> <swipe|slow|finger> <n>: one pull on a menu just opened, in one line; its result goes to the count.
+# look <old|new> <song|player> <kind of pull> <n>: one pull on a menu just opened, in one line; its result goes to the count.
 look() {
-  local result told= rest want=40
+  local result told= rest high tile want=40
   # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
   [ "$2" = player ] || want=200
   if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
@@ -113,9 +117,10 @@ look() {
         result="NOT DONE, no touch reached KJB"
         [ "$3" != finger ] || screen=
       fi
-      told="its first tile lay at ${rest##* } px; $told"
+      read -r _ high _ tile <<< "$rest"
+      told="the menu is $high px high, its first tile lay at $tile px; $told"
       if [ "$3" = slow ]; then
-        told="scrolled $far px, then dragged $((to - from)) px; $told"
+        told="scrolled $far px; $told"
         [ "$now" != "still there" ] || told+="; its first tile is at ${place##* } px now"
       fi
     fi
@@ -126,19 +131,20 @@ look() {
 }
 # looks <old|new>: what is left after 20 minutes is named and left out.
 looks() {
-  local kind sheet n ends=$((SECONDS + 1200)) from_s=$SECONDS
+  local kind sheet n many ends=$((SECONDS + 1200)) from_s=$SECONDS
   phone uninstall $app
   fresh "$T/$1.apk" "$T/filled"
   start
   if await "Skip What's new" || await "Skip What's new"; then phone shell input tap $at; sleep 3
   else echo "What's new did not come in 2 minutes"; fi
-  for kind in swipe slow finger; do
+  for kind in held lifted swipe slow finger; do
+    case $kind in swipe | finger) many=8 ;; *) many=4 ;; esac
     for sheet in player song; do
       menu $sheet
       go "${page[@]}"; see "$under" > /dev/null || true
-      for n in 1 2 3 4 5 6 7 8; do
+      for n in $(seq $many); do
         if [ $kind = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
-        if [ $kind != slow ] || [ $n -le 4 ]; then look "$1" $sheet $kind $n; fi
+        look "$1" $sheet $kind $n
       done
     done
   done
@@ -162,7 +168,7 @@ sleep 5
 echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode); the touch screen: ${screen:-none}"
 : > "$T/results.txt"
 for version in new old; do
-  step "quick swipes and slow drags in the $version version, not judged"
+  step "held, quick and slow pulls in the $version version, not judged"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
 step "how often, not judged"

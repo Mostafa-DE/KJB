@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """
 An open menu, for the reader of the log.
-sheet.py place <uiautomator dump> <dpi>: "handle content tile" in px from the top of the screen: the middle of its handle, where its
-content begins, and its first tile, - when that is out of sight; exit 1 when nothing on the page scrolls.
+sheet.py place <uiautomator dump> <dpi>: "handle height content tile" in px: the middle of its handle, how high the menu is, where
+its content begins, and its first tile, - when that is out of sight; all but the height from the top of the screen. Exit 1 when
+nothing on the page scrolls.
 sheet.py same <picture before> <picture after>: how much is as before, in % of its rows (screencap without -p).
 sheet.py touches <logcat -v time> <app>: which touches Android handed to the app's window, by its own log of them.
 """
@@ -27,7 +28,7 @@ def place(file, dpi):
     left, top, _, end = max(scrolling, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]))
     tile = next((box[1] for _, words, box in nodes if words.startswith("Add to") and top < box[1] < end and box[0] >= left), "-")
     # The handle, 4 dp high with 9 dp over and under it, ends where the scrolling part begins: the same in both versions.
-    print(top - round(11 * dpi / 160), top, tile)
+    print(top - round(11 * dpi / 160), max(box[3] for *_, box in nodes) - top + round(22 * dpi / 160), top, tile)
 
 
 def touches(file, app):
