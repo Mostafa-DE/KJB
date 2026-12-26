@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# build.sh: both versions as app.lyrify.bench, minified as a release is and signed with this job's debug key, to
-# old.apk and new.apk in RUNNER_TEMP, and both versions' store tests. Then no build here may name a server. The new tree is
-# the current folder, 4.6.0's is old/.
+# build.sh [dev]: both versions as app.lyrify.bench, minified as a release is and signed with this job's debug key, to
+# old.apk and new.apk in RUNNER_TEMP, and both versions' store tests. With dev as KJB dev (app.lyrify.debug), and its device
+# tests to old-test.apk and new-test.apk. Then no build here may name a server. The new tree is the current folder, 4.6.0's
+# is old/.
 set -euo pipefail
+types=(benchmarkRelease debug); id=app.lyrify.bench; apps=(:app:assembleBenchmarkRelease)
+if [ "${1:-}" = dev ]; then types=(debug); id=app.lyrify.debug; apps=(:app:assembleDebug :app:assembleDebugAndroidTest); fi
 here="$PWD/.github/emulator/update"
 # The debug key's folder: this runner's own settings would send Gradle to another.
 export ANDROID_USER_HOME="$HOME/.android"
@@ -19,12 +22,13 @@ echo "changed in 4.6.0's tree, its tests alone:"; git -C old status --short
 # variants of KJB in hand ran out of memory, and would stay beside the emulator.
 build() {
   local tree=$1 v=$2 task; shift 2
-  for task in :app:assembleBenchmarkRelease :app:testsTo; do
+  for task in "${apps[@]}" :app:testsTo; do
     echo "== $v $task  $(date -u +%T)"
     (cd "$tree" && ./gradlew --no-daemon --no-configuration-cache -Pkotlin.compiler.execution.strategy=in-process --init-script "$here/../../gradle/central-mirror.init.gradle.kts" \
       --init-script "$here/tests.init.gradle" -PtestsTo="$RUNNER_TEMP/tests-$v" "$@" $task)
   done
-  cp "$tree"/app/build/outputs/apk/benchmarkRelease/*.apk "$RUNNER_TEMP/$v.apk"
+  cp "$tree"/app/build/outputs/apk/${types[0]}/*.apk "$RUNNER_TEMP/$v.apk"
+  [ $id != app.lyrify.debug ] || cp "$tree"/app/build/outputs/apk/androidTest/debug/*.apk "$RUNNER_TEMP/$v-test.apk"
 }
 build old old -PhuddleHost=huddle.invalid -PnoLiveName
 build . new
@@ -34,7 +38,7 @@ aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
 for v in old new; do
   tree=.; [ $v = new ] || tree=old
   # The installed build and the store tests' own.
-  for type in benchmarkRelease debug; do
+  for type in "${types[@]}"; do
     names=$(grep 'HUDDLE_' "$tree/app/build/generated/source/buildConfig/$type/app/lyrify/BuildConfig.java")
     echo "$v $type:"; echo "$names"
     [ "$(grep -c '"huddle.invalid"' <<< "$names")" = 2 ] && [ "$(wc -l <<< "$names")" = 2 ] || { echo "STOPPED: $v $type names a server"; exit 1; }
@@ -48,8 +52,8 @@ for v in old new; do
   [ "$live" = 0 ] || { echo "STOPPED: a live name in $v's code"; exit 1; }
   "$aapt2" dump badging "$RUNNER_TEMP/$v.apk" | grep -E '^package|^native-code' | cut -c1-120 | tee "$RUNNER_TEMP/$v.txt"
 done
-grep -q "name='app.lyrify.bench' versionCode='26' versionName='4.6.0" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is not 4.6.0"; exit 1; }
-grep -q "name='app.lyrify.bench' versionCode='27' versionName='4.7.0" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is no higher version"; exit 1; }
+grep -q "name='$id' versionCode='26' versionName='4.6.0" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is not 4.6.0"; exit 1; }
+grep -q "name='$id' versionCode='27' versionName='4.7.0" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is no higher version"; exit 1; }
 
 echo "== the store tests, with a network and without"
 "$here/first.sh"

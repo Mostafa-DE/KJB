@@ -14,16 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Release check 1: the new KJB installed over a filled 4.6.0, on made-up data. Both are built here as the minified bench
-  # build, whose Huddle server is huddle.invalid.
-  update:
+  # Release check 2: a queue of 7,500 made-up songs, 4.6.0 against the new KJB. Both are built here as KJB dev, whose Huddle
+  # server is huddle.invalid.
+  queue:
     runs-on: ubuntu-24.04
-    timeout-minutes: 140
-    strategy:
-      fail-fast: false
-      matrix:
-        # The oldest, the newest and one between: Google's image of Android 13 (33) runs no arm64 code, and KJB has no other.
-        api: [30, 34, 36]
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,13 +41,13 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
         timeout-minutes: 45
-        run: .github/emulator/update/build.sh
+        run: .github/emulator/update/build.sh dev
       - name: The store tests start without a network too
         timeout-minutes: 5
         run: .github/emulator/offline.sh .github/emulator/update/first.sh
       - name: Emulator and image
         timeout-minutes: 10
-        run: .github/emulator/install.sh ${{ matrix.api }}
-      - name: The update, offline
-        timeout-minutes: 75
-        run: .github/emulator/offline.sh .github/emulator/update.sh
+        run: .github/emulator/install.sh 36
+      - name: The queue, offline
+        timeout-minutes: 115
+        run: .github/emulator/offline.sh .github/emulator/queue.sh

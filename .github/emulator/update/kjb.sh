@@ -1,6 +1,6 @@
 # Sourced after boot.sh: the phone's songs, KJB filled, its files copied and read. Without the taps, which check 3 brings.
 here="$(cd "$(dirname "$0")" && pwd)/update"
-T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emulated/0
+T="$RUNNER_TEMP"; app=${app:-app.lyrify.bench}; data=/data/data/$app; card=/storage/emulated/0
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
 fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }
