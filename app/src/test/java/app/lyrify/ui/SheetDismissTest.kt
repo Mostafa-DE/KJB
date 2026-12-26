@@ -450,24 +450,41 @@ class SheetDismissTest {
     @Test
     fun aSheetAtWorkPulledDownByAFingerThatRestsGoesBackUpUnanswered() {
         var away = 0
+        var busy by mutableStateOf(true)
         val words = "Wren asks to join"
-        show { LyrifySheet(onDismiss = { away++ }, dismissible = false) { Text(words, Modifier.height(400.dp)) } }
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { Text(words, Modifier.height(400.dp)) } }
         compose.settle()
         val sheet = compose.onNodeWithText(words)
         val rest = place().top
-        sheet.performTouchInput { down(center) }
-        repeat(20) {
-            sheet.performTouchInput { moveBy(Offset(0f, 8.dp.toPx())) }
-            compose.waitForIdle()
+        fun pull(back: Int = 0, held: () -> Unit = {}) {
+            sheet.performTouchInput { down(center) }
+            (List(20) { 8 } + List(back) { -2 }).forEach { way ->
+                sheet.performTouchInput { moveBy(Offset(0f, way.dp.toPx())) }
+                compose.waitForIdle()
+            }
+            val pulled = place().top - rest
+            assertTrue("pulled $pulled px only", pulled > with(compose.density) { 100.dp.toPx() })
+            held()
+            sheet.performTouchInput {
+                advanceEventTime(300)
+                up()
+            }
+            compose.settle()
         }
-        val pulled = place().top - rest
-        assertTrue("pulled $pulled px only", pulled > with(compose.density) { 100.dp.toPx() })
-        sheet.performTouchInput {
-            advanceEventTime(300)
-            up()
-        }
-        compose.settle()
+        pull()
         assertEquals(Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+
+        // The work ends under a finger that moved up and rests: the sheet goes back up. Without the move up that pull puts it away.
+        fun workEnds() {
+            busy = false
+            compose.settle()
+        }
+        pull(back = 5, held = ::workEnds)
+        assertEquals("moved up", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        busy = true
+        compose.settle()
+        pull(held = ::workEnds)
+        assertEquals("not moved up", 1 to false, away to compose.sheetShows(words))
     }
 
     @Test

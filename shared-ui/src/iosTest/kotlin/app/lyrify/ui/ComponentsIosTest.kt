@@ -253,19 +253,33 @@ class ComponentsIosTest {
         // At work it has no handle to find: the strip's middle is 13 dp over the content.
         val strip: TouchInjectionScope.() -> Offset = { topCenter - Offset(0f, 13.dp.toPx()) }
         val closing = pulls.filter { (_, _, closes) -> closes }
-        val seen = closing.associate { (pull, moves) ->
-            var held = rest
-            pullBy(notes, strip, moves.map { it * density.density }) { held = top() }
-            pull to listOf(held - rest > 20.dp, top() - rest < 1.dp, away == 0)
+        for (still in listOf(0L, 100L)) {
+            val seen = closing.associate { (pull, moves) ->
+                var held = rest
+                pullBy(notes, strip, moves.map { it * density.density }) {
+                    held = top()
+                    mainClock.advanceTimeBy(still)
+                }
+                pull to listOf(held - rest > 20.dp, top() - rest < 1.dp, away == 0)
+            }
+            assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "still for $still ms: followed the finger, back up, unanswered")
         }
-        assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "followed the finger, back up, unanswered")
 
-        // The work ends under a finger that then holds still: that pull puts it away, as any sheet.
-        pullBy(notes, strip, closing.first().second.map { it * density.density }) {
-            busy = false
+        fun pullAsTheWorkEnds(moves: List<Int>) {
+            busy = true
             waitForIdle()
             mainClock.advanceTimeBy(100)
+            pullBy(notes, strip, moves.map { it * density.density }) {
+                busy = false
+                waitForIdle()
+                mainClock.advanceTimeBy(100)
+            }
         }
+        // The work ends under a finger that moved up and holds still: the sheet goes back up. Without the move up that pull puts it away.
+        val pull = closing.first().second
+        pullAsTheWorkEnds(pull + List(5) { -2 })
+        assertEquals(true to 0, (top() - rest < 1.dp) to away)
+        pullAsTheWorkEnds(pull)
         assertEquals(1, away)
     }
 
