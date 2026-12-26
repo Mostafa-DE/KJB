@@ -15,18 +15,6 @@ hang_count() {
   sed 's/^/   /' "$T/hangs.txt"
   [ "$(hangs new)" = 0 ] || echo "FINDING: System UI hung with the new version open"
 }
-# hang_why: what tells why, fetched and read by hung.py. KJB's start empties the log, so what Android keeps elsewhere comes too.
-hang_why() {
-  mkdir -p "$T/hung"
-  phone logcat -d -v time | tr -d '\r' > "$T/hung/log.txt" || true
-  phone logcat -b events -d -v time | tr -d '\r' > "$T/hung/events.txt" || true
-  one 'for f in $(ls -t /data/anr); do if grep -q "Cmd line: com.android.systemui" "/data/anr/$f"; then echo "$f"; cat "/data/anr/$f"; break; fi; done' > "$T/hung/trace.txt" || true
-  one dumpsys activity lastanr > "$T/hung/lastanr.txt" || true
-  one dumpsys dropbox --print system_app_anr > "$T/hung/dropbox.txt" || true
-  one dumpsys media_session > "$T/hung/media.txt" || true
-  echo "when not known" > "$T/hung/when.txt"
-  python3 "$here/hung.py" "$T/hung" $app || echo "LOOK: why it hangs can't be read"
-}
 # hung: the page just read is Android's window on an app that doesn't respond. KJB's own is red at once. System UI's, by Android's
 # focus and by its words: why, then "Wait", three times in a stage at most. 1 when it is neither.
 hung() {

@@ -14,16 +14,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Release check 3: backups by 4.6.0 and by the new KJB, restored by both, on made-up data. Both are built here as the
-  # minified bench build, whose Huddle server is huddle.invalid.
-  backup:
+  # A measurement, no check: does Android's System UI hang after a restart of the phone with KJB on it, or without it too? Twelve
+  # restarts of each kind on Android 16, one of each in a job, each of the six orders twice; then a smaller job on Android 14.
+  # Both versions are built here as KJB dev, whose Huddle server is huddle.invalid, as in the check where the window was seen.
+  restart:
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 120
     strategy:
       fail-fast: false
+      # The landings' own runs need the other machines.
+      max-parallel: 6
       matrix:
-        # The oldest, the newest and one between: Google's image of Android 13 (33) runs no arm64 code, and KJB has no other.
-        api: [34, 36]
+        include:
+          - { api: 36, order: none old new, round: 1 }
+          - { api: 36, order: none new old, round: 1 }
+          - { api: 36, order: old none new, round: 1 }
+          - { api: 36, order: old new none, round: 1 }
+          - { api: 36, order: new none old, round: 1 }
+          - { api: 36, order: new old none, round: 1 }
+          - { api: 36, order: none old new, round: 2 }
+          - { api: 36, order: none new old, round: 2 }
+          - { api: 36, order: old none new, round: 2 }
+          - { api: 36, order: old new none, round: 2 }
+          - { api: 36, order: new none old, round: 2 }
+          - { api: 36, order: new old none, round: 2 }
+          - { api: 34, order: none new, round: 1 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,13 +61,15 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
         timeout-minutes: 45
-        run: .github/emulator/update/build.sh
+        run: .github/emulator/update/build.sh dev
       - name: The store tests start without a network too
         timeout-minutes: 5
         run: .github/emulator/offline.sh .github/emulator/update/first.sh
       - name: Emulator and image
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
-      - name: The backups, offline
-        timeout-minutes: 105
-        run: .github/emulator/offline.sh .github/emulator/backup.sh
+      - name: The restarts, offline
+        timeout-minutes: 75
+        run: |
+          echo "${{ matrix.order }}" > "$RUNNER_TEMP/order.txt"
+          .github/emulator/offline.sh .github/emulator/restart.sh

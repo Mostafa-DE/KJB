@@ -1,6 +1,6 @@
 # Sourced after boot.sh: the phone's songs, KJB filled, its files copied and read. Without the taps, which check 3 brings.
 here="$(cd "$(dirname "$0")" && pwd)/update"
-T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emulated/0
+T="$RUNNER_TEMP"; app=${app:-app.lyrify.bench}; data=/data/data/$app; card=/storage/emulated/0
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
 fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }
@@ -187,4 +187,16 @@ words() {
     sleep 2
   done
   echo "   (the page can't be read)"
+}
+# hang_why: what tells why, fetched and read by hung.py. KJB's start empties the log, so what Android keeps elsewhere comes too.
+hang_why() {
+  mkdir -p "$T/hung"
+  phone logcat -d -v time | tr -d '\r' > "$T/hung/log.txt" || true
+  phone logcat -b events -d -v time | tr -d '\r' > "$T/hung/events.txt" || true
+  one 'for f in $(ls -t /data/anr); do if grep -q "Cmd line: com.android.systemui" "/data/anr/$f"; then echo "$f"; cat "/data/anr/$f"; break; fi; done' > "$T/hung/trace.txt" || true
+  one dumpsys activity lastanr > "$T/hung/lastanr.txt" || true
+  one dumpsys dropbox --print system_app_anr > "$T/hung/dropbox.txt" || true
+  one dumpsys media_session > "$T/hung/media.txt" || true
+  echo "when not known" > "$T/hung/when.txt"
+  python3 "$here/hung.py" "$T/hung" $app || echo "LOOK: why it hangs can't be read"
 }

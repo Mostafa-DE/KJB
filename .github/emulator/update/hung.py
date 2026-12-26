@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """hung.py <folder> <app>: why Android's System UI hangs, by what the phone said and kept: log.txt, events.txt, trace.txt, lastanr.txt,
 dropbox.txt and media.txt. What is missing is said, never a reason to stop. <folder>/when.txt: whether it hung before or after the
-app's last start."""
+app's last start, and after its first if that was before."""
 import datetime
 import pathlib
 import re
@@ -46,7 +46,8 @@ def block(text, start, ends):
 
 log, events, dropbox = lines("log.txt"), lines("events.txt"), lines("dropbox.txt")
 anr = last([line for line in events if "am_anr" in line and f",{SYSTEM_UI}," in line])
-started = last([line for line in events if "am_proc_start" in line and f",{app}," in line])
+starts = [line for line in events if "am_proc_start" in line and f",{app}," in line]
+started = last(starts)
 in_log = block(log, rf"ANR in {re.escape(SYSTEM_UI)}\b", r"^(?!.*E/ActivityManager)")
 hung = at(anr) if anr else at(in_log[0]) if in_log else None
 
@@ -62,6 +63,34 @@ for name in "trace.txt", "dropbox.txt", "lastanr.txt":
         break
 told(f"System UI's main thread, from {name}, {(lines(name) or [''])[0][:80]}" if main else "System UI's main thread, in no file", main, 40)
 
+
+def threads(process):
+    """The threads of a process in a trace, each as its lines."""
+    heads = [n for n, line in enumerate(process) if re.match(r'"', line)]
+    return [process[n:next((m for m in range(n, len(process)) if not process[m].strip()), len(process))] for n in heads]
+
+
+def holder(thread, process):
+    """The thread that holds the lock this one waits for, by the number Android gives it."""
+    number = re.search(r"held by thread (\d+)", "\n".join(thread))
+    return next((other for other in threads(process) if number and re.search(rf"\btid={number.group(1)}\b", other[0])), [])
+
+
+held, waits = main, 0
+while (held := holder(held, process)) and waits < 3:
+    waits += 1
+    told("the holder of the lock " + ("the main thread" if waits == 1 else "that one") + " waits for", held, 25)
+if main and not waits:
+    print("LOOK: the main thread waits for no lock of System UI's own")
+# Waiting for an answer from Android's own process: which of that one's threads wait for a lock, and for whose.
+if any("BinderProxy.transact" in line for line in main):
+    server = block(lines(name), r"^Cmd ?line: system_server", r"^----- end")
+    blocked = [thread for thread in threads(server) if re.search(r"held by thread \d+", "\n".join(thread))]
+    print(f"LOOK: the main thread waits for another process; {len(blocked)} threads of Android's own wait for a lock" + ("" if server else " (its threads are not in this file)"))
+    for thread in blocked[:4]:
+        told("one of them", thread, 8)
+        told("its lock's holder", holder(thread, server), 12)
+
 kjb = [line for line in log if re.search(r"/KJB\s*\(", line)]
 before = [line for line in kjb if hung is None or (at(line) and at(line) <= hung)]
 told("KJB's last lines " + ("before it" if hung else "(when it hung is not known)"), before[-20:], 20)
@@ -76,8 +105,17 @@ if hung:
 
 when = "when not known"
 if hung and started:
-    seconds = int((hung - at(started)).total_seconds())
-    when = f"{abs(seconds)} s {'before' if seconds < 0 else 'after'} KJB's last start"
+    # By their order in the log where it has both, and the seconds only where they can be: the date is set after each start of the phone.
+    def after(start):
+        return events.index(start) < events.index(anr) if anr else at(start) <= hung
+
+    def far(start):
+        seconds = abs(int((hung - at(start)).total_seconds()))
+        return f"{seconds} s " if seconds < 3600 else ""
+
+    when = f"{far(started)}{'after' if after(started) else 'before'} KJB's last start"
+    if starts[0] != started and after(starts[0]):
+        when += f", {far(starts[0])}after its first"
 elif hung:
     when = "KJB not started yet, by the events kept"
 print(f"LOOK: it hung: {when}")

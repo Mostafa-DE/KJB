@@ -5,8 +5,6 @@ import android.content.Context
 import android.os.Looper
 import androidx.datastore.dataStoreFile
 import androidx.test.core.app.ApplicationProvider
-import app.lyrify.data.LedgerEntry
-import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
@@ -110,16 +108,7 @@ class Fill460Test {
             written("book plays", stores.addBookPlays(made.bookPlays.map { it.copy(song = it.song.here()) }))
             written("song state", stores.updateSongState { made.songState.copy(ids = made.songState.ids.mapValues { (path, _) -> ids.getValue(path) }) })
             written("equalizer", stores.replaceEqualizer(made.equalizer))
-            // KJB asks for the lyrics of every song in the queue it knows nothing of, and keeps when it did. So each was asked
-            // for already, in vain, and none is due while the checks run: whatever is in a backup was put here.
-            written("lyrics", stores.updateLedger {
-                val asked = all.filter { song -> made.library.none { it.path == song.path } }.map {
-                    LedgerEntry(it.path, File(it.path).nameWithoutExtension, durationMs = 40_000, status = LyricsStatus.ERROR, attempts = 2, lastAttemptAt = made.T0, nextAttemptAt = made.T0 + 10_000 * HOUR, updatedAt = made.T0)
-                }
-                // This one's .lrc is not on the card: KJB would ask again, unless the lyrics are the user's own.
-                val lantern = made.ledger.entries.getValue(made.lantern.path).copy(mine = true)
-                made.ledger.copy(entries = asked.associateBy { it.path } + made.ledger.entries + (lantern.path to lantern))
-            })
+            written("lyrics", stores.updateLedger { made.ledger })
             written("tones", stores.addTones(listOf(made.tone)))
             written("duplicates", stores.addDuplicates(DuplicateChoices(notDuplicates = setOf(pair(made.lantern.path, made.bell.path)), reviewed = setOf(pair(made.bell.path, made.water.path)))))
             written("covers", stores.addSettledAlbums(made.coversTags.albums, checkedOnce = true, noted = true))
