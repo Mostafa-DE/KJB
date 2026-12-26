@@ -230,7 +230,8 @@ class LockLyricsActivity : ComponentActivity() {
                 addAction(Intent.ACTION_SCREEN_OFF)
                 addAction(Intent.ACTION_USER_PRESENT)
             },
-            ContextCompat.RECEIVER_NOT_EXPORTED,
+            // Unlocking is told by Android's lock screen, an app with a uid of its own; no other app may send either.
+            ContextCompat.RECEIVER_EXPORTED,
         )
         listening = true
         val ledger = LedgerRepository(this)
