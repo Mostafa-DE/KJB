@@ -729,7 +729,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
         // The rows over the change (Autoplay's card goes with the row under it) stand: kept by them, the others slide.
         // With none in view the list is asked for the held row itself.
         val drawn = drawn
-        if (drawn == null || list.firstVisibleItemIndex < minOf(from, item) - 1) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
+        if (drawn == null || list.firstVisibleItemIndex < minOf(from, item)) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
         if (item == from) was = null
     }
 
