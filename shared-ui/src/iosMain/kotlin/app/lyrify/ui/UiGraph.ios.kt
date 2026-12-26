@@ -199,7 +199,10 @@ internal object IosUiGraph : UiGraph {
         )
     }
 
-    override val extras: PlayerExtras get() = IosPlayerGraph.graph.extras
+    override val extras: PlayerExtras = PlayerExtras(object : app.lyrify.player.SongStateStorage {
+        override suspend fun load() = app.lyrify.player.SongState()
+        override suspend fun save(state: app.lyrify.player.SongState) = true
+    }, CoroutineScope(Dispatchers.Unconfined))
 
     override val books: BookStore get() = IosBooks.store()
 
