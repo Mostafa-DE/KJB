@@ -41,7 +41,8 @@ interface NodeGraph {
     /**
      * [slot] plays from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that slot's song rate),
      * mapped onto [slot]'s own: AVAudioPlayerNode.play(at:) with that AVAudioTime; null: on the first sample past its last
-     * render. Returns the sample of [slot]'s own node time its player time 0 lands on.
+     * render. Returns the sample of [slot]'s own node time its player time 0 lands on. Nothing plays, and the graph stays
+     * stopped, once the phone stopped it after [slot]'s [schedule]: that took the segment with it.
      */
     fun play(slot: Int, atNodeFrame: Long?): Long
 
@@ -74,7 +75,8 @@ interface NodeGraph {
 
     /**
      * Renders silence with no slot playing, so that the next [play] only has to start its slot. Whether it renders now; true
-     * when it did already. False: it is not running, and what was scheduled is gone. The session is the caller's to activate.
+     * when it did already. False: it is not running, and what was scheduled is gone; so too, with no start made, once the
+     * phone stopped it after the [schedule] of a slot not stopped since. The session is the caller's to activate.
      */
     fun start(): Boolean
 
@@ -463,11 +465,13 @@ class SlotEngine(
 
     /**
      * The graph kept running with nothing to sound, for a live Camp's hold in the background: iOS then keeps KJB going, and
-     * [rest] is refused. False when it did not start.
+     * [rest] is refused. A held start's song is scheduled again when it has to start. False when it did not start.
      */
     fun stayAwake(on: Boolean): Boolean = entry {
-        // What a held start had scheduled went as the phone stopped the graph: made ready again with it, or its let-go plays silence.
-        if (on && !graph.running) if (campHolding) playAgain() else graph.start()
+        if (on && !graph.running) {
+            // What a held start had scheduled went as the phone stopped the graph.
+            if (campHolding) playAgain() else graph.start()
+        }
         awake.value = on && graph.running
         awake.value
     }

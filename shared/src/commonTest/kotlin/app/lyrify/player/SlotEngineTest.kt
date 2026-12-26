@@ -53,6 +53,9 @@ class SlotEngineTest {
         /** The phone starts nothing. */
         var refuses = false
 
+        /** The phone stops it right after the next schedule. */
+        var stopsScheduled = false
+
         /** The node sample a slot played now starts on. */
         var nodeNow = 0L
 
@@ -66,6 +69,9 @@ class SlotEngineTest {
         var prepareMs = 0L
         private var rate = 1f
         private val on = mutableSetOf<Int>()
+
+        /** The slots whose segments [stopItself] took: no play or start till each is stopped or scheduled anew. */
+        private val lost = mutableSetOf<Int>()
 
         /** Per slot, where its last segment starts in its file, its frames, and when it was scheduled. */
         private val froms = mutableMapOf<Int, Long>()
@@ -82,14 +88,18 @@ class SlotEngineTest {
         override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
             val call = "schedule $slot ${name(path)} from $fromFrame"
             calls += call
+            lost -= slot
             held += Triple(slot, call, done)
             froms[slot] = fromFrame
             lengths[slot] = (formats[path]?.frames ?: 0) - fromFrame
             scheduledNs[slot] = nowNs
+            if (stopsScheduled) stopItself()
+            stopsScheduled = false
         }
 
         override fun play(slot: Int, atNodeFrame: Long?): Long {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
+            if (!running && slot in lost) return 0
             running = !refuses
             // As AvNodeGraph.lastRender: none till the next one runs. The one before, stamped ahead, would read as this play's.
             if (stampAheadMs > 0) renders -= slot
@@ -100,6 +110,7 @@ class SlotEngineTest {
         override fun stop(slot: Int) {
             calls += "stop $slot"
             on -= slot
+            lost -= slot
             held.removeAll { it.first == slot }
         }
 
@@ -118,6 +129,7 @@ class SlotEngineTest {
 
         override fun start(): Boolean {
             calls += "start"
+            if (!running && lost.isNotEmpty()) return false
             running = !refuses
             if (refuses) held.clear()
             return running
@@ -137,6 +149,7 @@ class SlotEngineTest {
         fun stopItself() {
             running = false
             renders.clear()
+            lost += held.map { it.first }
             held.clear()
             on.clear()
         }

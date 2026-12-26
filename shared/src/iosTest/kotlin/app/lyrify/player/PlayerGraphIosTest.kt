@@ -1460,10 +1460,48 @@ class PlayerGraphIosTest {
         stopsScheduled = true
         player.seekTo(4_000)
         post(AVAudioEngineConfigurationChangeNotification)
-        until("a second on") { player.engine.positionMs > 5_000 }
-        assertTrue(output.left.takeLast(4_800).any { abs(it) > OfflineOutput.HEARD }, "silent at ${player.engine.positionMs}: ${output.heard()}")
-        assertEquals(0, player.engine.index)
+        heardFrom(4_000)
     }
+
+    @Test
+    fun `an output that changes just as a Play has its song scheduled leaves the song heard from there`() {
+        val player = playingPast(500)
+        player.setPlayWhenReady(false)
+        val place = player.engine.positionMs
+        assertTrue(output.engine.running, "at rest already")
+        stopsScheduled = true
+        player.setPlayWhenReady(true)
+        post(AVAudioEngineConfigurationChangeNotification)
+        heardFrom(place)
+    }
+
+    @Test
+    fun `an output that changes just as a held start has its song scheduled leaves the song heard once let go`() {
+        val player = playingPast(500)
+        stopsScheduled = true
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        assertFalse(stopsScheduled, "nothing scheduled")
+        val place = player.engine.positionMs
+        post(AVAudioEngineConfigurationChangeNotification)
+        pump()
+        assertTrue(player.engine.campHolding)
+        assertFalse(sounding(), "heard before its let-go: ${output.heard()}")
+        assertTrue(player.states.campPlay { player.engine.campHold(false) })
+        heardFrom(place)
+    }
+
+    /** The song is heard on from [ms], not counted in silence. */
+    private fun heardFrom(ms: Long) {
+        val engine = player!!.engine
+        until("heard again") { engine.isHeard }
+        assertTrue(engine.positionMs in ms..ms + 500, "heard at ${engine.positionMs}, not from $ms")
+        until("a second on") { engine.positionMs > ms + 1_000 }
+        assertTrue(sounding(), "silent at ${engine.positionMs}: ${output.heard()}")
+        assertEquals(0, engine.index)
+    }
+
+    /** Whether the last tenth of a second has sound in it. */
+    private fun sounding() = output.left.takeLast(4_800).any { abs(it) > OfflineOutput.HEARD }
 
     @Test
     fun `Control Centre over KJB gives nothing back and leaving the front does once the engine rests`() {

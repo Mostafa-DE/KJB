@@ -88,7 +88,7 @@ internal class AvNodeGraph(
         /** The node sample its last play starts on; null while it does not play, and once the engine stopped since. */
         var start: Long? = null
 
-        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it. */
+        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it, and only a new schedule brings that back. */
         var ran = false
 
         /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
@@ -165,8 +165,7 @@ internal class AvNodeGraph(
             val otherSource = other.source ?: return 0
             otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            // Started again here the slot would count a song nobody hears, and iOS's notice of the stop, which plays on, find it running.
-            if (held.ran && !engine.running || !rendering()) return 0
+            if (!rendering(lost = held.ran)) return 0
             // Two IO buffers on, as a render may run meanwhile.
             (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
@@ -183,6 +182,7 @@ internal class AvNodeGraph(
         held.generation++
         held.start = null
         held.source = null
+        held.ran = false
         held.node.stop()
     }
 
@@ -220,7 +220,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun start(): Boolean = rendering()
+    override fun start(): Boolean = rendering(lost = slots.any { it.ran })
 
     override fun rest() = engine.pause()
 
@@ -266,9 +266,13 @@ internal class AvNodeGraph(
         stale = slots.map { it.clock }
     }
 
-    /** Whether the engine runs, started if it did not, and its clocks tell the time now. */
-    private fun rendering(): Boolean {
+    /**
+     * Whether the engine runs, started if it did not, and its clocks tell the time now. Stopped with a segment [lost] to that it
+     * stays so: the slot would count a song nobody hears, and iOS's notice of the stop, which plays on, find it running.
+     */
+    private fun rendering(lost: Boolean): Boolean {
         if (!engine.running) {
+            if (lost) return false
             val started = memScoped {
                 val error = alloc<ObjCObjectVar<NSError?>>()
                 engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
@@ -276,7 +280,7 @@ internal class AvNodeGraph(
             if (!started) return false
             slots.forEach {
                 it.start = null
-                it.ran = true
+                it.ran = it.source != null
             }
             // A node tells its time from the render after it was first asked on.
             slots.forEach { it.node.lastRenderTime }
