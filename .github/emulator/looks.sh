@@ -57,19 +57,20 @@ scrolled() {
   done
   return 1
 }
-# pull <held|lifted|swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and
-# up, each sent for itself. finger: finger.py's, 400 ms. held and lifted go 700 px, well over 56 dp and under half a menu: held as
-# slow, then still for 300 ms before the up; lifted as swipe, in 1500 ms, so that the up follows the last move. A picture before
-# and one right after; what Android handed to KJB in $touched.
+# pull <held|not held|swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and
+# up, each sent for itself. finger: finger.py's, 400 ms. held and not held go 700 px in 1500 ms, well over 56 dp and under half a
+# menu, by finger.py while its touches reach KJB, else as slow and as swipe; held lies still for 300 ms before the up, not held
+# goes up right after the last move. A picture before and one right after; what Android handed to KJB in $touched,
+# how much of the picture stayed as it was in $alike.
 pull() {
-  local n line ms= hold= end=$to
-  case "$1" in held | lifted) end=$((from + 700)) ;; esac
-  [ "$1" != held ] || hold="sleep 0.3; "
+  local n line ms= hold= end=$to over=400 rest=10
+  case "$1" in *held) end=$((from + 700)) over=1500 ;; esac
+  [ "$1" != held ] || { rest=300; hold="sleep 0.3; "; }
   phone logcat -c || true
-  if [ "$1" = finger ]; then
-    python3 "$here/finger.py" play $x $from $to 400 1080 2400 ${screen#* } | phone shell "screencap $shots/0.raw; cat > ${screen%% *}; screencap $shots/1.raw"
+  if [ "$by" = finger.py ]; then
+    python3 "$here/finger.py" play $x $from $end $over $rest 1080 2400 ${screen#* } | phone shell "screencap $shots/0.raw; cat > ${screen%% *}; screencap $shots/1.raw"
   else
-    line="input swipe $x $from $x $end $([ "$1" = lifted ] && echo 1500 || echo 400)"
+    line="input swipe $x $from $x $end $over"
     if [ "$1" = slow ] || [ "$1" = held ]; then
       line="input motionevent DOWN $x $from"
       for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $x $((from + (end - from) * n / 20))"; done
@@ -83,7 +84,8 @@ pull() {
   phone logcat -d -v time -s InputTransport:D > "$T/touches.txt" || true
   touched=$(python3 "$here/sheet.py" touches "$T/touches.txt" $app)
   for n in 0 1; do phone exec-out "cat $shots/$n.raw" > "$T/$n.raw"; done
-  told="pulled $((end - from)) px; picture 1 is $(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
+  alike=$(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") || alike=100
+  told="pulled $((end - from)) px; picture 1 is $alike % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
 }
 # become: what the menu has become, in $now. Still there only in two looks, 2 s apart.
 become() {
@@ -101,7 +103,8 @@ shut() {
 }
 # look <old|new> <song|player> <kind of pull> <n>: one pull on a menu just opened, in one line; its result goes to the count.
 look() {
-  local result told= rest high tile want=40
+  local result told= rest high tile want=40 by="Android's input" what="$1, $2's menu, $3"
+  case "$3" in finger) by=finger.py ;; *held) [ -z "$screen" ] || by=finger.py; what+=" by $by" ;; esac
   # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
   [ "$2" = player ] || want=200
   if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
@@ -112,10 +115,10 @@ look() {
     else
       pull "$3"
       result=$now
-      # Without a word of its touches a finger may never have arrived.
-      if [ "$now" != gone ] && [[ "$touched" = none* || ( "$3" = finger && "$touched" != "KJB got"* ) ]]; then
+      # Where Android's log says nothing at all, a picture that moved says that the touches arrived.
+      if [ "$now" != gone ] && [[ "$touched" != "KJB got"* ]] && [[ "$touched" = none* || "$alike" -gt 98 ]]; then
         result="NOT DONE, no touch reached KJB"
-        [ "$3" != finger ] || screen=
+        [ "$by" != finger.py ] || screen=
       fi
       read -r _ high _ tile <<< "$rest"
       told="the menu is $high px high, its first tile lay at $tile px; $told"
@@ -125,9 +128,10 @@ look() {
       fi
     fi
   fi
-  echo "LOOK: $1, $2's menu, $3 $4: $result; $told"
-  echo "$1, $2's menu, $3: $result" >> "$T/results.txt"
+  echo "LOOK: $what, $4: $result; $told"
   if on "$words" > /dev/null; then shut; fi
+  # A finger that never arrived is not counted: the same pull again by Android's input.
+  if [ "$by" = finger.py ] && [ -z "$screen" ] && [ "$3" != finger ]; then look "$@"; else echo "$what: $result" >> "$T/results.txt"; fi
 }
 # looks <old|new>: what is left after 20 minutes is named and left out.
 looks() {
@@ -137,14 +141,14 @@ looks() {
   start
   if await "Skip What's new" || await "Skip What's new"; then phone shell input tap $at; sleep 3
   else echo "What's new did not come in 2 minutes"; fi
-  for kind in held lifted swipe slow finger; do
-    case $kind in swipe | finger) many=8 ;; *) many=4 ;; esac
+  for kind in held "not held" swipe slow finger; do
+    case "$kind" in swipe | finger) many=8 ;; *) many=4 ;; esac
     for sheet in player song; do
       menu $sheet
       go "${page[@]}"; see "$under" > /dev/null || true
       for n in $(seq $many); do
-        if [ $kind = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
-        look "$1" $sheet $kind $n
+        if [ "$kind" = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
+        look "$1" $sheet "$kind" $n
       done
     done
   done
@@ -173,5 +177,6 @@ for version in new old; do
 done
 step "how often, not judged"
 sort "$T/results.txt" | uniq -c
+python3 "$here/sheet.py" both "$T/results.txt"
 [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
 echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"

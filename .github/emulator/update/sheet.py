@@ -6,7 +6,9 @@ its content begins, and its first tile, - when that is out of sight; all but the
 nothing on the page scrolls.
 sheet.py same <picture before> <picture after>: how much is as before, in % of its rows (screencap without -p).
 sheet.py touches <logcat -v time> <app>: which touches Android handed to the app's window, by its own log of them.
+sheet.py both <results>: of each pull but the full finger, whether it ended the same in the new version and in 4.6.0, by the count.
 """
+import collections
 import pathlib
 import re
 import sys
@@ -45,10 +47,27 @@ def touches(file, app):
     return f"KJB got {', '.join(count)} in {times[-1] - times[0]:.0f} ms, the longest wait between two {longest:.0f} ms, before the last {last:.0f} ms"
 
 
+def both(file):
+    ends = {}
+    for line in pathlib.Path(file).read_text().splitlines():
+        what, result = line.split(": ", 1)
+        version, pull = what.split(", ", 1)
+        if not pull.endswith(", finger"):
+            ends.setdefault(pull, {"new": collections.Counter(), "old": collections.Counter()})[version][result] += 1
+    for pull, seen in ends.items():
+        new, old = seen["new"], seen["old"]
+        known = new and old and not any(result.startswith("NOT ") for result in new + old)
+        said = "not known" if not known else "same in both" if new == old else "not the same in both"
+        told = "; ".join(f"{version} " + (", ".join(f"{many} {result}" for result, many in sorted(count.items())) or "nothing") for version, count in seen.items())
+        print(f"BOTH: {pull}: {said} ({told})")
+
+
 if sys.argv[1] == "place":
     place(sys.argv[2], int(sys.argv[3]))
 elif sys.argv[1] == "same":
     same = [was == now for was, now in zip(rows(sys.argv[2]), rows(sys.argv[3]))]
     print(100 * sum(same) // len(same))
+elif sys.argv[1] == "both":
+    both(sys.argv[2])
 else:
     print(touches(*sys.argv[2:]))

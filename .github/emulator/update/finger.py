@@ -3,7 +3,8 @@
 A finger on the phone's own touch screen, told as its driver would: Linux's input_event, 24 bytes each, as Android's sendevent
 writes them. One process tells all of it by one clock, whatever KJB does meanwhile.
 finger.py find <getevent -lp>: the touch screen's file and its largest x, y and pressure; exit 1 when there is none.
-finger.py play <x> <from> <to> <ms> <width> <height> <largest x, y and pressure>: down, a move each 10 ms, and up, to the output.
+finger.py play <x> <from> <to> <ms> <still> <width> <height> <largest x, y and pressure>: down, a move each 10 ms, and <still> ms
+after the last one up, to the output.
 """
 import re
 import struct
@@ -28,7 +29,7 @@ def find(file):
     print(*screens[0][1:])
 
 
-def play(x, start, end, ms, width, height, most_x, most_y, most_pressure):
+def play(x, start, end, ms, still, width, height, most_x, most_y, most_pressure):
     def tell(*events):
         sys.stdout.buffer.write(b"".join(struct.pack("<qqHHi", 0, 0, *event) for event in (*events, (SYN, 0, 0))))
         sys.stdout.buffer.flush()
@@ -45,7 +46,7 @@ def play(x, start, end, ms, width, height, most_x, most_y, most_pressure):
     for now in range(10, ms + 1, 10):
         time.sleep(max(0, begin + now / 1000 - time.monotonic()))
         tell(at(start + (end - start) * now // ms))
-    time.sleep(max(0, begin + (ms + 10) / 1000 - time.monotonic()))
+    time.sleep(max(0, begin + (ms + still) / 1000 - time.monotonic()))
     tell((ABS, FINGER, -1), (KEY, TOUCH, 0))
 
 
