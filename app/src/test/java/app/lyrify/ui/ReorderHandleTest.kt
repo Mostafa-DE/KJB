@@ -540,11 +540,11 @@ class ReorderHandleTest {
         settle()
         if (held.isEmpty()) return
         // The held row's middle never goes past the list's room: at the top its start, or the foot of a queue page's pinned
-        // buttons; at the foot where the last song ends, the end padding under it.
+        // buttons; at the foot where the last song ends, the end padding under it. A row lifted in that padding stays there.
         val room = list().fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
         if (bottom == back) maxOf(room.start, buttons.minOrNull() ?: 0f).let { top -> assertTrue("$top: ${held.min()}", held.min() >= top - 1) }
         if (bottom) compose.onAllNodes(hasContentDescription(sharedWords("queue_move", ""), substring = true)).fetchSemanticsNodes().maxOfOrNull { row -> row.parent!!.let { it.positionInRoot.y + it.size.height } }?.let { foot ->
-            assertTrue("$foot: ${held.max()}", held.max() <= foot + 3)
+            assertTrue("$foot: ${held.max()}", held.max() <= maxOf(foot, from.y) + 3)
         }
     }
 
@@ -749,9 +749,9 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheQueueSheetsEdgesByATremblingFingerRidesItToItsEndAndBackToItsStart() {
         val before = queue(120, page = false).items.map { it.uid }
-        holdAtEdge("Lantern Moss 2.mp3", bottom = true, tremble = 24f)
+        holdAtEdge("Lantern Moss 2.mp3", bottom = true, ms = 24_000, tremble = 24f)
         assertEquals(before - before[1] + before[1], uids())
-        holdAtEdge("Lantern Moss 2.mp3", bottom = false, tremble = 24f)
+        holdAtEdge("Lantern Moss 2.mp3", bottom = false, ms = 24_000, tremble = 24f)
         assertEquals(listOf(before[1]) + (before - before[1]), uids())
     }
 
@@ -2023,7 +2023,7 @@ class ReorderHandleTest {
         compose.mainClock.autoAdvance = false
         compose.onRoot().performTouchInput { down(from) }
         repeat(20) { step { compose.onRoot().performTouchInput { moveBy(Offset(0f, (75f - from.y) / 20)) } } }
-        repeat(900) { step { compose.onRoot().performTouchInput { moveBy(Offset(0f, if (it % 2 == 0) 24f else -24f)) } } }
+        repeat(2_400) { step { compose.onRoot().performTouchInput { moveBy(Offset(0f, if (it % 2 == 0) 24f else -24f)) } } }
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         settle()
