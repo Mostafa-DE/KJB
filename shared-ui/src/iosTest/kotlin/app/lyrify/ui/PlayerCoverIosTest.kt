@@ -81,7 +81,7 @@ class PlayerCoverIosTest {
     private fun ComposeUiTest.showTitle() = setContent {
         val item = QueueItem(1, song.ref)
         val queue = Queue("q1", SongsTabSource, listOf(item))
-        val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, shown, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = Library.of(listOf(song), Settings()))
+        val ui = PlayerUi(QueueBook(listOf(queue), "q1"), queue, item, shown, playing = false, positionMs = 0, at = 0, speed = 1f, durationMs = 200_000, repeat = Repeat.OFF, library = Library.of(listOfNotNull(shown), Settings()))
         CompositionLocalProvider(LocalNavigator provides nav) {
             LyrifyTheme {
                 ground = MaterialTheme.colorScheme.background
@@ -149,14 +149,17 @@ class PlayerCoverIosTest {
 
     @Test
     fun voiceOverHasTheArtistLineWholeAndOnceWithAnActionThatOpensEachNamesPage() = runComposeUiTest {
+        // A self-titled album: the two actions must not sound the same.
+        val titled = song.copy(artist = "Harbour Glass", album = "Harbour Glass")
+        shown = titled
         room = 100.dp
         showTitle()
-        val said = onNodeWithText("Wren · Harbour Glass").fetchSemanticsNode().config
-        assertEquals(listOf("Wren · Harbour Glass"), said[SemanticsProperties.Text].map { it.text })
+        val said = onNodeWithText("Harbour Glass · Harbour Glass").fetchSemanticsNode().config
+        assertEquals(listOf("Harbour Glass · Harbour Glass"), said[SemanticsProperties.Text].map { it.text })
         val actions = said.getOrElse(SemanticsActions.CustomActions) { emptyList() }
-        assertEquals(listOf("Wren", "Harbour Glass"), actions.map { it.label }, "an action for each name")
+        assertEquals(listOf("Go to artist", "Go to album"), actions.map { it.label }, "an action for each name")
         runOnIdle { actions.forEach { it.action() } }
-        assertEquals(listOf(Page.Artist("Wren"), Page.Album(checkNotNull(albumKey(song)))), nav.state.pages)
+        assertEquals(listOf(Page.Artist("Harbour Glass"), Page.Album(checkNotNull(albumKey(titled)))), nav.state.pages)
     }
 
     @Test

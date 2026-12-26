@@ -114,6 +114,13 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isFocused
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -1207,15 +1214,17 @@ class CampPlayerLayoutTest {
         compose.setContent {
             Shell(fontScale) {
                 CompositionLocalProvider(LocalNavigator provides marqueeNav, LocalReducedMotion provides reducedMotion, LocalLayerHeaded provides headed, LocalLayoutDirection provides marqueeDirection) {
-                    val ui = remember(marqueeSong) {
-                        marqueeBook = marqueeBook.play(listOf(marqueeSong.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
-                        playerUi(marqueeBook, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(marqueeSong), Settings()), now = 0)!!
-                    }
+                    val ui = remember(marqueeSong) { marqueeUi() }
                     Column(Modifier.requiredWidth(marqueeWidth).testTag(BAND)) { TitleAndLinks(ui, LibrarySettings(), book = null, react = if (marqueeCamp) ({}) else null, onChapters = {}) }
                 }
             }
         }
         settle()
+    }
+
+    private fun marqueeUi(): PlayerUi {
+        marqueeBook = marqueeBook.play(listOf(marqueeSong.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
+        return playerUi(marqueeBook, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(marqueeSong), Settings()), now = 0)!!
     }
 
     /** A change the test made, applied and drawn: with the clock held, time alone does not send it (as the rain test waits). */
@@ -1238,7 +1247,7 @@ class CampPlayerLayoutTest {
     private fun band() = compose.onNodeWithTag(BAND).fetchSemanticsNode().boundsInRoot
 
     private fun layoutOf(words: String) =
-        mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+        mutableListOf<TextLayoutResult>().also { compose.onNode(hasText(words) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
 
     /** How far, in px, [after]'s words sit right of [before]'s: the shift that best lines up their columns' ink. */
     private fun drift(before: Bitmap, after: Bitmap): Int {
@@ -1308,20 +1317,33 @@ class CampPlayerLayoutTest {
         for (i in 0..1) {
             val which = if (i == 0) "title" else "line"
             assertEquals("the $which moves 30 dp/s, 0.6 s of it", -30 * 0.6f * compose.density.density, drift(before[i], after[i]).toFloat(), 3f)
-            // Back at its start at the loop's end (sampled each 250 ms), then 2 s before it moves again (each 50 ms).
+            // Back at its start at the loop's end (sampled each 64 ms), then 2 s before it moves again (each 50 ms).
             fun frame() = if (i == 0) titleFrame() else lineFrame()
             // Out of a wait it may be in (the title's search ran the line's clock too) first. The clock moves in whole
             // frames, so the times are its own.
-            while (starts[i].sameAs(frame())) compose.mainClock.advanceTimeBy(250)
-            val from = compose.mainClock.currentTime
-            var seen = from
-            while (!starts[i].sameAs(frame())) {
-                assertTrue("the $which loops within 60 s", compose.mainClock.currentTime - from < 60_000)
-                seen = compose.mainClock.currentTime
+            val waiting = compose.mainClock.currentTime
+            while (starts[i].sameAs(frame())) {
+                assertTrue("the $which moves off within 60 s", compose.mainClock.currentTime - waiting < 60_000)
                 compose.mainClock.advanceTimeBy(250)
             }
+            val from = compose.mainClock.currentTime
+            var seen = from
+            var last = frame()
+            while (!starts[i].sameAs(last)) {
+                assertTrue("the $which loops within 60 s", compose.mainClock.currentTime - from < 60_000)
+                seen = compose.mainClock.currentTime
+                // Four frames, 5.76 px: no jump, where the loop's end becomes its start either.
+                compose.mainClock.advanceTimeBy(64)
+                val next = frame()
+                val step = drift(last, next)
+                assertTrue("the $which runs on without a jump, $step px at $seen", step in -8..0)
+                last = next
+            }
             val back = compose.mainClock.currentTime
-            while (starts[i].sameAs(frame())) compose.mainClock.advanceTimeBy(50)
+            while (starts[i].sameAs(frame())) {
+                assertTrue("the $which moves on within 60 s", compose.mainClock.currentTime - back < 60_000)
+                compose.mainClock.advanceTimeBy(50)
+            }
             val moved = compose.mainClock.currentTime
             assertTrue("the $which waits 2 s at its loop's end: back between $seen and $back, moving by $moved", moved - back <= 2_070 && moved - seen >= 2_000)
         }
@@ -1419,11 +1441,92 @@ class CampPlayerLayoutTest {
         val node = compose.onNodeWithText(meta()).fetchSemanticsNode()
         assertEquals(listOf("artist", "album"), node.config[SemanticsProperties.Text].single().getLinkAnnotations(0, meta().length).map { (it.item as LinkAnnotation.Clickable).tag })
         val actions = node.config.getOrElse(SemanticsActions.CustomActions) { emptyList() }
-        assertEquals("an action for each name", listOf(MARQUEE_ARTIST, "An Album"), actions.map { it.label })
-        for ((name, page) in listOf(MARQUEE_ARTIST to Page.Artist(MARQUEE_ARTIST), "An Album" to Page.Album(albumKey(marqueeSong)!!))) {
-            compose.runOnIdle { actions.single { it.label == name }.action() }
-            compose.runOnIdle { assertEquals(name, page, marqueeNav.state.pages.last()) }
+        assertEquals("an action for each name", listOf(sharedWords("player_menu_artist"), sharedWords("player_menu_album")), actions.map { it.label })
+        for ((action, page) in actions.zip(listOf(Page.Artist(MARQUEE_ARTIST), Page.Album(albumKey(marqueeSong)!!)))) {
+            compose.runOnIdle { action.action() }
+            compose.runOnIdle { assertEquals(action.label, page, marqueeNav.state.pages.last()) }
         }
+    }
+
+    @Test
+    fun aSelfTitledAlbumsLineHasAnActionForTheArtistAndAnotherForTheAlbum() {
+        marqueeSong = song("Music/Made up/Low Tide.mp3", title = "Low Tide", artist = "Harbour Glass", album = "Harbour Glass")
+        titleLines()
+        val actions = compose.onNodeWithText(meta()).fetchSemanticsNode().config[SemanticsActions.CustomActions]
+        for ((which, page) in listOf(Page.Artist("Harbour Glass"), Page.Album(albumKey(marqueeSong)!!)).withIndex()) {
+            // As Android runs one: the first that has the label chosen.
+            val label = actions[which].label
+            compose.runOnIdle { actions.first { it.label == label }.action() }
+            compose.runOnIdle { assertEquals("\"$label\", action $which", page, marqueeNav.state.pages.last()) }
+        }
+        assertEquals("no two sound the same", 2, actions.distinctBy { it.label }.size)
+    }
+
+    @Test
+    fun aShortLineOfTwoScriptsReadsFromItsFirstWordsSideOnEitherPhoneWithReduceMotionToo() {
+        titleLines()
+        for (rtlPhone in listOf(false, true)) {
+            for (arabicFirst in listOf(true, false)) {
+                for (reduced in listOf(false, true)) {
+                    marqueeDirection = if (rtlPhone) LayoutDirection.Rtl else LayoutDirection.Ltr
+                    reducedMotion = reduced
+                    marqueeSong = song("Music/Made up/two.mp3", title = "Low Tide", artist = if (arabicFirst) "فرقة الميناء" else "Harbour Glass", album = if (arabicFirst) "Harbour Glass" else "ألبوم البحر")
+                    settle()
+                    val drawn = layoutOf(meta())
+                    val artist = drawn.getBoundingBox(1).center.x
+                    val album = drawn.getBoundingBox(meta().length - 2).center.x
+                    assertTrue("${meta()} on an ${if (rtlPhone) "Arabic" else "English"} phone, Reduce motion $reduced: the artist at $artist, the album at $album", if (arabicFirst) artist > album else artist < album)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun aRoomThatChangesInMidScrollStartsBothLinesOverAndOneWideEnoughRestsThemCentredOnce() {
+        marqueeSong = song("Music/Made up/room.mp3", title = "A Made-up Song Whose Title", artist = "The Made-up Orchestra of Names", album = "Album")
+        marqueeWidth = 220.dp
+        titleLines()
+        val narrow = frames()
+        marqueeWidth = 250.dp
+        settle()
+        compose.mainClock.advanceTimeBy(4_000)
+        marqueeWidth = 220.dp
+        settle()
+        assertEquals("narrower, both are at their start", listOf(true, true), narrow.sameAs(frames()))
+        compose.mainClock.advanceTimeBy(1_200)
+        assertEquals("and wait 1.5 s", listOf(true, true), narrow.sameAs(frames()))
+        compose.mainClock.advanceTimeBy(2_800)
+        assertEquals("then scroll", listOf(false, false), narrow.sameAs(frames()))
+        marqueeWidth = 350.dp
+        settle()
+        val wide = frames()
+        compose.mainClock.advanceTimeBy(6_000)
+        assertEquals("wide enough, both rest", listOf(true, true), wide.sameAs(frames()))
+        // The one copy, or layoutOf finds two.
+        assertEquals("the line is as wide as its words", layoutOf(meta()).size.width.toFloat(), line().width, 1f)
+        assertEquals("the line is centred", band().center.x, line().center.x, 1f)
+    }
+
+    @Test
+    fun aKeyboardStopsOnceAtEachNameOfAScrollingLine() {
+        lateinit var focus: FocusManager
+        lateinit var input: InputModeManager
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            Shell(1f) {
+                focus = LocalFocusManager.current
+                input = LocalInputModeManager.current
+                Column(Modifier.width(312.dp)) { TitleAndLinks(remember { marqueeUi() }, LibrarySettings(), book = null, onChapters = {}) }
+            }
+        }
+        settle()
+        assertTrue("on a keyboard", compose.runOnIdle { input.requestInputMode(InputMode.Keyboard) })
+        val stops = List(6) {
+            compose.runOnIdle { focus.moveFocus(FocusDirection.Next) }
+            settle()
+            compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
+        }
+        assertEquals("the names a keyboard stops at, $stops", 2, stops.flatten().distinct().size)
     }
 
     @Test
@@ -1434,7 +1537,7 @@ class CampPlayerLayoutTest {
         marqueeWidth = 1_000.dp
         titleLines()
         val whole = layoutOf(meta())
-        val names = listOf("An Album" to Page.Album(albumKey(marqueeSong)!!), "Names" to Page.Artist(MARQUEE_ARTIST)).map { (words, page) ->
+        val names = listOf("Names" to Page.Artist(MARQUEE_ARTIST), "An Album" to Page.Album(albumKey(marqueeSong)!!)).map { (words, page) ->
             Triple(words, page, whole.getBoundingBox(meta().indexOf(words) + 1).center.x - whole.getLineLeft(0))
         }
         reducedMotion = false
@@ -1450,6 +1553,12 @@ class CampPlayerLayoutTest {
             compose.onRoot().performTouchInput { click(at) }
             compose.runOnIdle { assertEquals(words, page, marqueeNav.state.pages.last()) }
         }
+        // On to where the line comes again, its first word in the middle of the room.
+        val room = line().width
+        val far = whole.getLineRight(0) - whole.getLineLeft(0) + room / 3 - room / 2
+        compose.mainClock.advanceTimeBy(((far - moved) / (30 * compose.density.density) * 1_000).toLong())
+        compose.onRoot().performTouchInput { click(Offset(start + room / 2 + 10 * compose.density.density, line().center.y)) }
+        compose.runOnIdle { assertEquals("the artist as the line comes again", Page.Artist(MARQUEE_ARTIST), marqueeNav.state.pages.last()) }
     }
 
     @Test
@@ -1561,32 +1670,57 @@ class CampPlayerLayoutTest {
         val activity = compose.activity
         val nav = Navigator(NavState.start(DockTab.LIBRARY).show(FullScreen.Player))
         compose.mainClock.autoAdvance = false
-        player(listOf(SongRef("/storage/emulated/0/Music/Made up/$LONG")), nav)
+        player(listOf(marqueeSong.ref), nav, ::withMarqueeSong)
         settle()
-        fun frame() = compose.onNodeWithText(LONG).captureToImage().asAndroidBitmap()
-        val start = frame()
+        val start = frames()
         compose.mainClock.advanceTimeBy(2_500)
-        assertFalse("on top, it scrolls", start.sameAs(frame()))
+        assertEquals("on top, both scroll", listOf(false, false), start.sameAs(frames()))
         compose.runOnUiThread { nav.show(FullScreen.Equalizer) }
         settle()
-        val covered = frame()
+        assertEquals("under the equalizer, both are at their start", listOf(true, true), start.sameAs(frames()))
         compose.mainClock.advanceTimeBy(5_000)
-        assertTrue("under the equalizer, it holds still", covered.sameAs(frame()))
+        assertEquals("under the equalizer, both hold still", listOf(true, true), start.sameAs(frames()))
         compose.runOnUiThread { nav.close(FullScreen.Equalizer) }
         settle()
-        assertTrue("back on top, it starts over", start.sameAs(frame()))
+        assertEquals("back on top, both start over", listOf(true, true), start.sameAs(frames()))
         compose.mainClock.advanceTimeBy(1_200)
-        assertTrue("and waits 1.5 s", start.sameAs(frame()))
+        assertEquals("and wait 1.5 s", listOf(true, true), start.sameAs(frames()))
         compose.mainClock.advanceTimeBy(2_000)
-        assertFalse("then scrolls", start.sameAs(frame()))
-        // The queue's panel takes the title from TalkBack and the eye, so where it is once the panel is down says
-        // whether it went on: mid-words if it did.
+        assertEquals("then scroll", listOf(false, false), start.sameAs(frames()))
+        // The queue's panel takes both from TalkBack and the eye, so where they are once the panel is down says whether
+        // they went on: mid-words if they did.
         compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
         compose.mainClock.advanceTimeBy(5_000)
         compose.runOnUiThread { activity.onBackPressedDispatcher.onBackPressed() }
         compose.mainClock.advanceTimeBy(1_000)
-        assertTrue("after the queue, it starts over", start.sameAs(frame()))
+        assertEquals("after the queue, both start over", listOf(true, true), start.sameAs(frames()))
     }
+
+    @Test
+    fun bothLinesRestAtTheirStartUnderACampsQueue() {
+        compose.mainClock.autoAdvance = false
+        camp(hosting)
+        player(listOf(marqueeSong.ref), Navigator(NavState.start(DockTab.LIBRARY).show(FullScreen.Player)), ::withMarqueeSong)
+        settle()
+        val start = frames()
+        compose.mainClock.advanceTimeBy(2_500)
+        assertEquals("on top, both scroll", listOf(false, false), start.sameAs(frames()))
+        compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
+        settle()
+        assertEquals("under the Camp's queue, both are at their start", listOf(true, true), start.sameAs(frames()))
+        compose.mainClock.advanceTimeBy(5_000)
+        assertEquals("under the Camp's queue, both hold still", listOf(true, true), start.sameAs(frames()))
+    }
+
+    /** [app] with [marqueeSong] playing, its tags as the library has them. */
+    private fun withMarqueeSong(app: UiGraph): UiGraph = object : UiGraph by app {
+        override val player = object : PlayerUiPort by app.player { override val ui = MutableStateFlow<PlayerUi?>(marqueeUi()) }
+    }
+
+    private fun frames() = listOf(titleFrame(), lineFrame())
+
+    /** Whether the title, then the line, are drawn as in [other]. */
+    private fun List<Bitmap>.sameAs(other: List<Bitmap>) = zip(other) { a, b -> a.sameAs(b) }
 
     @Test
     fun theLibrarysCampCardIsOneRowOf64To72DpWithItsLabelSongAndButtonOnOneLineEach() {
@@ -3509,7 +3643,7 @@ class CampPlayerLayoutTest {
     }
 
     /** The real player with [played] playing from the first, at [fontScale]. */
-    private fun player(played: List<SongRef> = songs, nav: Navigator = Navigator(NavState.start(DockTab.LIBRARY))) {
+    private fun player(played: List<SongRef> = songs, nav: Navigator = Navigator(NavState.start(DockTab.LIBRARY)), graph: (UiGraph) -> UiGraph = { it }) {
         val core = PlayerGraph.core(compose.activity)
         // The queues are read off the main thread, and handed back through the main looper (QueueUndoTest).
         compose.waitUntil(30_000) {
@@ -3517,7 +3651,7 @@ class CampPlayerLayoutTest {
             core.ready.value
         }
         compose.runOnUiThread { core.change { QueueBook().play(played, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
-        compose.setContent { Shell(fontScale, nav = nav) { key(fontScale) { PlayerView(Settings()) } } }
+        compose.setContent { Shell(fontScale, graph, nav) { key(fontScale) { PlayerView(Settings()) } } }
         compose.waitForIdle()
     }
 
