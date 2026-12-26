@@ -1708,7 +1708,7 @@ class PlayerGraphIosTest {
         camp.following = false
         camp.paused = true
         player.setPlayWhenReady(true)
-        assertEquals(true, player.engine.playWhenReady, "the Play waits for a song")
+        assertEquals(true, player.engine.playWhenReady, "away on their Pause the Play starts at once, with no song to wait for")
     }
 
     @Test

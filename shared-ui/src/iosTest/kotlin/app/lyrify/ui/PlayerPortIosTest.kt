@@ -445,6 +445,8 @@ class PlayerPortIosTest {
             assertEquals(listOf(kite.ref), port.book.value.current?.items?.map { it.song }, "set-up: it alone")
             player.core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
             assertTrue(mainUntil(5.seconds) { made.camp.view.value.away == StepOut.PAUSED }, "their Pause: ${made.camp.view.value}")
+            // A player still asked to play would be back at the follower's next turn.
+            assertFalse(mainUntil(2.seconds) { made.camp.view.value.away == null }, "back with no Play of theirs: ${made.camp.view.value}")
             player.setPlayWhenReady(true)
             assertTrue(mainUntil(5.seconds) { made.camp.view.value.away == null }, "the Camp took no Play: ${made.camp.view.value}")
             assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)

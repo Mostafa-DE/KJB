@@ -2026,7 +2026,7 @@ fun CampHost() {
         // A rebuilt screen finishes the end's work at once: the rain has had its time.
         val fresh = pending == null
         val over = when (view.phase) {
-            // One that ends while this phone still joins says so too: its player may close with it.
+            // The ended state while this phone still joins is said here too, as its player may close with it; an END by [CampSaid.NotOpen].
             CampPhase.ENDED -> before in Camp.LIVE
             CampPhase.LEFT -> before in Camp.LIVE && before != CampPhase.JOINING
             else -> false

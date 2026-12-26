@@ -36,9 +36,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -426,6 +428,21 @@ class SlotCampTest {
             assertNull(kit.camp.view.value.away, what)
             assertTrue(kit.engine.isHeard, what)
         }
+    }
+
+    @Test
+    fun `a Play straight after a member's own only song is taken out is not undone by the Pause told after it`() = runTest {
+        val kit = listensOn(listOf(refs[3]))
+        val told = mutableListOf<StepOut?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { kit.camp.view.map { it.away }.distinctUntilChanged().collect { told += it } }
+        kit.removesPlaying()
+        // The player is stopped in that same call, as in the app; the follower has its turn only after the Play.
+        kit.sync(kit.core.book.value)
+        kit.states.play()
+        assertFalse(kit.engine.playWhenReady, "waits for a song")
+        wait(10_000)
+        assertEquals(listOf(null, StepOut.PAUSED, null), told)
+        assertTrue(kit.engine.isHeard)
     }
 
     @Test

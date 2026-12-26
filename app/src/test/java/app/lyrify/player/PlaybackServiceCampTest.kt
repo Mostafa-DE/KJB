@@ -167,11 +167,7 @@ class PlaybackServiceCampTest {
             Files.createLink(file.toPath(), File(ferry.path).toPath())
             song("Music/Ferry $n.wav", title = "Ferry $n", id = 100 + n, durationMs = ferry.durationMs).copy(ref = SongRef(file.path, 100 + n), sizeBytes = file.length())
         }
-        source.result = SongsRead.Songs(listOf(ferry, tin) + songs)
-        source.stampNow = "v1:2"
-        val library = LibraryGraph.repository(app)
-        library.refresh()
-        waitUntil("the library has them") { (library.state.value as? LibraryState.Ready)?.library?.songs?.size == count + 2 }
+        onThePhone(ferry, tin, *songs.toTypedArray())
         return songs
     }
 
@@ -220,6 +216,13 @@ class PlaybackServiceCampTest {
         core.change { it.play(songs.map(Song::ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
     }
 
+    /** The library read again, with [songs] alone on the phone. */
+    private fun onThePhone(vararg songs: Song) {
+        source.result = SongsRead.Songs(songs.toList())
+        LibraryGraph.repository(app).refresh()
+        waitUntil("the library is read again") { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library?.songs?.map { it.title }?.toSet() == songs.map { it.title }.toSet() }
+    }
+
     /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the one [at] now; [left] from a Camp of its own. */
     private fun listensOn(id: String, vararg songs: Song, at: Int = songs.lastIndex, left: Boolean = false) {
         plays(*songs, at = at)
@@ -228,6 +231,10 @@ class PlaybackServiceCampTest {
         if (left) {
             allClockReads()
             hosts()
+            waitUntil("the Camp before is told") { CampPart.liveCamp.value != null }
+            // Its queue is seen while it is live, as the library is read again; and no more till a song is taken out.
+            onThePhone(ferry.copy(title = "Ferry $id"), tin)
+            goOn(500)
             asked("the Camp before is over") { camp.leave() }
             waitUntil("the Camp before lets the player go") { !CampPart.following.value }
         }
@@ -357,18 +364,49 @@ class PlaybackServiceCampTest {
         waitUntil("the Camp lets the player go") { !CampPart.following.value }
     }
 
+    /** Each way the person takes the song playing out. */
+    private val ways = listOf<Pair<String, () -> Unit>>(
+        "removed" to { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } },
+        "trashed" to { core.trashed(setOf(tin.path)) },
+        "by a controller" to { controlled.run { removeMediaItem(currentMediaItemIndex) } },
+    )
+
     @Test
     fun `the person's own last song taken out while they listen stops this phone till their Play`() {
-        for (songs in listOf(1, 2)) {
-            takenOut(songs, "removed") { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
-            takenOut(songs, "trashed") { core.trashed(setOf(tin.path)) }
-            takenOut(songs, "by a controller") { controlled.run { removeMediaItem(currentMediaItemIndex) } }
-        }
+        for (songs in listOf(1, 2)) for ((way, takes) in ways) takenOut(songs, way, takes = takes)
     }
 
     @Test
     fun `the person's only song left from a Camp before and taken out in another stops this phone till their Play`() {
-        takenOut(1, "removed", left = true) { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
+        for ((way, takes) in ways) takenOut(1, way, left = true, takes = takes)
+    }
+
+    /** Repeat all, the tin roof playing: the ferry stays in the queue and leaves the phone, and the person takes the tin roof out. */
+    private fun lastHereTakenOut() {
+        core.setRepeat(Repeat.ALL)
+        putBack += { core.setRepeat(Repeat.OFF) }
+        onThePhone(tin)
+        waitUntil("the ferry left the player") { engine.loaded.size == 1 && playing() == tin.path }
+        ways.first().second()
+    }
+
+    @Test
+    fun `under Repeat all their last song on this phone taken out in a Camp stops it till their Play`() {
+        takenOut(2, "the last one here", takes = ::lastHereTakenOut)
+    }
+
+    @Test
+    fun `under Repeat all the last song on this phone taken out stops the player and one back on the phone waits for a Play`() {
+        plays(ferry, tin, at = 1)
+        waitUntil("the tin roof plays") { playing() == tin.path && engine.isPlaying }
+        lastHereTakenOut()
+        assertFalse("stopped: ${story()}", engine.playWhenReady)
+        onThePhone(ferry, tin)
+        waitUntil("the ferry is back") { playing() == ferry.path }
+        goOn(2_000)
+        assertFalse("silent: ${story()}", engine.playWhenReady)
+        engine.setPlayWhenReady(true)
+        waitUntil("their Play plays it") { playing() == ferry.path && engine.isPlaying }
     }
 
     @Test

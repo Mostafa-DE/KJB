@@ -492,6 +492,29 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `Repeat all goes round only to a song that is on this phone`() {
+        val here = songs.take(2).mapIndexed { i, song -> Projected(i + 1L, song) }
+        for (round in listOf(true, false)) {
+            assertEquals(true, stopsAsItLeaves(listOf(3), 0, emptyList(), round), "none left here, round $round")
+            assertEquals(!round, stopsAsItLeaves(listOf(1, 2, 3), 2, here, round), "two before it left, round $round")
+            assertEquals(false, stopsAsItLeaves(listOf(3, 1, 2), 0, here, round), "two after it left, round $round")
+        }
+        // The second song stays in the queue and is not on the phone; the first is taken out, or its file goes too.
+        for (following in listOf(false, true)) for (takenOut in listOf(true, false)) {
+            missing.clear()
+            missing += refs[1].path
+            val at = FakePort()
+            val bridge = QueueBridge(at, { Repeat.ALL }, following = { following }) { at.calls += "stop" }
+            var book = QueueBook().play(refs.take(2), 0, playlistSource, now = 1).book
+            bridge.sync(book, find)
+            if (takenOut) book = book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book else missing += refs[0].path
+            bridge.sync(book, find)
+            assertEquals(if (takenOut || !following) listOf("load", "stop", "load") else listOf("load", "load"), at.calls, "taken out $takenOut, following $following")
+            assertEquals(emptyList(), at.loaded)
+        }
+    }
+
+    @Test
     fun `under Repeat all the song playing leaving last stops a live Camp's queue and a book and goes round elsewhere`() {
         // The Repeat the player plays is the bridge's too (P-143): a live Camp's queue plays Repeat off.
         val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
