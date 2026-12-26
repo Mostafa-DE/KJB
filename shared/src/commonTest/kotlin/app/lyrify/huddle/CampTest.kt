@@ -7387,7 +7387,7 @@ class CampTest {
     @Test
     fun `a member listed as no one as they dedicate a song and named while it waits is not told it was not added and sends a new host nothing again`() = runTest {
         // It waits for its file or for Wren's library, or its file comes to a Camp that ran out, which plays it at once.
-        for ((library, ranOut) in listOf(false to false, true to false, false to true)) {
+        val ends = listOf(false to false, true to false, false to true).map { (library, ranOut) ->
             val case = "library $library, ran out $ranOut"
             val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs(null)) })
             val (wren, kit) = listOf("wren", "kit").map { net[it] }
@@ -7412,8 +7412,9 @@ class CampTest {
             assertTrue(wren.camp.leave("f-rook"), case)
             wait(2_000)
             assertEquals(CampPhase.HOSTING, net["rook"].view.phase, case)
-            assertEquals(emptyList<CampSaid>() to 0, told to net.signals(CampSignalType.ADD, "rook").count { it.from == "kit" }, case)
+            told to net.signals(CampSignalType.ADD, "rook").count { it.from == "kit" }
         }
+        assertEquals(List(3) { emptyList<CampSaid>() to 0 }, ends, "told not added, sent again: by its file, the library, after the Camp ran out")
     }
 
     @Test
