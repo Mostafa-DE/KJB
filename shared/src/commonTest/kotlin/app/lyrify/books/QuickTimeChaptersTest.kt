@@ -4,9 +4,11 @@ import app.lyrify.lyrics.LyricsTagFixtures.UTF16
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16BE
 import app.lyrify.lyrics.LyricsTagFixtures.string
 import app.lyrify.tags.PayloadFile
+import kotlinx.coroutines.test.runTest
 import okio.Buffer
 import okio.ByteString.Companion.decodeHex
 import okio.FileSystem
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -151,6 +153,19 @@ class QuickTimeChaptersTest {
     }
 
     @Test
+    fun `the iPhone's reader says how many chapters of a file it left out`() = runTest {
+        val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
+        val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-chapters-${Random.nextLong().toULong()}"
+        try {
+            FileSystem.SYSTEM.write(file) { write(book(many, ticks = List(many.size) { TIMESCALE })) }
+            val read = FileChapters({ it.toPath() }).read(file.toString(), many.size * 1_000L)
+            assertEquals(BookState.MAX_CHAPTERS to 50, read?.let { it.chapters.size to it.leftOut })
+        } finally {
+            FileSystem.SYSTEM.delete(file)
+        }
+    }
+
+    @Test
     fun `the movie's length is read from its mvhd and is none when it says none`() {
         fun lengthMs(bytes: ByteArray) = quickTimeChapters(Bytes(bytes)).durationMs
         val bytes = book(listOf(sample("Lantern One")))
@@ -173,12 +188,18 @@ class QuickTimeChaptersTest {
         val titles = listOf(
             "Señor" to "5365f16f72", "Größe" to "4772f6df65", "São Paulo" to "53e36f205061756c6f", "niño" to "6e69f16f",
             "À la carte" to "c0206c61206361727465", "Café" to "436166e9", "Café à minuit" to "436166e920e0206d696e756974",
+            "Síðasti kafli" to "53edf061737469206b61666c69", "Ráð" to "52e1f0", "Gæði" to "47e6f069", "Báðir" to "42e1f06972",
             "Två" to "5476e5", "É" to "c9", "ß" to "df", "“Intro” – part 1" to "93496e74726f94209620706172742031",
             "الفصل الأول" to "c7e1ddd5e120c7e1c3e6e1", "مقدمة الكتاب" to "e3decfe3c920c7e1dfcac7c8",
             "Chapter 1 مقدمة" to "43686170746572203120e3decfe3c9", "كتاب" to "dfcac7c8", "باب" to "c8c7c8",
             "Chapter 1 كتاب" to "43686170746572203120dfcac7c8", "بابا" to "c8c7c8c7", "مُقَدِّمَة" to "e3f5def3cff6f8e3f3c9",
         )
         assertEquals(titles.map { it.first }, read(book(titles.map { (_, bytes) -> text(bytes.decodeHex().toByteArray()) })).map { it.title })
+    }
+
+    @Test
+    fun `a title of Arabic letters alone is read however long it is`() {
+        assertEquals("م".repeat(1_024), read(book(listOf(text(ByteArray(1_024) { 0xE3.toByte() })))).single().title)
     }
 
     // This records a known limit, not the wanted result: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.

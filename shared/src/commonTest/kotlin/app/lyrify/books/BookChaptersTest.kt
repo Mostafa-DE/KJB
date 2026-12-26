@@ -4,8 +4,10 @@ import app.lyrify.library.song
 import app.lyrify.player.SleepTimer
 import app.lyrify.player.Speed
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -183,7 +185,7 @@ class BookChaptersTest {
     }
 
     /** A book's chapters read over what `books.json` [kept], by a reader that gives [read] each time. */
-    private fun TestScope.reading(kept: BookState = BookState(), read: () -> ReadChapters?): Pair<BookStore, BookChapters> {
+    private fun TestScope.reading(kept: BookState = BookState(), read: suspend () -> ReadChapters?): Pair<BookStore, BookChapters> {
         val scope = TestScope(StandardTestDispatcher(testScheduler))
         val store = BookStore(object : BookStorage {
             override suspend fun load(): BookState = kept
@@ -218,6 +220,25 @@ class BookChaptersTest {
         chaptersAgain.ensure(single)
         runCurrent()
         assertEquals(finished.copy(chapters = result.chapters, chaptersStamp = chaptersStamp(file)), again.state.value.entryOf(single))
+    }
+
+    @Test
+    fun `twenty books asked for at once are read four at a time and every one is read`() = runTest {
+        var together = 0
+        var most = 0
+        var reads = 0
+        val (store, chapters) = reading {
+            most = maxOf(most, ++together)
+            delay(1_000)
+            together--
+            // Every fifth can't be read, and lets the next go all the same.
+            if (++reads % 5 == 0) null else ReadChapters(listOf(Chapter(0, 12_000, "Chapter One")))
+        }
+        val shelf = booksOf(List(20) { song("Audiobooks/Lantern Keeper $it.m4b", title = "Lantern Keeper $it") }, BookMarks())
+        shelf.forEach(chapters::ensure)
+        advanceUntilIdle()
+        assertEquals(listOf(20, 4), listOf(shelf.size, most))
+        assertEquals(listOf(16, 4), listOf(shelf.count { bookChapters(it, store.state.value).isNotEmpty() }, chapters.failed.value.size))
     }
 
     // Chapters past the cap

@@ -91,7 +91,7 @@ class FileChaptersTest {
     }
 
     @Test
-    fun `chapters are read within the longer of the library's length and the file's own unless that is broken`() = runTest {
+    fun `chapters are read within the library's length unless the file's own is over ten seconds longer and not broken`() = runTest {
         for (name in listOf("lantern-qt-only.m4b", "lantern-chpl-only.m4b")) {
             // The movie in ms: 12 s long, then other lengths.
             val file = folder / "book"
@@ -99,7 +99,10 @@ class FileChaptersTest {
                 FileSystem.SYSTEM.write(file) { write(withMvhd(withMvhd(fixture(name), 12, 1_000), 16, movieMs)) }
                 return FileChapters({ it.toPath() }).read(file.toString(), libraryMs)?.chapters?.map { it.startMs }
             }
-            assertEquals(listOf(0L, 4_000L, 8_000L), starts(12_000, 6_000), "$name, the library's length short")
+            assertEquals(listOf(0L, 4_000L), starts(12_000, 7_000), "$name, an end marker a second past the audio")
+            assertEquals(listOf(0L, 4_000L, 8_000L), starts(12_000, 1_500), "$name, the library's length short")
+            assertEquals(listOf(0L, 4_000L, 8_000L), starts(12_001, 2_000), "$name, just over ten seconds longer")
+            assertEquals(listOf(0L), starts(12_000, 2_000), "$name, ten seconds longer")
             assertEquals(listOf(0L, 4_000L, 8_000L), starts(1_000, 12_000), "$name, the file's own short")
             assertEquals(listOf(0L, 4_000L, 8_000L), starts(60_000, 6_000), "$name, ten times the library's")
             assertEquals(listOf(0L, 4_000L), starts(60_001, 6_000), "$name, broken")

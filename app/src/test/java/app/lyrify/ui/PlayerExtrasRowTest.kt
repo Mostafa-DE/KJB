@@ -50,6 +50,7 @@ import androidx.lifecycle.Lifecycle
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.Book
+import app.lyrify.books.BookChapters
 import app.lyrify.books.BookEntry
 import app.lyrify.books.BookNow
 import app.lyrify.books.BookPlace
@@ -58,6 +59,8 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.BooksGraph
 import app.lyrify.books.Chapter
+import app.lyrify.books.Media3Chapters
+import app.lyrify.books.ReadChapters
 import app.lyrify.books.bookSource
 import app.lyrify.books.chaptersStamp
 import app.lyrify.books.playingBook
@@ -110,6 +113,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -379,6 +383,7 @@ class PlayerExtrasRowTest {
     private fun book(
         part: Song = song("Audiobooks/Lantern Keeper.m4b", title = "Lantern Keeper", durationMs = 900_000),
         keeps: BookState.(Book) -> BookState = { withChapters(it, chaptersStamp(part), listOf(Chapter(0, 300_000, null), Chapter(300_000, 600_000, null), Chapter(600_000, 900_000, null))) },
+        over: @Composable () -> Unit = {},
         check: (Song) -> Unit,
     ) {
         val book = Library.of(listOf(part), Settings()).books.single()
@@ -390,7 +395,7 @@ class PlayerExtrasRowTest {
         val before = books.state.value
         try {
             compose.runOnUiThread { books.change { it.keeps(book) } }
-            player(listOf(part), part) { QueueBook().play(listOf(part.ref), 0, bookSource(book), now = 1).book }
+            player(listOf(part), part, over) { QueueBook().play(listOf(part.ref), 0, bookSource(book), now = 1).book }
             check(part)
         } finally {
             compose.runOnUiThread { books.change { before } }
@@ -410,23 +415,74 @@ class PlayerExtrasRowTest {
             compose.onAllNodesWithContentDescription(sharedWords("books_chapters")).assertCountEquals(0)
             compose.onAllNodesWithContentDescription("No chapters").assertCountEquals(1)
             compose.onNodeWithContentDescription("No chapters").performClick()
-            compose.waitUntil(10_000) { toasts.current?.toast?.text == "No chapters" }
+            waitFor { toasts.current?.toast?.text == "No chapters" }
         }
     }
 
     @Test
     fun aBookSaysNoChaptersOnceItsFileCouldNotBeReadAndNothingBefore() {
-        val orchard = song("Audiobooks/Quiet Orchard.m4b", title = "Quiet Orchard", durationMs = 900_000)
-        book(orchard, { this }) {
-            compose.onAllNodesWithContentDescription("No chapters").assertCountEquals(0)
-            // There is no such file.
-            compose.runOnUiThread { BooksGraph.chapters(compose.activity).ensure(Library.of(listOf(orchard), Settings()).books.single()) }
-            compose.waitUntil("the player says No chapters", 10_000) {
-                shadowOf(Looper.getMainLooper()).idle()
-                compose.onAllNodesWithContentDescription("No chapters").fetchSemanticsNodes().isNotEmpty()
+        // There is no such file: the app's own reader can't read it, once it is let go.
+        val go = Channel<Unit>(1)
+        inPlaceOf(BooksGraph, "chapters", { main ->
+            BookChapters(BooksGraph.store(compose.activity), { path, durationMs ->
+                go.receive()
+                Media3Chapters(compose.activity).read(path, durationMs)
+            }, main)
+        }) {
+            book(orchard, { this }) {
+                readChapters()
+                compose.onAllNodesWithContentDescription("No chapters").assertCountEquals(0)
+                go.trySend(Unit)
+                waitFor { shown("No chapters") }
             }
         }
     }
+
+    private val orchard = song("Audiobooks/Quiet Orchard.m4b", title = "Quiet Orchard", durationMs = 900_000)
+
+    private fun readChapters() {
+        compose.runOnUiThread { BooksGraph.chapters(compose.activity).ensure(Library.of(listOf(orchard), Settings()).books.single()) }
+        compose.waitForIdle()
+    }
+
+    private fun shown(label: String): Boolean = compose.onAllNodesWithContentDescription(label).fetchSemanticsNodes().isNotEmpty()
+
+    /** The player open on a book nothing is kept of, whose chapters arrive, after a read that fails if [failsFirst]: Chapters takes its place, and the row's other buttons still work. */
+    private fun chaptersArrive(failsFirst: Boolean) {
+        val reads = Channel<ReadChapters?>(1)
+        lateinit var nav: Navigator
+        inPlaceOf(BooksGraph, "chapters", { main -> BookChapters(BooksGraph.store(compose.activity), { _, _ -> reads.receive() }, main) }) {
+            book(orchard, { this }, over = { nav = LocalNavigator.current }) {
+                if (failsFirst) {
+                    readChapters()
+                    reads.trySend(null)
+                    waitFor { shown("No chapters") }
+                }
+                readChapters()
+                assertEquals("a failed read is said until a good one", failsFirst, shown("No chapters"))
+                assertEquals(false, shown(sharedWords("books_chapters")))
+                reads.trySend(ReadChapters(listOf(Chapter(0, 300_000, "Low Tide"), Chapter(300_000, 900_000, "Harbour Lights"))))
+                waitFor { shown(sharedWords("books_chapters")) }
+                assertEquals(false, shown("No chapters"))
+
+                val (off, on) = listOf(R.string.lib_favourite_song, R.string.lib_unfavourite).map(compose.activity::getString)
+                compose.onNodeWithContentDescription(off).performClick()
+                waitFor { shown(on) }
+                compose.onNodeWithContentDescription(on).performClick()
+                waitFor { shown(off) }
+                compose.onNodeWithContentDescription(sharedWords("nav_library")).performClick()
+                assertEquals(1, nav.state.reselectsOf(DockTab.LIBRARY))
+                compose.onNodeWithContentDescription(sharedWords("player_queue")).performClick()
+                waitFor { compose.onAllNodesWithText(compose.activity.getString(R.string.queue_title)).fetchSemanticsNodes().isNotEmpty() }
+            }
+        }
+    }
+
+    @Test
+    fun chaptersThatArriveWhileThePlayerIsOpenTakeTheirPlaceAndTheRowsOtherButtonsStillWork() = chaptersArrive(failsFirst = false)
+
+    @Test
+    fun chaptersReadAfterAFailedReadTakeThePlaceOfNoChaptersAndTheRowsOtherButtonsStillWork() = chaptersArrive(failsFirst = true)
 
     @Test
     fun theChaptersSheetEndsWithHowManyMoreTheBookHas() {

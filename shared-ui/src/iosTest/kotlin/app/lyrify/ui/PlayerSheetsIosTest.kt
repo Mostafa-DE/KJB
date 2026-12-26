@@ -260,6 +260,10 @@ class PlayerSheetsIosTest {
         }
         onNodeWithContentDescription("No chapters").performClick()
         waitUntil(timeoutMillis = 10_000) { shows("No chapters") }
+        books.change { it.withChapters(library.books.single(), "stamp", chapters) }
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithContentDescription("Chapters").fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithContentDescription("No chapters").assertDoesNotExist()
+        for (name in listOf("Queue", "Library")) onNodeWithContentDescription(name).assertExists()
     }
 
     @Test
