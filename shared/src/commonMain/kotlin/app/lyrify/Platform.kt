@@ -170,14 +170,32 @@ private val LATIN_SCRIPT = intArrayOf(
     0x10787, 0x107B0, 0x107B2, 0x107BA, 0x1DF00, 0x1DF1E, 0x1DF25, 0x1DF2A,
 )
 
-/** ISO-8859-1 for the iPhone's [latin1]. EmbeddedLyricsParityTest holds this and the two below to the JDK's. */
+/** ISO-8859-1 for the iPhone's [latin1]. EmbeddedLyricsParityTest holds this and those below to the JDK's. */
 internal fun decodeLatin1(bytes: ByteArray): String = CharArray(bytes.size) { (bytes[it].toInt() and 0xFF).toChar() }.concatToString()
 
 /** windows-1252, the Western code page of older Windows tools: U+FFFD for the five bytes it leaves out. */
-internal fun decodeWindows1252(bytes: ByteArray): String = decodeLatin1(bytes)
+internal fun decodeWindows1252(bytes: ByteArray): String = decodeCodePage(bytes, WINDOWS_1252)
 
 /** windows-1256, their Arabic one. */
-internal fun decodeWindows1256(bytes: ByteArray): String = decodeLatin1(bytes)
+internal fun decodeWindows1256(bytes: ByteArray): String = decodeCodePage(bytes, WINDOWS_1256)
+
+/** An 8-bit code page of ASCII, [upper] from 0x80 and Latin-1 past its end. */
+private fun decodeCodePage(bytes: ByteArray, upper: String): String =
+    CharArray(bytes.size) { at -> (bytes[at].toInt() and 0xFF).let { code -> upper.getOrElse(code - 0x80) { code.toChar() } } }.concatToString()
+
+private const val WINDOWS_1252: String =
+    "\u20AC\uFFFD\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\uFFFD\u017D\uFFFD" +
+        "\uFFFD\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\uFFFD\u017E\u0178"
+
+private const val WINDOWS_1256: String =
+    "\u20AC\u067E\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0679\u2039\u0152\u0686\u0698\u0688" +
+        "\u06AF\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u06A9\u2122\u0691\u203A\u0153\u200C\u200D\u06BA" +
+        "\u00A0\u060C\u00A2\u00A3\u00A4\u00A5\u00A6\u00A7\u00A8\u00A9\u06BE\u00AB\u00AC\u00AD\u00AE\u00AF" +
+        "\u00B0\u00B1\u00B2\u00B3\u00B4\u00B5\u00B6\u00B7\u00B8\u00B9\u061B\u00BB\u00BC\u00BD\u00BE\u061F" +
+        "\u06C1\u0621\u0622\u0623\u0624\u0625\u0626\u0627\u0628\u0629\u062A\u062B\u062C\u062D\u062E\u062F" +
+        "\u0630\u0631\u0632\u0633\u0634\u0635\u0636\u00D7\u0637\u0638\u0639\u063A\u0640\u0641\u0642\u0643" +
+        "\u00E0\u0644\u00E2\u0645\u0646\u0647\u0648\u00E7\u00E8\u00E9\u00EA\u00EB\u0649\u064A\u00EE\u00EF" +
+        "\u064B\u064C\u064D\u064E\u00F4\u064F\u0650\u00F7\u0651\u00F9\u0652\u00FB\u00FC\u200E\u200F\u06D2"
 
 /**
  * UTF-16 for the iPhone's [utf16], as java.nio's UTF_16LE and UTF_16BE decode it: a lone low surrogate, a high surrogate
