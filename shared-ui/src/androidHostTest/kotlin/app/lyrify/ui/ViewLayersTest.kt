@@ -45,7 +45,8 @@ import org.robolectric.annotation.GraphicsMode
 /**
  * The shell's layers, put together as the phones' shells do but with plain colours for content and no app behind them: a
  * back swipe from a page to the player it was opened from, asked by where each is drawn, frame by frame. Every colour is
- * its own: the player red with an orange cover and a white mark on it, the page blue, the library black, the bar green.
+ * its own: the player red with an orange cover and a white mark on it, the page blue (an album's darker), the library
+ * black, the bar green. The clock and the main thread's queue are the test's own, so a frame is drawn before it is looked at.
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -59,6 +60,8 @@ class ViewLayersTest {
 
     private val swipe = BackSwipe()
     private var dockTaps = 0
+    private var rowTaps = 0
+    private var playerTaps = 0
 
     @Composable
     private fun Shell() {
@@ -72,7 +75,17 @@ class ViewLayersTest {
         SharedTransitionLayout(Modifier.fillMaxSize().background(Color.Black)) {
             val overViews = swipe.taking is BackTaking.Pages
             Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { overViews }) {
-                PageLayers(pages, swipe, rtl = false, reduced = false) { shown -> Box(Modifier.fillMaxSize().background(if (shown.stack.isEmpty()) Color.Black else Color.Blue)) }
+                PageLayers(pages, swipe, rtl = false, reduced = false) { shown ->
+                    when (shown.stack.lastOrNull()) {
+                        null -> Box(Modifier.fillMaxSize().background(Color.Black))
+                        is Page.Album -> Box(Modifier.fillMaxSize().background(Color(0, 0, 160)))
+                        // Its Back and a row, by [BACK] and [ROW].
+                        else -> Box(Modifier.fillMaxSize().background(Color.Blue)) {
+                            Box(Modifier.fillMaxWidth().height(100.dp).clickable { nav.back() })
+                            Box(Modifier.padding(top = 300.dp).fillMaxWidth().height(100.dp).clickable { rowTaps++ })
+                        }
+                    }
+                }
                 BottomChrome(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     barTop = barTop,
@@ -94,7 +107,7 @@ class ViewLayersTest {
             if (overViews) Box(Modifier.fillMaxSize().zIndex(1.5f).drawBehind { drawRect(Color.Black, alpha = backPeek(swipe.progress, swipe.fromLeft, size.width).dim) })
             ViewsBack(nav, swipe, false)
             ViewLayers(state.views, (swipe.taking as? BackTaking.Pages)?.views.orEmpty(), barOnScreen, swipe, false, barTop) {
-                Box(Modifier.fillMaxSize().background(Color.Red)) {
+                Box(Modifier.fillMaxSize().background(Color.Red).clickable { playerTaps++ }) {
                     Box(Modifier.padding(40.dp).size(320.dp).then(containerCover(LocalContainer.current)).background(Color(255, 128, 0)))
                     Box(Modifier.padding(80.dp).size(100.dp).background(Color.White))
                 }
@@ -148,9 +161,9 @@ class ViewLayersTest {
         }
     }
 
-    private fun tapTheDock() {
+    private fun tap(y: Float) {
         val now = SystemClock.uptimeMillis()
-        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { compose.activity.window.decorView.dispatchTouchEvent(MotionEvent.obtain(now, now, it, 206f, 875f, 0)) }
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { compose.activity.window.decorView.dispatchTouchEvent(MotionEvent.obtain(now, now, it, 206f, y, 0)) }
     }
 
     private fun halfABackSwipe() {
@@ -174,6 +187,20 @@ class ViewLayersTest {
         show()
         rested { nav.show(FullScreen.Player) }
         return rested { nav.open(Page.Artist("Wren")) }
+    }
+
+    /** A half swipe begun while the artist page, opened from the player that lies there now, still comes in holds it as one from rest does. */
+    private fun assertHeldWholeWhileItComesIn() {
+        rested { nav.open(Page.Artist("Wren")) }
+        val held = moving { halfABackSwipe() }.last()
+        assertEquals("from rest the page is whole", 255, held.page)
+        // Before it is drawn at all, then on its way.
+        listOf(1, 5, 12).forEach { frames ->
+            rested { giveUp() }
+            rested { letGo() }
+            moving(frames) { nav.open(Page.Artist("Wren")) }
+            assertEquals("begun $frames frames after it was opened", held, moving { halfABackSwipe() }.last())
+        }
     }
 
     /** The player on its way into the bar: [frames] from the first that draws it anywhere but over the whole screen. */
@@ -213,6 +240,39 @@ class ViewLayersTest {
     }
 
     @Test
+    fun aSwipeBegunWhileThePageComesInHoldsItWhole() {
+        show()
+        rested { nav.show(FullScreen.Player) }
+        assertHeldWholeWhileItComesIn()
+    }
+
+    @Test
+    fun aSwipeBegunWhileThePageComesInOverAnotherHoldsItWhole() {
+        show()
+        rested { nav.open(Page.Album("Tide")) }
+        rested { nav.show(FullScreen.Player) }
+        assertHeldWholeWhileItComesIn()
+    }
+
+    @Test
+    fun aSwipeBegunWhileTheLastOneStillEndsHoldsWhatOneFromRestDoes() {
+        pageFromThePlayer()
+        val page = moving { halfABackSwipe() }.last()
+        rested { giveUp() }
+        rested { nav.open(Page.Album("Tide")) }
+        moving(count = 5) { letGo() }
+        assertTrue("the album still goes", swipe.taking is BackTaking.Page)
+        assertEquals("the page under it, over the player", page, moving { halfABackSwipe() }.last())
+        rested { letGo() }
+        val player = moving { halfABackSwipe() }.last()
+        rested { giveUp() }
+        rested { nav.open(Page.Artist("Wren")) }
+        moving(count = 5) { letGo() }
+        assertTrue("the page still fades", swipe.taking is BackTaking.Pages)
+        assertEquals("the player under it", player, moving { halfABackSwipe() }.last())
+    }
+
+    @Test
     fun letGoThePageFadesOffThePlayer() {
         pageFromThePlayer()
         moving { halfABackSwipe() }
@@ -248,7 +308,8 @@ class ViewLayersTest {
     fun aSecondSwipeBeforeThePageIsBackShowsThePlayerUnderItAgain() {
         val page = pageFromThePlayer()
         val held = moving { halfABackSwipe() }.last()
-        assertTrue("the page is still on its way", page !in moving(count = 3) { giveUp() })
+        moving(count = 3) { giveUp() }
+        assertTrue("the page is still on its way", swipe.taking is BackTaking.Pages)
         assertEquals("held again", held, moving { halfABackSwipe() }.last())
         assertEquals("once it is back, only it is drawn", setOf(page), moving { giveUp() }.dropWhile { it != page }.toSet())
     }
@@ -316,19 +377,30 @@ class ViewLayersTest {
     }
 
     @Test
-    fun aPageLetGoOfTakesNoTapOnItsDock() {
-        show()
-        moving(count = 3) { tapTheDock() }
-        assertEquals("at rest it does", 1, dockTaps)
-        rested { nav.show(FullScreen.Player) }
-        rested { nav.open(Page.Artist("Wren")) }
+    fun aPageLetGoOfTakesNoTapNorDoesThePlayerThroughIt() {
+        pageFromThePlayer()
+        moving(count = 3) { tap(ROW) }
+        moving(count = 3) { tap(DOCK) }
+        assertEquals("at rest its row and its dock do", listOf(1, 1, 0), listOf(rowTaps, dockTaps, playerTaps))
         moving(count = 3) { letGo() }
-        moving(count = 3) { tapTheDock() }
-        assertEquals("on its way out it does not", 1, dockTaps)
+        moving(count = 2) { tap(ROW) }
+        moving(count = 2) { tap(DOCK) }
+        moving(count = 2) { tap(BACK) }
+        assertEquals("on its way out nothing does", listOf(1, 1, 0), listOf(rowTaps, dockTaps, playerTaps))
+        assertEquals("its Back closes no player", listOf(FullScreen.Player), nav.state.views)
+        moving(count = 1) { nav.close(FullScreen.Player) }
+        moving(count = 2) { tap(ROW) }
+        assertTrue("it still fades", swipe.taking is BackTaking.Pages)
+        assertEquals("nor with the player closed under it", 1, rowTaps)
     }
 
     private companion object {
         val WHOLE = listOf(0, 0, 412, 915)
+
+        // Down the middle of the window: a page's Back and its row, the dock.
+        const val BACK = 50f
+        const val ROW = 350f
+        const val DOCK = 875f
 
         // How far a drawn colour may lie from the one meant: the dim over the player and the rounding of two layers.
         const val NEAR = 12

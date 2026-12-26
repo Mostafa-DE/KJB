@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.PixelMap
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -209,10 +210,9 @@ class PlayerShellIosTest {
         waitFor(hasContentDescription("Library") and isSelectable())
     }
 
-    /** The phone's left edge, where a back swipe starts ([showUnderTheEdge]). */
-    private val edge = DirectNavigationEventInput()
-
-    private fun ComposeUiTest.showUnderTheEdge() {
+    /** Shows the shell; the phone's left edge, where a back swipe starts. */
+    private fun ComposeUiTest.showUnderTheEdge(): DirectNavigationEventInput {
+        val edge = DirectNavigationEventInput()
         val owner = object : NavigationEventDispatcherOwner {
             override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(edge) }
         }
@@ -220,9 +220,10 @@ class PlayerShellIosTest {
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) { IosApp() }
         }
+        return edge
     }
 
-    private fun ComposeUiTest.halfASwipe() = runOnUiThread {
+    private fun ComposeUiTest.halfASwipe(edge: DirectNavigationEventInput) = runOnUiThread {
         edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
         edge.backProgressed(NavigationEvent(touchX = 300f, touchY = 900f, progress = 0.5f, swipeEdge = NavigationEvent.EDGE_LEFT))
     }
@@ -614,7 +615,7 @@ class PlayerShellIosTest {
 
     @Test
     fun whatThePlayerLiesOverSaysNothingToVoiceOverAndIsBackAsItCloses() = runComposeUiTest {
-        showUnderTheEdge()
+        val edge = showUnderTheEdge()
         val row = hasContentDescription("Bell Buoy, Rook Tern", substring = true)
         val tab = hasContentDescription("Library") and isSelectable()
         val bar = hasContentDescription("Open the player, Tide Line", substring = true)
@@ -637,7 +638,7 @@ class PlayerShellIosTest {
         settled(player, "the player")
         assertEquals(1, onAllNodes(hasContentDescription("More options")).fetchSemanticsNodes().size, "the player's own and no other")
         val still = place(playerView)
-        halfASwipe()
+        halfASwipe(edge)
         waitAtRest("the swipe moves the player") { place(playerView) != still }
         settled(player, "under a back swipe")
         val moved = place(playerView)
@@ -648,13 +649,13 @@ class PlayerShellIosTest {
         runOnUiThread { nav().show(FullScreen.FullLyrics) }
         settled(lyrics, "the full lyrics")
         val lyricsStill = place(lyricsView)
-        halfASwipe()
+        halfASwipe(edge)
         waitAtRest("the swipe moves the full lyrics") { place(lyricsView) != lyricsStill }
         settled(lyrics, "the full lyrics under a back swipe")
         runOnUiThread { edge.backCompleted() }
         settled(player, "back on the player")
 
-        halfASwipe()
+        halfASwipe(edge)
         runOnUiThread { edge.backCompleted() }
         settled(library, "after a back swipe")
         onNode(bar).performClick()
@@ -670,37 +671,78 @@ class PlayerShellIosTest {
 
     @Test
     fun aPageSwipedOffThePlayerRestsWhileHeldAndFadesNeverToBeDrawnAgain() = runComposeUiTest {
-        showUnderTheEdge()
+        val edge = showUnderTheEdge()
+        // No look waits.
+        fun look() = runWithoutImplicitWait { onRoot().captureToImage().toPixelMap() }
+        /** How far each of the next frames after [move] is from [rest]. */
+        fun away(rest: PixelMap, move: () -> Unit): List<Double> {
+            mainClock.autoAdvance = false
+            runOnUiThread(move)
+            return List(40) {
+                mainClock.advanceTimeByFrame()
+                val frame = look()
+                (0 until rest.height step 24).sumOf { y -> (0 until rest.width step 24).sumOf { x -> listOf(frame[x, y].red - rest[x, y].red, frame[x, y].green - rest[x, y].green, frame[x, y].blue - rest[x, y].blue).sumOf { abs(it).toDouble() } } }
+            }.also { mainClock.autoAdvance = true }
+        }
         val bar = hasContentDescription("Open the player, Tide Line", substring = true)
         waitAtRest("Library is said") { said(hasContentDescription("Library") and isSelectable()) }
         runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
         waitAtRest("the Now bar is said") { said(bar) }
         onNode(bar).performClick()
         waitForViews(player = true, lyrics = false, at = "the player")
+        val player = look()
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         waitForViews(player = false, lyrics = false, at = "the artist")
-        halfASwipe()
+        val artist = look()
+
+        halfASwipe(edge)
         waitAtRest("held, the player is drawn under the page") { drawn(playerView) == 1 }
         assertEquals(listOf(false, false), viewsSaid(), "held, the player under the page is not said")
+        val back = away(artist) { edge.backCancelled() }
+        assertTrue(back.last() < back.first() / 20, "given up, the last frame is the page alone, of $back")
+        assertEquals(emptyList(), back.indices.drop(1).filter { back[it] - back[it - 1] > back.first() / 10 }, "given up, frames that go from the page again, of $back")
+        waitForViews(player = false, lyrics = false, at = "the artist again")
 
-        // Frame by frame, and no look waits: how far each is from the player alone.
-        mainClock.autoAdvance = false
-        runOnUiThread { edge.backCompleted() }
-        val frames = List(40) {
-            mainClock.advanceTimeByFrame()
-            runWithoutImplicitWait { onRoot().captureToImage().toPixelMap() }
-        }
-        mainClock.autoAdvance = true
+        halfASwipe(edge)
+        waitAtRest("held again, the player is drawn under the page") { drawn(playerView) == 1 }
+        val gone = away(player) { edge.backCompleted() }
         waitForViews(player = true, lyrics = false, at = "back on the player")
         assertEquals(listOf(true, false), viewsSaid(), "back on the player")
         assertEquals(emptyList(), nav().state.pages)
-        val alone = frames.last()
-        val away = frames.map { frame ->
-            (0 until alone.height step 24).sumOf { y -> (0 until alone.width step 24).sumOf { x -> listOf(frame[x, y].red - alone[x, y].red, frame[x, y].green - alone[x, y].green, frame[x, y].blue - alone[x, y].blue).sumOf { abs(it).toDouble() } } }
+        assertTrue(gone.last() < gone.first() / 20, "let go, the last frame is the player alone, of $gone")
+        assertEquals(emptyList(), gone.indices.drop(1).filter { gone[it] - gone[it - 1] > gone.first() / 10 }, "let go, frames that draw more of the page again, of $gone")
+        assertEquals(emptyList(), gone.indices.drop(1).filter { gone[it - 1] - gone[it] > gone.first() / 5 }, "let go, frames that cut the page, of $gone")
+    }
+
+    @Test
+    fun aPageLetGoOfOverThePlayerTakesNoTapAndSaysNothing() = runComposeUiTest {
+        val edge = showUnderTheEdge()
+        val back = hasContentDescription("Back") and onScreen
+        waitAtRest("Library is said") { said(hasContentDescription("Library") and isSelectable()) }
+        // With nothing in it the player would close.
+        runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        waitAtRest("the Now bar is said") { said(hasContentDescription("Open the player, Tide Line", substring = true)) }
+        runOnUiThread { nav().show(FullScreen.Player) }
+        waitForViews(player = true, lyrics = false, at = "the player")
+        runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
+        waitForViews(player = false, lyrics = false, at = "the artist")
+        val arrow = onNode(back).fetchSemanticsNode().boundsInRoot.center
+        mainClock.autoAdvance = false
+        runOnUiThread {
+            edge.backStarted(NavigationEvent(touchX = 0f, touchY = 900f, progress = 0f, swipeEdge = NavigationEvent.EDGE_LEFT))
+            edge.backCompleted()
         }
-        assertTrue(away.first() > 0.0, "the page is still drawn as it is let go of")
-        val more = away.zipWithNext().indexOfFirst { (one, next) -> next - one > away.first() / 10 }
-        assertEquals(-1, more, "the frame after which more of the page is drawn again, of $away")
+        repeat(2) { mainClock.advanceTimeByFrame() }
+        runWithoutImplicitWait {
+            assertEquals(listOf(1, 1), listOf(drawn(hasContentDescription("Back")), drawn(playerView)), "the page still fades: it and the player are drawn")
+            assertEquals(listOf(false, true), listOf(said(back), said(playerView)), "the player is said, the page is not")
+            onRoot().performTouchInput { click(arrow) }
+        }
+        mainClock.advanceTimeByFrame()
+        assertEquals(listOf(FullScreen.Player), nav().state.views, "a tap on the page's Back")
+        mainClock.autoAdvance = true
+        waitForViews(player = true, lyrics = false, at = "the page gone")
+        assertEquals(listOf(true, false), viewsSaid(), "the page gone")
     }
 
     @Test

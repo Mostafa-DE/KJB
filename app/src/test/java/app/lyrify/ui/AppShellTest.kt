@@ -43,6 +43,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -1097,9 +1098,11 @@ class AppShellTest {
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Test
     fun aPageSwipedOffThePlayerOfTheRealShellRestsWhileHeldAndFadesNeverToBeDrawnAgain() {
+        fun look() = compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
         showShellPlaying()
         compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
         compose.waitForIdle()
+        val player = look()
         compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
         compose.waitForIdle()
         assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
@@ -1107,14 +1110,40 @@ class AppShellTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         val frames = List(45) {
             compose.mainClock.advanceTimeByFrame()
-            compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
+            look()
         }
         assertEquals(listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
-        // How far each frame is from the player alone: less and less, and none stands still before it is there.
-        val away = frames.map { frame -> frame.zip(frames.last()).sumOf { (one, other) -> (abs(one.red - other.red) + abs(one.green - other.green) + abs(one.blue - other.blue)).toDouble() } }
-        assertTrue("the page is still drawn as it is let go of", away.first() > 0.0)
-        val wrong = away.zipWithNext().withIndex().filter { (_, two) -> two.second > two.first + away.first() / 20 || two.second == two.first && two.first > 0.0 && two.first < away.first() }.map { it.index + 1 }
-        assertEquals("frames that draw more of the page again, or stand still short of the player, of $away", emptyList<Int>(), wrong)
+        // How far each frame is from the player alone, as it was before the page.
+        val away = frames.map { frame -> frame.zip(player).sumOf { (one, other) -> (abs(one.red - other.red) + abs(one.green - other.green) + abs(one.blue - other.blue)).toDouble() } }
+        assertTrue("the last frame is the player alone, of $away", away.last() < away.first() / 20)
+        assertEquals("frames that draw more of the page again, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it] - away[it - 1] > away.first() / 20 })
+        assertEquals("frames that cut the page, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it - 1] - away[it] > away.first() / 5 })
+    }
+
+    @Test
+    fun aPageOfTheRealShellLetGoOfOverThePlayerTakesNoTapAndSaysNothing() {
+        val back = hasContentDescription(sharedWords("check_back"))
+        val close = hasContentDescription("Close the player")
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
+        compose.waitForIdle()
+        val arrow = compose.onNode(back).fetchSemanticsNode().boundsInRoot.center
+        val tab = compose.onNode(hasContentDescription("Library") and isSelectable()).fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the page still fades: it and the player are drawn", listOf(1, 1), listOf(drawn(back), drawn(close)))
+        assertEquals("the player is said, the page is not", listOf(false, true), listOf(said(back), said(close)))
+        for ((what, at) in listOf("Back" to arrow, "the dock" to tab)) {
+            compose.onRoot().performTouchInput { click(at) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("a tap on the page's $what", listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
+        }
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("the page is gone", listOf(0, 1), listOf(drawn(back), drawn(close)))
     }
 
     @Test
