@@ -1102,8 +1102,7 @@ class AppShellTest {
         compose.waitForIdle()
         compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
         compose.waitForIdle()
-        // It waits for the shell to rest under the finger.
-        halfABackSwipe()
+        assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
         compose.mainClock.autoAdvance = false
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         val frames = List(45) {
