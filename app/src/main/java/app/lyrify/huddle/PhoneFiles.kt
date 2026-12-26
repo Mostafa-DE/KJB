@@ -163,8 +163,7 @@ internal class PhoneFiles(
     private val writes: SharedWrites = Lyrify.writes,
     private val canWrite: () -> Boolean = Environment::isExternalStorageManager,
     private val syncDir: (File) -> Unit = ::fsyncDirectory,
-    /** Tells the library of a song saved, or moved back. */
-    val scan: suspend (File) -> Unit = { song ->
+    private val scan: suspend (File) -> Unit = { song ->
         withTimeoutOrNull(SCAN_TIMEOUT_MS) {
             suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(song.path), arrayOf(DownloadFolders.mime(song.extension))) { _, _ -> done.resume(Unit) } }
         }
@@ -235,7 +234,7 @@ internal class PhoneFiles(
     /**
      * The hidden copies left in the kjb folder by saves cut short, as KJB starts. One whose song the book has as [saved]
      * under its name, with nothing there, is that song, its last move undone by a flat battery: moved again, and given
-     * back for [scan]. The others are deleted; none while the book cannot be read ([saved] null).
+     * back. The others are deleted; none while the book cannot be read ([saved] null).
      */
     suspend fun clearCutShort(saved: List<IncomingFile>?): List<File> {
         if (saved == null) return emptyList()
@@ -262,6 +261,16 @@ internal class PhoneFiles(
                 }
             }
         }
+    }
+
+    /** KJB starts: what saves cut short left cleared or moved back ([clearCutShort]), then [songs] started. */
+    suspend fun start(songs: SongFiles) {
+        val back = clearCutShort(songs.saved())
+        // The book's first read looked for them before they were back: their cards would offer the friend's copy.
+        if (back.isNotEmpty()) songs.lookAgain()
+        songs.start()
+        // Last, as the phone's scan may take long: a Camp joined meanwhile would lose its song to the late start.
+        back.forEach { scan(it) }
     }
 
     // A build that changes only its test folder keeps the same folders inside it, as Downloads does.

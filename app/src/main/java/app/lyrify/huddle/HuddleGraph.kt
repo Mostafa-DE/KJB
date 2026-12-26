@@ -59,7 +59,7 @@ object HuddleGraph {
     private var camp: Camp? = null
     private var files: SongFiles? = null
 
-    /** What saves cut short left cleared or moved back, then [SongFiles.start] of [files], then the library's scans of those moved back, once as they are made: a test that writes their book waits for it. */
+    /** [PhoneFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
     @Volatile
     internal var filesStart: Job? = null
         private set
@@ -114,12 +114,7 @@ object HuddleGraph {
             val songs = SongFiles(link, server, server, phone, File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
-            filesStart = scope.launch {
-                val back = phone.clearCutShort(songs.saved())
-                songs.start()
-                // Last, as the phone's scan may take long: a Camp joined meanwhile would lose its song to the late start.
-                back.forEach { phone.scan(it) }
-            }
+            filesStart = scope.launch { phone.start(songs) }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.

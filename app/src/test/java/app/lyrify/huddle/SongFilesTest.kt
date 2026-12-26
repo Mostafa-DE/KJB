@@ -84,6 +84,7 @@ import java.lang.management.ManagementFactory
 import java.nio.file.Files
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -7192,7 +7193,7 @@ class SongFilesTest {
     // KJB or the battery going during a save. Made-up names only.
 
     /** The phone's own save into the kjb folder of a volume in [folder], [syncDir] in place of the storage's, [scan] of the library's. */
-    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, scan: (File) -> Unit = {}, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir, scan = { scan(it) }, log = {})
+    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, scan: suspend (File) -> Unit = {}, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir, scan = { scan(it) }, log = {})
 
     /** KJB's process gone in the middle of a save: nothing after it runs. */
     private class Killed : Error("killed")
@@ -7243,19 +7244,29 @@ class SongFilesTest {
             assertTrue("the server let it go", fileId !in server.files)
             files.incoming.value.getValue(fileId).saved!! to bytes
         }
+        val ids = files.incoming.value.keys
         assertEquals("their parts are gone", emptyList<String>(), receiver.dir.list().orEmpty().toList())
         // The battery dies before the moves are on the storage; of the second its name taken is.
         val (first, second) = songs.keys.map(::File)
         for (song in listOf(first, second)) assertTrue(song.renameTo(File(song.parentFile, ".${song.name}.received.part")))
         assertTrue(second.createNewFile())
 
-        // As HuddleGraph starts them.
         val scanned = CopyOnWriteArrayList<String>()
-        val again = receiver.files(backgroundScope)
-        val phone = savingPhone(scan = { scanned += it.path }) { throw IOException("refused") }
-        val back = phone.clearCutShort(again.saved())
-        again.start()
-        back.forEach { phone.scan(it) }
+        // Each look at the disk at once, the one of the book's first read too: before the songs are back.
+        val found = ConcurrentHashMap<String, Boolean>()
+        // The start asks the clock first, and nothing before it does.
+        var asStarted: Map<String, Boolean>? = null
+        val again = Side("receiver", server, listOf(juniper), receiver.phone) { 1_000L.also { if (asStarted == null) asStarted = found.toMap() } }
+            .files(backgroundScope, io = Dispatchers.Unconfined, onDisk = { file -> file.isFile.also { found[file.path] = it } })
+        // No row's: gone once the song files have started.
+        val leftOver = File(receiver.dir, "F0.mp3").apply { writeText("x") }
+        savingPhone(scan = {
+            assertFalse("the phone's scan comes after the start", leftOver.exists())
+            withTimeoutOrNull(5_000) { again.cards.first { it.keys == ids } }
+            assertEquals("on their cards, the scan still to come", ids, again.cards.value.keys)
+            scanned += it.path
+        }) { throw IOException("refused") }.start(again)
+        assertEquals("found again before the start", songs.keys.associateWith { true }, asStarted?.filterKeys { it in songs })
         assertEquals(songs.keys.map { File(it).name }.sorted(), first.parentFile!!.list().orEmpty().sorted())
         songs.forEach { (path, bytes) -> assertArrayEquals(bytes, File(path).readBytes()) }
         assertEquals("the library hears of them", songs.keys.sorted(), scanned.sorted())
@@ -7318,11 +7329,8 @@ class SongFilesTest {
         val fenced = File(folder.root, "${SharedWrites.TEST_FOLDER}Music/kjb/${left.single()}").apply { parentFile!!.mkdirs() }.apply { writeText("x") }
         savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(emptyList())
         assertTrue("in the test folder alone", fenced.isFile)
-        // In the app, before the song files start; the library's scan after it.
-        assertEquals(
-            listOf("val back = phone.clearCutShort(songs.saved())", "songs.start()", "back.forEach { phone.scan(it) }"),
-            File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().substringAfter("filesStart = scope.launch {").substringBefore("\n            }").lines().map(String::trim).filterNot { it.isEmpty() || it.startsWith("//") },
-        )
+        // In the app, as the song files are made.
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("\n            filesStart = scope.launch { phone.start(songs) }\n"))
     }
 
     @Test
