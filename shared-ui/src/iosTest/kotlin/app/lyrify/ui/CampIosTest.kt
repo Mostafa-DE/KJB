@@ -196,29 +196,59 @@ class CampIosTest {
     }
 
     @Test
-    fun deleteMineAsksFirstThenDeletesYourVersionAndSettlesTheCampsSong() {
-        val tide = Song(SongRef("kjb-docs:/Music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+    fun deleteMineAsksFirstAndSettlesTheCampsSongOnlyOnceYourVersionIsDeleted() {
         val asked = mutableListOf<Song>()
-        val answer = CompletableDeferred<Deleted?>()
-        val graph = { iphone: UiGraph ->
-            object : UiGraph by iphone {
-                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
-                override val deleteSongs: suspend (List<Song>) -> Deleted? = { songs -> asked += songs; answer.await() }
+        val answers = List(2) { CompletableDeferred<Deleted?>() }
+        anotherVersion(deleting { songs -> asked += songs; answers[asked.size - 1].await() }) { camp ->
+            fun shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            fun deleteMine(time: Int) {
+                onNodeWithText("Delete mine").performClick()
+                assertTrue(mainUntil(10.seconds) { shows("Delete “Tide Line”?") }, "no question before delete $time")
+                assertEquals(time - 1, asked.size)
+                onNodeWithText("Delete from phone").performClick()
+                // The yes comes once the question has faded, which takes frames.
+                assertTrue(mainUntil(10.seconds) { waitForIdle(); asked.size == time }, "delete $time is not made")
+                assertEquals(setOf("h-tide"), camp.view.value.duplicates.keys, "settled before it is deleted")
+            }
+            try {
+                deleteMine(1)
+                answers[0].complete(null)
+                assertTrue(mainUntil(10.seconds) { waitForIdle(); shows("Delete mine") }, "not asked about again after a delete that failed")
+                assertEquals(setOf("h-tide"), camp.view.value.duplicates.keys, "settled by a delete that failed")
+
+                deleteMine(2)
+                answers[1].complete(Deleted(listOf(mine.ref), left = 0))
+                assertTrue(mainUntil(10.seconds) { waitForIdle(); camp.view.value.duplicates.isEmpty() }, "the Camp's song is not settled")
+                assertEquals(listOf(mine, mine), asked)
+                assertFalse(shows("You have another version"))
+            } finally {
+                answers.forEach { it.complete(null) }
             }
         }
-        anotherVersion(graph) { camp ->
+    }
+
+    @Test
+    fun cancelAtDeleteMineDeletesNothingAndLeavesTheCampsSongUnsettled() {
+        val asked = mutableListOf<Song>()
+        anotherVersion(deleting { songs -> asked += songs; null }) { camp ->
             fun shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
             onNodeWithText("Delete mine").performClick()
             assertTrue(mainUntil(10.seconds) { shows("Delete “Tide Line”?") }, "no question before the delete")
+            onNodeWithText("Cancel").performClick()
+            assertTrue(mainUntil(10.seconds) { waitForIdle(); !shows("Delete “Tide Line”?") }, "the question stays")
             assertEquals(emptyList(), asked)
-            onNodeWithText("Delete from phone").performClick()
-            assertTrue(mainUntil(10.seconds) { asked.isNotEmpty() }, "nothing is deleted")
-            assertEquals(listOf(tide), asked)
-            assertEquals(setOf("h-tide"), camp.view.value.duplicates.keys, "settled before it is deleted")
-            answer.complete(Deleted(listOf(tide.ref), left = 0))
-            assertTrue(mainUntil(10.seconds) { camp.view.value.duplicates.isEmpty() }, "the Camp's song is not settled")
-            waitForIdle()
-            assertFalse(shows("You have another version"))
+            assertEquals(setOf("h-tide"), camp.view.value.duplicates.keys, "settled by Cancel")
+        }
+    }
+
+    /** The iPhone's own version of the Camp's song. */
+    private val mine = Song(SongRef("kjb-docs:/Music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+
+    /** An iPhone with [mine] in its library, whose deletes are [delete]'s. */
+    private fun deleting(delete: suspend (List<Song>) -> Deleted?) = { iphone: UiGraph ->
+        object : UiGraph by iphone {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(mine), Settings())))
+            override val deleteSongs: suspend (List<Song>) -> Deleted? = delete
         }
     }
 
@@ -234,7 +264,7 @@ class CampIosTest {
             override val camp = made
         })
         try {
-            made.putView(CampView(CampPhase.LISTENING, campId = "c-1", hostId = "f-wren", hostName = "Wren", duplicates = mapOf("h-tide" to SongRef("kjb-docs:/Music/Tide Line.mp3"))))
+            made.putView(CampView(CampPhase.LISTENING, campId = "c-1", hostId = "f-wren", hostName = "Wren", duplicates = mapOf("h-tide" to mine.ref)))
             setContent {
                 CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides shown, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY)), LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
                     LyrifyTheme { CampHost() }

@@ -347,7 +347,8 @@ private data class FileBook(
  *   song expired: [askAgain] asks the friend, who [sendAgain]s it.
  * - "Get <name>'s copy" ([getCopy], item 140): a WANT wakes the friend's phone, which [send]s its copy of the song at once
  *   (with "Song requests from friends" on Ask me, an ask on the Huddle page and in a notification first, whose Not now
- *   answers NOT_NOW), or answers NOT_HERE: no copy here, or none whose file can go.
+ *   answers NOT_NOW), or answers NOT_HERE: no copy here, or none whose file can go; the ask is kept when that did not
+ *   reach them.
  * - With "Download songs friends send me" off, a card's file is [FileStage.HELD] on the server till its end, or till
  *   [download]; one asked for with Get <name>'s copy comes at once. One this phone can't play ([FilePhone.plays]) is HELD either
  *   way, its sender told nothing, and a Camp's failed, without a window too.
@@ -1025,7 +1026,7 @@ class SongFiles(
     /**
      * A friend's "Get <name>'s copy" for [song] (item 140): this phone's copy ([copyOf]) goes at once, as the song the card
      * names, so the friend's card follows its file; with "Song requests from friends" on Ask me, or when it could not go
-     * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy whose file can go
+     * now or the library not be read, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy whose file can go
      * ([goes]), whatever that setting, the friend's card says it is not here, and their older ask for it goes; the ask is
      * kept when that did not reach them.
      */

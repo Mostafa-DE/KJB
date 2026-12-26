@@ -23,8 +23,8 @@ sealed interface PushNotice {
  * What [message] from [friend] brings while KJB is not in front; null for one that needs nothing of you.
  *
  * - A WANT only when the song files kept it for you to choose ([asks], [SongFiles.asks]: with "Song requests from friends"
- *   on Ask me, or a copy, or a "not here", that could not go now); one sent at once, or told it is not here, needs nothing
- *   of you.
+ *   on Ask me, or a copy, or a "not here", that could not go now); one answered at once, with the song or with a "not
+ *   here", needs nothing of you.
  */
 suspend fun noticeOf(friend: Friend, message: Message, asks: () -> List<ResendAsk>, openCamps: suspend () -> Boolean): PushNotice? = when {
     // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
