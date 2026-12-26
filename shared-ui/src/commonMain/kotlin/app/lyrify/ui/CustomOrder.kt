@@ -832,6 +832,7 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
                 detectDragGestures(
                     onDragStart = {
                         lifted = true
+                        kept = item?.pin()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         reorder.start(list, at, key)
                     },

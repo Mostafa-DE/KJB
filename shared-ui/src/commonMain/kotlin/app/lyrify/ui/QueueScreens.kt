@@ -314,7 +314,7 @@ fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
-    val reorder = remember(list) { Reorder(list, pinned = "buttons") }
+    val reorder = remember(list) { Reorder(list) }
     SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
@@ -638,7 +638,7 @@ fun QueueSheet(onClose: () -> Unit) {
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
         // Another queue come to play has no song held: its own songs show, and the list stands.
-        val reorder = remember(list) { Reorder(list) }
+        val reorder = remember(list, queue.id) { Reorder(list) }
         SettleReorder(queue.items, reorder)
         EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> reorder.drag(queue, dy, row) }
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = toastRoom())) {
