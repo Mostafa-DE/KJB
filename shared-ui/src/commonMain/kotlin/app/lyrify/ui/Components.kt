@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.foundation.layout.height
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -133,6 +134,7 @@ import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 // The sung line
 
@@ -466,8 +468,10 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
                 scope.launch { swiped.animateTo(0f) }
             }
         }
+        val tremble = with(LocalDensity.current) { FINGER_TREMBLE.toPx() }
         Column(
             Modifier
+                .nestedScroll(remember(state, tremble) { RestedPull(state, tremble) })
                 .onGloballyPositioned {
                     inSight = it.positionInRoot().y < it.findRootCoordinates().size.height
                     if (inSight) shown = true
@@ -599,6 +603,46 @@ val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null 
 
 /** A nested scroll node that consumes nothing: the sheet's drag only dispatches through it. */
 private val NoNestedScroll = object : NestedScrollConnection {}
+
+/** A finger's way back shorter than this is no change of direction: the slowest fling's, 50 dp/s, in the 40 ms that make a rest. */
+private val FINGER_TREMBLE = 2.dp
+
+/**
+ * Lets a pull that rests before the lift close the [sheet] from Material's 56 dp on, if it last went down: at a speed of
+ * exactly 0 Material 1.5 takes the nearest place, half the sheet's way.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+private class RestedPull(private val sheet: SheetState, private val tremble: Float) : NestedScrollConnection {
+    private var down = false
+
+    /** The sheet's furthest place the way it last went. */
+    private var furthest = Float.POSITIVE_INFINITY
+
+    private fun follow() {
+        val at = sheet.requireOffset()
+        if (if (down) at > furthest else at < furthest) {
+            furthest = at
+        } else if (abs(at - furthest) >= tremble) {
+            down = !down
+            furthest = at
+        }
+    }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        follow()
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        follow()
+        return Offset.Zero
+    }
+
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+        follow()
+        return if (down && available.y == 0f) Velocity(0f, -1f) else Velocity.Zero
+    }
+}
 
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
