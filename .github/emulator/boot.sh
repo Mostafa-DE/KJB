@@ -5,9 +5,11 @@ phone() { "$ADB" -s emulator-5554 "$@"; }
 if [ -n "$(ip route)" ] || [ "$(ip -o link show up | grep -vc ': lo:')" != 0 ]; then echo "there is a way out: not started"; exit 1; fi
 "$ANDROID_HOME/emulator/emulator" -avd kjb -port 5554 -no-window -no-audio -no-boot-anim -no-snapshot -memory 4096 -gpu swiftshader \
   > "$RUNNER_TEMP/emulator.log" 2>&1 &
+emulator=$!
 trap 'phone emu kill || true' EXIT
 up=0
 for _ in $(seq 120); do
+  kill -0 "$emulator" 2> /dev/null || { tail -50 "$RUNNER_TEMP/emulator.log"; echo "the emulator ended"; exit 1; }
   if [ "$(phone shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ]; then up=1; break; fi
   sleep 5
 done
