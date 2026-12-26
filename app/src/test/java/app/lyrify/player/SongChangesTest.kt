@@ -146,6 +146,74 @@ class SongChangesTest {
     }
 
     @Test
+    fun `KJB's service closed and started again with 40 songs, then Play, goes on at the song's place`() = goesOn(40, playFirst = false)
+
+    @Test
+    fun `Play that starts KJB's service again with 40 songs, before the library is read, goes on at the song's place`() = goesOn(40, playFirst = true)
+
+    @Test
+    fun `KJB's service closed and started again with 200 songs, then Play, goes on at the song's place`() = goesOn(200, playFirst = false)
+
+    @Test
+    fun `Play that starts KJB's service again with 200 songs, before the library is read, goes on at the song's place`() = goesOn(200, playFirst = true)
+
+    @Test
+    fun `KJB's service closed and started again with the whole phone's songs, then Play, goes on at the song's place`() = goesOn(7_500, playFirst = false)
+
+    @Test
+    fun `Play that starts KJB's service again with the whole phone's songs, before the library is read, goes on at the song's place`() = goesOn(7_500, playFirst = true)
+
+    /** The service ends and a new one starts in the same process, the queue loaded before the tap on Play or by it ([playFirst]). */
+    private fun goesOn(queued: Int, playFirst: Boolean) {
+        queued(queued)
+        tap { onSkipToNext() }
+        tap { onSeekTo(LEFT_MS) }
+        service.destroy()
+        val open = MutableStateFlow(!playFirst)
+        readLibrary(open)
+        service = started()
+        if (playFirst) {
+            tap { onPlay() }
+            assertEquals("songs loaded before the library is read", 0, player.mediaItemCount)
+            var loadedAt: Long? = null
+            player.addListener(object : Player.Listener {
+                override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                    if (loadedAt == null) loadedAt = player.currentPosition
+                }
+            })
+            open.value = true
+            waitFor("the queue") { player.mediaItemCount >= minOf(queued, 200) }
+            assertEquals("the place loaded, before any music", LEFT_MS, loadedAt)
+        } else {
+            waitFor("the queue") { player.mediaItemCount >= minOf(queued, 200) }
+            assertEquals("the place loaded", LEFT_MS, player.currentPosition)
+            tap { onPlay() }
+        }
+        waitFor("the music") { player.playWhenReady && player.mediaItemCount >= minOf(queued, 200) }
+        pass(1_000)
+
+        assertEquals("Paper Lantern 2", player.currentMediaItem?.mediaMetadata?.title)
+    }
+
+    @Test
+    fun `KJB's service closed while a song plays, and started again, has it at the place it got to`() {
+        queued(40)
+        tap { onSkipToNext() }
+        tap { onSeekTo(10_000) }
+        tap { onPlay() }
+        waitFor("the music") { player.playWhenReady }
+        pass(1_000)
+        val left = player.currentPosition
+        service.destroy()
+        readLibrary()
+        service = started()
+        waitFor("the queue") { player.mediaItemCount == 40 }
+
+        assertEquals("Paper Lantern 2", player.currentMediaItem?.mediaMetadata?.title)
+        assertTrue("left at $left, loaded at ${player.currentPosition}", player.currentPosition in left - 1_000..left + 1_000)
+    }
+
+    @Test
     fun `a song added to a short queue goes to the phone once`() = added(40, queues = 1)
 
     private fun added(queued: Int, queues: Int) {

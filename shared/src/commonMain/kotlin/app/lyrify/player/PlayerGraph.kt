@@ -152,8 +152,8 @@ internal class OkioQueueFiles(
  * and the operations the screens and the player's session ask for. Read from storage as the process starts ([ready]), or
  * later when it could not be then, and written with what was made meanwhile ([stored] once it is); every change of the book
  * is stored (`queues.json`, see [keep]), while the place of the queue playing is kept apart ([savePlace], `playback.json`, on
- * every song start and pause and every 10 s while playing) and folded into the book before the next change, so the book is
- * not rewritten every 10 s. Each place
+ * every song start and pause and every 10 s while playing) and folded into the book before the next change and as
+ * Android's service ends, so the book is not rewritten every 10 s. Each place
  * carries when it was said; on a restart the newer of the two wins ([withPlace]). Main thread only. A change asked for
  * before the queues are read waits for them. While this phone hosts a Camp or is a member of one, its copy of the Camp
  * queue ([copy], [campCopy]) is written by the Camp's follower only ([campWrite]): any other write that would edit it,
@@ -497,10 +497,14 @@ class PlayerCore(
         scope.launch { storage.savePlace(place) }
     }
 
-    /** As [savePlace], written before it returns: the service's last word as it ends. Blocks for one small file. */
+    /**
+     * As [savePlace], written before it returns, and in the book: the service's last word as it ends, where one started
+     * again in this process goes on. Blocks for one small file.
+     */
     fun savePlaceNow(uid: Long, positionMs: Long) {
-        val place = placed(uid, positionMs, _book.value.currentId)?.takeIf { stored } ?: return
-        runBlocking { storage.savePlace(place) }
+        val place = placed(uid, positionMs, _book.value.currentId) ?: return
+        if (stored) runBlocking { storage.savePlace(place) }
+        put(withPlace(_book.value, place))
     }
 
     /** The live place now, for a queue left; only the file waits till the queues are [stored]. */
@@ -516,7 +520,10 @@ class PlayerCore(
         return withPlace(_book.value, place)
     }
 
-    /** [book], made from [folded], is the book now; live is let go first, so a place said as it lands stays for the next. */
+    /**
+     * [book], the live place in it already ([folded], [savePlaceNow]), is the book now; live is let go first, so a place
+     * said as it lands stays for the next.
+     */
     private fun put(book: QueueBook) {
         live.value = null
         _book.value = book

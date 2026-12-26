@@ -111,6 +111,9 @@ class QueueStoreTest {
         var writes = true
         var refused = 0
 
+        /** False: a place is not written, and nobody hears so, as [PlaceFile] on a full disk. */
+        var places = true
+
         /** Called as a write is refused, before its answer. */
         var refusing: () -> Unit = {}
         var written = 0
@@ -139,7 +142,7 @@ class QueueStoreTest {
         }
 
         override suspend fun savePlace(place: PlaybackPlace) {
-            this.place = place
+            if (places) this.place = place
         }
     }
 
@@ -499,6 +502,25 @@ class QueueStoreTest {
         advanceTimeBy(4_000)
         core.savePlaceNow(first, 4_000)
         assertEquals(PlaybackPlace(core.book.value.currentId, first, 4_000, Repeat.OFF, at = 4_000), files.place)
+        assertEquals("where a service started again in this process goes on", 4_000L, core.book.value.current!!.positionMs)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
+    fun `the service's last place holds in this process and in the queues' file when its own file is not written`() = runTest {
+        val files = Files().apply { places = false }
+        val core = PlayerCore(files, backgroundScope, wall = { currentTime })
+        runCurrent()
+        core.switch { it.play(album, 0, albumSource, currentTime) }
+        runCurrent()
+        advanceTimeBy(4_000)
+        core.savePlaceNow(core.book.value.current!!.items[0].uid, 4_000)
+        core.flush()
+        runCurrent()
+
+        assertNull(files.place)
+        assertEquals("where a service started again in this process goes on", 4_000L, core.book.value.current!!.positionMs)
+        assertEquals("where a cold start goes on", 4_000L, restart(files).current!!.positionMs)
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -921,6 +943,7 @@ class QueueStoreTest {
         assertTrue("both books count from 1", book().queue(made.id)!!.items.any { it.uid == made.current!!.uid })
         // The service's last word: it ends, paused, before the queues can be read.
         core.savePlaceNow(made.current!!.uid, 55_000)
+        assertEquals("where a service started again before then goes on", 55_000L, core.book.value.current!!.positionMs)
         files.reads = true
         advanceTimeBy(31_000)
         core.change { it.rename(it.saved.single(), "Harbour") }
