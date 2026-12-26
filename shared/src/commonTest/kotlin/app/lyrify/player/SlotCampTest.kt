@@ -490,8 +490,7 @@ class SlotCampTest {
             kit.states.configurationChanged()
             wait(PhoneStates.SETTLE_MS)
             assertNull(kit.graph.earMs(), "heard before its let-go, behind the front: $behind")
-            // In front only its let-go schedules it again: heard late by that, till the follower has it in step.
-            wait(if (behind) 5_000 else 10_000)
+            wait(1_000)
             kit.assertInStep()
             assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard, behind the front: $behind")
         }

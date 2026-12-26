@@ -1496,6 +1496,29 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `a configuration change in front while the Camp holds a start has its song ready for the let-go and starts nothing for no song`() {
+        playing()
+        engine.campHold(true)
+        camp.holds = true
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertTrue(engine.campHolding && engine.running)
+        assertEquals(startAt(100_000), starts.last())
+        graph.calls.clear()
+        engine.campHold(false)
+        assertEquals(listOf("play 0 now"), graph.calls)
+
+        following = true
+        graph.formats.clear()
+        engine.campHold(true)
+        configurationChanges()
+        graph.calls.clear()
+        after(5_000)
+        assertTrue(engine.campHolding)
+        assertEquals(emptyList(), graph.calls)
+    }
+
+    @Test
     fun `a call that ends in a held start the graph refuses leaves it to the let-go`() {
         playing()
         engine.campHold(true)

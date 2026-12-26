@@ -376,8 +376,14 @@ class PhoneStates(
     private fun settled(tries: Int, tapped: Boolean) {
         // The player paused itself, its last sound perhaps still going out.
         if (!holds && !engine.playWhenReady) return if (front) Unit else leave()
-        // A seek or another song started it, or the Camp's hold in front will.
-        if (engine.running || holds && front) return endTask()
+        // A seek or another song started it.
+        if (engine.running) return endTask()
+        if (holds && front) {
+            // Else a held start's let-go would be late by its song's load. With no song on, an engine iOS keeps stopping would
+            // be started for as long as the hold goes on.
+            if (engine.campHolding && engine.durationMs > 0) engine.playAgain()
+            return endTask()
+        }
         // Fallen back to the speaker, and no notice told why.
         if (output.kind != OutputKind.SPEAKER && routed().kind == OutputKind.SPEAKER) return pause(PausedBy.USER)
         // It waits for the Camp's next song.
