@@ -5933,7 +5933,8 @@ class CampTest {
     @Test
     fun `a Next held for its song's file shows once as that song starts and states stop naming it 2 s on who moved`() = runTest {
         val net = heldNext(readMs = 8_000)
-        // Auk drags the bar of the song they wait for: nothing moves yet.
+        // Later than a drag that goes with its Next, Auk drags the bar of the song they wait for: nothing moves yet.
+        wait(2_000)
         val held = net["wren"].camp.timeline!!.taps.last()
         net["wren"].camp.received(net["wren"].state.friends.first { it.id == "f-auk" }, Message.CampSignal("tap-seek", 0, camp(net), CampSignalType.CONTROL, action = CampAction.SEEK, positionMs = 20_000, seq = 0, a = held.by.t, face = held.target))
         assertEquals(Timeline.Outcome.APPLIED, net["wren"].camp.timeline!!.taps.last().outcome)
