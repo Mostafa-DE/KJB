@@ -3509,7 +3509,7 @@ class CampPlayerLayoutTest {
             core.ready.value
         }
         compose.runOnUiThread { core.change { QueueBook().play(played, 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book } }
-        compose.setContent { Shell(fontScale, nav) { key(fontScale) { PlayerView(Settings()) } } }
+        compose.setContent { Shell(fontScale, nav = nav) { key(fontScale) { PlayerView(Settings()) } } }
         compose.waitForIdle()
     }
 
@@ -6555,7 +6555,7 @@ class CampPlayerLayoutTest {
     }
 
     @Composable
-    private fun Shell(fontScale: Float, nav: Navigator = remember { Navigator(NavState.start(DockTab.LIBRARY)) }, graph: (UiGraph) -> UiGraph = { it }, content: @Composable () -> Unit) {
+    private fun Shell(fontScale: Float, graph: (UiGraph) -> UiGraph = { it }, nav: Navigator = remember { Navigator(NavState.start(DockTab.LIBRARY)) }, content: @Composable () -> Unit) {
         val lyrics = LyricsUi(LedgerState(), PlainTiming.NO_AI, RemovalState(leftOnDisk = { emptySet() }, remove = {}), connected = true, retrying = false, onRetryFailed = {}, notWatching = false, onOpenNotificationAccess = {})
         val app = rememberAndroidUiGraph(toasts)
         CompositionLocalProvider(LocalNavigator provides nav, LocalLyrics provides lyrics, LocalLedger provides rememberUpdatedState(lyrics.ledger), LocalToasts provides toasts, LocalUiGraph provides remember(app) { graph(app) }, LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
