@@ -114,6 +114,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Constraints
@@ -159,6 +160,7 @@ import app.lyrify.data.LedgerState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.test.assertHasClickAction
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import app.lyrify.huddle.CampReaction
 import app.lyrify.huddle.CampSong
@@ -3477,6 +3479,8 @@ class CampPlayerLayoutTest {
         assertEquals(CampNote("Auk jumped to 1:23", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 83_000)))
         // A Previous that started the song again comes as a seek to its start (Camp's fold), as a drag to 0:00 does.
         assertEquals(CampNote("Auk ran it back from the top 🔁", auk, 3_400, announce = true, name = "Auk"), note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 0)))
+        assertEquals("0:00 on the clock is the top", "Auk ran it back from the top 🔁", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 999))?.words)
+        assertEquals("Auk jumped to 0:01", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 1_000))?.words)
         assertEquals("past an hour, as the player's clock", "Auk jumped to 1:02:03", note(CampMoment.Moved("camp-1", "s-auk", CampAction.SEEK, 3_723_000))?.words)
         assertNull("someone this phone never knew", note(CampMoment.Moved("camp-1", "s-gone", CampAction.NEXT)))
     }
@@ -3501,7 +3505,8 @@ class CampPlayerLayoutTest {
         var shown by mutableStateOf<IndexedValue<CampNote>?>(null)
         compose.setContent {
             Shell(1f) {
-                Box(Modifier.width(360.dp).testTag(BAND)) {
+                // With room for the bubble under the band, else the window cuts it off.
+                Box(Modifier.size(360.dp, 240.dp)) {
                     CampBand(sharedWords("camp_yours"), CampSync.Live(3), sharedWords("camp_control_you"), "", faces(0) + listOf(long, kit), onClose = {}, onSettings = {}, onMembers = {}, note = shown)
                 }
             }
@@ -3520,6 +3525,25 @@ class CampPlayerLayoutTest {
             assertTrue("in the width: $box", box.left >= 0.dp && box.right <= 360.dp)
             // One line of labelLarge is 20 sp: a second at most, never a third.
             assertTrue("two lines at most: $box against one line's $one", box.bottom - box.top <= one.bottom - one.top + 20.5.dp)
+        }
+        // What they did is drawn to its last letter: another there makes another picture.
+        fun drawn(note: CampNote): Bitmap {
+            compose.runOnIdle { shown = IndexedValue(shown!!.index + 1, note) }
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(1_000)
+            return compose.onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).captureToImage().asAndroidBitmap()
+        }
+        // Held while it shows: left to run, it has faded by the time the clock is idle.
+        compose.mainClock.autoAdvance = false
+        for ((moment, last, other) in listOf(
+            Triple(CampMoment.Moved("camp-1", "s-long", CampAction.NEXT), "⏭", "⏮"),
+            Triple(CampMoment.Moved("camp-1", "s-long", CampAction.SEEK, 83_000), "1:23", "1:28"),
+            Triple(CampMoment.Moved("camp-1", "s-long", null, song = wire.moved!!.song), "cued up", "cued uq"),
+        )) {
+            val note = note(moment)
+            assertTrue(last, last in note.words)
+            assertTrue("the same words, the same picture", drawn(note).sameAs(drawn(note)))
+            assertFalse("$last is drawn", drawn(note).sameAs(drawn(note.copy(words = note.words.replace(last, other)))))
         }
     }
 
@@ -3588,6 +3612,14 @@ class CampPlayerLayoutTest {
             }
             assertTrue("40 W's give way at 280 dp", "…" in campWords(note(CampMoment.Moved("camp-1", long.key, CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
             assertEquals("a short name stays whole", "Kit skipped the track ⏭", campWords(note(CampMoment.Moved("camp-1", "s-kit", CampAction.NEXT)), measurer, style, with(density) { 280.dp.roundToPx() }))
+            // As the bubble lays it out, two lines cut with dots: at no width do its dots eat into what they did.
+            val pick = note(CampMoment.Moved("camp-1", long.key, null, song = lantern.copy(title = "Harbour".repeat(20))))
+            val eaten = (200..340 step 4).filter { room ->
+                val px = with(density) { room.dp.roundToPx() }
+                val words = campWords(pick, measurer, style, px)
+                measurer.measure(words.substringBefore(pick.title!!) + "…", style, TextOverflow.Ellipsis, maxLines = 2, constraints = Constraints(maxWidth = px)).hasVisualOverflow
+            }
+            assertEquals("right to left $rtl, the widths in dp whose dots eat into what they did", emptyList<Int>(), eaten)
             // What the bubble draws: the cut name, never the whole words that end before what they did.
             fun drawn(note: CampNote): Bitmap {
                 compose.runOnIdle { shown = IndexedValue(shown!!.index + 1, note) }
@@ -3645,6 +3677,75 @@ class CampPlayerLayoutTest {
             assertFalse(shown(skipped))
             compose.mainClock.advanceTimeBy(8_500)
             assertTrue("8.5 s in, the dedication with its Thanks", shown(thanks))
+            compose.waitUntil(10_000) {
+                compose.mainClock.advanceTimeByFrame()
+                !shown(thanks)
+            }
+            // A join's Say hi stays under the finger too.
+            val hi = hasText(sharedWords("camp_say_hi")) and hasClickAction()
+            say(CampMoment.Joined(campId, "s-auk"), hi)
+            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
+            runCatching {
+                compose.waitUntil(1_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    shown(skipped)
+                }
+            }.onFailure { if (it !is ComposeTimeoutException) throw it }
+            assertFalse("the skip", shown(skipped))
+            assertTrue("the join with its Say hi", shown(hi))
+            // So does a dedication to someone else, which has no button.
+            val dedicated = hasContentDescription(sharedWords("camp_dedicated", "Auk", sharedWords("camp_you")))
+            say(CampMoment.Dedicated(campId, "s-wren", "s-auk", null, "h-lantern"), dedicated)
+            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
+            runCatching {
+                compose.waitUntil(1_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    shown(skipped)
+                }
+            }.onFailure { if (it !is ComposeTimeoutException) throw it }
+            assertFalse("the skip over your dedication", shown(skipped))
+        }
+    }
+
+    @Test
+    fun aMoveToldWhileKjbIsStoppedOrStillShowingAsItStopsIsNeverShownWhenItOpensAgainADedicationIs() {
+        inTheAppsCamp {
+            camp(hosting)
+            compose.mainClock.autoAdvance = false
+            compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
+            compose.mainClock.advanceTimeBy(500)
+            val thanks = hasText(sharedWords("camp_thanks")) and hasClickAction()
+            val skipped = hasContentDescription(sharedWords("camp_moved_next", "Auk"))
+            fun shown(matcher: SemanticsMatcher) = compose.onAllNodes(matcher, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+            fun comes(what: SemanticsMatcher): Boolean = runCatching {
+                compose.waitUntil(2_000) {
+                    compose.mainClock.advanceTimeByFrame()
+                    shown(what)
+                }
+            }.onFailure { if (it !is ComposeTimeoutException) throw it }.isSuccess
+            // The words are read off the main thread: some turns of both for a moment told while stopped.
+            fun whileStopped(told: () -> Unit = {}) {
+                compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+                told()
+                repeat(20) {
+                    compose.mainClock.advanceTimeByFrame()
+                    shadowOf(Looper.getMainLooper()).idle()
+                    Thread.sleep(10)
+                }
+                compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            }
+            whileStopped { said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT)) }
+            assertFalse("a skip told while stopped", comes(skipped))
+            said(CampMoment.Moved(campId, "s-auk", CampAction.NEXT))
+            assertTrue("a skip told while open", comes(skipped))
+            whileStopped()
+            compose.mainClock.advanceTimeByFrame()
+            assertFalse("its bubble, once stopped", shown(skipped))
+            whileStopped { said(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-lantern")) }
+            assertTrue("a dedication told while stopped", comes(thanks))
+            whileStopped()
+            compose.mainClock.advanceTimeByFrame()
+            assertTrue("its bubble and its Thanks, once stopped", shown(thanks))
         }
     }
 

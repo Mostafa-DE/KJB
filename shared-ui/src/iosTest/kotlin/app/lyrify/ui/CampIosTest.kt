@@ -4,10 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalDensity
@@ -24,7 +26,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.v2.runComposeUiTest
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import app.lyrify.data.LedgerState
@@ -66,6 +67,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -161,19 +163,27 @@ class CampIosTest {
     @Test
     fun aLongNameGivesWayToWhatTheyDidInAMovesBubbleAndVoiceOverHearsItWhole() = runComposeUiTest {
         val long = CampFace("W".repeat(Invites.NAME_MAX), "f-auk", you = false, host = false, away = false)
-        val note = assertNotNull(campNote(CampMoment.Moved("c-1", "s-auk", CampAction.NEXT), "s-wren", clean = false, social = true, { long }, emptyList()))
-        var laid = ""
+        val skip = assertNotNull(campNote(CampMoment.Moved("c-1", "s-auk", CampAction.NEXT), "s-wren", clean = false, social = true, { long }, emptyList()))
+        var note by mutableStateOf(IndexedValue(0, skip))
         mainClock.autoAdvance = false
         setContent {
             LyrifyTheme {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 2f)) {
-                    laid = campWords(note, rememberTextMeasurer(), MaterialTheme.typography.labelLarge, with(LocalDensity.current) { 280.dp.roundToPx() })
-                    Box(Modifier.width(360.dp)) { CampBubble(note, tail = 100f, onReply = {}, onGone = {}) }
+                    Box(Modifier.width(360.dp)) { key(note.index) { CampBubble(note.value, tail = 100f, onReply = {}, onGone = {}) } }
                 }
             }
         }
-        mainClock.advanceTimeBy(500)
-        assertTrue(laid.startsWith("W") && laid.endsWith("… skipped the track ⏭"), laid)
+        /** The bubble's picture for [next], a second in. */
+        fun drawn(next: CampNote): IntArray {
+            runOnIdle { note = IndexedValue(note.index + 1, next) }
+            waitForIdle()
+            mainClock.advanceTimeBy(1_000)
+            return onNodeWithTag(CAMP_BUBBLE_TAG, useUnmergedTree = true).captureToImage().toPixelMap().buffer
+        }
+        // What they did is drawn to its last sign: another there makes another picture. The name is not whole.
+        assertContentEquals(drawn(skip), drawn(skip), "the same words, the same picture")
+        assertFalse(drawn(skip).contentEquals(drawn(skip.copy(words = skip.words.replace("⏭", "⏮")))), "the skip's sign is drawn")
+        assertFalse(drawn(skip).contentEquals(drawn(skip.copy(name = null))), "the name gives way")
         onNodeWithContentDescription(long.name + " skipped the track ⏭", useUnmergedTree = true).assertExists()
     }
 
