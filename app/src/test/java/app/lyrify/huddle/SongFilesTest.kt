@@ -84,11 +84,13 @@ import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
@@ -360,6 +362,96 @@ class SongFilesTest {
         files.putIncoming(listOf(IncomingFile(fileId, null, lantern, file.copy(token = "t-camp"), FileStage.RECEIVING, got = 3, at = 900, temporary = true, card = waiting)))
         val shown = files.cards.first { fileId in it }.getValue(fileId)
         assertEquals(waiting.copy(stage = FileStage.RECEIVING, got = 3), shown)
+    }
+
+    @Test
+    fun `a saved song deleted since is on no friend's card once the library is read again, and is again once saved anew`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, Random(41).nextBytes(100_000), backgroundScope)
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope)
+        val saved = File(folder.root, "Kit Calloway - Paper Lantern.mp3").apply { writeText("audio") }
+        val row = IncomingFile(fileId, juniper.id, lantern, card.file!!, FileStage.SAVED, saved = saved.path, at = 900)
+        suspend fun shows(rows: Map<String, IncomingFile>, at: String) {
+            withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { files.cards.first { it == rows } } }
+            assertEquals(at, rows, files.cards.value)
+        }
+        files.putIncoming(listOf(row))
+        files.lookAgain()
+        shows(mapOf(fileId to row), "on the disk, the library still to list it")
+        assertTrue(saved.delete())
+        files.lookAgain()
+        shows(emptyMap(), "deleted")
+        assertEquals("a Camp and an ask still know of it", mapOf(fileId to row), files.incoming.value)
+        saved.writeText("audio")
+        files.putIncoming(listOf(row.copy(at = 901)))
+        shows(mapOf(fileId to row.copy(at = 901)), "saved anew")
+    }
+
+    @Test
+    fun `a song fetched again after its file was deleted is on its card the moment it is saved, before any look at the disk`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val looks = LinkedBlockingQueue<Runnable>()
+        val held = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) = looks.put(block)
+        }
+        fun look() = generateSequence { looks.poll() }.forEach(Runnable::run)
+        try {
+            withTimeout(60_000) {
+                var now = 1_000L
+                val server = FakeFiles { now }
+                val (fileId, card) = sent(server, Random(43).nextBytes(100_000), scope)
+                server.files.getValue(fileId).tokens += "t-again"
+                val files = Side("receiver", server, listOf(juniper), clock = { now }).files(scope, io = held)
+                suspend fun says(stage: FileStage?, at: String) {
+                    withTimeoutOrNull(5_000) { files.cards.first { it[fileId]?.stage == stage } }
+                    assertEquals(at, stage, files.cards.value[fileId]?.stage)
+                }
+                suspend fun deleted(at: String) {
+                    assertTrue(File(files.incoming.value.getValue(fileId).saved!!).delete())
+                    files.lookAgain()
+                    look()
+                    says(null, "deleted, $at")
+                }
+                files.received(juniper, Message.Share("m1", now, card))
+                assertEquals(FileStep.DONE, files.receive(fileId))
+                look()
+                says(FileStage.SAVED, "saved")
+                deleted("before it is asked for again")
+                now = 3_000
+                assertTrue(files.getCopy(juniper.id, card.songs.single()))
+                now = 4_000
+                files.received(juniper, Message.Share("m2", now, card.copy(file = card.file!!.copy(token = "t-again"))))
+                says(FileStage.WAITING, "on its way")
+                assertEquals(FileStep.DONE, files.receive(fileId))
+                says(FileStage.SAVED, "saved again")
+                look()
+                val row = files.incoming.value.getValue(fileId)
+                deleted("before its row left the book")
+                files.putIncoming(emptyList())
+                File(row.saved!!).writeText("audio")
+                files.putIncoming(listOf(row))
+                says(FileStage.SAVED, "back in the book")
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun `a friend's card a Camp holds says it as it was but for a song deleted since, the Camp's own copy no file of the library's`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val (_, sent) = sent(server, Random(42).nextBytes(100_000), backgroundScope)
+        // One look at a time, in the book's order.
+        val files = Side("receiver", server, listOf(juniper)).files(backgroundScope, io = Dispatchers.IO.limitedParallelism(1))
+        fun card(fileId: String, stage: FileStage, had: Boolean = false) = IncomingFile(fileId, juniper.id, lantern, sent.file!!.copy(fileId = fileId), stage, at = 900, had = had)
+        val other = card("file-other", FileStage.OTHER_COPY)
+        val had = card("file-had", FileStage.SAVED, had = true)
+        val camps = listOf(other, had, card("file-deleted", FileStage.SAVED)).map { IncomingFile(it.fileId, null, lantern, it.file, FileStage.SAVED, at = 900, temporary = true, card = it) }
+        val own = IncomingFile("file-own", null, lantern, sent.file!!.copy(fileId = "file-own"), FileStage.SAVED, at = 900, temporary = true)
+        val last = card("file-last", FileStage.SAVED)
+        files.putIncoming(camps + own + last)
+        withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { files.cards.first { last.fileId !in it } } }
+        assertEquals(listOf(other, had, own).associateBy { it.fileId }, files.cards.value)
     }
 
     @Test
@@ -2442,13 +2534,15 @@ class SongFilesTest {
                         Before.FRIEND_OTHER_COPY -> if (ask) After.FRIENDS to 1 else After.AS_BEFORE to 0
                         Before.FRIEND_SAVED_GONE, Before.FRIEND_HELD, Before.FRIEND_FAILED, Before.FRIEND_NO_ROOM, Before.PARKED -> if (keep || ask) After.FRIENDS to 1 else After.AS_BEFORE to 0
                     }
-                    // During the Camp: a friend's card a Camp holds says what it said, and no card says a copy that goes is saved.
+                    // During the Camp: a friend's card a Camp holds says what it said, none for a song deleted since, and no card says a copy that goes is saved.
+                    val deleted = row == Before.FRIEND_SAVED_GONE && !keep
                     if (card != null && row != Before.FRIEND_WAITING && (after == After.AS_BEFORE || ask && (!keep || row == Before.FRIEND_OTHER_COPY))) {
-                        withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != card) delay(10) }
-                        assertEquals(name, card, files.cards.value[camp.fileId])
+                        val says = card.takeUnless { deleted }
+                        withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId] != says) delay(10) }
+                        assertEquals(name, says, files.cards.value[camp.fileId])
                     }
                     // [SongFiles.cards] follows the book a dispatch later.
-                    withTimeoutOrNull(5_000) { while (files.cards.value != files.incoming.value.mapValues { (_, it) -> it.card ?: it }) delay(10) }
+                    withTimeoutOrNull(5_000) { while (files.cards.value != files.incoming.value.filterValues { !deleted }.mapValues { (_, it) -> it.card ?: it }) delay(10) }
                     assertTrue(name, files.cards.value.values.none { it.friendId != null && it.temporary })
                     // A fresh look: [SongFiles.playable] keeps the look that found this path gone until its next look on io returns, and a KEEP saves at that same path.
                     if (row != Before.FRIEND_EXPIRED) assertNotNull(name, files.playableNow(camp.hash))
