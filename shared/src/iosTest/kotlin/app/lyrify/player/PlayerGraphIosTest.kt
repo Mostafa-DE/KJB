@@ -1855,6 +1855,47 @@ class PlayerGraphIosTest {
         assertTrue(right, "told each time: $places")
     }
 
+    /**
+     * PLANNED RED, never lands: the test above as it was, with the longer queue's telling made equal to the one before it. Its
+     * second wait then goes on to the song's real end, and try 2 starts with play off.
+     */
+    @Test
+    fun `an equal telling of a longer queue has the old wait go on to the song's end`() {
+        val player = playingPast(500)
+        val places = mutableListOf<Pair<Double, Double>>()
+        val right = (1..5).any {
+            player.seekTo(0)
+            player.seekTo(4_000)
+            val told = shownSeconds()
+            val sought = player.transport.value
+            var furthest = 0L
+            var turns = 0
+            var from = TimeSource.Monotonic.markNow()
+            val on = mainUntil(each = { output.render(); turns++ }) {
+                furthest = maxOf(furthest, player.engine.positionMs)
+                player.engine.positionMs > 4_300 && player.transport.value.let { now -> now != sought && now.positionMs >= 4_000 }
+            }
+            println("why: first wait of try $it: $on, $turns turns, ${from.elapsedNow()}, now ${player.engine.positionMs}, told ${player.transport.value}")
+            assertTrue(on, "not a little on and told so in try $it: furthest $furthest, now ${player.engine.positionMs}, sought $sought, told ${player.transport.value}, asked to play ${player.engine.playWhenReady}, running ${player.engine.running}, paused for ${player.states.pausedFor}, starts $plays")
+            val before = player.transport.value
+            player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("Music/gone $it.wav")))).book }
+            val inside = player.transport.value != before
+            // Not rendered, so this is the longer queue's own telling.
+            val alone = mainUntil(1.seconds, turns = 0) { player.transport.value != before }
+            val said = player.transport.value
+            println("why: the longer queue of try $it: told $alone, inside the change $inside, before $before, said $said")
+            turns = 0
+            from = TimeSource.Monotonic.markNow()
+            var last = player.engine.positionMs
+            val changed = mainUntil(each = { last = player.engine.positionMs; output.render(); turns++ }) { player.transport.value != said }
+            println("why: second wait of try $it: $changed, $turns turns, ${from.elapsedNow()}, $last ms a turn before, now ${player.engine.positionMs}, told ${player.transport.value}, asked to play ${player.engine.playWhenReady}, paused for ${player.states.pausedFor}, starts $plays")
+            assertTrue(changed, "not told with the longer queue: loaded ${player.engine.loaded}, on ${player.engine.index}")
+            places += told to shownSeconds()
+            told == shownSeconds()
+        }
+        assertTrue(right, "told each time: $places")
+    }
+
     @Test
     fun `the lock screen has a book's speed and in a live Camp 1 whatever its drift`() {
         songs = listOf(song("Music/long-48000-0.wav"))
