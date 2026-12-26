@@ -294,12 +294,12 @@ class BackSwipe {
     /** Whether [owner] (the taking a swipe started with, by identity) is still the swipe in progress. */
     fun owns(owner: BackTaking): Boolean = taking === owner
 
-    /** Nothing is taken any more, unless a newer swipe has started meanwhile: a swipe cleans up only after itself. */
+    /**
+     * Nothing is taken any more, unless a newer swipe has started meanwhile: a swipe cleans up only after itself. How far
+     * it went and faded stays until the next [start]: a page let go of is drawn once more before it lies under the view.
+     */
     fun clear(owner: BackTaking) {
-        if (!owns(owner)) return
-        taking = null
-        progress = 0f
-        gone = 0f
+        if (owns(owner)) taking = null
     }
 }
 
