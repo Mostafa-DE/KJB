@@ -5,6 +5,8 @@ import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Looper
@@ -229,14 +231,14 @@ class PlayerViewTest {
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
         shadowOf(Looper.getMainLooper()).idle()
         assertFalse("closed while the phone is locked", lock.get().isFinishing)
-        // The lock screen is an app of its own (SystemUI) and says that the phone is unlocked. It holds no permission of
-        // KJB's, which counts below Android 13; from 13 on the receiver's flag does, which Robolectric does not look at.
+        // The lock screen is an app of its own (SystemUI) and says that the phone is unlocked. Below Android 13 a receiver
+        // that isn't exported asks it for a permission of KJB's; from 13 on its flag counts, which Robolectric ignores.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val exported = shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_USER_PRESENT) }.map { it.flags and Context.RECEIVER_EXPORTED != 0 }
             assertEquals("the lock screen's word does not reach the page", listOf(true), exported)
         }
-        shadowOf(app).denyPermissions("${app.packageName}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION")
-        app.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        shadowOf(app.packageManager).installPackage(PackageInfo().apply { packageName = SYSTEM_UI; applicationInfo = ApplicationInfo().apply { packageName = SYSTEM_UI } })
+        app.createPackageContext(SYSTEM_UI, 0).sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue("still there once the phone is unlocked", lock.get().isFinishing)
         lock.pause().stop().destroy()
@@ -1512,6 +1514,7 @@ class PlayerViewTest {
     private companion object {
         const val TITLE = "Amber Lantern.mp3"
         const val NEXT = "Birch Harbour.mp3"
+        const val SYSTEM_UI = "com.android.systemui"
         const val FIELD = "field"
         const val BAR = "bar"
         /** Each test on [over] ends within this or fails, never holding the build. */
