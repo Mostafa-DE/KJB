@@ -416,15 +416,19 @@ class SongFiles(
 
     private val _incoming = MutableStateFlow<Map<String, IncomingFile>>(emptyMap())
 
+    /** The saved songs whose file was not there when last looked at ([keepLook]). */
+    private val gone = MutableStateFlow<Set<String>>(emptySet())
+
     /** Song files received, by id: where each file stands, a Camp's copy of a friend's file too. */
     override val incoming: StateFlow<Map<String, IncomingFile>> = _incoming.asStateFlow()
 
     /**
      * The same, as friends' cards say it: one whose file a Camp holds as it was ([IncomingFile.card]); one under way whose
-     * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5).
+     * Camp copy downloads for it (Get it during the Camp) with that download's stage and progress (c5). None for a song saved
+     * and deleted since ([gone]): nothing of it is being added, and its friend's copy can be asked for again.
      */
-    override val cards: StateFlow<Map<String, IncomingFile>> = _incoming.map { all ->
-        all.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
+    override val cards: StateFlow<Map<String, IncomingFile>> = combine(_incoming, gone) { all, gone ->
+        all.filterValues { it.stage != FileStage.SAVED || it.temporary || it.fileId !in gone }.mapValues { (_, row) -> row.card?.let { card -> if (card.stage in UNDER_WAY && row.stage in UNDER_WAY) card.copy(stage = row.stage, got = row.got) else card } ?: row }
     }.stateIn(scope, SharingStarted.Eagerly, emptyMap())
 
     private val _asks = MutableStateFlow<List<ResendAsk>>(emptyList())
@@ -1669,7 +1673,10 @@ class SongFiles(
     private fun keepLook(entry: IncomingFile) {
         synchronized(lookLock) {
             val look = stat(entry)
-            if (_incoming.value[entry.fileId]?.saved == entry.saved) looked[entry.fileId] = look
+            if (_incoming.value[entry.fileId]?.saved == entry.saved) {
+                looked[entry.fileId] = look
+                gone.update { if (look.there) it - entry.fileId else it + entry.fileId }
+            }
             if (entry.fileId !in _incoming.value) looked.remove(entry.fileId)
         }
     }
@@ -1700,7 +1707,7 @@ class SongFiles(
     }
 
     /** The library was read again: each saved song is looked for on the disk anew, so [cards] drops one deleted since. */
-    fun lookAgain() = Unit
+    fun lookAgain() = _incoming.value.values.filter { it.stage == FileStage.SAVED }.forEach(::look)
 
     /** Whether a Camp song of [size] bytes can be saved: false on a full disk. */
     override fun room(size: Long): Boolean = phone.room(size)

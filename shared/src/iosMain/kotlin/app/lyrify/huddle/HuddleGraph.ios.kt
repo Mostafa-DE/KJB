@@ -402,7 +402,7 @@ class IosHuddleGraph(
 
     /** The library's matcher for friends' songs, as Android's HuddleGraph.matcher; null till the library is read. */
     val matcher: StateFlow<CardMatcher?> by lazy {
-        cardMatchers(library.repository.state, answers.kept.map { emptyList<Pair<CardSong, String>>() to it }, files.incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(library.repository.state, answers.kept.map { emptyList<Pair<CardSong, String>>() to it }, files.incoming.map { it.values.toList() }).onEach { files.lookAgain() }.stateIn(scope, SharingStarted.Eagerly, null)
     }
 
     /**
