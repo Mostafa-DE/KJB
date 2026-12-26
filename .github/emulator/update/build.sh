@@ -48,6 +48,9 @@ for v in old new; do
   # "media" is Android's own list of songs, content://media.
   [ "$hosts" = $'huddle.invalid\nmedia' ] || { echo "STOPPED: $v's manifest names a server"; exit 1; }
   # And in the code itself, whatever file it came from.
+  # The same search must find the name that is there, or a 0 below would say nothing.
+  there=$(unzip -p "$RUNNER_TEMP/$v.apk" 'classes*.dex' | grep -acE 'huddle\.invalid' || true)
+  [ "$there" -gt 0 ] || { echo "STOPPED: $v's code can't be searched"; exit 1; }
   live=$(unzip -p "$RUNNER_TEMP/$v.apk" 'classes*.dex' | grep -acE 'kjb-huddle\.|huddle\.kjb\.' || true)
   [ "$live" = 0 ] || { echo "STOPPED: a live name in $v's code"; exit 1; }
   "$aapt2" dump badging "$RUNNER_TEMP/$v.apk" | grep -E '^package|^native-code' | cut -c1-120 | tee "$RUNNER_TEMP/$v.txt"
