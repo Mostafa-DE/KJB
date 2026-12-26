@@ -614,33 +614,61 @@ class BackupRestoreTest {
     }
 
     @Test
-    fun `the phone's own queues and books are read only when a chosen section has a stamp to move`() {
-        fun restored(contents: BackupContents, chosen: Set<Section>): List<Section> {
-            val stores = object : BackupStores by MemoryStores(files = files) {
-                override suspend fun queues(): QueueBook = throw AssertionError("the phone's queues were read")
+    fun `books restored alone come in one apart, though the backup's queue was played between them`() {
+        val stores = MemoryStores()
 
-                override suspend fun books(): BookState = throw AssertionError("the phone's books were read")
-            }
-            return runBlocking { plan(contents = contents).apply(chosen, stores, newId, now = RESTORED_AT) }.restored
-        }
+        runBlocking { plan(contents = backupOf(keeperKept.copy(lastPlayedAt = FAR), archiveAt(FAR + 10), queues = leftAt(FAR + 5))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
 
-        assertEquals(contents().sections, restored(contents(), all))
-        val ahead = contents().copy(queues = leftAt(FAR), books = BookState(mapOf(archive.path to archiveAt(FAR))))
-        assertEquals(listOf(Section.SETTINGS), restored(ahead, setOf(Section.SETTINGS)))
+        assertEquals(listOf<Long?>(T0 + 100, T0 + 101), listOf(keeperBook, archiveBook).map { stores.books.entryOf(it)?.lastPlayedAt })
     }
 
     @Test
-    fun `where the phone's own queues and books cannot be read, a stamp far ahead comes in at the restore's time`() {
-        val written = MemoryStores()
-        val stores = object : BackupStores by written {
-            override suspend fun queues(): QueueBook? = null
+    fun `the phone's own queues and books are read only when a chosen section has a stamp at or after the restore`() {
+        fun read(contents: BackupContents, chosen: Set<Section>): List<String> {
+            val read = mutableListOf<String>()
+            val phone = MemoryStores(files = files)
+            val stores = object : BackupStores by phone {
+                override suspend fun queues(): QueueBook = phone.queues.also { read += "queues" }
 
-            override suspend fun books(): BookState? = null
+                override suspend fun books(): BookState = phone.books.also { read += "books" }
+            }
+            assertEquals(contents.sections.filter { it in chosen }, runBlocking { plan(contents = contents).apply(chosen, stores, newId, now = RESTORED_AT) }.restored)
+            return read
         }
 
-        runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+        val ahead = contents().copy(queues = leftAt(FAR), books = BookState(mapOf(archive.path to archiveAt(FAR))))
+        assertEquals("right stamps", emptyList<String>(), read(contents(), all))
+        assertEquals("only Settings chosen", emptyList<String>(), read(ahead, setOf(Section.SETTINGS)))
+        listOf(setOf(Section.QUEUES), setOf(Section.BOOKS), all).forEach { assertEquals("$it", listOf("queues", "books"), read(ahead, it)) }
+    }
 
-        assertEquals(T0 + 100, written.books.entryOf(archiveBook)?.lastPlayedAt)
+    /** [phone], whose own queues or books can't be read (or started over). */
+    private fun unread(phone: MemoryStores, queues: Boolean, books: Boolean) = object : BackupStores by phone {
+        override suspend fun queues(): QueueBook? = phone.queues.takeUnless { queues }
+
+        override suspend fun books(): BookState? = phone.books.takeUnless { books }
+    }
+
+    @Test
+    fun `where the phone's own queues and books cannot be read, every section comes back, a stamp far ahead at the restore's time`() {
+        val phone = MemoryStores(files = files)
+        val ahead = contents().copy(books = BookState(mapOf(archive.path to archiveAt(FAR))))
+
+        val result = runBlocking { plan(contents = ahead).apply(all, unread(phone, queues = true, books = true), newId, now = RESTORED_AT) }
+
+        assertEquals(ahead.sections to emptyList<Section>(), result.restored to result.failed)
+        assertEquals(RESTORED_AT, phone.books.entryOf(archiveBook)?.lastPlayedAt)
+    }
+
+    @Test
+    fun `where only one of the phone's queues and books can be read, a stamp far ahead comes in just after the latest of that one`() {
+        val queues = MemoryStores(queues = leftAt(T0 + 500))
+        val books = MemoryStores(books = BookState(mapOf(keeperId to keeperKept.copy(lastPlayedAt = T0 + 500))))
+
+        listOf(queues to unread(queues, queues = false, books = true), books to unread(books, queues = true, books = false)).forEach { (phone, stores) ->
+            runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+            assertEquals(T0 + 501, phone.books.entryOf(archiveBook)?.lastPlayedAt)
+        }
     }
 
     /** The books come in again, at the second restore's time: over a listen, a mark or a speed set in between. */

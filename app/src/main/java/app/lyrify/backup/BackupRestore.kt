@@ -246,7 +246,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         // later one. It is now (the backup's phone ran ahead), or just after this phone's own latest where that is later (its
         // clock was set back), so they are still later than all it has. Never 0, which reads as never played. The queues'
         // and the books' together: an Opened file queue goes on where it or its book played last. The phone's own are read
-        // only with something to move: that waits for the player and keeps its place.
+        // only with a chosen stamp at or after now: that waits for the player and keeps its place.
         fun stamps(queues: QueueBook?, books: BookState?) = queues?.queues.orEmpty().map { it.updatedAt } + books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt }
         val ahead = stamps(contents.queues.takeIf { Section.QUEUES in chosen }, contents.books.takeIf { Section.BOOKS in chosen }).filter { it >= now }
         val from = if (ahead.isEmpty()) now else maxOf(now, (stamps(stores.queues(), stores.books()).maxOrNull() ?: 0) + 1)
