@@ -1026,7 +1026,8 @@ class SongFiles(
      * A friend's "Get <name>'s copy" for [song] (item 140): this phone's copy ([copyOf]) goes at once, as the song the card
      * names, so the friend's card follows its file; with "Song requests from friends" on Ask me, or when it could not go
      * now, it waits as an ask on the Huddle page (and its notification, [HuddlePush]). With no copy whose file can go
-     * ([goes]), whatever that setting, the friend's card says it is not here, and their older ask for it goes.
+     * ([goes]), whatever that setting, the friend's card says it is not here, and their older ask for it goes; the ask is
+     * kept when that did not reach them.
      */
     private suspend fun answer(friend: Friend, song: CardSong) {
         val ask = ResendAsk(friend.id, song, hash = null, fileId = null, at = clock())

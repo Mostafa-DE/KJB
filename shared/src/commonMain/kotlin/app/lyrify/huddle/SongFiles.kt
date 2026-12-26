@@ -296,7 +296,8 @@ data class IncomingFile(
 /**
  * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
  * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
- * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
+ * [fileId]) while "Song requests from friends" is on Ask me, or when the copy, or the word that it is not here, could not
+ * go at once.
  */
 @Serializable
 data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)

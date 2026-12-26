@@ -9010,19 +9010,28 @@ class SongFilesTest {
 
     @Test
     fun `a not here that doesn't reach the friend keeps their ask, and one that does takes an older ask for the song away`() = runTest(timeout = 30.seconds) {
-        val sender = Side("sender", FakeFiles { 1_000L }, listOf(wren, juniper))
-        sender.phone.library += sender.song(Random(96).nextBytes(100_000), at = "Paper Lantern.wma")
-        sender.phone.askFirst = true
-        val files = sender.files(backgroundScope)
-        val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
-        sender.friends.answer = PostAnswer.NO_ANSWER
-        files.received(wren, want)
-        files.received(juniper, want.copy(id = "w2"))
-        assertEquals(listOf(wren.id, juniper.id), files.asks.value.map { it.friendId })
-        sender.friends.answer = PostAnswer.POSTED
-        files.received(wren, want.copy(id = "w3"))
-        assertEquals("Juniper's waits", listOf(juniper.id), files.asks.value.map { it.friendId })
-        assertEquals(List(3) { CampSignalType.NOT_HERE }, sender.friends.posts.map { (it.third as Message.CampSignal).type })
+        val moon = lantern.copy(title = "Copper Moon")
+        val sentBefore = "F".padEnd(22, 'x')
+        for (lost in listOf(PostAnswer.NO_ANSWER, PostAnswer.REFUSED)) {
+            val sender = Side("sender-$lost", FakeFiles { 1_000L }, listOf(wren, juniper))
+            sender.phone.library += sender.song(Random(96).nextBytes(100_000), at = "Paper Lantern.wma")
+            sender.phone.askFirst = true
+            val files = sender.files(backgroundScope)
+            fun asks() = files.asks.value.map { Triple(it.friendId, it.song.title, it.fileId) }
+            val want = Message.CampSignal("w1", 1_000, null, CampSignalType.WANT, song = lantern)
+            sender.friends.answer = lost
+            files.received(wren, want)
+            files.received(juniper, want.copy(id = "w2"))
+            files.received(wren, want.copy(id = "w3", song = moon))
+            // Their ask for the song's file again is another ask.
+            files.received(wren, Message.CampSignal("r1", 1_000, null, CampSignalType.RESEND, song = lantern, hash = "test:x", fileId = sentBefore))
+            val others = listOf(Triple(juniper.id, lantern.title, null), Triple(wren.id, moon.title, null), Triple(wren.id, lantern.title, sentBefore))
+            assertEquals("$lost", listOf(Triple(wren.id, lantern.title, null)) + others, asks())
+            sender.friends.answer = PostAnswer.POSTED
+            files.received(wren, want.copy(id = "w4"))
+            assertEquals("$lost, the others wait", others, asks())
+            assertEquals("$lost", List(4) { CampSignalType.NOT_HERE }, sender.friends.posts.map { (it.third as Message.CampSignal).type })
+        }
     }
 
     @Test

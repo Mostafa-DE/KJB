@@ -9,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -41,20 +42,29 @@ import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.campLink
+import app.lyrify.library.Deleted
+import app.lyrify.library.Library
+import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.Settings
 import app.lyrify.stats.FriendName
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The Camp on the iPhone (U2f): its reactions' Noto art, each on its first frame, as Skia decodes a WebP or a PNG, and a
@@ -177,30 +187,62 @@ class CampIosTest {
     }
 
     @Test
-    fun yourOtherVersionOfACampsSongIsAskedAboutWithDeleteMineAndKeepBothSettlesIt() = runComposeUiTest {
+    fun yourOtherVersionOfACampsSongIsAskedAboutWithDeleteMineAndKeepBothSettlesIt() = anotherVersion { camp ->
+        onNodeWithText("Delete mine").assertExists()
+        onNodeWithText("Keep both").performClick()
+        waitForIdle()
+        assertEquals(emptyMap(), camp.view.value.duplicates)
+        onNodeWithText("You have another version").assertDoesNotExist()
+    }
+
+    @Test
+    fun deleteMineAsksFirstThenDeletesYourVersionAndSettlesTheCampsSong() {
+        val tide = Song(SongRef("kjb-docs:/Music/Tide Line.mp3"), "Tide Line", "Kit Calloway", "Harbour Glass", null, 201_000, null, null, null, null, "Music/", null, null, 4_000_000, "audio/mpeg")
+        val asked = mutableListOf<Song>()
+        val answer = CompletableDeferred<Deleted?>()
+        val graph = { iphone: UiGraph ->
+            object : UiGraph by iphone {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+                override val deleteSongs: suspend (List<Song>) -> Deleted? = { songs -> asked += songs; answer.await() }
+            }
+        }
+        anotherVersion(graph) { camp ->
+            fun shows(text: String) = onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+            onNodeWithText("Delete mine").performClick()
+            assertTrue(mainUntil(10.seconds) { shows("Delete “Tide Line”?") }, "no question before the delete")
+            assertEquals(emptyList(), asked)
+            onNodeWithText("Delete from phone").performClick()
+            assertTrue(mainUntil(10.seconds) { asked.isNotEmpty() }, "nothing is deleted")
+            assertEquals(listOf(tide), asked)
+            assertEquals(setOf("h-tide"), camp.view.value.duplicates.keys, "settled before it is deleted")
+            answer.complete(Deleted(listOf(tide.ref), left = 0))
+            assertTrue(mainUntil(10.seconds) { camp.view.value.duplicates.isEmpty() }, "the Camp's song is not settled")
+            waitForIdle()
+            assertFalse(shows("You have another version"))
+        }
+    }
+
+    /** The iPhone in Wren's Camp, whose copy of Tide Line is saved, asked about its own version of the song. */
+    private fun anotherVersion(graph: (UiGraph) -> UiGraph = { it }, block: ComposeUiTest.(Camp) -> Unit) = runComposeUiTest {
         val scope = MainScope()
         // The host's copy, saved as the iPhone's song files save it.
         val files = object : CampFiles by offline.camp.files {
             override fun playable(hash: String) = SongRef("kjb-docs:/Camp/Tide Line.mp3")
         }
         val made = Camp(campLink(offline.huddle), files, scope, ticks = { 0 }, bootMs = { 0 })
-        val graph = object : UiGraph by offline {
+        val shown = graph(object : UiGraph by offline {
             override val camp = made
-        }
+        })
         try {
             made.putView(CampView(CampPhase.LISTENING, campId = "c-1", hostId = "f-wren", hostName = "Wren", duplicates = mapOf("h-tide" to SongRef("kjb-docs:/Music/Tide Line.mp3"))))
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY)), LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides shown, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY)), LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
                     LyrifyTheme { CampHost() }
                 }
             }
             waitForIdle()
             onNodeWithText("You have another version").assertExists()
-            onNodeWithText("Delete mine").assertExists()
-            onNodeWithText("Keep both").performClick()
-            waitForIdle()
-            assertEquals(emptyMap(), made.view.value.duplicates)
-            onNodeWithText("You have another version").assertDoesNotExist()
+            block(made)
         } finally {
             scope.cancel()
         }
