@@ -60,6 +60,7 @@ internal class KtorSockets(pingMs: Long = SocketTimes().pingMs) : SocketPort {
                         url(url)
                         headers.forEach { (name, value) -> header(name, value) }
                         header(HttpHeaders.SecWebSocketProtocol, subprotocol)
+                        header(HttpHeaders.AcceptLanguage, ANY_LANGUAGE)
                     }) {
                         upgraded.complete()
                         events.opened(link)

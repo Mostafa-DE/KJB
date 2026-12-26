@@ -114,7 +114,7 @@ fun sendOrder(friends: List<Friend>): List<Friend> {
 
 /**
  * Whether a song sent to [friend] goes without its file though one was to go ([sendsFile]: Send the song file too on, for
- * one song not too big): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
+ * one song not too big, of a format that goes): a friend on a KJB before 4.2 takes none (fx8, the trace's addendum), which Send to a friend says.
  */
 fun withoutFile(friend: Friend, sendsFile: Boolean): Boolean = sendsFile && friend.level < Messages.FILE_LEVEL
 
@@ -236,7 +236,7 @@ sealed interface CopyState {
     /** Asked, and their phone has not answered yet. */
     data object Asked : CopyState
 
-    /** Not on their phone either. */
+    /** Not on their phone either, or their copy can't go. */
     data object NotHere : CopyState
 
     /** Their Not now, with Song requests from friends on Ask me on their phone (fx13). */

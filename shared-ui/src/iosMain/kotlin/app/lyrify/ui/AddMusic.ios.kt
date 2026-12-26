@@ -82,6 +82,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSURL
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationOpenNotificationSettingsURLString
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIDocumentPickerDelegateProtocol
 import platform.UIKit.UIDocumentPickerViewController
@@ -123,8 +124,6 @@ internal fun AddMusicSheet(
     var listing by remember { mutableStateOf(false) }
     val shown by rememberUpdatedState(open || details)
     val seen by rememberUpdatedState(onSeen)
-    // Material's sheet keeps the first onDismiss it got for a drag, so [close] can't go by its own [adding].
-    val now by rememberUpdatedState(adding)
     val toasts = LocalToasts.current
     // An end that comes while the sheet slides away isn't read: its message tells it.
     var read by remember { mutableStateOf(false) }
@@ -159,7 +158,7 @@ internal fun AddMusicSheet(
         }
     }
     fun close(endRead: Boolean = read) {
-        if (now is Adding.Ended) if (endRead) seen() else unread++
+        if (adding is Adding.Ended) if (endRead) seen() else unread++
         details = false
         listing = false
         onDismiss()
@@ -352,8 +351,13 @@ private const val NAMES_SHOWN = 5
 /** Longer than a sheet takes to slide away. */
 private const val READ_MS = 500L
 
-/** KJB's own page in the phone's settings, which has the Music app's switch. */
-private fun openSettings() {
+/** KJB's notifications in the phone's settings; its own page there, which leads to them, when they can't be opened. */
+internal fun openNoticeSettings() {
+    UIApplication.sharedApplication.openURL(checkNotNull(NSURL.URLWithString(UIApplicationOpenNotificationSettingsURLString)), emptyMap<Any?, Any?>()) { opened -> if (!opened) openSettings() }
+}
+
+/** KJB's own page in the phone's settings, which has the Music app's switch and its notifications'. */
+internal fun openSettings() {
     UIApplication.sharedApplication.openURL(checkNotNull(NSURL.URLWithString(UIApplicationOpenSettingsURLString)), emptyMap<Any?, Any?>(), null)
 }
 

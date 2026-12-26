@@ -497,7 +497,7 @@ fun CoversTagsPage() {
                 open = null
                 scope.launch { tags.skip(waiting.album.id) }
             },
-            onDismiss = { if (state.applying == null) open = null },
+            onDismiss = { open = null },
         )
     }
     confirm?.let { pending ->

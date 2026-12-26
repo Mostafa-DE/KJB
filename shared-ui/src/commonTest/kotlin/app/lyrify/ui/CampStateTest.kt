@@ -151,6 +151,8 @@ class CampStateTest {
         val files = object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
 
+            override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = false
+
             override fun uploading(hash: String): Boolean = false
 
             override fun room(size: Long): Boolean = true
@@ -269,7 +271,39 @@ class CampStateTest {
     }
 
     @Test
-    fun aCampQueuesRowSaysWhoAddedItsSongYouAFriendByTheNameYouCallThemElseTheHostsNameAHeartOnlyBesideOneKnown() {
+    fun withNothingLoadedTheCampsSongSaysWhyItIsNotHereAndNothingWhileJoining() {
+        val file = SongFile("h-lantern", "mp3", "file-1", "huddle.example", 4_000_000, parts = 1, expiresAt = 9_999, key = "key", token = "token")
+        fun entry(stage: FileStage, from: String? = null) = mapOf("file-1" to IncomingFile("file-1", from, lantern, file, stage))
+        val sends = member(state = state().copy(autoSend = true))
+        val none = member(state = state().copy(autoSend = false))
+        fun why(view: CampView, incoming: Map<String, IncomingFile> = emptyMap(), streaming: Map<String, String> = emptyMap(), hash: String? = "h-lantern") = campNoSong(view, hash, incoming, streaming)
+        assertEquals(CampWait.DOWNLOAD, why(sends))
+        assertEquals(CampWait.NOT_SENDING, why(none))
+        for (view in listOf(sends, none)) {
+            val who = "sends: ${view.state?.autoSend}"
+            assertEquals(CampWait.DOWNLOAD, why(view, entry(FileStage.RECEIVING)), who)
+            assertEquals(CampWait.DOWNLOAD, why(view, streaming = mapOf("file-2" to "h-lantern")), who)
+            assertEquals(CampWait.FAILED, why(view, entry(FileStage.FAILED)), who)
+            assertEquals(CampWait.EXPIRED, why(view, entry(FileStage.EXPIRED)), who)
+            assertEquals(CampWait.NO_ROOM, why(view, entry(FileStage.NO_ROOM)), who)
+            // The state can be here before the server's clock is: joining still.
+            for (incoming in listOf(emptyMap(), entry(FileStage.RECEIVING), entry(FileStage.EXPIRED))) assertNull(why(view.copy(phase = CampPhase.JOINING), incoming), who)
+        }
+        assertEquals(CampWait.NOT_SENDING, why(none, entry(FileStage.EXPIRED, from = "f-rook")), "a friend's old card")
+        // A friend's card on the server till a tap on it brings nothing by itself, nor did it fail.
+        for (stage in listOf(FileStage.HELD, FileStage.OTHER_COPY)) {
+            assertEquals(CampWait.NOT_SENDING, why(none, entry(stage, from = "f-rook")), "$stage")
+            assertEquals(CampWait.DOWNLOAD, why(sends, entry(stage, from = "f-rook")), "$stage, the host's own to come")
+            assertNull(campGetting(none.copy(filling = true), lantern, "h-lantern", entry(stage, from = "f-rook"), emptyMap()), "$stage")
+        }
+        assertEquals(CampWait.NOT_HERE, why(host()))
+        assertEquals(CampWait.EXPIRED, why(host(), entry(FileStage.EXPIRED)))
+        assertNull(why(sends, hash = null), "no song left")
+        assertEquals(CampWait.NOT_SENDING, why(none, hash = null))
+    }
+
+    @Test
+    fun aCampQueuesRowSaysWhoAddedItsSongYouAFriendByTheNameYouCallThemElseTheNameTheyGoByAHeartOnlyBesideOneKnown() {
         val members = listOf(CampMember("Quill", CampMemberState.LISTENING, "s-quill"), CampMember("moss", CampMemberState.STEPPED_OUT, "s-moss"))
         val view = member(state = state(members = members))
         val you = me.copy(friends = me.friends + friend("quill", rename = "Quillon"))
@@ -277,7 +311,7 @@ class CampStateTest {
         assertEquals(CampQueueRow(bell, null, now = false, local = null, you = true, favourite = true), row("s-wren"))
         assertEquals(CampQueueRow(bell, "kit", now = false, local = null, favourite = true), row("s-kit"), "the host, your friend")
         assertEquals("Quillon", row("s-quill").by, "a friend you renamed")
-        assertEquals("moss", row("s-moss").by, "a member who is not your friend, by the host's name")
+        assertEquals("moss", row("s-moss").by, "a member who is not your friend, by the name they gave, or its stand-in")
         assertEquals(CampQueueRow(bell, null, now = false, local = null), row("s-gone"), "one who left and is not your friend")
         assertEquals(CampQueueRow(bell, null, now = false, local = null), row(null), "a 4.2 host's state")
         assertFalse(row("s-kit", favourite = false).favourite)

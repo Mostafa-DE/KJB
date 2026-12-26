@@ -88,6 +88,9 @@ internal class AvNodeGraph(
         /** The node sample its last play starts on; null while it does not play, and once the engine stopped since. */
         var start: Long? = null
 
+        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it, and [play] and [start] leave it stopped till that is scheduled anew. */
+        var ran = false
+
         /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
         var askedAt: Long? = null
 
@@ -137,6 +140,7 @@ internal class AvNodeGraph(
             ?.let { AVAudioFormat(standardFormatWithSampleRate = rate, channelLayout = it) } ?: stereo(rate)
         if (held.node.outputFormatForBus(0u) != format) engine.connect(held.node, held.mixer, format)
         held.source = source
+        held.ran = engine.running
         val generation = held.generation
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
@@ -149,9 +153,9 @@ internal class AvNodeGraph(
     }
 
     /**
-     * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
-     * asked to play but not playing, till another Play, a seek or another song tries again. A next song waits with it, as one
-     * to start after a song that does not play has no start.
+     * An engine that does not start, renders nothing or stopped since [slot]'s schedule plays nothing: SlotEngine then stays on
+     * the song at its place, asked to play but not playing, till iOS's notice of the stop, another Play, a seek or another
+     * song tries again. A next song waits with it, as one to start after a song that does not play has no start.
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]
@@ -161,7 +165,7 @@ internal class AvNodeGraph(
             val otherSource = other.source ?: return 0
             otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            if (!rendering()) return 0
+            if (!rendering(lost = held.ran)) return 0
             // Two IO buffers on, as a render may run meanwhile.
             (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
@@ -178,6 +182,7 @@ internal class AvNodeGraph(
         held.generation++
         held.start = null
         held.source = null
+        held.ran = false
         held.node.stop()
     }
 
@@ -215,7 +220,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun start(): Boolean = rendering()
+    override fun start(): Boolean = rendering(lost = slots.any { it.ran })
 
     override fun rest() = engine.pause()
 
@@ -261,15 +266,22 @@ internal class AvNodeGraph(
         stale = slots.map { it.clock }
     }
 
-    /** Whether the engine runs, started if it did not, and its clocks tell the time now. */
-    private fun rendering(): Boolean {
+    /**
+     * Whether the engine runs, started if it did not, and its clocks tell the time now. Stopped with a segment [lost] to that it
+     * stays so: the slot would count a song nobody hears, and iOS's notice of the stop, which plays on, find it running.
+     */
+    private fun rendering(lost: Boolean): Boolean {
         if (!engine.running) {
+            if (lost) return false
             val started = memScoped {
                 val error = alloc<ObjCObjectVar<NSError?>>()
                 engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
             }
             if (!started) return false
-            slots.forEach { it.start = null }
+            slots.forEach {
+                it.start = null
+                it.ran = it.source != null
+            }
             // A node tells its time from the render after it was first asked on.
             slots.forEach { it.node.lastRenderTime }
             stale = slots.map { it.clock }
@@ -297,7 +309,7 @@ internal class AvNodeGraph(
         /** Both MPEG layer 3 frame sizes, 1152 and 576 samples, are multiples of it. */
         const val MPEG_FRAMES = 576L
 
-        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. */
+        /** What the time pitch unit reads ahead, in [MIX_RATE] samples of the song: this, and this much more at its rate. SlotFollowTest has copies. */
         const val LOOK_AHEAD = 2_048
         const val LOOK_AHEAD_AT_RATE = 1_536
     }

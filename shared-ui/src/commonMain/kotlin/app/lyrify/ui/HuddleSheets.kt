@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import app.lyrify.cut.CutFormats
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CardKind
@@ -90,6 +91,7 @@ import app.lyrify.sharedui.camp_not_joined
 import app.lyrify.sharedui.camp_queue
 import app.lyrify.sharedui.camp_start_with
 import app.lyrify.sharedui.huddle_copy_asked
+import app.lyrify.sharedui.huddle_file_gone
 import app.lyrify.sharedui.huddle_file_no_thanks
 import app.lyrify.sharedui.huddle_file_not_sent
 import app.lyrify.sharedui.huddle_file_note
@@ -213,8 +215,11 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
         return
     }
     if (songs.isEmpty()) {
-        // Nothing to send: the songs left the library meanwhile, or the playlist is empty.
-        LaunchedEffect(Unit) { onDismiss() }
+        // Nothing to send: the songs left the library meanwhile.
+        LaunchedEffect(Unit) {
+            if (kind == CardKind.SONG) lifecycle.launch { toasts.say(Res.string.huddle_file_gone) }
+            onDismiss()
+        }
         return
     }
     var note by rememberSaveable { mutableStateOf("") }
@@ -256,10 +261,10 @@ fun SendToFriendSheet(songs: List<Song>, kind: CardKind, name: String?, to: Stri
         }
         LyrifyField(note, { note = it.take(Messages.NOTE_MAX) }, Modifier.fillMaxWidth(), label = stringResource(Res.string.huddle_note))
         // A song's own file, to friends whose KJB takes one (spec 3.1); one before 4.2 gets the card alone, and says so
-        // (fx8), the switch shown or not.
-        val fileable = kind == CardKind.SONG && songs.size == 1 && friends.any { it.level >= Messages.FILE_LEVEL }
+        // (fx8), the switch shown or not. A format no KJB takes ([CutFormats]) goes as its card, with no word of a file.
+        val fileable = kind == CardKind.SONG && songs.size == 1 && CutFormats.reads(first.path) && friends.any { it.level >= Messages.FILE_LEVEL }
         val tooBig = first.sizeBytes > Messages.FILE_MAX_BYTES
-        val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile
+        val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && CutFormats.reads(first.path) && settings.huddle.sendFile
         val withFile = fileable && sendsFile
         if (fileable) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -772,13 +777,16 @@ fun HuddleSheetsHost(sheet: HuddleSheet?, ledger: State<LedgerState>, onPlayer: 
             val library by graph.library.collectAsStateWithLifecycle()
             val read = (library as? LibraryState.Ready)?.library
             val picked = sheet.song
+            val song = picked?.let { read?.song(it) }
             when {
-                picked == null -> SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
-                // Picked while the library is read: Send to waits for it.
-                read == null -> Unit
-                // Gone from the library meanwhile: pick again.
-                else -> read.song(picked)?.let { SendToFriendSheet(listOf(it), CardKind.SONG, null, to = sheet.friend, onDismiss = close) }
-                    ?: SongPickerScreen(ledger.value, onDismiss = close) { onSheet(sheet.copy(song = it.path)) }
+                // A library still being read shows the picker, one that can't be read says so there; the picked song is back with it.
+                picked == null || read == null -> SongPickerScreen(ledger.value, onDismiss = close, toSend = true) { onSheet(sheet.copy(song = it.path)) }
+                song != null -> SendToFriendSheet(listOf(song), CardKind.SONG, null, to = sheet.friend, onDismiss = close)
+                // Not in the library (any more): said, and pick again.
+                else -> LaunchedEffect(picked) {
+                    scope.launch { toasts.say(Res.string.huddle_file_gone) }
+                    onSheet(sheet.copy(song = null))
+                }
             }
         }
         is HuddleSheet.Rename -> {

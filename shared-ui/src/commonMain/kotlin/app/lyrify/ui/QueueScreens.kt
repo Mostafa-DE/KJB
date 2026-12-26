@@ -306,8 +306,6 @@ fun OneQueuePage(id: String) {
     val camp = rememberCamp()
     val view = rememberCampView()
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(queue?.items, reorder)
     var dialog by remember { mutableStateOf<QueueDialog?>(null) }
     // Save as playlist saves the songs the page showed as it opened, though the Camp moves on or ends meanwhile.
     var saving by remember { mutableStateOf<Queue?>(null) }
@@ -315,6 +313,8 @@ fun OneQueuePage(id: String) {
     // Opened at the song here (openQueuePage): the list starts on the row before it when the queue is known at once,
     // and goes there once the queue is read otherwise. Only the first time: a turn of the phone keeps where it was.
     val list = rememberLazyListState(remember { queue?.let { queuePageOpening(it, ui) } ?: 0 })
+    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }, pinned = "buttons") }
+    SettleReorder(queue?.items, reorder)
     var opened by rememberSaveable { mutableStateOf(false) }
     var buttonsHeight by remember { mutableIntStateOf(0) }
     LaunchedEffect(list, queue != null) {
@@ -617,8 +617,6 @@ fun QueueSheet(onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     var saving by remember { mutableStateOf(false) }
     val names = rememberNames()
-    val reorder = remember { Reorder() }
-    SettleReorder(book.current?.items, reorder)
     val doubleTaps = rememberDoubleTaps()
     // Its songs' "⋯" (the song sheet), over the player.
     val sheets = rememberSongSheets()
@@ -637,6 +635,9 @@ fun QueueSheet(onClose: () -> Unit) {
         val labels = queueLabels(book)
         // The sheet opens with the song playing in view, under the head.
         val list = rememberLazyListState(firstShown(queue.index, head = 1))
+        // Another queue come to play has no song held: its own songs show, and the list stands.
+        val reorder = remember(list, queue.id) { Reorder(list::keepPlace, { list.layoutInfo }) }
+        SettleReorder(queue.items, reorder)
         LazyColumn(Modifier.weight(1f), state = list, contentPadding = PaddingValues(bottom = toastRoom())) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 20.dp, end = 12.dp)) {

@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { createServer } from "node:http"
 import { type AddressInfo, connect } from "node:net"
 import { setTimeout as sleep } from "node:timers/promises"
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 import WebSocket from "ws"
 import { storageKey } from "@/db"
 import { ApiError, enforceRate } from "@/lib/api"
@@ -94,10 +94,10 @@ function phone({ ip = randomIp(), path = "/ws", protocol = "kjb.huddle.v1", orig
 
 type Phone = ReturnType<typeof phone>
 
-/** Says hello for `boxes`, and gives back `ready` and the frames of the replay, up to `synced`. */
-async function hello(to: Phone, boxes: Array<string | { mailbox: string; after?: string }>) {
+/** Says hello for `boxes` (with `acks`, when given), and gives back `ready` and the frames of the replay, up to `synced`. */
+async function hello(to: Phone, boxes: Array<string | { mailbox: string; after?: string }>, acks?: unknown) {
   await to.opened
-  to.send({ t: "hello", v: 1, app: "test", boxes: boxes.map((box) => (typeof box === "string" ? { mailbox: box } : box)) })
+  to.send({ t: "hello", v: 1, app: "test", boxes: boxes.map((box) => (typeof box === "string" ? { mailbox: box } : box)), acks })
   const ready = await to.next()
   const replay = []
   for (let frame = await to.next(); frame.t !== "synced"; frame = await to.next()) replay.push(frame)
@@ -296,6 +296,15 @@ describe("hello", () => {
 })
 
 describe("news on a socket", () => {
+  // No ping comes soon after a push, so no pong lets a play go during a test: only what the test does.
+  const afterPush = LIMITS.socketPushPingMs
+  beforeEach(() => {
+    LIMITS.socketPushPingMs = 60_000
+  })
+  afterEach(() => {
+    LIMITS.socketPushPingMs = afterPush
+  })
+
   it("pushes a message the moment it lands, and then only newer ones", async () => {
     const mailbox = randomId()
     const to = phone()
@@ -314,7 +323,7 @@ describe("news on a socket", () => {
     expect(next.messages?.map((message) => message.id)).toEqual([newer.id])
   })
 
-  it("hands a play to one reader only: of two sockets on the mailbox, and before an inbox read", async () => {
+  it("hands a play to every reader of its mailbox while the server keeps it: both of its sockets and an inbox read", async () => {
     const mailbox = randomId()
     const one = phone()
     const two = phone()
@@ -322,15 +331,76 @@ describe("news on a socket", () => {
     await hello(two, [mailbox])
 
     const play = await send(mailbox, "play")
-    await sleep(500)
+    const pushed = [await one.next(), await two.next()]
     const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
-    const handed = [...one.frames, ...two.frames].flatMap((frame) => frame.messages ?? []).map((message) => message.id)
+    const handed = [...pushed, ...one.frames, ...two.frames].flatMap((frame) => frame.messages ?? []).map((message) => message.id)
     one.socket.close()
     two.socket.close()
 
-    expect(handed).toEqual([play.id])
-    expect(read.body.mailboxes[0].messages).toEqual([])
+    expect(handed).toEqual([play.id, play.id])
+    expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([play.id])
   })
+
+  it("keeps the plays pushed to a phone that never acks them (KJB 4.6.0) until its read or hello after covers them (or its pong, below), pushing each once", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const first = await send(mailbox, "play")
+    const pushedFirst = await to.next()
+    const kept = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    to.send({ t: "read", mailbox, after: first.id })
+    const readAnswer = await to.next()
+    const afterRead = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    const second = await send(mailbox, "play")
+    const pushedSecond = await to.next()
+    to.socket.close()
+    await to.closed
+    const again = phone()
+    const { replay } = await hello(again, [{ mailbox, after: second.id }])
+    const afterHello = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    again.socket.close()
+
+    const ids = (messages: Message[] = []) => messages.map((message) => message.id)
+    expect(ids(pushedFirst.messages)).toEqual([first.id])
+    expect(ids(kept.body.mailboxes[0].messages)).toEqual([first.id])
+    expect(ids(readAnswer.messages)).toEqual([])
+    expect(ids(afterRead.body.mailboxes[0].messages)).toEqual([])
+    expect(ids(pushedSecond.messages)).toEqual([second.id])
+    expect(replay.flatMap((frame) => ids(frame.messages))).toEqual([])
+    expect(ids(afterHello.body.mailboxes[0].messages)).toEqual([])
+  }, 10_000)
+
+  it("hands a play again after a reconnect when the socket it was pushed into no longer reached the phone", async () => {
+    // D12: a dead network, the server pushing into the old socket until its ping fails.
+    const mailbox = randomId()
+    const left = phone()
+    await hello(left, [mailbox])
+    left.socket.pause()
+    const play = await send(mailbox, "play")
+    await sleep(300)
+
+    const moved = phone()
+    const { replay } = await hello(moved, [mailbox])
+    left.socket.terminate()
+    moved.socket.close()
+
+    expect(replay.flatMap((frame) => frame.messages ?? []).map((message) => message.id)).toEqual([play.id])
+  }, 10_000)
+
+  it("hands a play again to the next read after the phone's cursor when the phone closed its socket as it was pushed", async () => {
+    // D12: the phone lets a lingering socket go and sends its close; what crossed the close never reached it.
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const play = await send(mailbox, "play")
+    await to.next()
+    to.socket.close(1000)
+    await to.closed
+
+    const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
+
+    expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([play.id])
+  }, 10_000)
 
   it("resumes after a reconnect from the phone's cursors, missing nothing and repeating nothing", async () => {
     const mailbox = randomId()
@@ -388,6 +458,200 @@ describe("news on a socket", () => {
     expect(replay.at(-1)).toEqual({ t: "wake", mailboxes: [friend] })
     expect(frames.flatMap((frame) => frame.messages ?? []).map((message) => message.id)).toEqual([now.id])
   })
+})
+
+describe("plays a phone has", () => {
+  // Pings every 150 ms, so a phone's pong comes soon after each push.
+  const every = LIMITS.socketPingMs
+  const afterPush = LIMITS.socketPushPingMs
+  beforeEach(() => {
+    LIMITS.socketPingMs = 150
+    LIMITS.socketPushPingMs = 50
+  })
+  afterEach(() => {
+    LIMITS.socketPingMs = every
+    LIMITS.socketPushPingMs = afterPush
+  })
+
+  /** The ids an inbox read without `after` finds in `mailbox`: what the server still keeps. */
+  async function kept(mailbox: string) {
+    return (await call(handleInbox, { mailboxes: [{ mailbox }] })).body.mailboxes[0].messages.map((message: Message) => message.id)
+  }
+
+  /** [kept] once it is empty, or as it is after 3 s: the server answers nothing when a pong's delete is done. */
+  async function keptAfterPong(mailbox: string) {
+    for (const until = Date.now() + 3_000; ; await sleep(10)) {
+      const left = await kept(mailbox)
+      if (left.length === 0 || Date.now() > until) return left
+    }
+  }
+
+  /** [kept] once another phone's play went from its push to its pong's delete: one begun wrongly before this had that long. */
+  async function stillKept(mailbox: string) {
+    const other = randomId()
+    const to = phone()
+    await hello(to, [other])
+    await send(other, "play")
+    await to.next()
+    expect(await keptAfterPong(other)).toEqual([])
+    to.socket.close()
+    return kept(mailbox)
+  }
+
+  it("takes a hello with acks as a server before D12 did, so a phone that sends it works with either", async () => {
+    const to = phone()
+    const { ready } = await hello(to, [randomId()], ["plays"])
+    to.socket.close()
+
+    expect(ready.t).toBe("ready")
+  })
+
+  it("lets a play pushed to a phone that does not ack plays (KJB 4.6.0) go at its pong to a ping after the push", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    await send(mailbox, "play")
+    await to.next()
+    const left = await keptAfterPong(mailbox)
+    to.socket.close()
+
+    expect(left).toEqual([])
+  }, 10_000)
+
+  it("keeps a play pushed to a phone that acks plays through its pongs, until its ack", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    let pings = 0
+    to.socket.on("ping", () => pings++)
+    await hello(to, [mailbox], ["plays"])
+    const play = await send(mailbox, "play")
+    await to.next()
+    // The second from here on was sent after the push, and its pong is read before the clock is asked.
+    for (const seen = pings; pings < seen + 2; ) await sleep(10)
+    to.send({ t: "clock", r: 0 })
+    await to.next()
+    const ponged = await stillKept(mailbox)
+    to.send({ t: "ack", r: 1, acks: [{ mailbox, upTo: play.id }] })
+    await to.next()
+    const acked = await kept(mailbox)
+    to.socket.close()
+
+    expect(ponged).toEqual([play.id])
+    expect(acked).toEqual([])
+  }, 10_000)
+
+  it("keeps a play a phone that acks plays has only read, through its read's and its next hello's after, until its ack", async () => {
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox], ["plays"])
+    const play = await send(mailbox, "play")
+    await to.next()
+    // A msgs with more asks the next page at once, after what came: the app may die before Huddle keeps it.
+    to.send({ t: "read", mailbox, after: play.id })
+    await to.next()
+    const read = await kept(mailbox)
+    to.socket.close()
+    await to.closed
+    const again = phone()
+    await hello(again, [{ mailbox, after: play.id }], ["plays"])
+    const reconnected = await kept(mailbox)
+    again.socket.close()
+
+    expect(read).toEqual([play.id])
+    expect(reconnected).toEqual([play.id])
+  }, 10_000)
+
+  it("lets a play pushed after the last ping to a phone that does not ack plays go at its pong to a ping soon after the push, and keeps it without one", async () => {
+    // No regular ping comes during the test: only the one after the push.
+    LIMITS.socketPingMs = 60_000
+    const answering = randomId()
+    const to = phone()
+    await hello(to, [answering])
+    await send(answering, "play")
+    await to.next()
+    const silentBox = randomId()
+    const silent = phone({ autoPong: false })
+    const pinged = once(silent.socket, "ping")
+    await hello(silent, [silentBox])
+    const unanswered = await send(silentBox, "play")
+    await silent.next()
+    await pinged
+    const left = { answering: await keptAfterPong(answering), silent: await kept(silentBox) }
+    to.socket.close()
+    silent.socket.terminate()
+
+    expect(left).toEqual({ answering: [], silent: [unanswered.id] })
+  }, 10_000)
+
+  it("keeps a play pushed while a ping was out through that ping's pong, until the pong to a ping after the push", async () => {
+    LIMITS.socketPingMs = 300
+    LIMITS.socketPushPingMs = 100
+    const mailbox = randomId()
+    const to = phone({ autoPong: false })
+    let pings = 0
+    to.socket.on("ping", () => pings++)
+    await hello(to, [mailbox])
+    while (pings < 1) await sleep(10)
+    // Pings and frames come in order: those seen as the play comes, one or more, were sent before it.
+    let before = 0
+    to.socket.once("message", () => (before = pings))
+    const play = await send(mailbox, "play")
+    await to.next()
+    for (let pong = 0; pong < before; pong++) to.socket.pong()
+    to.send({ t: "clock", r: 1 })
+    await to.next()
+    const inFlight = await stillKept(mailbox)
+    while (pings === before) await sleep(10)
+    to.socket.pong()
+    const after = await keptAfterPong(mailbox)
+    to.socket.terminate()
+
+    expect(inFlight).toEqual([play.id])
+    expect(after).toEqual([])
+  }, 10_000)
+
+  it("takes acks missing, empty, of other kinds or not a list of words as a phone that does not ack plays, and stays open", async () => {
+    const seen = []
+    for (const acks of [undefined, [], ["cards"], "plays", [1], { plays: true }]) {
+      const mailbox = randomId()
+      const to = phone()
+      await hello(to, [mailbox], acks)
+      await send(mailbox, "play")
+      await to.next()
+      seen.push({ acks, left: await keptAfterPong(mailbox), open: to.socket.readyState })
+      to.socket.close()
+    }
+
+    expect(seen.map(({ left, open }) => ({ left, open }))).toEqual(seen.map(() => ({ left: [], open: WebSocket.OPEN })))
+  }, 20_000)
+
+  it("keeps a play pushed as the phone closed, or into a socket it no longer reads, whether it acks plays or not", async () => {
+    const left = []
+    const pushed = []
+    for (const acks of [undefined, ["plays"]]) {
+      const closing = randomId()
+      // A phone that sent its close answers no ping (OkHttp's, HuddleSocketTest).
+      const leaving = phone({ autoPong: false })
+      await hello(leaving, [closing], acks)
+      const asItClosed = await send(closing, "play")
+      await leaving.next()
+      leaving.socket.close(1000)
+      await leaving.closed
+      const dead = randomId()
+      const gone = phone()
+      await hello(gone, [dead], acks)
+      gone.socket.pause()
+      const intoDead = await send(dead, "play")
+      left.push({ acks, dead: await stillKept(dead), closing: await kept(closing) })
+      pushed.push({ acks, dead: [intoDead.id], closing: [asItClosed.id] })
+      // It was pushed: what the phone reads now was on its way all along.
+      gone.socket.resume()
+      expect((await gone.next()).messages?.map((message) => message.id)).toEqual([intoDead.id])
+      gone.socket.terminate()
+    }
+
+    expect(left).toEqual(pushed)
+  }, 20_000)
 })
 
 describe("frames", () => {
@@ -458,6 +722,26 @@ describe("frames", () => {
     expect(acked).toEqual({ t: "acked", r: 4, deleted: 1 })
     expect(read.body.mailboxes[0].messages.map((message: Message) => message.id)).toEqual([now.id, camp.id])
   })
+
+  it("answers an ack of a mailbox of plays and stays open, whether the plays went at the push or wait for it", async () => {
+    // A KJB after 4.6.0 acks the plays it read; a server that let them go as it pushed them deletes none and answers all the same.
+    const mailbox = randomId()
+    const to = phone()
+    await hello(to, [mailbox])
+    const play = await send(mailbox, "play")
+    await to.next()
+
+    to.send({ t: "ack", r: 3, acks: [{ mailbox, upTo: play.id }] })
+    const acked = await to.next()
+    const read = await call(handleInbox, { mailboxes: [{ mailbox }] })
+    await sleep(100)
+    const open = to.socket.readyState
+    to.socket.close()
+
+    expect(acked).toMatchObject({ t: "acked", r: 3 })
+    expect(open).toBe(WebSocket.OPEN)
+    expect(read.body.mailboxes[0].messages).toEqual([])
+  }, 10_000)
 
   it("answers clock with the server's clock in ms with a fraction, 120 per 10 minutes, never counted on the address's API calls", async () => {
     const ip = randomIp()

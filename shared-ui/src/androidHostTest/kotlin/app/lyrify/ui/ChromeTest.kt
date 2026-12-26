@@ -11,11 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasContentDescription
@@ -23,6 +26,9 @@ import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
@@ -70,6 +76,8 @@ import app.lyrify.stats.NoInteractions
 import app.lyrify.stats.NoPlays
 import java.io.File
 import java.lang.reflect.Proxy
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -164,6 +172,277 @@ class ChromeTest {
         toasts.current?.dismiss()
         runCurrent()
         assertNull(toasts.current)
+    }
+
+    // Toasts: one that holds its place, as an iPhone's refused Play
+
+    private val refusal = Toast("Can't play now.", holds = true)
+
+    @Test
+    fun `a message that comes while one holds its place waits and is shown once that one has gone`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val refused = async { toasts.show(refusal) }
+            runCurrent()
+            val next = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(refused.isActive && next.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertFalse(refused.await())
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, next.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `of the messages that wait the newest is shown and the others' callers go as if replaced on screen`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val plain = async { toasts.show("Shuffle on") }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        runCurrent()
+        assertFalse(plain.isActive)
+        advanceTimeBy(10_000)
+        val newest = async { toasts.show("Lyrics saved") }
+        runCurrent()
+        // Never on screen: what its Undo needs stays a message's whole time from here.
+        advanceTimeBy(5_999)
+        assertTrue(undo.isActive)
+        advanceTimeBy(2)
+        assertFalse(undo.isActive)
+        assertFalse(undo.await())
+        toasts.current?.dismiss()
+        runCurrent()
+        assertEquals("Lyrics saved", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newest.await())
+    }
+
+    @Test
+    fun `a waited message's Undo has its whole time from when it is shown`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val undo = async { toasts.show(Toast("Synced lyrics saved", action = "Undo")) }
+        advanceTimeBy(6_000)
+        toasts.current?.dismiss()
+        advanceTimeBy(1_000)
+        val newer = async { toasts.show("Shuffle on") }
+        advanceTimeBy(4_900)
+        assertTrue(undo.isActive)
+        advanceTimeBy(200)
+        assertFalse(undo.isActive)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+    }
+
+    @Test
+    fun `a second refusal takes the first one's place and what waits still waits`() = runTest {
+        val toasts = ToastState()
+        val first = async { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show("Your last queue is in Recent") }
+        runCurrent()
+        val second = async { toasts.show(refusal) }
+        runCurrent()
+        assertFalse(first.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertFalse(second.isActive)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(waits.await())
+    }
+
+    @Test
+    fun `a message already up gives way to one that holds its place and comes back once with its action`() = runTest {
+        for (tapped in listOf(false, true)) {
+            val toasts = ToastState()
+            val up = async { toasts.show(Toast("Your Camp is on", action = "Undo")) }
+            runCurrent()
+            launch { toasts.show(refusal) }
+            advanceTimeBy(60_000)
+            assertEquals(refusal, toasts.current?.toast)
+            assertTrue(up.isActive)
+            toasts.current?.dismiss()
+            runCurrent()
+            assertEquals("Your Camp is on", toasts.current?.toast?.text)
+            toasts.current?.dismiss(acted = tapped)
+            assertEquals(tapped, up.await())
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message put behind one that holds its place makes way for a newer one`() = runTest {
+        val toasts = ToastState()
+        val up = async { toasts.show("Your last queue is in Recent") }
+        runCurrent()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        assertTrue(up.isActive)
+        val newer = async { toasts.show("Your Camp is on") }
+        runCurrent()
+        assertFalse(up.isActive)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        runCurrent()
+        assertEquals("Your Camp is on", toasts.current?.toast?.text)
+        toasts.current?.dismiss()
+        assertFalse(newer.await())
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `a waiting message whose caller went away is never shown and the screen's end lets one go`() = runTest {
+        val toasts = ToastState()
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val gone = async { toasts.show("Tone deleted") }
+        runCurrent()
+        gone.cancel()
+        runCurrent()
+        toasts.current?.dismiss()
+        runCurrent()
+        assertNull(toasts.current)
+
+        launch { toasts.show(refusal) }
+        runCurrent()
+        val waits = async { toasts.show(Toast("Saved", action = "Undo")) }
+        runCurrent()
+        toasts.end()
+        assertEquals(false, withTimeoutOrNull(1_000) { waits.await() })
+        assertNull(toasts.current)
+    }
+
+    /** On the main thread a caller goes on within the call that ends its message, so before [ToastState.end] has let the next go. */
+    @Test
+    fun `the screen's end lets the message on it and the waiting one go where callers go on at once`() {
+        val toasts = ToastState()
+        val callers = CoroutineScope(Dispatchers.Unconfined)
+        val refused = callers.async { toasts.show(refusal) }
+        val waits = callers.async { toasts.show("Your Camp is on") }
+        assertEquals(refusal, toasts.current?.toast)
+
+        toasts.end()
+
+        assertFalse(refused.isActive)
+        assertFalse(waits.isActive)
+        assertNull(toasts.current)
+    }
+
+    /** What a [ToastSlot] shows of [toasts], its clock moved by the test alone; the scope for their callers. */
+    private fun slot(toasts: ToastState): CoroutineScope {
+        lateinit var callers: CoroutineScope
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            callers = rememberCoroutineScope()
+            LyrifyTheme { Box { ToastSlot(state = toasts) } }
+        }
+        compose.waitForIdle()
+        return callers
+    }
+
+    @Test
+    fun `a message whose time ends as it fades behind a refusal comes back for its whole time, as one put behind sooner`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (shownFor in listOf(2_000L, 2_950L)) {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(shownFor)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(500)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.mainClock.advanceTimeBy(3_000)
+            assertEquals("back after $shownFor ms", "Your last queue is in Recent", toasts.current?.toast?.text)
+            compose.onNodeWithText("Your last queue is in Recent").assertExists()
+            compose.mainClock.advanceTimeBy(2_400)
+            assertTrue("its whole time after $shownFor ms", hint.isActive)
+            compose.mainClock.advanceTimeBy(600)
+            assertFalse("once after $shownFor ms", hint.isActive)
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message whose refusal goes while it still fades has its whole time again and then goes`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        val hint = callers.async { toasts.show("Your last queue is in Recent") }
+        compose.mainClock.advanceTimeBy(2_950)
+        callers.launch { toasts.show(refusal) }
+        // Past the hint's first time, within its fade.
+        compose.mainClock.advanceTimeBy(112)
+        assertEquals(refusal, toasts.current?.toast)
+        toasts.current?.dismiss()
+        compose.mainClock.advanceTimeBy(2_800)
+        assertTrue(hint.isActive)
+        compose.mainClock.advanceTimeBy(500)
+        assertFalse(hint.isActive)
+        assertNull(toasts.current)
+    }
+
+    @Test
+    fun `a message sent away as it fades behind a refusal still comes back, and its action tapped there acts`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        for (action in listOf(SemanticsActions.Dismiss, SemanticsActions.OnClick)) {
+            val up = callers.async { toasts.show(Toast("Song moved to trash", action = "Undo")) }
+            compose.mainClock.advanceTimeBy(1_000)
+            callers.launch { toasts.show(refusal) }
+            compose.mainClock.advanceTimeBy(48)
+            assertEquals(refusal, toasts.current?.toast)
+            compose.onNodeWithText(if (action == SemanticsActions.OnClick) "Undo" else "Song moved to trash").performSemanticsAction(action)
+            compose.mainClock.advanceTimeBy(3_500)
+            if (action == SemanticsActions.OnClick) {
+                assertTrue(up.getCompleted())
+            } else {
+                assertEquals("Song moved to trash", toasts.current?.toast?.text)
+                toasts.current?.dismiss()
+                compose.mainClock.advanceTimeBy(500)
+                assertFalse(up.getCompleted())
+            }
+            assertNull(toasts.current)
+        }
+    }
+
+    @Test
+    fun `a message swiped away as it fades behind a refusal comes back too`() {
+        val toasts = ToastState()
+        val callers = slot(toasts)
+        fun swiped(): Deferred<Boolean> {
+            val hint = callers.async { toasts.show("Your last queue is in Recent") }
+            compose.mainClock.advanceTimeBy(1_000)
+            compose.onNodeWithText("Your last queue is in Recent").performTouchInput { swipeRight() }
+            return hint
+        }
+        // With no refusal: how long it slides once the finger is up, till it is gone.
+        val alone = swiped()
+        var slides = 0L
+        while (alone.isActive && slides < 1_000) {
+            compose.mainClock.advanceTimeByFrame()
+            slides += 16
+        }
+        assertTrue("it slides $slides ms", slides in 64..<1_000)
+        assertNull(toasts.current)
+        compose.mainClock.advanceTimeBy(500)
+
+        swiped()
+        compose.mainClock.advanceTimeBy(slides - 48)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
+        callers.launch { toasts.show(refusal) }
+        // Its slide ends within its fade.
+        compose.mainClock.advanceTimeBy(500)
+        assertEquals(refusal, toasts.current?.toast)
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("Your last queue is in Recent", toasts.current?.toast?.text)
     }
 
     // Toasts: a compact pill just above the Now bar or the dock (phone test 2026-11-11)
@@ -284,14 +563,30 @@ class ChromeTest {
     @Test
     fun `the newest slot on screen shows the message, and the one under it takes over when it leaves`() {
         val toasts = ToastState()
-        val shell = Any()
-        val sheet = Any()
+        val shell = mutableStateOf(LayerPlace.TOP)
+        val recap = mutableStateOf(LayerPlace.TOP)
         toasts.register(shell)
         assertTrue(toasts.showsIn(shell))
-        toasts.register(sheet)
+        toasts.register(recap)
         assertFalse(toasts.showsIn(shell))
+        assertTrue(toasts.showsIn(recap))
+        // The player under it, brought back by Android, comes last.
+        val player = mutableStateOf(LayerPlace.COVERED)
+        toasts.register(player)
+        assertEquals("a view covers the newest", listOf(false, true, false), listOf(shell, recap, player).map(toasts::showsIn))
+        val sheet = mutableStateOf(LayerPlace.WINDOW)
+        toasts.register(sheet)
         assertTrue(toasts.showsIn(sheet))
+        val view = mutableStateOf(LayerPlace.TOP)
+        toasts.register(view)
+        assertEquals("a view opens under the sheet", listOf(false, false, false, true, false), listOf(shell, recap, player, sheet, view).map(toasts::showsIn))
+        toasts.unregister(view)
         toasts.unregister(sheet)
+        assertTrue(toasts.showsIn(recap))
+        toasts.unregister(recap)
+        player.value = LayerPlace.TOP
+        assertTrue("the view over the player closed", toasts.showsIn(player))
+        toasts.unregister(player)
         assertTrue(toasts.showsIn(shell))
         toasts.unregister(shell)
         assertFalse(toasts.showsIn(shell))
@@ -512,6 +807,21 @@ class ChromeTest {
         val start = File("src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().substringAfter("fun MainViewController(): UIViewController {")
         assertTrue(start, start.indexOf("uiGraph = IosUiGraph") in 0..<start.indexOf("kjbViewController {"))
         assertFalse(start, "LocalUiGraph provides" in start)
+    }
+
+    @Test
+    fun `the iPhone's Settings ask whether notifications were refused, and Turn on opens KJB's notifications in the phone's settings`() {
+        // iOS's own answer and the way out of KJB end a test binary, so this wiring is read here.
+        val ui = File("src/iosMain/kotlin/app/lyrify/ui")
+        assertTrue("is Page.Settings -> { { IosSettingsScreen(it, page.section) } }" in File(ui, "MainViewController.kt").readText())
+        val settings = File(ui, "IosTools.kt").readText().substringAfter("internal fun IosSettingsScreen(").substringBefore("\n}\n")
+        assertTrue(settings, "onTurnOn: () -> Unit = ::openNoticeSettings)" in settings)
+        assertTrue(settings, "graph.noticesRefused()" in settings && "noticesUndecided" !in settings)
+        val graph = File(ui, "UiGraph.ios.kt").readText()
+        assertTrue("override suspend fun noticesRefused(): Boolean = refused(noticesStatus())" in graph)
+        assertTrue("noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine {" in graph)
+        val opens = File(ui, "AddMusic.ios.kt").readText().substringAfter("internal fun openNoticeSettings() {").substringBefore("\n}\n")
+        assertTrue(opens, "UIApplicationOpenNotificationSettingsURLString" in opens && "{ opened -> if (!opened) openSettings() }" in opens)
     }
 
     @Test
@@ -760,6 +1070,7 @@ class ChromeTest {
         override val unmetered = MutableStateFlow(false)
         override fun huddleInFront(): Job = Job()
         override suspend fun noticesUndecided(): Boolean = false
+        override suspend fun noticesRefused(): Boolean = false
 
         @Composable
         override fun rememberNoticeAsk(): () -> Unit = error("ChromeTest asks to notify of nothing")

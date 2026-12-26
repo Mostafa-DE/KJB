@@ -12,7 +12,7 @@ import app.lyrify.library.SongRef
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
-/** The Camp's sheets on the iPhone (U2g); its song files keep nothing yet. */
+/** The Camp's sheets on the iPhone (U2g). */
 @OptIn(ExperimentalTestApi::class)
 class CampSheetsIosTest {
     @Test

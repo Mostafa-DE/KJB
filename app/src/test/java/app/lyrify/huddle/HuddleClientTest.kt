@@ -331,6 +331,7 @@ class HuddleClientTest {
         val second = (opened[1].json()["mailboxes"] as JsonArray).single() as JsonObject
         assertEquals(box, second.string("mailbox"))
         assertEquals("x", second.string("after"))
+        assertEquals("each page says this phone acks plays, so no after lets one go before it is kept (D12)", listOf(JsonArray(listOf(JsonPrimitive("plays")))).let { it + it }, opened.map { it.json()["acks"] })
     }
 
     @Test
@@ -347,7 +348,7 @@ class HuddleClientTest {
     }
 
     @Test
-    fun `a later inbox page that gets no answer keeps the pages read, as the server already let their plays go`() = runTest {
+    fun `a later inbox page that gets no answer keeps the pages read`() = runTest {
         val huddle = client(
             Answer(200, """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[{"id":"3","kind":"play","data":"YQ","sentAt":1}],"more":true}]}"""),
             Answer(0, fails = true),
@@ -524,6 +525,36 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `a part's PUT and its GET go under KJB's own User-Agent, as every call does`() = runTest {
+        val huddle = client(Answer(200), Answer(206, "abc"))
+        val link = "https://songs-1a2b.storage.example/f/${"F".repeat(22)}/0000?X-Amz-Signature=abc"
+        huddle.put(link, byteArrayOf(1, 2, 3))
+        huddle.get(link, 0, 2)
+        assertEquals(listOf("KJB/test", "KJB/test"), opened.map { it.headers["User-Agent"] })
+        assertEquals("bytes=0-2", opened[1].headers["Range"])
+    }
+
+    @Test
+    fun `a part's PUT and its GET over the app's own connection name KJB alone, no phone and none of its languages`() = runBlocking {
+        MockWebServer().use { server ->
+            server.start()
+            server.enqueue(MockResponse.Builder().code(200).build())
+            server.enqueue(MockResponse.Builder().code(206).body("abc").build())
+            // The stand-in has no HTTPS, which a link must be: its own address is opened in the link's place.
+            val http = UrlConnectionHttp { uri -> URI(server.url(uri.rawPath).toString()).toURL().openConnection() as HttpURLConnection }
+            val huddle = HuddleClient(host, "KJB/test", http, clock = { now }, ticks = System::nanoTime)
+            assertEquals(200, huddle.put("https://songs-1a2b.storage.example/f/0000", byteArrayOf(1, 2, 3)))
+            assertEquals("abc", huddle.get("https://songs-1a2b.storage.example/f/0000", 0, 2)?.bytes?.decodeToString())
+            for (method in listOf("PUT", "GET")) {
+                val request = server.takeRequest(5, TimeUnit.SECONDS)!!
+                assertEquals(method, request.method)
+                assertEquals(method, "KJB/test", request.headers["User-Agent"])
+                assertNull("$method: the phone's languages", request.headers["Accept-Language"])
+            }
+        }
+    }
+
+    @Test
     fun `the HTTP port sends what it is asked and reads the status, headers and body, following no redirect`() = runBlocking {
         // T-A7-1: UrlConnectionHttp against a stand-in server.
         MockWebServer().use { server ->
@@ -538,6 +569,7 @@ class HuddleClientTest {
             assertEquals("/api/v1/invites/create", request.url.encodedPath)
             assertEquals("application/json", request.headers["Content-Type"])
             assertEquals("KJB/test", request.headers["User-Agent"])
+            assertNull("the phone's languages", request.headers["Accept-Language"])
             assertEquals("${body.size}", request.headers["Content-Length"])
             assertArrayEquals(body, request.body?.toByteArray())
             made as HttpAnswer.Answered

@@ -43,6 +43,8 @@
     <string name="huddle_file_wants">%1$s wants your copy of %2$s</string>
     <string name="huddle_file_send_again">Send</string>
     <string name="huddle_file_not_now">Not now</string>
+    <!-- Send on an ask's notification that did not go. -->
+    <string name="huddle_file_not_sent">Couldn\'t send the song file. Try again later</string>
     <!-- The name a received song without tags is saved under. -->
     <string name="huddle_file_name">Song from a friend</string>
     <string name="huddle_transfers_channel">Sending and receiving songs</string>
@@ -72,10 +74,11 @@
     <!-- Leaving and ending. -->
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
-    <string name="huddle_camp_channel">Camp invites</string>
+    <string name="huddle_camp_channel">Camps</string>
     <string name="huddle_songs_channel">Songs from friends</string>
     <!-- "Auk started a Camp. Join?" -->
     <string name="huddle_camp_started">%1$s started a Camp. Join?</string>
+    <string name="camp_notice_knock">A friend asks to join your Camp. Open KJB to answer.</string>
     <!-- Android 11 only, while a wake-up's sync runs. -->
     <string name="huddle_push_checking">Checking for songs from friends</string>
     <!-- Song requests from friends (fx13): Ask me, or Send automatically. -->

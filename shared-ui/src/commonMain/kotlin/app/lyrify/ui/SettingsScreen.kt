@@ -77,6 +77,7 @@ import app.lyrify.sharedui.set_huddle_ask_auto
 import app.lyrify.sharedui.set_huddle_ask_me
 import app.lyrify.sharedui.set_huddle_ask_off
 import app.lyrify.sharedui.set_huddle_ask_on
+import app.lyrify.sharedui.set_huddle_ask_on_iphone
 import app.lyrify.sharedui.set_huddle_ask_sheet
 import app.lyrify.sharedui.set_huddle_download_off
 import app.lyrify.sharedui.set_huddle_download_on
@@ -420,7 +421,7 @@ fun SettingsScreen(
             listOf(true, false),
             settings.huddle.askFirst,
             { if (it) Res.string.set_huddle_ask_me else Res.string.set_huddle_ask_auto },
-            { if (it) Res.string.set_huddle_ask_on else Res.string.set_huddle_ask_off },
+            { if (!it) Res.string.set_huddle_ask_off else if (features.wakesItself) Res.string.set_huddle_ask_on else Res.string.set_huddle_ask_on_iphone },
             close,
         ) { choice -> onChange { it.copy(huddle = it.huddle.copy(askFirst = choice)) } }
         null -> Unit
@@ -459,7 +460,8 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     -> features.downloads
     // What becomes of the song files friends send and ask for.
     SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.songFiles
-    SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp
+    // The iPhone shows the server's notice whatever KJB is set to.
+    SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp && features.wakesItself
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates
     SettingItem.CRASHES -> features.crashReports

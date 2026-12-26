@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Runs audiobook mode's device tests on the connected phone. Only in a phone session the user has said yes to. Put the
-# books on the phone first with tools/push-librivox-books.sh; a test whose files are missing is skipped, and counted
-# as skipped here.
+# Runs audiobook mode's device tests on the emulator ANDROID_SERIAL names. Put the books on it first with
+# tools/push-librivox-books.sh; a test whose files are missing is skipped, and counted as skipped here.
 #
-#   tools/run-book-device-tests.sh [--install] [TEST_CLASS...]
+#   ANDROID_SERIAL=emulator-5554 tools/run-book-device-tests.sh [--real-phone] [--install] [TEST_CLASS...]
 #
+# --real-phone  ANDROID_SERIAL names a real phone. Only in a phone session its owner has said yes to.
 # --install  "adb install -r" the debug build and its test APK from app/build/outputs first (build them with the lane
 #            gate, which runs assembleDebug and assembleDebugAndroidTest). install -r keeps KJB dev's data and grants.
 # With no TEST_CLASS it runs BookChaptersDeviceTest, LibriVoxBooksDeviceTest, then BookLyricsDeviceTest (a book's
@@ -13,7 +13,7 @@
 # shell would read it, and it names the log file) is refused: dotted Java names only, with one optional #method.
 #
 # Each class runs on its own with
-#   adb shell am instrument -w -r -e class <TEST_CLASS> app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner
+#   adb shell am instrument -w -r -e class <TEST_CLASS> app.lyrify.debug.test/app.lyrify.TestRunner
 # never with connectedDebugAndroidTest, which uninstalls KJB dev afterwards and wipes its data. KJB dev needs All files
 # access (once: adb shell appops set --uid app.lyrify.debug MANAGE_EXTERNAL_STORAGE allow). The debug build writes only
 # in Music/KJB test/ (BookChaptersDeviceTest's folder book, deleted after) and reads Audiobooks/KJB test/; it never
@@ -24,15 +24,17 @@ set -euo pipefail
 ADB="${ADB:-adb}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="${OUT:-$REPO/build/book-device-tests}"
-RUNNER="app.lyrify.debug.test/androidx.test.runner.AndroidJUnitRunner"
+RUNNER="app.lyrify.debug.test/app.lyrify.TestRunner"
 DEFAULT_CLASSES=(app.lyrify.books.BookChaptersDeviceTest app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.ui.BookLyricsDeviceTest)
 
 install=0
+real_phone=0
 classes=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help) sed -n '2,21p' "$0"; exit 0 ;;
     --install) install=1 ;;
+    --real-phone) real_phone=1 ;;
     -*) echo "unknown option: $1" >&2; exit 2 ;;
     *)
       if [[ ! "$1" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*(#[A-Za-z_][A-Za-z0-9_]*)?$ ]]; then
@@ -46,9 +48,15 @@ while [ $# -gt 0 ]; do
 done
 [ ${#classes[@]} -gt 0 ] || classes=("${DEFAULT_CLASSES[@]}")
 
+# A phone on adb is somebody's own: only an emulator, or the phone named with its owner's yes. Before any adb command.
+if [[ ! "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]] && { [ "$real_phone" = 0 ] || [ -z "${ANDROID_SERIAL:-}" ]; }; then
+  echo "Set ANDROID_SERIAL to an emulator (emulator-5554). A real phone needs its owner's yes, ANDROID_SERIAL and --real-phone." >&2
+  exit 2
+fi
+
 state="$("$ADB" get-state 2>/dev/null)" || state=""
 if [ "$state" != "device" ]; then
-  echo "No phone ready: \"$ADB get-state\" says \"${state:-nothing}\". Check \"$ADB devices\" (ANDROID_SERIAL picks one)." >&2
+  echo "No phone ready: \"$ADB get-state\" says \"${state:-nothing}\". Is $ANDROID_SERIAL in \"$ADB devices\"?" >&2
   exit 1
 fi
 
@@ -70,6 +78,7 @@ for class in "${classes[@]}"; do
   echo "   passed $passed, failed $broke, skipped $skipped (raw output: $log)"
   if [ "$passed" -eq 0 ]; then
     echo "   nothing passed: are the books on the phone, and the test APK installed?" >&2
+    grep '^INSTRUMENTATION_RESULT: \(shortMsg\|longMsg\)=' "$log" >&2 || true
     failed=1
   fi
   if [ "$broke" -gt 0 ] || ! grep -q '^INSTRUMENTATION_CODE: -1$' "$log"; then

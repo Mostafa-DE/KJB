@@ -72,6 +72,8 @@ import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -80,6 +82,7 @@ import app.lyrify.player.SourceKind
 import app.lyrify.player.Suggested
 import app.lyrify.player.onLiveCamp
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.book_no_lyrics
@@ -161,8 +164,9 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
 // The player
 
 /**
- * The player, over everything; it closes itself when nothing is loaded, once the queues are read. The shell's [settings],
- * already read: its first frame is the player, never a blank page while they are read again (u2fix).
+ * The player, over everything; it closes itself when nothing is loaded, once the queues are read, but in a Camp stays,
+ * with its people, what it waits for and Leave. The shell's [settings], already read: its first frame is the player, never
+ * a blank page while they are read again (u2fix).
  */
 @Composable
 @HiddenFromObjC
@@ -172,23 +176,60 @@ fun PlayerView(settings: Settings) {
     val connection = remember(graph) { graph.player }
     val store = rememberSettingsStore()
     val ui = connection.ui.collectAsStateWithLifecycle().value
-    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
-    LaunchedEffect(connection) {
-        connection.awaitNothingLoaded()
-        nav.close(FullScreen.Player)
+    val camp = rememberCamp()
+    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads;
+    // never while a Camp plays here, which may have begun during that wait. Each time it is opened: opened again while it
+    // still slides away, it is this same player.
+    LaunchedEffect(connection, camp) {
+        while (true) {
+            snapshotFlow { FullScreen.Player in nav.state.views }.first { it }
+            camp.view.first { !campPlayer(it) }
+            connection.awaitNothingLoaded()
+            if (!campPlayer(camp.view.value)) nav.close(FullScreen.Player)
+        }
     }
     // Opened over a field with the keyboard up (Search, as a Camp's join or a tap that plays opens it): the field lets
     // go, so the keyboard goes down and never covers the controls or the queue's handle (u2fix).
     val focus = LocalFocusManager.current
     val headed = LocalLayerHeaded.current
     LaunchedEffect(headed) { if (headed) focus.clearFocus(force = true) }
+    val close = { nav.close(FullScreen.Player) }
+    // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
+    // where the Camp says ([rememberCampSteer]).
+    val campView = rememberCampView()
+    val inCamp = campPlayer(campView)
+    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
+    // Here, so a sheet stays open as the Camp's first song loads under it.
+    CampSheetsHost(campSheet) { campSheet = it }
+    val scope = rememberCoroutineScope()
+    // The last Camp here, still shown while the player slides away from it.
+    val lastCamp = remember { Kept<CampView?>(null) }
+    if (inCamp) lastCamp.value = campView else if (ui != null) lastCamp.value = null
     if (ui == null) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        val shown = lastCamp.value
+        if (shown != null) {
+            PlayerFrame(onClose = close) {
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                    CampHeader(shown, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members })
+                    CampBars()
+                    Spacer(Modifier.weight(1f))
+                    Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                        // While joining there is no song to skip, and nobody hears an ask.
+                        MainRow(
+                            ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) { campSheet = CampSheet.Next }.takeIf { shown.phase != CampPhase.JOINING },
+                            onRejoin = if (shown.away == StepOut.PAUSED) ({ scope.launch { camp.rejoin() } }) else null,
+                        )
+                        CampRow(shown, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (shown.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
+                    }
+                }
+                ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
+            }
+        } else {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        }
         return
     }
-    val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
     // the disk. While a turn's write runs they are not followed, so the older side of a quick turn and back never shows
@@ -214,11 +255,6 @@ fun PlayerView(settings: Settings) {
     }
     val queue = remember(scope) { QueueDrag(scope) }
     val reduced = LocalReducedMotion.current
-    // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
-    // where the Camp says ([rememberCampSteer]).
-    val campView = rememberCampView()
-    val inCamp = campPlayer(campView)
-    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
     // The Camp's reaction picker, open or not: its button ends the title row, the picker hangs from it (CampScreen.kt).
@@ -275,7 +311,7 @@ fun PlayerView(settings: Settings) {
                         .statusBarsPadding()
                         .navigationBarsPadding(),
                 ) {
-                    if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, shownTitle(ui, settings.library), lyricsShare, tone = makesTone(book), cut = cutsSong(ui.song, book), onClose = close, onRoute = route, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
+                    if (inCamp) CampHeader(campView, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members }) else PlayerTopBar(ui, settings.library, lyricsShare, onClose = close, onRoute = { row, about, lyrics -> extras.route(row, ui, settings.library, lyrics, about) }, onCamp = if (startsCamp) ({ campSheet = CampSheet.Start() }) else null)
                     CampBars()
                     Box(Modifier.weight(1f).onGloballyPositioned { details.value = it }) {
                         Column(Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 4.dp)) {
@@ -367,7 +403,6 @@ fun PlayerView(settings: Settings) {
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
-    CampSheetsHost(campSheet) { campSheet = it }
     campMore?.let { own ->
         val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
         PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)
@@ -388,7 +423,7 @@ private fun UnderQueue(queue: QueueDrag, content: @Composable () -> Unit) {
  * has lyrics), Send to a friend (Huddle), More like this, Keep this mood (or Stop keeping this mood, 4.2) and Move
  * to trash, as on its sheet (a file another app opened has none of them); Go to album and Go to artist when the song
  * has their pages ([album], [artist]); Make a tone when [tone] ([makesTone]), and Cut right after it when [cut]
- * ([cutsSong]); Bookmarks, the list, right after Bookmark while what plays has [bookmarks]. Keep this mood only where it
+ * ([cutsSong]); Bookmarks, the list, right after Bookmark while the menu's song has [bookmarks]. Keep this mood only where it
  * can keep one ([mood]): not on the live Camp's own queue, which keeps the Camp's order ([app.lyrify.player.QueueBook.moodOn]).
  * A Camp's More ([camp]) has Add to, Share, Send to a friend and Song info only.
  */
@@ -418,11 +453,11 @@ private val CAMP_MENU = setOf(SheetRow.ADD_TO, SheetRow.SHARE, SheetRow.SEND, Sh
 /**
  * The chevron, "From Album · Name", and "⋯", which opens the player's menu as a sheet ([PlayerMenuSheet]). Outside a
  * Camp, Start a Camp's campfire before "⋯" ([onCamp], button B). Dragged down, as anywhere on it, the player follows
- * ([PlayerFrame]).
+ * ([PlayerFrame]). The menu stays about the song it was opened on when the next one begins under it ([onRoute]'s `about`).
  */
 @Composable
-private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?, tone: Boolean, cut: Boolean, onClose: () -> Unit, onRoute: (PlayerRoute) -> Unit, onCamp: (() -> Unit)?) {
-    var menu by remember { mutableStateOf(false) }
+private fun PlayerTopBar(ui: PlayerUi, names: LibrarySettings, lyricsShare: LyricsShare?, onClose: () -> Unit, onRoute: (PlayerRoute, about: PlayerUi, lyrics: LyricsShare?) -> Unit, onCamp: (() -> Unit)?) {
+    var menu by remember { mutableStateOf<PlayerUi?>(null) }
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
@@ -446,9 +481,15 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
             modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
         )
         onCamp?.let { CampfireButton(it) }
-        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = true })
+        ChromeIconButton(glyph(Glyph.MORE_HORIZ), stringResource(Res.string.player_more), { menu = ui })
     }
-    if (menu) PlayerMenuSheet(ui, title, lyricsShare, tone, cut, onDismiss = { menu = false }, onRoute = onRoute)
+    menu?.let { opened ->
+        val about = if (opened.item.uid == ui.item.uid) ui else ui.copy(item = opened.item, song = opened.song, opened = opened.opened)
+        val path = about.item.song.path
+        val book = knownBookPart(path, about.library)
+        val lyrics = if (about === ui) lyricsShare else if (book != false) null else LocalUiGraph.current.rememberLyricsShare(path, LocalLedger.current.value.entries[path])
+        PlayerMenuSheet(ui, shownTitle(about, names), lyrics, makesTone(book), cutsSong(about.song, book), onDismiss = { menu = null }, onRoute = { onRoute(it, about, lyrics) }, about = about)
+    }
 }
 
 /**
@@ -456,7 +497,8 @@ private fun PlayerTopBar(ui: PlayerUi, title: String, lyricsShare: LyricsShare?,
  * [playerMenuRows]'s rows, each closing the sheet and doing what it did in the old menu; Play on leaves it open where the
  * system's own button is its tile ([UiGraph.outputButton]). "Song info and tags" opens Song info, which has Edit tags at its
  * foot. A file another app opened has no head, as it is not in the library. No row whose feature is off ([UiGraph.offers]),
- * nor Share's Lyrics, a song sheet too.
+ * nor Share's Lyrics, a song sheet too. Its head and the rows that take the song are [about]'s, the rest what plays ([ui]);
+ * Bookmark, Repeat a part and Keep this mood need its song to be the one playing.
  */
 @Composable
 private fun PlayerMenuSheet(
@@ -468,11 +510,12 @@ private fun PlayerMenuSheet(
     onDismiss: () -> Unit,
     onRoute: (PlayerRoute) -> Unit,
     camp: Boolean = false,
+    about: PlayerUi = ui,
 ) {
     val graph = LocalUiGraph.current
     val nav = LocalNavigator.current
     val connection = remember(graph) { graph.player }
-    val song = ui.song
+    val song = about.song
     val album = song?.let(::albumKey)
     val pages = song?.let { ui.library?.artistsOf(it) }.orEmpty().map { it.name }
     val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
@@ -482,7 +525,7 @@ private fun PlayerMenuSheet(
         pages.isNotEmpty(),
         tone,
         cut,
-        bookmarks = rememberPlayingMarks(ui).isNotEmpty(),
+        bookmarks = rememberPlayingMarks(about).isNotEmpty(),
         mood = !onLiveCamp(ui.queue, liveCamp),
         camp = camp,
     ).filter(graph::offers)
@@ -496,8 +539,11 @@ private fun PlayerMenuSheet(
         onShareLyrics = lyricsShare?.takeIf { graph.features.songSheets }?.let { { onDismiss(); onRoute(PlayerRoute.SHARE_LYRICS) } },
         onDismiss = onDismiss,
         player = ui,
+        playing = about.item.uid == ui.item.uid,
     ) { row ->
         onDismiss()
+        // The next song can begin after the rows were last drawn: asked again at the tap.
+        if (row in listOf(SheetRow.KEEP_MOOD, SheetRow.REPEAT_PART, SheetRow.BOOKMARK) && about.item.uid != connection.ui.value?.item?.uid) return@SongMenuSheet
         when (row) {
             SheetRow.ADD_TO -> onRoute(PlayerRoute.ADD_TO)
             SheetRow.SHARE -> onRoute(PlayerRoute.SHARE)

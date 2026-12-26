@@ -75,6 +75,8 @@ data class Friend(
     val lastSentAt: Long? = null,
     /** The ids of their latest messages: a copy the server sends again is dropped. */
     val seen: List<String> = emptyList(),
+    /** The ids of their latest plays, as many as the server keeps in a box: one it hands again is dropped (D12). */
+    val seenPlays: List<String> = emptyList(),
     /**
      * While their [name] is the name of another of your friends (names are one per friend list): the name KJB shows
      * instead ("Juniper 2"), as they were asked to pick another; null once they did.
@@ -107,7 +109,9 @@ data class Friend(
      */
     val lastPlayed: Long? = null,
 ) {
-    val shownName: String get() = rename ?: taken ?: name
+    /** Their name as this phone tells it to others (a Camp's list): the one they gave, or its stand-in, never your [rename]. */
+    val toldName: String get() = taken ?: name
+    val shownName: String get() = rename ?: toldName
 }
 
 /**

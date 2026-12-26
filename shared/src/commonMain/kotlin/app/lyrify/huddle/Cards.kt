@@ -112,8 +112,8 @@ enum class CampMemberState { LISTENING, STEPPED_OUT }
 
 /**
  * A Camp's member as its state lists them, the listening ones on time first, each group the longest present first: the
- * [name] the host knows them by, where they are, and who they are ([self], their [HuddleState.self]), so each phone finds
- * itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
+ * [name] they gave, or its stand-in at the host ([Friend.toldName]), where they are, and who they are
+ * ([self], their [HuddleState.self]), so each phone finds itself and its friends among them when the Camp is handed over (spec Amendment 1); whether they are [getting] the
  * song playing, as their HERE told the host, and whether the host lets them control ([controls], [campControls]) (4.3,
  * cm1; a KJB before passes over both and reads the member as it was). Whether they are grabbing a [drink], as their HERE
  * told it, and whether the host [lost] them, quiet for a while and so listed away (4.5, social; a KJB before passes over
@@ -156,8 +156,8 @@ data class CampSuggestAnswer(val id: String, val added: Boolean)
 /**
  * What a Camp's signal says (spec 2.3): each type with its own extras ([Message.CampSignal]). [HAND_OVER]: the host who
  * leaves hands the Camp to the member it goes to (spec Amendment 1). Of no Camp: [RESEND]; [WANT], "Get <name>'s copy"
- * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none, and [NOT_NOW], the
- * owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
+ * (item 140), a friend asks this phone for its copy of a song, [NOT_HERE], the answer when it has none or none that can
+ * go, and [NOT_NOW], the owner's Not now to it (fx13). To a card whose file comes on request ([SongFile.onRequest], u6): [HAVE], this phone has
  * the song, and a WANT with the file, it needs it; only ever to the 4.4 phone that sent the card. [HERE] (4.3, cm1): a
  * member tells its host it is still in the Camp, with the [hash] of the song it is getting, if any; only to a host at
  * [Messages.LYRICS_LEVEL], as a KJB before 4.3 cannot open it and would hold back what comes after it. [NOT_IN] (4.3, cm1): the host's Not now to a friend asking to join, at the same level.
@@ -301,7 +301,8 @@ sealed interface Message {
      * [song] and [startedAt]; an ASK_SKIP's [seq]; an ADD's [song] and [hash], and whether it is a [favourite] of the member who adds
      * it (4.3), or instead several [songs] at once in their order, each with its hash and favourite, up to
      * [Messages.CAMP_ADD_MAX] (4.3, ma1: only to a host at [Messages.LYRICS_LEVEL], as a KJB before reads one song an ADD);
-     * a NEED's [hash]; a CONTROL's [action] and [positionMs];
+     * a NEED's [hash], and from 4.7 as [startedAt] the mark of the member's stay, no time, so its host knows an ask made
+     * again from one after a leave and a join (a KJB before passes over it); a CONTROL's [action] and [positionMs];
      * a RESEND's [fileId], [song] and [hash]; a WANT's, a NOT_HERE's and a NOT_NOW's [song], and a WANT's [fileId] when it
      * answers a card on request (u6); a HAVE's [fileId] alone; a HERE's [hash], the song
      * the member is getting, if any, and its [leadMs] (4.4, ss1): how long a move of the host's takes to reach the member
@@ -751,7 +752,7 @@ object Messages {
                         val songs = (signal[NEXT_KEY] as? JsonArray)?.mapNotNull { campSongOf(it)?.copy(by = null, id = null) }?.take(CAMP_ADD_MAX)?.ifEmpty { null } ?: return null
                         Message.CampSignal(id, at, campId, type, songs = firstDedication(songs))
                     }
-                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null)
+                    CampSignalType.NEED -> Message.CampSignal(id, at, campId, type, hash = hash ?: return null, startedAt = signal.long(STARTED_KEY))
                     CampSignalType.CONTROL -> Message.CampSignal(
                         id, at, campId, type,
                         action = CampAction.entries.firstOrNull { it.name.lowercase() == signal.text(ACTION_KEY) } ?: return null,

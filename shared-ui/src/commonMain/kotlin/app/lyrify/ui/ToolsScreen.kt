@@ -97,8 +97,8 @@ data class EntryRow(val line: EntryLine, val badge: Int?)
 
 /**
  * Huddle's line on Tools: how many friends, with the cards not opened yet among the newest friends sent ([inbox],
- * [app.lyrify.huddle.Huddle.inbox]) as its badge; before the first, what it is for, or on a phone that sends no
- * songs yet ([sendSongs]) how to begin.
+ * [app.lyrify.huddle.Huddle.inbox]) as its badge; before the first, what it is for, or how to begin where songs can't
+ * be sent ([sendSongs] off).
  */
 @HiddenFromObjC
 fun huddleEntry(state: HuddleState, inbox: List<Received>, sendSongs: Boolean): EntryRow = when {

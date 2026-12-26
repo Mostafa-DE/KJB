@@ -549,15 +549,18 @@ class FolderSourceTest {
         try {
             val before = held(text = false).keys
             val folder = files.metadata(root / "Music").size ?: 0
+            fun date(path: String) = files.metadata(files.canonicalize(root / path)).lastModifiedAtMillis
             for ((path, size) in listOf(
                 "Linked/Tide Bell.mp3" to 3L, "Linked Bell.mp3" to 3L, "../${outside.name}/Tide Bell.mp3" to 3L, ".Tide Bell.mp3" to 3L, "Application Support/Tide Bell.mp3" to 3L,
                 "Music" to folder, "Music/Low Sun.mp3" to 4L, "Glass Pier.mp3" to 3L,
             )) {
-                assertNull(source.delete(listOf(kite, kite.copy(ref = SongRef("kjb-docs:/$path"), sizeBytes = size))), path)
+                assertNull(source.delete(listOf(kite, kite.copy(ref = SongRef("kjb-docs:/$path"), sizeBytes = size, modifiedAt = if (path == "Glass Pier.mp3") kite.modifiedAt else date(path)))), path)
                 assertEquals(before, held(text = false).keys, path)
                 assertTrue(files.exists(outside / "Tide Bell.mp3"), path)
             }
             assertNull(source.delete(listOf(kite.copy(ref = SongRef((root / "Auk - Kite.mp3").toString())))), "an Android path")
+            assertNull(source.delete(listOf(kite.copy(modifiedAt = checkNotNull(kite.modifiedAt) - 1))), "another file of the same size")
+            assertEquals(before, held(text = false).keys)
         } finally {
             files.deleteRecursively(outside)
         }
@@ -570,10 +573,35 @@ class FolderSourceTest {
             override fun delete(path: Path, mustExist: Boolean) = if (path.name == "Low Sun.mp3") throw IOException("refused") else super.delete(path, mustExist)
         }
 
-        val deleted = FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined).delete(songs())
+        val logged = mutableListOf<String>()
+        val source = FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, log = logged::add)
+        val listed = songs()
 
-        assertEquals(Deleted(listOf(SongRef("kjb-docs:/Auk - Kite.mp3"), SongRef("kjb-docs:/Tide Bell.mp3")), left = 1), deleted)
+        assertEquals(Deleted(listOf(SongRef("kjb-docs:/Auk - Kite.mp3"), SongRef("kjb-docs:/Tide Bell.mp3")), left = 1), source.delete(listed))
         assertEquals(setOf("Low Sun.mp3"), held(text = false).keys)
+        write("Low Sun.mp3", bytes = 4)
+        assertNull(source.delete(listed))
+        // No song's name in the log.
+        assertEquals(listOf("delete: a song stays (IOException)", "delete: none, as a song changed"), logged)
+    }
+
+    @Test
+    fun `a song whose file is gone already counts as deleted and the others go`() {
+        listOf("Auk - Kite.mp3", "Low Sun.mp3", "Tide Bell.mp3").forEach { write(it) }
+        val listed = songs()
+        files.delete(root / "Auk - Kite.mp3")
+        val racing = object : ForwardingFileSystem(files) {
+            override fun delete(path: Path, mustExist: Boolean) {
+                // The Files app takes it first.
+                if (path.name == "Low Sun.mp3") files.delete(path)
+                super.delete(path, mustExist)
+            }
+        }
+        val source = FolderSource(racing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined)
+
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), source.delete(listed))
+        assertEquals(emptySet(), held(text = false).keys)
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), source.delete(listed), "a second tap before the library is read again")
     }
 
     @Test
@@ -582,7 +610,7 @@ class FolderSourceTest {
             files.write(root / name) { writeUtf8(text) }
             writtenFor?.let { origins[root / name] = Buffer().writeUtf8(it).writeUtf8("words").sha256().hex() }
         }
-        listOf("Tide Bell.mp3", "Auk - Kite.mp3", "Low Sun.mp3", "01.mp3", "01.flac", "Glass Pier.mp3", "Quiet Pier.mp3").forEach { write(it) }
+        listOf("Tide Bell.mp3", "Auk - Kite.mp3", "Low Sun.mp3", "01.mp3", "01.flac", "Glass Pier.mp3", "Quiet Pier.mp3", "Far Pier.mp3", "Piers/Reed Pier.mp3").forEach { write(it) }
         lyrics("Tide Bell.lrc", writtenFor = "Tide Bell.mp3")
         lyrics("Auk - Kite.lrc", writtenFor = null)
         lyrics("Low Sun.lrc", writtenFor = "Low Sun.mp3", text = "other words since")
@@ -590,16 +618,35 @@ class FolderSourceTest {
         lyrics("01.lrc", writtenFor = "01.mp3")
         lyrics("Glass Pier.lrc", writtenFor = "Glass Pier.mp3")
         lyrics("Quiet Pier.lrc", writtenFor = "Quiet Pier.mp3")
+        lyrics("Far Pier.lrc", writtenFor = "Far Pier.mp3")
+        lyrics("Piers/Reed Pier.lrc", writtenFor = "Reed Pier.mp3")
         val refusing = object : ForwardingFileSystem(files) {
             override fun delete(path: Path, mustExist: Boolean) = if (path.name in setOf("Glass Pier.mp3", "Quiet Pier.lrc")) throw IOException("refused") else super.delete(path, mustExist)
         }
         val home = files.canonicalize(root)
         val written = FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined, originOf = { origins[root / it.relativeTo(home)] })
 
-        val deleted = assertNotNull(written.delete(songs().filter { it.ref.path != "kjb-docs:/01.mp3" }))
+        val listed = songs().filter { it.ref.path != "kjb-docs:/01.mp3" }
+        // Deleted in the Files app since.
+        files.delete(root / "Far Pier.mp3")
+        files.delete(root / "Piers/Reed Pier.mp3")
 
-        assertEquals(5 to 1, deleted.songs.size to deleted.left)
+        val deleted = assertNotNull(written.delete(listed))
+
+        assertEquals(7 to 1, deleted.songs.size to deleted.left)
         assertEquals(setOf("Auk - Kite.lrc", "Low Sun.lrc", "01.lrc", "01.mp3", "Glass Pier.lrc", "Glass Pier.mp3", "Quiet Pier.lrc"), held(text = false).keys)
+    }
+
+    @Test
+    fun `a song gone already is deleted also when its lyrics can't be looked for`() {
+        write("Far Pier.mp3")
+        val listed = songs()
+        files.delete(root / "Far Pier.mp3")
+        val refusing = object : ForwardingFileSystem(files) {
+            override fun canonicalize(path: Path): Path = throw IOException("refused")
+        }
+
+        assertEquals(Deleted(listed.map { it.ref }, left = 0), FolderSource(refusing, root, lanternTags, emptyFlow(), Dispatchers.Unconfined).delete(listed))
     }
 
     @Test

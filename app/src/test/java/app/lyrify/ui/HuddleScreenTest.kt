@@ -53,7 +53,7 @@ class HuddleScreenTest {
         val strings = sharedResources<StringResource>("getAllStringResources")
         val countedFriends = sharedResources<PluralStringResource>("getAllPluralStringResources").getValue("huddle_friends")
         assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_none")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = true))
-        assertEquals("the iPhone, before it sends songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
+        assertEquals("a phone that sends no songs", EntryRow(EntryLine.Text(strings.getValue("huddle_invite")), null), huddleEntry(HuddleState(), emptyList(), sendSongs = false))
         val waiting = HuddleState(invites = listOf(PendingInvite("pk", "sk", "t", "o", 1)))
         assertEquals(EntryRow(EntryLine.Text(strings.getValue("huddle_tool_waiting")), null), huddleEntry(waiting, emptyList(), sendSongs = true))
         // A friend request in a Camp is not an invite waiting on the Huddle page.
@@ -535,15 +535,16 @@ class HuddleScreenTest {
     }
 
     @Test
-    fun `What leaves your phone says all that goes with each song you play, and the open Camp you are in only where there are Camps`() {
-        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val camp = ", and which Camp you are in while friends can join it or ask to"
-        val plays = checkNotNull(Regex("""<string name="huddle_privacy_plays">([^<]*)</string>""").find(strings)).groupValues[1]
-        assertTrue(
-            plays,
-            "so each song you play goes to them too, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped$camp, unless you stop sharing with them or listen privately." in plays,
-        )
-        assertTrue("""<string name="huddle_privacy_plays_no_camp">${plays.replace(camp, "")}</string>""" in strings)
+    fun `What leaves your phone says all that goes with each song you play, and names each setting as its row does`() {
+        val words = Regex("""<string name="(\w+)">([^<]*)</string>""").findAll(File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()).associate { it.groupValues[1] to it.groupValues[2] }
+        val plays = words.getValue("huddle_privacy_plays")
+        assertTrue(plays, "They see each song you play, with a small picture of its cover, whether it is one of your favourites, where you are in it, when you started playing and when you last paused or stopped." in plays)
+        for ((text, rows) in mapOf(
+            "huddle_privacy_plays" to listOf("huddle_share_plays"),
+            "huddle_privacy_files" to listOf("huddle_file_send"),
+            "huddle_privacy_copy" to listOf("set_huddle_ask", "set_huddle_ask_auto"),
+            "huddle_privacy_camp_files" to listOf("camp_auto_send"),
+        )) for (row in rows) assertTrue("$text names $row", words.getValue(row).substringBefore(" (") in words.getValue(text))
     }
 
     @Test
@@ -669,10 +670,10 @@ class HuddleScreenTest {
         assertTrue(withoutFile(auk, sendsFile = true))
         assertFalse(withoutFile(ouzel, sendsFile = true))
         assertFalse("the switch off, or an album, a playlist or a song too big: no file was to go", withoutFile(auk, sendsFile = false))
-        // The sheet: the switch's choice for one song not too big, shown or not (Send back to Auk alone hides it); her row
+        // The sheet: the switch's choice for one song not too big, of a format that goes, shown or not (Send back to Auk alone hides it); her row
         // says she needs KJB 4.2 before the tap, and the toast says the card went without the file.
         val sheet = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/HuddleSheets.kt").readText().also { assertTrue("fun SendToFriendSheet(", "fun SendToFriendSheet(" in it) }.substringAfter("fun SendToFriendSheet(").also { assertTrue("fun ReceivedHost(", "fun ReceivedHost(" in it) }.substringBefore("fun ReceivedHost(")
-        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && settings.huddle.sendFile"))
+        assertTrue(sheet.contains("val sendsFile = kind == CardKind.SONG && songs.size == 1 && !tooBig && CutFormats.reads(first.path) && settings.huddle.sendFile"))
         assertTrue(sheet.contains("sub = if (withoutFile(friend, sendsFile)) stringResource(Res.string.camp_invite_old) else null,"))
         // TalkBack hears it too (the Grok review, round 2): the row's description replaces its words.
         assertTrue(sheet.contains("description = listOfNotNull(stringResource(Res.string.huddle_send_to, friend.shownName), stringResource(Res.string.camp_invite_old).takeIf { withoutFile(friend, sendsFile) }).joinToString(\", \"),"))
@@ -814,16 +815,36 @@ class HuddleScreenTest {
     @Test
     fun `What leaves your phone and the server's own list name what 4_3 adds, as the release notes do`() {
         val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        val privacy = Regex("""<string name="huddle_privacy(?:_(?!title)\w+)?">([^<]*)</string>""").findAll(strings).joinToString(" ") { it.groupValues[1] }
-        for (said in listOf("In a Camp", "reactions", "still there", "An open Camp", "synced lyrics", "fingerprint", "name of an album or playlist", "whether you already have the song", "kind and size", "internet address", "version of KJB", "which app installed KJB", "An invite link holds", "dedicate with a note", "ask the host to invite")) {
-            assertTrue(said, privacy.contains(said))
-        }
+        val privacy = Regex("""<string name="huddle_privacy((?:_(?!title)\w+)?)">([^<]*)</string>""").findAll(strings).associate { it.groupValues[1] to it.groupValues[2] }
+        val says = mapOf(
+            "" to listOf("your photo if you add one", "what your version of KJB can do", "a friend with their name"),
+            "_songs" to listOf("When you send a song, album or playlist, its name goes"),
+            "_files" to listOf("KJB's storage keeps it for 3 days at most", "The song's synced lyrics go with it, sealed, if your friend's KJB can read them, marked if your phone knows that KJB's AI made them."),
+            "_copy" to listOf("When a friend asks for your copy of a song, KJB asks you before it sends it, unless you set Song requests from friends to Send automatically in Settings."),
+            "_tells" to listOf("When a friend asks for a song you don't have, or one KJB can't send, your phone tells them by itself that they can't get it from you.", "whether you already have the song", "KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song."),
+            "_plays" to listOf("each song you play"),
+            "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts", "The company that runs its computers may keep both in a log", "every one within 30 days"),
+            "_wake" to listOf("which version of KJB you have", "which app installed it", "Google also sees its internet address"),
+            "_wake_iphone" to listOf("which version of KJB you have", "address Apple gives your phone", "Google also sees its internet address. Apple sees it too: your phone stays connected to Apple for every app's notifications."),
+            "_address" to listOf("only a fingerprint of it in memory until it next restarts"),
+            "_camp" to listOf("everyone in it, also people who aren't your friends", "your name and random number", "whether you are there, away, getting the song or grabbing a drink", "whether the host lets you control the music", "whether your KJB can take friend requests from people in it"),
+            "_camp_songs" to listOf(
+                "The host's phone also tells everyone in the Camp the songs that play and come next, who added each and whether it is one of their favourites, songs dedicated with a note, reactions, phrases, goodbyes, and the Camp's rules, like who may control it and how friends join.",
+                "The host also gets the songs you suggest, what you tap in the player, the friends you ask to invite, and what the Camp needs to keep in step.",
+            ),
+            "_camp_open" to listOf("While friends can join a Camp or ask to, its host's friends", "Then the friends you share your plays with"),
+            "_camp_files" to listOf("A Camp sends song files by itself", "A song's synced lyrics go with it, sealed, if the KJB that gets it can read them, marked if your phone knows that KJB's AI made them."),
+            "_camp_requests" to listOf("through its host"),
+            "_invite" to listOf("An invite link holds", "Anyone who has the link can read that", "Once you have read a friend's answer, the server keeps only a fingerprint of it until the invite expires"),
+        )
+        assertEquals(says.keys, privacy.keys)
+        for ((text, words) in says) for (said in words) assertTrue("huddle_privacy$text: $said", said in privacy.getValue(text))
         val api = File("../huddle-server/API.md").readText()
         val sees = api.substring(api.indexOf("## What the server can see"))
         for (said in listOf("reactions", "`HERE`", "picks", "join answers", "lyrics", "open Camp")) {
             assertTrue(said, sees.contains(said))
         }
-        assertTrue((privacy + sees).none { it == '\u2014' })
+        assertTrue((privacy.values.joinToString() + sees).none { it == '\u2014' })
     }
 
     @Test

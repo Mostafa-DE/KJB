@@ -39,6 +39,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -58,7 +59,7 @@ object HuddleGraph {
     private var camp: Camp? = null
     private var files: SongFiles? = null
 
-    /** [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
+    /** [PhoneFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
     @Volatile
     internal var filesStart: Job? = null
         private set
@@ -109,22 +110,24 @@ object HuddleGraph {
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
             }
             val app = context.applicationContext
-            val songs = SongFiles(link, server, server, PhoneFiles(app), File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
+            val phone = PhoneFiles(app)
+            val songs = SongFiles(link, server, server, phone, File(app.noBackupFilesDir, "received").toOkioPath(), File(app.filesDir, "huddle-files.json").toOkioPath(), BuildConfig.HUDDLE_HOST, hosts, System::currentTimeMillis, SecureRandom(), scope, log)
             files = songs
             made.plug(songs)
-            filesStart = scope.launch { songs.start() }
+            filesStart = scope.launch { phone.start(songs) }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.
-                watchCamp(plugged.view, plugged.reactions, made.state, history, scope, System::currentTimeMillis)
+                watchCamp(plugged.view, plugged.reactions, made.state, history, scope, resumeGapMs = null, gapCheck = {}, clock = System::currentTimeMillis)
             }
             // Notifications of what friends send while KJB is not in front, and this phone's wake-up address kept told. Plugged
             // after songs, so a friend's ask for your copy is kept or sent by the time its notice is weighed.
             push = HuddlePush(made, FirebaseTokens(app), PhoneNotices(app), scope, log, asks = songs.asks::value, openCamps = { Lyrify.settings(app).settings.first().huddle.openCamps }).also { notifications ->
                 made.plug(notifications)
                 scope.launch { notifications.address.keep() }
+                scope.launch { notifications.knocks(camp!!.view) }
             }
         }
     }.also { huddle = it }
@@ -133,12 +136,12 @@ object HuddleGraph {
      * This library's matcher for friends' songs ([CardMatcher.match]), one per process (fx5, item 16): made off the main
      * thread as the library is read, as KJB Downloads' saved card songs or answers change and as a friend's song file is
      * saved (fx8) ([cardMatchers]), so a sheet or page opened after the first has it on its first frame; null until then.
-     * Downloads' list is read here once.
+     * Downloads' list is read here once. With each one the saved song files are looked for anew ([SongFiles.lookAgain]).
      */
     @Synchronized
     fun matcher(context: Context): StateFlow<CardMatcher?> = matcher ?: run {
         Downloads.load(context)
-        cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() }).stateIn(scope, SharingStarted.Eagerly, null)
+        cardMatchers(LibraryGraph.repository(context).state, Downloads.state.map { it.items.savedCards() to it.answers }, files(context).incoming.map { it.values.toList() }).onEach { files(context).lookAgain() }.stateIn(scope, SharingStarted.Eagerly, null)
     }.also { matcher = it }
 
     /** [flow] put in place of the app's matcher ([matcher]; null: made again at its next use), answering the one it replaced: for tests. */

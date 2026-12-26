@@ -110,6 +110,8 @@ class FolderSource(
     private val originOf: (Path) -> String? = { null },
     /** Keeps with a file, through moves and new names, what it is given: its [Picked.origin] and its size. What it can't keep is no failure. */
     private val keepOrigin: (Path, String) -> Unit = { _, _ -> },
+    /** What a delete that left a song did, without its name. */
+    private val log: (String) -> Unit = {},
 ) : LibrarySource {
     /** What [tags] made of each song in this run, by the song its file alone gives. */
     @Volatile private var tagged: Map<Song, Tagged> = emptyMap()
@@ -186,31 +188,50 @@ class FolderSource(
     }
 
     /**
-     * Deletes the files of [songs] for good. Null, with none deleted, when one of them isn't the file that was listed any
-     * more: it is gone, has another size, or [fileOf] has none for it. One that can't be deleted stays and the others go. The
-     * `.lrc` beside a song goes with it only as KJB wrote it for that song ([lyricsMark]). Blocking.
+     * Deletes the files of [songs] for good; one whose file is gone already counts as deleted. Null, with none deleted, when
+     * one of them isn't the file that was listed any more: it has another size or date, or [fileOf] refuses it. One that
+     * can't be deleted stays and the others go. The `.lrc` beside a song goes with it only as KJB wrote it for that song
+     * ([lyricsMark]). Blocking.
      */
     fun delete(songs: List<Song>): Deleted? {
         val listed = try {
-            songs.distinctBy { it.path }.map { song -> song.ref to (fileOf(song.ref)?.takeIf { files.metadata(it).size == song.sizeBytes } ?: return null) }
-        } catch (_: IOException) {
+            songs.distinctBy { it.path }.map { song ->
+                val file = fileOf(song.ref)
+                val same = file?.let(files::metadata)?.let { it.size == song.sizeBytes && it.lastModifiedAtMillis == song.modifiedAt } ?: isGone(song.ref)
+                if (!same) {
+                    log("delete: none, as a song changed")
+                    return null
+                }
+                song.ref to file
+            }
+        } catch (e: IOException) {
+            log("delete: none, as a song can't be read (${e::class.simpleName})")
             return null
         }
-        val (gone, left) = listed.partition { (_, file) ->
+        val (gone, left) = listed.partition { (ref, file) ->
             try {
-                files.delete(file)
-                deleteLyrics(file)
+                file?.let { files.delete(it, mustExist = false) }
+                deleteLyrics(ref, file)
                 true
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                log("delete: a song stays (${e::class.simpleName})")
                 false
             }
         }
         return Deleted(gone.map { it.first }, left.size)
     }
 
-    private fun deleteLyrics(song: Path) {
-        val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
+    /** Whether nothing in [root] has [ref]'s name any more, nor the name iCloud gives a file it took off the phone. */
+    private fun isGone(ref: SongRef): Boolean {
+        val file = root / (ref.path.takeIf { it.startsWith(DOCUMENTS) }?.removePrefix(DOCUMENTS) ?: return false)
+        return files.metadataOrNull(file) == null && !files.exists(checkNotNull(file.parent) / ".${file.name}.icloud")
+    }
+
+    /** Beside [file], or where [ref]'s was when it's gone already. */
+    private fun deleteLyrics(ref: SongRef, file: Path?) {
         try {
+            val song = file ?: (files.canonicalize(root) / ref.path.removePrefix(DOCUMENTS))
+            val lrc = LrcFormat.sidecarPath(song.toString())?.toPath() ?: return
             if (originOf(lrc)?.let { it == lyricsMark(song, files.read(lrc) { readByteArray() }) } == true) files.delete(lrc)
         } catch (_: IOException) {
             // safe: it stays, as one KJB didn't write

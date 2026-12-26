@@ -207,7 +207,7 @@ fun BookmarkNoteDialog(mark: Bookmark, onDismiss: () -> Unit, onSave: (String) -
     )
 }
 
-/** The bookmarks of what plays ([PlayerUi]): the song's, or every part's of the book it is a part of ([SongState.marksOf]). */
+/** The bookmarks of what plays, or played as the player's menu was opened ([PlayerUi]): the song's, or every part's of the book it is a part of ([SongState.marksOf]). */
 @Composable
 fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     val graph = LocalUiGraph.current
@@ -216,7 +216,7 @@ fun rememberPlayingMarks(ui: PlayerUi): List<SongMark> {
     return remember(state, path, ui.library) { state.marksOf(path, ui.library?.bookOf(path)) }
 }
 
-/** The player's "Bookmarks": what plays has ([rememberPlayingMarks]), each playing from its spot. */
+/** The player's "Bookmarks": what [ui]'s song has ([rememberPlayingMarks]), each playing from its spot. */
 @Composable
 fun BookmarksSheet(ui: PlayerUi, onDismiss: () -> Unit) {
     val player = LocalUiGraph.current.player

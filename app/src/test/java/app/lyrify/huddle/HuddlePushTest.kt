@@ -3,12 +3,15 @@ package app.lyrify.huddle
 import android.app.NotificationManager
 import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,9 +41,9 @@ class HuddlePushTest {
 
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
-     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network); [offline]: no
-     * address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's onNewToken, called a second
-     * after a new address is made, as Firebase calls it once a deleted one is made again.
+     * come back once made, as Google's does; [stuck]: a minute, cancelled or not; [failDeletes]: that many deletes fail
+     * first (no network); [offline]: no address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's
+     * onNewToken, called a second after a new address is made, as Firebase calls it once a deleted one is made again.
      */
     private class FakeTokens : PushTokens {
         var made = 0
@@ -48,6 +51,7 @@ class HuddlePushTest {
         var asked = 0
         var current: String? = null
         var slow = false
+        var stuck = false
         var failDeletes = 0
         var offline = false
         var onNew: (String) -> Unit = {}
@@ -59,6 +63,7 @@ class HuddlePushTest {
             if (offline) return null
             val token = current ?: address(++made).also { current = it }.also(onNew)
             if (slow) delay(10)
+            if (stuck) withContext(NonCancellable) { delay(60_000) }
             return token
         }
 
@@ -74,10 +79,12 @@ class HuddlePushTest {
         }
     }
 
-    /** The notifications a phone shows, and the Camps whose invite went. */
+    /** The notifications a phone shows, the Camps whose invite went, and what became of the one of friends asking to join its own. */
     private class Shown : PushNotices {
         val notices = ArrayList<PushNotice>()
         val over = ArrayList<String>()
+        val knocks = ArrayList<String>()
+        var beforeKnocked: () -> Unit = {}
 
         override fun show(notice: PushNotice) {
             notices += notice
@@ -85,6 +92,15 @@ class HuddlePushTest {
 
         override fun campOver(campId: String) {
             over += campId
+        }
+
+        override fun knocked() {
+            beforeKnocked()
+            knocks += "knocked"
+        }
+
+        override fun knockOver() {
+            knocks += "over"
         }
     }
 
@@ -220,7 +236,94 @@ class HuddlePushTest {
     }
 
     @Test
-    fun `Huddle's three channels, Camp invites alert, songs from friends as usual, transfers quietly`() {
+    fun `a friend asking to join the Camp shows while KJB is not in front, each once, till none asks or KJB is opened`() = runTest {
+        val wren = phone("Wren")
+        val hosting = CampView(CampPhase.HOSTING, campId)
+        val camp = MutableStateFlow(hosting)
+        fun asks(vararg names: String) {
+            camp.value = hosting.copy(knocks = names.map { CampKnock("f-$it", it) })
+            runCurrent()
+        }
+        fun told(why: String, vararg what: String) {
+            assertEquals(why, what.toList(), wren.shown.knocks)
+            wren.shown.knocks.clear()
+        }
+        backgroundScope.launch { wren.push.knocks(camp) }
+        runCurrent()
+        told("one that a KJB Android ended left behind goes", "over")
+        asks("Kit")
+        told("Kit asks", "knocked")
+        camp.value = camp.value.copy(waiting = true)
+        runCurrent()
+        told("another change of the Camp")
+        asks("Kit", "Rook")
+        told("Rook asks too", "knocked")
+        asks("Kit")
+        told("Rook answered, Kit still asks")
+        asks()
+        told("none asks", "over")
+        asks("Kit")
+        told("Kit asks again", "knocked")
+
+        val front = wren.push.inFront()
+        told("KJB opened, before anything else runs", "over")
+        asks("Kit", "Rook")
+        told("in front the Camp asks by itself")
+        front.cancel()
+        runCurrent()
+        told("KJB left with both asks seen")
+        asks("Kit", "Rook", "Auk")
+        told("Auk asks", "knocked")
+    }
+
+    @Test
+    fun `KJB leaves the front at once, also while its check of the address waits on, so an ask and a card show`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val camp = MutableStateFlow(CampView(CampPhase.HOSTING, campId))
+        backgroundScope.launch { wren.push.knocks(camp) }
+        wren.tokens.stuck = true
+        val front = wren.push.inFront()
+        runCurrent()
+        assertEquals("the check waits", 1, wren.tokens.asked)
+        wren.shown.knocks.clear()
+        front.cancel()
+        camp.value = camp.value.copy(knocks = listOf(CampKnock("f-kit", "Kit")))
+        runCurrent()
+        assertEquals(listOf("knocked"), wren.shown.knocks)
+        val id = juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.huddle.sync()
+        assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
+    }
+
+    @Test
+    fun `the check of the address ends as KJB leaves the front, so an address that comes after is not told by it`() = runTest {
+        val wren = phone("Wren")
+        friends(wren, phone("Juniper"))
+        wren.tokens.slow = true
+        val front = wren.push.inFront()
+        runCurrent()
+        assertEquals("the check waits", 1, wren.tokens.asked)
+        front.cancel()
+        advanceTimeBy(1_000)
+        assertNull(wren.state.now.push)
+    }
+
+    @Test
+    fun `an ask to join that shows just as KJB comes to the front goes`() = runTest {
+        val wren = phone("Wren")
+        val camp = MutableStateFlow(CampView(CampPhase.HOSTING, campId, knocks = listOf(CampKnock("f-kit", "Kit"))))
+        // KJB opens on the main thread once the ask was weighed, with nothing shown yet to take away.
+        wren.shown.beforeKnocked = { wren.push.inFront() }
+        backgroundScope.launch { wren.push.knocks(camp) }
+        runCurrent()
+        assertEquals(listOf("over", "knocked", "over"), wren.shown.knocks)
+    }
+
+    @Test
+    fun `Huddle's three channels, Camps alert, songs from friends as usual, transfers quietly`() {
         assertEquals(
             listOf("huddle_camp" to NotificationManager.IMPORTANCE_HIGH, "huddle_songs" to NotificationManager.IMPORTANCE_DEFAULT, "huddle_transfers" to NotificationManager.IMPORTANCE_LOW),
             HuddlePush.CHANNELS.map { it.id to it.importance },
@@ -657,6 +760,22 @@ class HuddlePushTest {
         // The phone's wake-up: one sync, then the card is shown as it was sealed.
         assertTrue(wren.huddle.sync())
         assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
+    }
+
+    @Test
+    fun `an iPhone's own notification says and is kept as the server's own is`() {
+        val server = java.io.File("../huddle-server/src/lib/push.ts").readText()
+        val strings = java.io.File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
+        val words = strings.substringAfter("<string name=\"huddle_notice_sent\">").substringBefore("</string>")
+        assertTrue(words, server.contains("alert: { title: \"KJB\", body: \"$words\" }"))
+        val notices = java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/UiGraph.ios.kt").readText().substringAfter("class IosNotices(").substringBefore("\n}\n")
+        // No word of the server's to match, but iOS shows no notification without words.
+        assertTrue("a knock's words", strings.substringAfter("<string name=\"camp_notice_knock\">", "").substringBefore("</string>").isNotBlank())
+        assertTrue(server, server.contains("sound: \"default\""))
+        for (line in listOf("override fun sent() = add(SENT, sent)", "override fun knocked() = add(KNOCK, knock)", "override fun knockOver() = remove(KNOCK)", "override fun opened() = remove(SENT, KNOCK)", "const val KNOCK = \"kjb-knock\"", "setTitle(\"KJB\")", "setBody(words)", "setSound(UNNotificationSound.defaultSound)")) assertTrue(line, notices.contains(line))
+        assertTrue(notices, notices.contains("const val SENT = \"${server.substringAfter("\"apns-collapse-id\": \"").substringBefore('"')}\""))
+        val given = "IosNotices(sent = getString(Res.string.huddle_notice_sent), knock = getString(Res.string.camp_notice_knock))"
+        assertTrue(given, java.io.File("../shared-ui/src/iosMain/kotlin/app/lyrify/ui/MainViewController.kt").readText().contains(given))
     }
 
     companion object {

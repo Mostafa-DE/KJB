@@ -415,6 +415,54 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `while a live Camp's follower drives the player only a song the person takes out stops it`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        // Playing on as this phone's own in another Camp, begun before the queue was put on or with no sync since.
+        val earlier = QueueSource(SourceKind.CAMP, "camp-0", "Auk")
+        val removed = { book: QueueBook -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        val trashed = { book: QueueBook -> book.forget(setOf(book.current!!.current!!.song.path)) }
+        val byController = { book: QueueBook -> book.removeUids(book.currentId!!, setOf(book.current!!.current!!.uid)) }
+        val gone = { book: QueueBook -> book.also { missing += it.current!!.current!!.song.path } }
+        val putOn = { book: QueueBook -> book.playAlong(refs[0], 0, book.current!!.source, now = 2).book.let { it.campNext(it.currentId!!, null) ?: it } }
+        for (following in listOf(true, false)) for (songs in listOf(1, 2)) for ((source, before) in listOf(playlistSource to "camp-1", camp to "camp-1", earlier to "camp-1", earlier to "camp-0")) {
+            // Outside a Camp an emptied queue stops nothing here, and the live Camp's emptied queue is its follower's to see.
+            val takenOut = songs == 2 || following && source != camp
+            listOf(removed to takenOut, trashed to takenOut, byController to takenOut, gone to !following, putOn to (songs == 2 && !following)).forEachIndexed { i, (change, stops) ->
+                missing.clear()
+                val at = FakePort()
+                var live = before
+                val bridge = QueueBridge(at, following = { following }, liveCamp = { live }) { at.calls += "stop" }
+                val book = QueueBook().play(refs.take(songs), songs - 1, source, now = 1).book
+                bridge.sync(book, find)
+                live = "camp-1"
+                bridge.sync(change(book), find)
+                assertEquals(stops, "stop" in at.calls, "change $i of $songs from ${source.key}, $before before, following $following: ${at.calls}")
+            }
+        }
+    }
+
+    @Test
+    fun `their own queue emptied in a live Camp ends the wait for new details and stops once however often it is looked at`() {
+        val versions = mutableMapOf<String, Int>()
+        val waits = mutableListOf<Long?>()
+        val bridge = QueueBridge(port, coverVersion = { versions[it] ?: 0 }, later = { waits += it }, following = { true }, liveCamp = { "camp-1" }) { port.calls += "stop" }
+        val book = QueueBook().play(refs, 0, playlistSource, now = 1).book
+        bridge.sync(book, find)
+        // The first new cover goes at once, the next one waits.
+        for (at in listOf(4, 5)) {
+            versions[songs[at].path] = 1
+            bridge.sync(book, find)
+        }
+        assertEquals(DETAILS_EVERY_MS, waits.last())
+        port.calls.clear()
+
+        val emptied = book.removeUids(book.currentId!!, uidsOf(book))
+        repeat(2) { bridge.sync(emptied, find) }
+        assertEquals(listOf("stop", "load"), port.calls)
+        assertNull(waits.last())
+    }
+
+    @Test
     fun `with nothing after the song playing that leaves Repeat one stops the player too and Repeat all goes round`() {
         // Repeat one: no next song, as the player's Next reads it.
         repeat = Repeat.ONE
@@ -441,6 +489,29 @@ class QueueBridgeTest {
         assertEquals(listOf("load", "seek", "edit"), round.calls)
         assertEquals(book.current!!.items.first().uid, round.current)
         assertEquals(0, port.taken + round.taken)
+    }
+
+    @Test
+    fun `Repeat all goes round only to a song that is on this phone`() {
+        val here = songs.take(2).mapIndexed { i, song -> Projected(i + 1L, song) }
+        for (round in listOf(true, false)) {
+            assertEquals(true, stopsAsItLeaves(listOf(3), 0, emptyList(), round), "none left here, round $round")
+            assertEquals(!round, stopsAsItLeaves(listOf(1, 2, 3), 2, here, round), "two before it left, round $round")
+            assertEquals(false, stopsAsItLeaves(listOf(3, 1, 2), 0, here, round), "two after it left, round $round")
+        }
+        // The second song stays in the queue and is not on the phone; the first is taken out, or its file goes too.
+        for (following in listOf(false, true)) for (takenOut in listOf(true, false)) {
+            missing.clear()
+            missing += refs[1].path
+            val at = FakePort()
+            val bridge = QueueBridge(at, { Repeat.ALL }, following = { following }) { at.calls += "stop" }
+            var book = QueueBook().play(refs.take(2), 0, playlistSource, now = 1).book
+            bridge.sync(book, find)
+            if (takenOut) book = book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book else missing += refs[0].path
+            bridge.sync(book, find)
+            assertEquals(if (takenOut || !following) listOf("load", "stop", "load") else listOf("load", "load"), at.calls, "taken out $takenOut, following $following")
+            assertEquals(emptyList(), at.loaded)
+        }
     }
 
     @Test

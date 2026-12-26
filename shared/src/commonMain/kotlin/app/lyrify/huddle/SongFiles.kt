@@ -200,8 +200,8 @@ interface SongFilesPort {
     val asks: StateFlow<List<ResendAsk>>
 
     /**
-     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. Send then sends it.
-     * Null while the library cannot be read, which says nothing either way (fx16).
+     * Whether [ask]'s song is on this phone: a RESEND's as it was sent, a want's as the card names it. True: its Send can go.
+     * Null while the library cannot be read, which says nothing either way (fx16), and for one here whose file never goes.
      */
     suspend fun canSend(ask: ResendAsk): Boolean?
 
@@ -296,7 +296,8 @@ data class IncomingFile(
 /**
  * A friend's ask for a song, kept until it is sent or let go: "Ask <name> to send it again" ([CampSignalType.RESEND]) for
  * the song file [fileId], [song] of [hash]; or "Get <name>'s copy" ([CampSignalType.WANT], item 140, neither [hash] nor
- * [fileId]) while "Song requests from friends" is on Ask me, or when the copy could not go at once.
+ * [fileId]) while "Song requests from friends" is on Ask me, or when the copy, or the word that it is not here, could not
+ * go at once.
  */
 @Serializable
 data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?, val fileId: String?, val at: Long)
@@ -308,7 +309,10 @@ data class ResendAsk(val friendId: String, val song: CardSong, val hash: String?
 @Serializable
 data class Want(val friendId: String, val song: CardSong, val at: Long, val notHere: Boolean = false, val notNow: Boolean = false)
 
-/** How a send went: sent (or under way), too big, the file not readable, or the server's no or none. */
+/**
+ * How a send went: sent (or under way), too big, the file not readable (or, for a friend's ask or a Camp, of a format no KJB
+ * takes), or the server's no or none.
+ */
 enum class SendAnswer { SENT, TOO_BIG, NOT_READ, REFUSED, NO_ANSWER }
 
 /**

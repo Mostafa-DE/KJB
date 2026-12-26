@@ -29,6 +29,7 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Speed
 import app.lyrify.player.campCard
+import app.lyrify.player.campCopy
 import app.lyrify.player.campIntents
 import app.lyrify.player.campMusic
 import app.lyrify.player.campPlaysOn
@@ -40,6 +41,7 @@ import app.lyrify.player.parkAtEnd
 import app.lyrify.player.picked
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.ui.campFaces
 import app.lyrify.ui.picture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -124,6 +126,7 @@ class CampSimTest {
     /** Every phone's Camp song files: each one ready, none sent or fetched. */
     private val files = object : CampFiles {
         override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = true
+        override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = true
         override fun uploading(hash: String): Boolean = false
         override fun room(size: Long): Boolean = true
         override fun fetch(file: SongFile, how: CampFetch) = Unit
@@ -223,6 +226,9 @@ class CampSimTest {
             /** The songs (by hash) whose audio this phone cannot read ([playing]: CampPart's hash of it fails). */
             val unreadable = HashSet<String>()
 
+            /** The songs (by hash) this phone has no copy of. */
+            val lacks = HashSet<String>()
+
             /** "My speaker is late" for this phone's output: what it plays is heard that long after the player plays it. */
             var lateMs = 0L
 
@@ -280,9 +286,10 @@ class CampSimTest {
                     if (down) return null
                     val sent = boot() * 1_000_000
                     delay(line.upMs + jitter(line.jitterMs))
-                    val server = SERVER + now
+                    // In ms with a fraction, as Huddle's own.
+                    val server = SERVER + now + 0.456
                     delay(line.downMs + jitter(line.jitterMs))
-                    return ClockSample(sent, server.toDouble(), boot() * 1_000_000)
+                    return ClockSample(sent, server, boot() * 1_000_000)
                 }
 
                 override fun hold(): Job = Job()
@@ -314,7 +321,7 @@ class CampSimTest {
 
             // The player as the service has it: the queues kept nowhere, KJB's engine over fake players, the bridge between.
 
-            private val core = PlayerCore(
+            private val core: PlayerCore = PlayerCore(
                 object : QueueStorage {
                     override suspend fun load(): Pair<QueueBook, Repeat> = QueueBook() to Repeat.OFF
 
@@ -324,6 +331,7 @@ class CampSimTest {
                 },
                 scope.backgroundScope,
                 wall = { now },
+                copy = { campCopy(camp.view.value, it, playing = it.id == core.book.value.currentId) },
             )
             private val slots = mutableListOf<FakeSlot>()
 
@@ -390,7 +398,8 @@ class CampSimTest {
 
             init {
                 engine.setCrossfade(0)
-                val bridge = QueueBridge(engine)
+                // The stop is PlaybackService's.
+                val bridge = QueueBridge(engine, following = { following }, liveCamp = { camp.view.value.run { campId.takeIf { phase in Camp.LIVE } } }) { engine.setPlayWhenReady(false) }
                 // The test's clock: Dispatchers.Unconfined's delay runs on the real one, and a lag would never end in the virtual time.
                 scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) { core.book.collect { book ->
                     if (bridgeLagMs > 0) delay(bridgeLagMs)
@@ -543,6 +552,11 @@ class CampSimTest {
 
             fun userPlay() = engine.setPlayWhenReady(true)
 
+            /** The user takes every song out of the queue playing, or only the one playing: false when refused. */
+            fun userEmpties() = core.change { book -> book.removeUids(book.currentId!!, book.current!!.items.map { it.uid }) }
+
+            fun userTakesOutPlaying() = core.change { book -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+
             /** The songs of the user's own queue ([plays]). */
             private var own = emptyList<Tune>()
 
@@ -666,7 +680,7 @@ class CampSimTest {
             /** Autoplay off in the sim: a Camp runs out as its scenarios have it (tl0's harness note). */
             override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
 
-            override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(same = tunes.firstOrNull { it.hash == hash }?.ref)
+            override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(same = tunes.firstOrNull { it.hash == hash && hash !in lacks }?.ref)
 
             override suspend fun campSong(song: SongRef): CampSong? {
                 delay(hashMs)
@@ -1373,6 +1387,130 @@ class CampSimTest {
         sim.run(2_000)
         assertTrue("near in step before: ${offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000)} ms", offMs(sim["kit"], sim["wren"], added + 5_000, added + 12_000) <= NEAR_STEP_MS)
         assertTrue(offMs(sim["kit"], sim["wren"], added + 12_000, added + 17_000) <= IN_STEP_MS)
+    }
+
+    /**
+     * The Camp played the ferry, then the tin roof to its end; then [by] adds the ferry again, each change of the queues
+     * reaching the players [lagMs] late. What is wrong 15 s on, phone by phone.
+     */
+    private fun TestScope.addedAgain(by: String, lagMs: Long): List<String> {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 220_000, joined = { sim -> sim.phones.values.forEach { it.bridgeLagMs = lagMs } })
+        sim.run(180_000 - sim.now)
+        assertTrue("the Camp's songs ran out", sim["wren"].camp.ranOutAt())
+        assertTrue("silent", sim.phones.values.all { it.at(sim.now - TICK_MS)?.hash == null })
+        assertTrue("nobody away before", sim.phones.values.all { it.camp.view.value.away == null })
+        backgroundScope.launch { sim["wren"].camp.changeRules(CampSettings(CampControl.EVERYONE)) }
+        sim.run(2_000)
+        val added = sim.now
+        var taken: Boolean? = null
+        backgroundScope.launch { taken = sim[by].camp.add(listOf(ferryTune.ref)) }
+        sim.run(15_000)
+        assertEquals("the Camp took the song", true, taken)
+        sim.story(added - 500, sim.now, "$by adds a song the Camp played before, lag $lagMs ms")
+        return sim.phones.values.mapNotNull { phone ->
+            val heard = phone.span(added + 5_000, added + 15_000).count { it.hash == "h-ferry" } * TICK_MS
+            "${phone.name}: ferry heard $heard ms of 10010, away ${phone.camp.view.value.away}".takeIf { heard < 9_000 || phone.camp.view.value.away != null }
+        }
+    }
+
+    @Test
+    fun `a song the Camp played before is heard on every phone when its host adds it once the Camp ran out`() = runTest(timeout = 60.seconds) {
+        assertEquals(emptyList<String>(), addedAgain(by = "wren", lagMs = 0))
+    }
+
+    @Test
+    fun `a song the Camp played before is heard on every phone when its host adds it once the Camp ran out, the queue's change behind the loop's turn`() = runTest(timeout = 60.seconds) {
+        assertEquals(emptyList<String>(), addedAgain(by = "wren", lagMs = 20))
+    }
+
+    @Test
+    fun `a song the Camp played before is heard on every phone when a member adds it once the Camp ran out`() = runTest(timeout = 60.seconds) {
+        assertEquals(emptyList<String>(), addedAgain(by = "kit", lagMs = 0))
+    }
+
+    @Test
+    fun `a member cannot take the Camp's songs out of the queue here, and the Camp plays on`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000)
+        val kit = sim["kit"]
+        assertFalse("refused", kit.userEmpties())
+        sim.run(10_000)
+        assertNull(kit.camp.view.value.away)
+        assertTrue("the Camp's song", kit.span(sim.now - 8_000, sim.now).all { it.hash == "h-ferry" })
+    }
+
+    @Test
+    fun `the last song of a member's own queue taken out while the Camp goes on stops this phone`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000)
+        val kit = sim["kit"]
+        kit.plays(listOf(bellTune, lanternTune), 0)
+        sim.run(3_000)
+        kit.userPick(1)
+        sim.run(3_000)
+        assertEquals(StepOut.OWN, kit.camp.view.value.away)
+        assertEquals("h-lantern", kit.at(sim.now - TICK_MS)?.hash)
+        kit.userTakesOutPlaying()
+        sim.run(5_000)
+        assertTrue("silent", kit.span(sim.now - 3_000, sim.now).all { it.hash == null })
+    }
+
+    @Test
+    fun `the last song of a member's own queue that plays on for a Camp's song not here stops this phone as it is taken out`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000) { sim ->
+            val kit = sim["kit"]
+            kit.lacks += "h-ferry"
+            kit.plays(listOf(bellTune, lanternTune), 0)
+            sim.run(1_000)
+            kit.userPick(1)
+        }
+        val kit = sim["kit"]
+        assertEquals("h-lantern", kit.at(sim.now - TICK_MS)?.hash)
+        assertNull(kit.camp.view.value.away)
+        kit.userTakesOutPlaying()
+        sim.run(5_000)
+        assertTrue("silent", kit.span(sim.now - 3_000, sim.now).all { it.hash == null })
+    }
+
+    @Test
+    fun `the Camp's last song taken out by its host leaves every phone silent in the Camp, and the next one added is heard`() = runTest(timeout = 60.seconds) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000)
+        val wren = sim["wren"]
+        wren.userNext()
+        sim.run(8_000)
+        wren.takeOut("h-tin")
+        sim.run(5_000)
+        assertTrue("the Camp ran out", wren.camp.ranOutAt())
+        assertTrue("silent", sim.phones.values.all { it.at(sim.now - TICK_MS)?.hash == null })
+        assertEquals(emptyList<String>(), sim.phones.values.filter { it.camp.view.value.away != null }.map { it.name })
+        val added = sim.now
+        backgroundScope.launch { assertTrue(wren.camp.add(listOf(bellTune.ref))) }
+        sim.run(15_000)
+        assertEquals(emptyList<String>(), sim.phones.values.filterNot { phone -> phone.span(added + 5_000, added + 15_000).all { it.hash == "h-bell" } }.map { it.name })
+    }
+
+    /** The Camp's last song plays, and [name] takes it out in the very moment [over] ends the Camp here. It must stop. */
+    private fun TestScope.takenOutAsItEnds(name: String, over: suspend (Camp) -> Unit) {
+        val sim = camp(listOf(ferryTune, tinTune), startMs = 30_000)
+        val phone = sim[name]
+        sim["wren"].userNext()
+        sim.run(8_000)
+        assertEquals("h-tin", phone.at(sim.now - TICK_MS)?.hash)
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            phone.camp.view.first { it.phase !in Camp.LIVE }
+            phone.userTakesOutPlaying()
+        }
+        backgroundScope.launch { over(phone.camp) }
+        sim.run(5_000)
+        assertTrue("silent", phone.span(sim.now - 3_000, sim.now).all { it.hash == null })
+    }
+
+    @Test
+    fun `the last song taken out just as a member's Leave ends the Camp here stops this phone`() = runTest(timeout = 60.seconds) {
+        takenOutAsItEnds("kit") { it.leave() }
+    }
+
+    @Test
+    fun `the last song taken out just as the host's End ends the Camp stops this phone`() = runTest(timeout = 60.seconds) {
+        takenOutAsItEnds("wren") { it.end() }
     }
 
     // Council round 4: the host's own moves the Camp cannot name, its late speaker, and its Play after its own Pause
@@ -2498,6 +2636,28 @@ class CampSimTest {
         auk.huddle.sync()
         assertTrue(wren.huddle.received(0, 10)!!.any { it.friend == onWren.single().id && it.card == card })
         assertTrue(auk.huddle.received(0, 10)!!.any { it.friend == onAuk.single().id && it.card == card })
+    }
+
+    @Test
+    fun `a Camp's list names people as they named themselves, the host's own page as the host does`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        wren.camp.leave()
+        wait(5_000)
+        assertTrue(kit.huddle.rename(kit.friend(wren)!!.id, "Captain"))
+        rejoined(wren, kit)
+        assertEquals("on the host's own page", listOf("Kit", "Auk", "Captain"), campFaces(kit.view, kit.storage.now).map { it.name })
+        assertEquals("on Auk's phone", listOf("Kit", "Auk", "Wren"), campFaces(auk.view, auk.storage.now).map { it.name })
+    }
+
+    @Test
+    fun `a new name a member gives while in a Camp reaches the others' lists`() = runTest(timeout = 60.seconds) {
+        val (wren, auk, kit) = camped()
+        assertTrue(wren.huddle.setName("Robin"))
+        wait(5_000)
+        assertTrue(kit.huddle.sync())
+        wait(5_000)
+        assertEquals("Robin", kit.friend(wren)!!.name)
+        assertEquals("on Auk's phone", "Robin", auk.view.state!!.members.single { it.self == wren.self }.name)
     }
 
     @Test

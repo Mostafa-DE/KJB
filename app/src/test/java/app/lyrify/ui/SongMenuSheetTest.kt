@@ -111,6 +111,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -308,7 +309,7 @@ class SongMenuSheetTest {
         compose.onAllNodesWithText("Move to trash").assertCountEquals(0)
         compose.onNodeWithText("Delete from phone").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Delete 1 song?").assertExists()
+        compose.onNodeWithText("Delete “Tide Bell”?").assertExists()
         compose.onNodeWithText("It's deleted from your phone and leaves your playlists and queues. You can't bring it back.").assertExists()
         assertEquals("asked before the yes", emptyList<List<String>>(), asked)
         answer = Deleted(listOf(bell.ref), left = 0)
@@ -348,6 +349,74 @@ class SongMenuSheetTest {
         }
         assertEquals(2, acted)
         assertEquals(listOf(listOf("Tide Bell"), listOf("Paper Lantern", "Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") } + listOf(listOf("Tide Bell")) + List(2) { listOf("Paper Lantern", "Tide Bell") }, asked)
+    }
+
+    /** The song sheets over [listed] where songs are deleted for good, [delete] doing it. */
+    private fun deleting(sheets: SongSheets, listed: () -> LibraryUi, delete: suspend (List<Song>) -> Deleted?) = compose.setContent {
+        val app = LocalUiGraph.current
+        val graph = remember(app) {
+            object : UiGraph by app {
+                override val deleteSongs: suspend (List<Song>) -> Deleted? = delete
+            }
+        }
+        CompositionLocalProvider(LocalUiGraph provides graph) { Shell { SongSheetsHost(sheets, listed()) } }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    @Config(qualifiers = "w375dp-h667dp-xhdpi", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun aSongOfALongNameIsAskedAboutWithBothButtonsWhole() {
+        val long = LibraryUi(LibraryState.Ready(Library.of(listOf(bell.copy(title = "Tide Bell ".repeat(40))), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        deleting(SongSheets(OpenSheet.Trash(listOf(bell.ref))), { long }) { error("nothing is confirmed") }
+        compose.waitForIdle()
+        val (cancel, delete) = listOf("remove_cancel", "lib_song_delete").map { compose.onNodeWithText(sharedWords(it)).getUnclippedBoundsInRoot() }
+        // Pushed out by the name, both lie on one spot below the card.
+        assertTrue("$cancel and $delete", cancel.bottom <= delete.top && delete.bottom <= 667.dp - 48.dp)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theSongDeletedIsTheOneListedWhenTheQuestionCameNotAFilePutInItsPlaceSince() {
+        val asked = mutableListOf<Song>()
+        var listed by mutableStateOf(ui)
+        val sheets = SongSheets(OpenSheet.Trash(listOf(bell.ref)))
+        deleting(sheets, { listed }) { songs -> null.also { asked += songs } }
+        compose.waitForIdle()
+        listed = LibraryUi(LibraryState.Ready(Library.of(listOf(lantern, bell.copy(title = "Low Sun", sizeBytes = 7)), Settings())), Settings(), PlaylistsState(), ledgerState = mutableStateOf(LedgerState()))
+        compose.waitForIdle()
+        compose.onNodeWithText("Delete “Tide Bell”?").assertExists()
+        compose.onNodeWithText("Delete from phone").performClick()
+        settle()
+        assertEquals(listOf(bell), asked)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aSongPickedWhileADeleteRunsStaysPicked() {
+        val answers = Channel<Deleted?>()
+        lateinit var page: PageSongs
+        compose.setContent {
+            val app = LocalUiGraph.current
+            val graph = remember(app) {
+                object : UiGraph by app {
+                    override val deleteSongs: suspend (List<Song>) -> Deleted? = { answers.receive() }
+                }
+            }
+            CompositionLocalProvider(LocalUiGraph provides graph) {
+                Shell { SongPageFrame(ui, listOf(lantern, bell), QueueSource(SourceKind.SONGS, "songs", ""), topBar = { _, _ -> }) { list, _ -> page = list } }
+            }
+        }
+        for ((left, kept) in listOf(1 to setOf(lantern.path, bell.path), 0 to setOf(bell.path))) {
+            compose.runOnIdle { page.onSelection(SongSelection(setOf(lantern.path))) }
+            compose.waitForIdle()
+            compose.runOnIdle { page.sheets.show(OpenSheet.Trash(listOf(lantern.ref))) }
+            compose.waitForIdle()
+            compose.onNodeWithText("Delete from phone").performClick()
+            compose.waitForIdle()
+            compose.runOnIdle { page.onSelection(page.selection.toggle(bell)) }
+            compose.waitForIdle()
+            assertTrue("the delete runs", answers.trySend(Deleted(if (left == 0) listOf(lantern.ref) else emptyList(), left)).isSuccess)
+            settle()
+            assertEquals("$left left", kept, page.selection.paths)
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)

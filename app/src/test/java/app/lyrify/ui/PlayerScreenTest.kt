@@ -279,7 +279,7 @@ class PlayerScreenTest {
     }
 
     @Test
-    fun `the player's menu has Bookmarks right after Bookmark, only while what plays has bookmarks`() {
+    fun `the player's menu has Bookmarks right after Bookmark, only while its song has bookmarks`() {
         val marked = playerMenuRows(song = true, album = false, artist = false, tone = false, cut = false, bookmarks = true)
         assertEquals(SheetRow.BOOKMARKS, marked[marked.indexOf(SheetRow.BOOKMARK) + 1])
         // A file another app opened keeps its bookmarks too.

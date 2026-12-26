@@ -95,6 +95,7 @@ import app.lyrify.sharedui.part_too_short
 import app.lyrify.sharedui.place_resumed
 import app.lyrify.sharedui.place_start_over
 import app.lyrify.sharedui.play_on_none
+import app.lyrify.sharedui.play_refused
 import app.lyrify.sharedui.sleep_after_songs
 import app.lyrify.sharedui.sleep_after_time
 import app.lyrify.sharedui.sleep_chapter_left
@@ -147,6 +148,7 @@ import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -201,31 +203,39 @@ class PlayerExtrasUi internal constructor(
     var noting: SongMark? by mutableStateOf(null)
         private set
 
+    /** Whose bookmarks [ExtrasSheet.BOOKMARKS] lists, though the next song plays by now. */
+    var marksOf: PlayerUi? by mutableStateOf(null)
+        private set
+
     /**
      * P2's routes of the player's "⋯" and the sleep chip, Share's, and Move to trash (the song sheet's own dialogs, then
-     * the phone's: the song playing gives way to the next once it is in the trash); false for a route it does not fill.
-     * [names]: "Show file names"; [lyrics]: what the song's lyrics can be shared as.
+     * the phone's where it has a trash: the song playing gives way to the next once it is gone); false for a route it does not fill.
+     * [names]: "Show file names"; [lyrics]: what the song's lyrics can be shared as; [about]: whose song the rows that take
+     * one mean, the one the "⋯" was opened on though the next plays by now ([ui]).
      */
-    fun route(route: PlayerRoute, ui: PlayerUi, names: LibrarySettings, lyrics: LyricsShare?): Boolean {
-        val song = ui.song?.ref ?: ui.item.song
+    fun route(route: PlayerRoute, ui: PlayerUi, names: LibrarySettings, lyrics: LyricsShare?, about: PlayerUi = ui): Boolean {
+        val song = about.ref()
         when (route) {
-            PlayerRoute.ADD_TO -> songSheets.show(OpenSheet.AddTo(listOf(song), null, ui.song?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/')))
+            PlayerRoute.ADD_TO -> songSheets.show(OpenSheet.AddTo(listOf(song), null, about.song?.let { displayTitle(it, names) } ?: song.path.substringAfterLast('/')))
             PlayerRoute.SONG_INFO -> {
                 graph.songOpened(song.path)
                 songSheets.show(OpenSheet.Info(song))
             }
             PlayerRoute.MAKE_TONE -> songSheets.show(OpenSheet.MakeTone(song))
             PlayerRoute.CUT -> songSheets.show(OpenSheet.Cut(song))
-            PlayerRoute.SHARE -> scope.launch { toasts.say(graph.shareSheet.shareSongs(listOfNotNull(ui.song)) { displayTitle(it, names) }) }
+            PlayerRoute.SHARE -> scope.launch { toasts.say(graph.shareSheet.shareSongs(listOfNotNull(about.song)) { displayTitle(it, names) }) }
             PlayerRoute.SHARE_LYRICS -> lyrics?.let { songSheets.show(OpenSheet.ShareLyrics(song, it == LyricsShare.SYNCED)) }
             PlayerRoute.SEND -> songSheets.show(OpenSheet.SendTo(listOf(song), CardKind.SONG))
-            PlayerRoute.MOVE_TO_TRASH -> ui.song?.let { songSheets.show(OpenSheet.Trash(listOf(it.ref))) }
+            PlayerRoute.MOVE_TO_TRASH -> about.song?.let { songSheets.show(OpenSheet.Trash(listOf(it.ref))) }
             PlayerRoute.SPEED -> open = ExtrasSheet.SPEED
             PlayerRoute.SLEEP -> open = ExtrasSheet.SLEEP
             PlayerRoute.REPEAT_PART -> togglePart(ui)
             PlayerRoute.PLAY_ON -> if (!graph.playOn()) say(Res.string.play_on_none, glyph(Glyph.SPEAKER))
             PlayerRoute.BOOKMARK -> addBookmark(ui)
-            PlayerRoute.BOOKMARKS -> open = ExtrasSheet.BOOKMARKS
+            PlayerRoute.BOOKMARKS -> {
+                marksOf = about
+                open = ExtrasSheet.BOOKMARKS
+            }
             else -> return false
         }
         return true
@@ -309,7 +319,7 @@ fun PlayerExtrasHost(extras: PlayerExtrasUi, ui: PlayerUi) {
                 extras.extras.change { it.withNote(at.song.path, at.mark, note) }
             }
         }
-        ExtrasSheet.BOOKMARKS -> BookmarksSheet(ui, extras::close)
+        ExtrasSheet.BOOKMARKS -> extras.marksOf?.let { BookmarksSheet(it.copy(library = ui.library), extras::close) }
         null -> Unit
     }
     SongSheetsHost(extras.songSheets)
@@ -607,23 +617,25 @@ private val CHAPTER_ROW = 52.dp
 
 // The toasts the service sends
 
-/** "Resumed at 23:10" with Start over, and the sleep timer's end: shown while the app is in view. */
+/** "Resumed at 23:10" with Start over, the sleep timer's end, and a tapped Play that iOS refused: shown while the app is in view. */
 @Composable
 fun ExtrasToasts() {
     val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val extras = remember(graph) { graph.extras }
     LaunchedEffect(extras, toasts) {
+        var resumed: Job? = null
         extras.said.collect { said ->
-            launch {
-                when (said) {
-                    is ExtrasSaid.Resumed -> {
-                        val again = toasts.show(Toast(getString(Res.string.place_resumed, clock(said.positionMs)), glyph(Glyph.RESUME), action = getString(Res.string.place_start_over)))
-                        if (again) startOver(graph, said.path)
-                    }
-                    ExtrasSaid.SleepEnded -> toasts.show(Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE)))
-                }
+            // Its words are read here, in turn: what was said last is shown last.
+            val toast = when (said) {
+                is ExtrasSaid.Resumed -> Toast(getString(Res.string.place_resumed, clock(said.positionMs)), glyph(Glyph.RESUME), action = getString(Res.string.place_start_over))
+                ExtrasSaid.SleepEnded -> Toast(getString(Res.string.sleep_ended), glyph(Glyph.SNOOZE))
+                ExtrasSaid.Refused -> Toast(getString(Res.string.play_refused), glyph(Glyph.INFO), holds = true)
             }
+            // The song doesn't play: where it would have gone on from is not told after the refusal.
+            if (said == ExtrasSaid.Refused) resumed?.cancel()
+            val shown = launch { if (toasts.show(toast) && said is ExtrasSaid.Resumed) startOver(graph, said.path) }
+            if (said is ExtrasSaid.Resumed) resumed = shown
         }
     }
 }

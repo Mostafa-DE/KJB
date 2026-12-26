@@ -173,7 +173,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                if (heldMs == null && reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
                     listeners.forEach { it.onSeeked(oldPosition.positionMs, newPosition.positionMs) }
                 }
             }
@@ -192,7 +192,10 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
-                if (playbackState == Player.STATE_ENDED) listeners.forEach { it.onEnded() }
+                if (playbackState != Player.STATE_ENDED) return
+                // The pause at the last song's end ([setPauseAtEndOfItems]) comes with the end, and is told, with its reason, only after it.
+                if (heardPlay && !player.playWhenReady) pausedFor = Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM
+                listeners.forEach { it.onEnded() }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -210,9 +213,12 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     private var heldItems: List<MediaItem>? = null
     private var heldUids: List<Long>? = null
 
+    /** Where the song playing is while its moved file is put in its place ([apply]): ExoPlayer tells its start at 0:00, and goes back there after. */
+    private var heldMs: Long? = null
+
     override val loaded: List<Long> get() = heldUids ?: items.map { it.mediaId.toLongOrNull() ?: -1 }.also { heldUids = it }
     override val index: Int get() = if (player.mediaItemCount == 0) -1 else player.currentMediaItemIndex
-    override val positionMs: Long get() = player.currentPosition
+    override val positionMs: Long get() = heldMs ?: player.currentPosition
     override val items: List<MediaItem> get() = heldItems ?: (0 until player.mediaItemCount).map(player::getMediaItemAt).also { heldItems = it }
     override val playWhenReady: Boolean get() = player.playWhenReady
     override val playbackState: Int get() = player.playbackState
@@ -247,10 +253,10 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             is Edit.Move -> player.moveMediaItem(edit.from, edit.to)
             is Edit.Replace -> {
                 // The song playing goes on from where it was, read from its new path.
-                val current = edit.at == player.currentMediaItemIndex
-                val position = player.currentPosition
+                heldMs = player.currentPosition.takeIf { edit.at == player.currentMediaItemIndex }
                 player.replaceMediaItem(edit.at, itemOf(edit.item))
-                if (current) player.seekTo(edit.at, position)
+                heldMs?.let { player.seekTo(edit.at, it) }
+                heldMs = null
             }
             // The same files with new details (a cover Covers & tags changed): ExoPlayer takes them in place, as their
             // uris are the same (canUpdateMediaItem), so the song playing goes on undisturbed.
@@ -427,7 +433,8 @@ fun mediaItemOf(projected: Projected, settings: LibrarySettings, covers: CoverUr
  * What a song shows on the session and in the browse tree. Its cover is a uri of KJB's cover provider ([covers]): by
  * MediaStore id and signed, never a path, and KJB's default cover for a song without one, so Android Auto (which cannot
  * read MediaStore's audio uris) and the notification always have one; a cover Covers & tags changed is a new uri
- * ([coverUri]). Never artwork bytes.
+ * ([coverUri]). Never artwork bytes, nor a tag the phone's own session has no place for (track, disc, year, genre): a
+ * change of one would send it the queue for nothing.
  */
 @OptIn(UnstableApi::class)
 fun metadataOf(song: Song, settings: LibrarySettings, covers: CoverUris): MediaMetadata = MediaMetadata.Builder()
@@ -435,10 +442,6 @@ fun metadataOf(song: Song, settings: LibrarySettings, covers: CoverUris): MediaM
     .setArtist(song.artist)
     .setAlbumTitle(song.album)
     .setAlbumArtist(song.albumArtist)
-    .setTrackNumber(song.track)
-    .setDiscNumber(song.disc)
-    .setReleaseYear(song.year)
-    .setGenre(song.genre)
     .setDurationMs(song.durationMs.takeIf { it > 0 })
     .setArtworkUri(coverUri(covers, song))
     .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)

@@ -141,8 +141,9 @@
     <string name="lib_trash_text">They leave your music app, its playlists and queues. You can restore them in Tools, Trash for about 30 days.</string>
     <!-- The same where the phone has no trash: the songs are deleted for good. -->
     <string name="lib_song_delete">Delete from phone</string>
+    <!-- 1: how many; 2: the title of the one. -->
     <plurals name="lib_song_delete_title">
-        <item quantity="one">Delete %1$s song?</item>
+        <item quantity="one">Delete “%2$s”?</item>
         <item quantity="other">Delete %1$s songs?</item>
     </plurals>
     <plurals name="lib_song_delete_text">

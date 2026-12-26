@@ -450,7 +450,7 @@ class SqlRowsTest {
         val views = MutableStateFlow(CampView())
         var now = T0
         val watch = CoroutineScope(Dispatchers.Unconfined)
-        watchCamp(views, emptyFlow(), MutableStateFlow(HuddleState(name = "Kit", self = "s-kit")), log, watch) { now }
+        watchCamp(views, emptyFlow(), MutableStateFlow(HuddleState(name = "Kit", self = "s-kit")), log, watch, resumeGapMs = null, gapCheck = {}) { now }
         views.value = CampView(CampPhase.HOSTING, "c-1")
         assertNull(log.plays(null, 0, 10))
         assertFalse(log.keep(plays = listOf(FriendPlay("f-auk", T0, bell)), playsFrom = 0))

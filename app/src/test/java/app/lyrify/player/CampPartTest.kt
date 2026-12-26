@@ -499,6 +499,28 @@ class CampPartTest {
     }
 
     @Test
+    fun `a real ExoPlayer that pauses at the last song's end is no person's Pause as its end is told`() {
+        // Media3 tells the end before the pause that came with it and its reason; the follower steps as the end is told.
+        val real = RealPlayer()
+        try {
+            val told = mutableListOf<Pair<Boolean, PausedBy>>()
+            real.engine.addListener(object : EngineListener {
+                override fun onEnded() {
+                    told += real.engine.playWhenReady to pausedBy(real.engine.pausedFor)
+                }
+            })
+            real.engine.setPauseAtEndOfItems(true)
+            real.engine.load(listOf(Projected(1, tones(1).single())), 0, 0)
+            real.ready()
+            real.engine.setPlayWhenReady(true)
+            real.step(4_000)
+            assertEquals(listOf(false to PausedBy.CAMP), told)
+        } finally {
+            real.release()
+        }
+    }
+
+    @Test
     fun `a pause at a song's end let go once a real ExoPlayer read that song to its end makes the change no gapless one, let go before it is (fx6 item 4, P3-8)`() {
         // Council round 4 (Fable P3-8): the run-on into the Camp's next song lets the pause at the end go. ExoPlayer reads a
         // song's last samples ahead of playing them; with the pause on it marks the song's stream final then
@@ -737,6 +759,8 @@ class CampPartTest {
                 override val files: CampFiles = object : CampFiles {
                     override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
 
+                    override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = false
+
                     override fun uploading(hash: String): Boolean = false
 
                     override fun room(size: Long): Boolean = true
@@ -917,6 +941,8 @@ class CampPartTest {
         val view = CampView(phase = CampPhase.LISTENING, campId = Loop.CAMP, hostId = "f-wren", hostName = "Wren", state = state, copies = mapOf(songs[0].path to songs[0].ref), lookedUp = setOf(songs[0].path))
         val files = object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = false
 
             override fun uploading(hash: String): Boolean = false
 
@@ -1743,6 +1769,50 @@ class CampPartTest {
     }
 
     @Test
+    fun `in a long queue a controller's pick, remove and move are the songs it was shown, though the player moves as the Camp is asked`() = runTest {
+        val loop = Loop(this, songs = tones(300))
+        loop.core.switch { it.play(loop.songs.map { song -> song.ref }, 249, PLAYLIST, loop.clock()) }
+        val taps = mutableListOf<CampAction>()
+        val edits = mutableListOf<List<Int>>()
+        var taking = true
+        // The player goes to the first song before the Camp says it takes nothing: the session shows other songs by then.
+        fun jumped(): Boolean = false.also { loop.core.switch { it.jump(it.currentId!!, 0, loop.clock()) } }
+        val player = LyrifyPlayer(
+            Looper.getMainLooper(), loop.engine, loop.core, { SkipAmounts(10_000, 10_000) }, {},
+            campTap = { action, _ -> if (taking) taps.add(action) else jumped() },
+            campEdit = { ahead -> if (taking) edits.add(ahead) else jumped() },
+        )
+        fun shown(): Int {
+            loop.core.switch { it.jump(it.currentId!!, 249, loop.clock()) }
+            shadowOf(Looper.getMainLooper()).idle()
+            ShadowSystemClock.advanceBy(Duration.ofSeconds(2))
+            return player.currentMediaItemIndex
+        }
+        val at = shown()
+        assertEquals("songs shown", 200, player.mediaItemCount)
+        player.seekTo(at + 1, 0)
+        player.seekTo(at - 1, 0)
+        player.seekTo(at, 0)
+        player.removeMediaItems(at - 1, at + 3)
+        assertEquals(listOf(CampAction.NEXT, CampAction.PREVIOUS, CampAction.SEEK), taps)
+        assertEquals("the song playing and its next", listOf(listOf(0, 1)), edits)
+
+        taking = false
+        player.seekTo(at + 10, 0)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song picked", 259, loop.song)
+        val before = loop.core.book.value.current!!.items
+        player.removeMediaItem(shown() + 3)
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song removed", before - before[252], loop.core.book.value.current!!.items)
+        val left = loop.core.book.value.current!!.items
+        shown().let { player.moveMediaItem(it + 5, it + 6) }
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals("the song moved", left.toMutableList().apply { add(255, removeAt(254)) }, loop.core.book.value.current!!.items)
+        player.release()
+    }
+
+    @Test
     fun `this phone's Camp copy is the host's on its Timeline and every live member's, never with no live Camp nor on a host's own queue`() {
         val copy = Queue("q1", QueueSource(SourceKind.CAMP, "c", "Wren"), emptyList())
         val other = Queue("q2", QueueSource(SourceKind.CAMP, "c0", "Wren"), emptyList())
@@ -1894,12 +1964,15 @@ class CampPartTest {
     }
 
     @Test
-    fun `the queue bridge and the player hear the same Repeat`() {
+    fun `the queue bridge and the player hear the same Repeat and the bridge the live Camp on both phones`() {
         // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
         // comes. The rule itself: QueueBridgeTest (repeatPlayed).
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) },"))
         assertTrue(service.contains("core.repeat, CampPart.liveCamp, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+        assertTrue(service.contains("following = { CampPart.following.value }, liveCamp = { CampPart.liveCamp.value }) { engine.setPlayWhenReady(false)"))
+        val iphone = File("../shared/src/iosMain/kotlin/app/lyrify/player/PlayerGraph.ios.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(iphone.contains("following = ::following, liveCamp = { liveCamp.value }) { states.pause()"))
     }
 
     @Test
@@ -2382,6 +2455,8 @@ class CampPartTest {
         val view = CampView(phase = CampPhase.HOSTING, campId = Loop.CAMP, state = state, ownQueue = true)
         val turns = CampTurns(CampFollower { 0 }, object : CampFiles {
             override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean = false
+
+            override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = false
 
             override fun uploading(hash: String): Boolean = false
 

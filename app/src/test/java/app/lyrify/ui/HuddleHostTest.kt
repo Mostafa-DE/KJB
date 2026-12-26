@@ -15,6 +15,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -22,15 +23,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
@@ -43,14 +47,18 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SecureRandom
+import app.lyrify.data.LedgerEntry
 import app.lyrify.data.LedgerState
+import app.lyrify.data.LyricsStatus
 import app.lyrify.huddle.CampInvite
 import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampPhase
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
@@ -79,16 +87,23 @@ import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.Want
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.Library
+import app.lyrify.library.LibraryGraph
+import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
+import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.DockTab
+import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -102,11 +117,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
@@ -120,6 +138,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowToast
 
 /** What the Huddle page asks of the phone: an invite from the clipboard, and leave to notify once a friend is there. Made-up names. */
 @RunWith(RobolectricTestRunner::class)
@@ -307,6 +326,71 @@ class HuddleHostTest {
         val waiting = sharedWords("huddle_file_waiting")
         waitFor(waiting)
         compose.onAllNodes(says(waiting)).onFirst().assertExists()
+    }
+
+    @Test
+    fun aFriendsSongSavedAndDeletedSinceIsNoLongerSaidToBeBeingAddedOnItsCardOrInTheirPlays() {
+        val activity = compose.activity
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The app's own files, library and matcher, as both phones' screens have them.
+        val repository = LibraryRepository(FakeLibrarySource(SongsRead.Songs(emptyList())), flowOf(Settings()), scope)
+        val library = LibraryGraph.putRepository(repository)
+        val matcher = HuddleGraph.putMatcher(null)
+        val files = HuddleGraph.files(activity)
+        val saved = File(activity.filesDir, "Made-up Tide.mp3").apply { writeText("audio") }
+        val file = SongFile("h-tide", "mp3", "file-tide", "huddle.example", 4_000_000, 1, Long.MAX_VALUE)
+        val now = System.currentTimeMillis()
+        val log = history()
+        try {
+            inTime("the song saved") {
+                HuddleGraph.filesStart!!.join()
+                files.putIncoming(listOf(IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = saved.path, at = now)))
+                HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
+                assertTrue(log.keep(emptyList(), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), 0))
+            }
+            lateinit var graph: UiGraph
+            lateinit var toasts: ToastState
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val player = object : PlayerUiPort by app.player {
+                            override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+                        }
+                    }
+                }) {
+                    graph = LocalUiGraph.current
+                    toasts = LocalToasts.current
+                    Column {
+                        Box(Modifier.testTag("card")) { KeptPostcard(Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file)), "Wren", friendColor(wren.id), rememberCardMatcher(), tilt = 0f, onOpen = {}, onPlay = {}) }
+                        Box(Modifier.testTag("plays")) { HuddleHistoryPage(Page.HuddlePlays(wren.id)) }
+                    }
+                }
+            }
+            val adding = sharedWords("huddle_file_saved")
+            val card = listOf(adding, sharedWords("huddle_not_found"))
+            val plays = listOf(adding, sharedWords("huddle_get_copy", "Wren"))
+            fun drawn(place: String, words: List<String>) = words.filter { compose.onAllNodes(says(it) and hasAnyAncestor(hasTestTag(place)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            fun said() = drawn("card", card) to drawn("plays", plays)
+            fun says(told: Pair<List<String>, List<String>>, note: String, at: String) {
+                runCatching { pumped(10_000) { said() == told } }
+                assertEquals(at, told, said())
+                val before = toasts.current
+                val sent = listOf(ReadCard("c-tide", wren.id, opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(tideCard)))
+                compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, sent, cardsSource(sent, mapOf(wren.id to "Wren"), "Huddle"), shuffle = false) }
+                runCatching { pumped(5_000) { toasts.current != null && toasts.current !== before } }
+                assertEquals("Play's note, $at", note, toasts.current?.toast?.text)
+            }
+            says(card.take(1) to plays.take(1), sharedPlural("huddle_cards_coming", 1), "saved, the library still to list it")
+            assertTrue(saved.delete())
+            repository.refresh()
+            says(card.drop(1) to plays.drop(1), sharedPlural("huddle_cards_skipped", 1, "1"), "deleted, and the library read again")
+        } finally {
+            compose.runOnUiThread { activity.setContent { } }
+            HuddleGraph.putMatcher(matcher)
+            LibraryGraph.putRepository(library)
+            inTime("the song files' clean-up") { files.putIncoming(emptyList()) }
+            scope.cancel()
+        }
     }
 
     @Test
@@ -500,7 +584,7 @@ class HuddleHostTest {
         // Not asked yet after all, read while the first answer is on its way: KJB asks, and the mark it then stores looks again.
         inTime("the asked mark") { Lyrify.settings(activity).update { it.copy(nav = it.nav.copy(huddleNotificationsAsked = false)) } }
         runCatching { pumped(5_000) { answers.size == 2 } }
-        // The first too: iOS's answer (UiGraph.ios.kt) comes back to a wait already cancelled, which must not ask again.
+        // The first too: an answer may come back to a wait already cancelled, which must not ask again.
         answers.toList().forEach { it.resume(true) }
         compose.waitForIdle()
         assertEquals(listOf<Any?>(Manifest.permission.POST_NOTIFICATIONS), asked)
@@ -651,6 +735,166 @@ class HuddleHostTest {
         at = "from"
         showing(sharedWords("huddle_play"))
         assertEquals("the card in Library's friends", sendSongs, shown(back))
+    }
+
+    @Test
+    fun aSongPickedForAFriendThatIsNotInTheLibrarySaysSoAndTheSongPickerIsBack() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        // Its file goes once it is picked; the lyrics list still has it.
+        val gone = song("Music/Made up/Made-up Shore.mp3", artist = "Made-up Band")
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide, gone), Settings())))
+        val steps = mutableListOf<HuddleSheet?>()
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        lateinit var toasts: ToastState
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                toasts = LocalToasts.current
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide, gone)) }, onPlayer = {}, onPage = null) {
+                    steps += it
+                    sheet = it
+                }
+            }
+        }
+        waitFor(gone.title)
+        compose.onAllNodes(says(gone.title) and hasClickAction()).onFirst().performClick()
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        library.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        runCatching { pumped(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
+        waitFor(tide.title)
+        assertEquals("once, and the picker is asked for again", listOf(HuddleSheet.SendTo(wren.id, gone.path), HuddleSheet.SendTo(wren.id)), steps)
+    }
+
+    @Test
+    fun aLibraryThatCantBeReadAfterThePickBringsTheSongPickerBack() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val ready = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        val library = MutableStateFlow<LibraryState>(ready)
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id, tide.path))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide)) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        val sendTo = sharedWords("huddle_send_to", "Wren")
+        val search = sharedWords("search_hint")
+        fun says(told: List<String>, at: String) {
+            fun said() = listOf(sendTo, search).filter(::shown)
+            runCatching { pumped(5_000) { said() == told } }
+            assertEquals(at, told, said())
+        }
+        says(listOf(sendTo), "picked")
+        library.value = LibraryState.Unreadable
+        says(listOf(search), "the library can't be read")
+        library.value = ready
+        says(listOf(sendTo), "read again")
+    }
+
+    @Test
+    fun aLibraryStillBeingReadAfterThePickShowsTheSongPickerTillSendToIsThere() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val ready = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        // As KJB comes back with a song picked: the library is read anew.
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val picked = HuddleSheet.SendTo(wren.id, tide.path)
+        var sheet by mutableStateOf<HuddleSheet?>(picked)
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(tide)) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        val sendTo = sharedWords("huddle_send_to", "Wren")
+        val search = sharedWords("search_hint")
+        val none = sharedWords("lib_playlist_none_shown_title")
+        for ((state, told) in listOf(LibraryState.Loading to search, ready to sendTo, LibraryState.Loading to search, ready to sendTo)) {
+            library.value = state
+            fun said() = listOf(sendTo, search, none).filter(::shown)
+            runCatching { pumped(5_000) { said() == listOf(told) } }
+            // A list made of the unread library would say it has none within this second.
+            if (told == search) runCatching { pumped(1_000) { shown(none) } }
+            assertEquals("$state", listOf(told), said())
+            assertEquals("the pick is kept", picked, sheet)
+        }
+    }
+
+    /** The lyrics list keeps songs the library leaves out, and Send to finds none of those. */
+    @Test
+    fun theSongPickerForAFriendHasNoSongTheLibraryLeavesOut() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val hidden = song("Music/Made up/Made-up Shore.mp3")
+        val skipped = song("Music/Skipped/Made-up Ember.mp3")
+        val clip = song("Music/Made up/Made-up Bell.mp3", durationMs = 20_000)
+        val all = listOf(tide, hidden, skipped, clip)
+        val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(all, Settings(library = LibrarySettings(foldersToSkip = listOf("Music/Skipped"), hiddenSongs = listOf(hidden.ref))))))
+        var sheet by mutableStateOf<HuddleSheet?>(HuddleSheet.SendTo(wren.id))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(sheet, remember { mutableStateOf(heard(*all.toTypedArray())) }, onPlayer = {}, onPage = null) { sheet = it }
+            }
+        }
+        waitFor(tide.title)
+        assertEquals(listOf(tide.title), all.map { it.title }.filter(::shown))
+        compose.onAllNodes(says(tide.title) and hasClickAction()).onFirst().performClick()
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        assertEquals(HuddleSheet.SendTo(wren.id, tide.path), sheet)
+    }
+
+    @Test
+    fun theSongPickerForAFriendSaysNoSongsToShowWhenTheLibraryLeavesThemAllOut() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val none = sharedWords("lib_playlist_none_shown_title")
+        val yet = sharedWords("songs_empty_title")
+        val hides = LibraryState.Ready(Library.of(listOf(tide), Settings(library = LibrarySettings(hiddenSongs = listOf(tide.ref)))))
+        val library = MutableStateFlow<LibraryState>(LibraryState.Loading)
+        val ledger = mutableStateOf(heard(tide))
+        compose.setContent {
+            Shell(graph = { app -> object : UiGraph by app { override val library = library } }) {
+                HuddleSheetsHost(HuddleSheet.SendTo(wren.id), ledger, onPlayer = {}, onPage = null) {}
+            }
+        }
+        // What the picker says, of the song and the two words for none.
+        fun says(told: List<String>, at: String) {
+            fun said() = listOf(tide.title, none, yet).filter(::shown)
+            runCatching { pumped(5_000) { said() == told } }
+            assertEquals(at, told, said())
+        }
+        waitFor(sharedWords("search_hint"))
+        // A list made of the unread library would say so within this second.
+        runCatching { pumped(1_000) { shown(none) || shown(yet) } }
+        says(emptyList(), "the library is being read")
+        library.value = hides
+        says(listOf(none), "its song is hidden")
+        library.value = LibraryState.Ready(Library.of(listOf(tide), Settings()))
+        says(listOf(tide.title), "shown again")
+        library.value = LibraryState.Unreadable
+        says(listOf(none), "the library can't be read")
+        ledger.value = LedgerState()
+        says(listOf(yet), "no song heard yet")
+    }
+
+    /** The lyrics list with [songs] in it. */
+    private fun heard(vararg songs: Song) = LedgerState(entries = songs.associate { it.path to LedgerEntry(it.path, it.title, it.artist, durationMs = it.durationMs, status = LyricsStatus.SYNCED, updatedAt = 1) })
+
+    @Test
+    fun sendToAFriendForASongGoneMeanwhileSaysSoAndCloses() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        var closed = 0
+        var songs by mutableStateOf(listOf(tide))
+        lateinit var toasts: ToastState
+        compose.setContent {
+            Shell {
+                toasts = LocalToasts.current
+                SendToFriendSheet(songs, CardKind.SONG, null) { closed++ }
+            }
+        }
+        waitFor(sharedWords("huddle_send_to", "Wren"))
+        assertEquals("open with its song", 0, closed)
+        songs = emptyList()
+        // Now, not by Compose's own message on the main thread, which an earlier test's end can lose for good.
+        Snapshot.sendApplyNotifications()
+        runCatching { pumped(5_000) { toasts.current != null } }
+        assertEquals(sharedWords("huddle_file_gone"), toasts.current?.toast?.text)
+        assertEquals(1, closed)
     }
 
     @Test
@@ -852,7 +1096,7 @@ class HuddleHostTest {
 
     @Test
     fun aFriendsSongNotHereIsOfferedOnEachOfItsPlacesExactlyWhereThePhoneHasSongFiles() {
-        // The iPhone has none till U2h-b (U3h): no ask, no fetch and no words of one, nor room or a tap for it.
+        // A phone without them: no ask, no fetch and no words of one, nor room or a tap for it.
         val near = wren.copy(level = Messages.FILE_LEVEL)
         val now = System.currentTimeMillis()
         val card = Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard)))
@@ -1245,6 +1489,68 @@ class HuddleHostTest {
     }
 
     @Test
+    fun anAskThatWaitsShowsItsNotificationAndASendOfItThatDoesNotGoSaysSo() {
+        val activity = compose.activity
+        val wma = song("Music/Made up/Made-up Tide.wma", title = tideCard.title, artist = tideCard.artist, album = tideCard.album, durationMs = tideCard.durationMs)
+        shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        val notifications = shadowOf(activity.getSystemService(NotificationManager::class.java))
+        fun asked(name: String) = notifications.allNotifications.filter { it.extras.getString(Notification.EXTRA_TITLE) == activity.getString(R.string.huddle_file_wants, name, tideCard.title) }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        fun library(read: SongsRead) = LibraryGraph.putRepository(LibraryRepository(FakeLibrarySource(read), flowOf(Settings()), scope))
+        /** A friend of this test alone, as their ask can stay in the song files' book. Nothing can be sealed for them, so nothing goes to a server. */
+        fun asks(name: String) = wren.copy(id = "f-asks-$name", name = name, outKey = "k").also { friend ->
+            val want = Message.CampSignal("m-want", 1, null, CampSignalType.WANT, song = tideCard)
+            inTime("$name's ask") {
+                HuddleFiles.of(activity).change { it.copy(name = "Kit", friends = it.friends + friend) }
+                HuddleGraph.files(activity).received(friend, want)
+                HuddleGraph.push(activity).received(friend, want)
+            }
+        }
+        val before = library(SongsRead.Unavailable("made up: no All files access"))
+        try {
+            asks("Rook")
+            val send = asked("Rook").single().actions.first()
+            assertEquals(activity.getString(R.string.huddle_file_send_again), send.title.toString())
+            // Read now, and a song no KJB plays: here, so not gone, but none to send.
+            library(SongsRead.Songs(listOf(wma)))
+            inTime("the look for the song") { assertNull(HuddleGraph.files(activity).canSend(HuddleGraph.files(activity).asks.value.single { it.friendId == "f-asks-Rook" })) }
+            send.actionIntent.send()
+            runCatching { pumped(10_000) { ShadowToast.shownToastCount() > 0 } }
+            assertEquals(sharedWords("huddle_file_not_sent"), ShadowToast.getTextOfLatestToast())
+            assertEquals("there to be tried again", 1, asked("Rook").size)
+            // Asked for once the library is read, it is answered at once: nothing to choose.
+            val auk = asks("Auk")
+            assertEquals("Auk's notification", 0, asked("Auk").size)
+            assertEquals("Auk's ask", emptyList<ResendAsk>(), HuddleGraph.files(activity).asks.value.filter { it.friendId == auk.id })
+        } finally {
+            LibraryGraph.putRepository(before)
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun anAskWhoseSongCantBeSentHasNotNowAlone() {
+        val activity = compose.activity
+        val wants = ResendAsk(wren.id, tideCard, null, null, 1)
+        runBlocking { HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren)) } }
+        val looked = AtomicInteger()
+        compose.setContent {
+            Shell(graph = { app ->
+                object : UiGraph by app {
+                    override val songFiles = object : SongFilesPort by app.songFiles {
+                        override val asks = MutableStateFlow(listOf(wants))
+                        override suspend fun canSend(ask: ResendAsk): Boolean? = null.also { looked.incrementAndGet() }
+                    }
+                }
+            }) { HuddlePage(onBack = {}) }
+        }
+        waitFor(sharedWords("huddle_file_wants", "Wren", tideCard.title))
+        pumped(5_000) { looked.get() > 0 }
+        compose.waitForIdle()
+        assertEquals(listOf(sharedWords("huddle_file_not_now")), listOf("huddle_file_send_again", "huddle_file_gone", "huddle_file_not_now").map { sharedWords(it) }.filter { compose.onAllNodes(hasText(it)).fetchSemanticsNodes().isNotEmpty() })
+    }
+
+    @Test
     fun aFriendsResendAskSendsAndANotNowGoesThroughTheGraphsSongFiles() {
         val activity = compose.activity
         val lantern = CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
@@ -1291,17 +1597,29 @@ class HuddleHostTest {
         showing(sharedWords("huddle_paste"))
         compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
         compose.onNodeWithText(sharedWords("huddle_privacy_title")).performClick()
-        fun says(vararg parts: String) {
-            compose.waitForIdle()
-            compose.onNodeWithText(parts.joinToString(" ") { sharedWords("huddle_privacy$it") }).assertExists()
+        val all = listOf("", "_songs", "_files", "_copy", "_tells", "_plays", "_server", "_wake", "_wake_iphone", "_address", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests", "_invite")
+        fun saysAllBut(vararg left: String) {
+            val said = all - left.toSet()
+            // By its whole text: one that is part of another is not taken for it.
+            fun drawn() = all.filter { compose.onAllNodes(hasText(sharedWords("huddle_privacy$it"))).fetchSemanticsNodes().isNotEmpty() }
+            runCatching { compose.waitUntil(5_000) { drawn() == said } }
+            assertEquals(said, drawn())
         }
-        says("", "_plays", "_server", "_wake", "_camp", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertExists()
-        change = { it.copy(wakesItself = false) }
-        says("", "_plays", "_server", "_wake_iphone", "_camp", "_lyrics", "_invite")
-        change = { it.copy(camp = false) }
-        says("", "_plays_no_camp", "_server", "_wake", "_lyrics", "_invite")
-        compose.onNodeWithText(sharedWords("huddle_privacy_camp_requests")).assertDoesNotExist()
+        // Android as it is.
+        saysAllBut("_wake_iphone")
+        // The iPhone as it is: its Camps, songs, song files and Settings on.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
+        saysAllBut("_wake")
+        // No Settings, so no word of a choice there.
+        change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = false) }
+        saysAllBut("_wake", "_copy")
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = false, songFiles = true, tools = true) }
+        saysAllBut("_wake_iphone", "_songs")
+        change = { it.copy(camp = true, wakesItself = true, sendSongs = true, songFiles = false, tools = true) }
+        saysAllBut("_wake_iphone", "_files", "_copy")
+        // Without the Camp.
+        change = { it.copy(camp = false, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
+        saysAllBut("_wake", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests")
     }
 
     @Test

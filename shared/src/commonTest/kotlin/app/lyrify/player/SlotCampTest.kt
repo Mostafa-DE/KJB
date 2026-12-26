@@ -7,8 +7,10 @@ import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlace
+import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.CampSim
 import app.lyrify.huddle.CampSim.Companion.bell
 import app.lyrify.huddle.CampSim.Companion.lantern
@@ -22,6 +24,7 @@ import app.lyrify.huddle.StepOut
 import app.lyrify.huddle.campPlace
 import app.lyrify.library.Library
 import app.lyrify.library.Song
+import app.lyrify.library.SongRef
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
@@ -33,9 +36,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -109,16 +114,22 @@ class SlotCampTest {
         /** The songs' folder is away: the queue finds none of them. */
         var away = false
 
+        /** Whether each Play iOS refused was tapped in KJB, in front still. */
+        val refused = mutableListOf<Boolean>()
+
         /** How often the session went back. */
         var given = 0
         var tasked = false
+
+        /** What is left of iOS's time, at first as long as it gives. */
+        var taskMs = 30_000L
         private var ticks: Job? = null
         val states: PhoneStates = PhoneStates(
             engine,
             object : Phone {
                 override val othersSound get() = others
                 override val output = OutputKey(OutputKind.WIRED)
-                override val taskLeftMs = PhoneStates.TASK_SPARE_MS
+                override val taskLeftMs get() = taskMs
 
                 override fun activate(): Boolean {
                     if (!inCall) others = false
@@ -146,13 +157,13 @@ class SlotCampTest {
                 }
             },
             rebuild = {},
-            refused = {},
+            refused = { refused += states.tappedInFront },
             nowMs = { scope.testScheduler.currentTime },
             log = {},
             camp = slot,
         )
 
-        private val bridge = QueueBridge(engine) { putOn -> if (!putOn || !slot.following) states.pause() }
+        private val bridge = QueueBridge(engine, following = { slot.following }, liveCamp = { slot.liveCamp.value }) { states.pause() }
 
         init {
             slot.connect()
@@ -386,6 +397,104 @@ class SlotCampTest {
         assertFalse(kit.engine.playWhenReady)
     }
 
+    /** In the Camp, its song not here: the last of this phone's own [songs] plays on. */
+    private suspend fun TestScope.listensOn(songs: List<SongRef>): IPhone = invited(has = listOf(2, 3)).also { kit ->
+        kit.core.change { it.play(songs, songs.lastIndex, QueueSource(SourceKind.SONGS, "songs", ""), kit.core.now()).book }
+        runCurrent()
+        kit.states.play()
+        wait(5_000)
+        kit.joins()
+        wait(10_000)
+        assertTrue(kit.camp.view.value.filling)
+        assertTrue(kit.engine.isHeard)
+    }
+
+    @Test
+    fun `a member's own last song taken out while it plays on for a Camp's song not here is their Pause till their Play or a Rejoin`() = runTest {
+        val ways = mapOf<String, (QueueBook) -> QueueBook>(
+            "removed" to { it.remove(it.currentId!!, it.current!!.current!!.uid)!!.book },
+            "trashed" to { it.forget(setOf(refs[3].path)) },
+            "by a controller" to { it.removeUids(it.currentId!!, setOf(it.current!!.current!!.uid)) },
+        )
+        for (songs in listOf(listOf(refs[3]), refs.drop(2))) for ((way, takes) in ways) for (rejoins in listOf(false, true)) {
+            val what = "$way, of ${songs.size}, rejoins $rejoins"
+            val kit = listensOn(songs)
+            kit.core.change(takes)
+            wait(10_000)
+            assertFalse(kit.engine.playWhenReady, what)
+            assertEquals(StepOut.PAUSED, kit.camp.view.value.away, what)
+            if (rejoins) kit.camp.rejoin() else kit.states.play()
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, what)
+            assertTrue(kit.engine.isHeard, what)
+        }
+    }
+
+    @Test
+    fun `a Play straight after a member's own only song is taken out is not undone by the Pause told after it`() = runTest {
+        val kit = listensOn(listOf(refs[3]))
+        val told = mutableListOf<StepOut?>()
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { kit.camp.view.map { it.away }.distinctUntilChanged().collect { told += it } }
+        kit.removesPlaying()
+        // The player is stopped in that same call, as in the app; the follower has its turn only after the Play.
+        kit.sync(kit.core.book.value)
+        kit.states.play()
+        assertFalse(kit.engine.playWhenReady, "waits for a song")
+        wait(10_000)
+        assertEquals(listOf(null, StepOut.PAUSED, null), told)
+        assertTrue(kit.engine.isHeard)
+    }
+
+    @Test
+    fun `the only song of a queue left from an earlier Camp taken out while it plays on in another Camp is their Pause till their Play`() = runTest {
+        val whistle = CardSong("Tin Whistle", "Kit Calloway", "Harbour Glass", 180_000)
+        val sim = sim()
+        val wren = sim["wren"]
+        wren.player.mine += "h-whistle" to refs[3]
+        wren.player.now = CampNow(whistle, "h-whistle", 10_000, true, emptyList(), queue = listOf(whistle to refs[3]))
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val kit = IPhone(this, sim, has = listOf(2, 3))
+        kit.joins()
+        wait(15_000)
+        kit.assertInStep()
+        val earlier = wren.view.campId!!
+        wren.camp.end()
+        wait(2_000)
+        wren.player.now = playing
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.joins()
+        wait(10_000)
+        assertTrue(kit.camp.view.value.filling && kit.engine.isHeard)
+        val left = kit.core.book.value.current!!
+        assertEquals(listOf(refs[3]) to earlier, left.items.map { it.song } to left.source.key)
+        assertTrue(earlier != kit.slot.liveCamp.value, "another Camp")
+        kit.removesPlaying()
+        wait(10_000)
+        assertFalse(kit.engine.playWhenReady)
+        assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
+        kit.states.play()
+        wait(10_000)
+        assertNull(kit.camp.view.value.away)
+        assertTrue(kit.engine.isHeard)
+    }
+
+    @Test
+    fun `the file of a member's own last song gone from the phone is no Pause of theirs`() = runTest {
+        for (songs in listOf(listOf(refs[3]), refs.drop(2))) {
+            val kit = listensOn(songs)
+            kit.away = true
+            kit.sync(kit.core.book.value)
+            wait(1_000)
+            kit.away = false
+            kit.sync(kit.core.book.value)
+            wait(10_000)
+            assertNull(kit.camp.view.value.away, "of ${songs.size}")
+            assertTrue(kit.engine.isHeard, "of ${songs.size}")
+        }
+    }
+
     @Test
     fun `a song added in a call to a Camp that ran out is heard once the call is over and with no leave to resume once KJB is opened`() = runTest {
         for (mayResume in listOf(true, false)) {
@@ -451,6 +560,48 @@ class SlotCampTest {
     @Test
     fun `the last song taken out just as the Camp ends here stops the player`() = runTest {
         assertEquals(emptyList<String>(), goesOnAsTheCampEnds { it.removesPlaying() })
+    }
+
+    @Test
+    fun `a held start whose output changes behind the front has its song on the slot that plays once let go`() = runTest {
+        // Silent already, it holds the start for all of the time the Camp leaves its phones.
+        val kit = silentInBackground()
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+        var waited = 0
+        while (!kit.engine.campHolding && waited++ < 500) wait(10)
+        assertTrue(kit.engine.campHolding, "no start held")
+        kit.graph.stopItself()
+        kit.states.configurationChanged()
+        wait(PhoneStates.SETTLE_MS)
+        assertEquals(true to true, kit.engine.campHolding to kit.engine.running, "held on a graph the Camp's silence started again")
+        assertNull(kit.graph.earMs(), "heard before its let-go")
+        wait(5_000)
+        kit.assertInStep()
+        assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard")
+    }
+
+    @Test
+    fun `a held start whose output changes just as its song is scheduled has the song on the slot that plays once let go`() = runTest {
+        for (behind in listOf(true, false)) {
+            val kit = if (behind) silentInBackground() else listening().also { runsOut(it) }
+            kit.graph.stopsScheduled = true
+            kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+            var waited = 0
+            while (kit.graph.stopsScheduled && waited++ < 500) wait(10)
+            assertTrue(kit.engine.campHolding && !kit.graph.stopsScheduled, "no song scheduled for a held start, behind the front: $behind")
+            assertEquals(false to 0, kit.engine.running to kit.graph.scheduled(0).size, "started with nothing scheduled, behind the front: $behind")
+            kit.states.configurationChanged()
+            wait(PhoneStates.SETTLE_MS)
+            assertEquals(true to 1, kit.engine.running to kit.graph.scheduled(0).size, "not ready for its let-go, behind the front: $behind")
+            assertNull(kit.graph.earMs(), "heard before its let-go, behind the front: $behind")
+            kit.graph.calls.clear()
+            waited = 0
+            while (kit.engine.campHolding && waited++ < 500) wait(10)
+            assertEquals(listOf("play 0 now"), kit.graph.calls, "behind the front: $behind")
+            wait(100)
+            kit.assertInStep()
+            assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard, behind the front: $behind")
+        }
     }
 
     @Test
@@ -788,6 +939,42 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a Camp started while paused in a call says once that it is refused and one joined says nothing and both are heard once the call is over`() = runTest {
+        val host = IPhone(this, sim())
+        host.playsOwn()
+        host.states.pause()
+        val member = invited()
+        for ((kit, says) in listOf(host to listOf(true), member to emptyList())) {
+            kit.callBegins()
+            if (kit === host) assertTrue(kit.camp.start(listOf("f-wren"), CampSettings())) else kit.joins()
+            wait(15_000)
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "in the call")
+            assertNull(kit.camp.view.value.away)
+            assertEquals(says, kit.refused)
+            kit.callEnds(mayResume = true)
+            wait(15_000)
+            kit.assertInStep()
+            assertEquals(says, kit.refused)
+        }
+    }
+
+    @Test
+    fun `a Camp started while paused whose engine never starts says so once`() = runTest {
+        for (immediate in listOf(false, true)) {
+            val kit = IPhone(this, sim(), immediate = immediate)
+            kit.playsOwn()
+            kit.states.pause()
+            wait(1_000)
+            kit.graph.stopItself()
+            kit.graph.refuses = true
+            assertTrue(kit.camp.start(listOf("f-wren"), CampSettings()))
+            wait(60_000)
+            assertFalse(kit.engine.isHeard)
+            assertEquals(listOf(true), kit.refused)
+        }
+    }
+
+    @Test
     fun `a host's Next and Previous and seek here move the Camp for everyone`() = runTest {
         for (immediate in listOf(false, true)) {
             val kit = hosting(immediate)
@@ -977,6 +1164,169 @@ class SlotCampTest {
         }
     }
 
+    /** In the background, a call holding the sound. */
+    private fun TestScope.calledInBackground(kit: IPhone) {
+        kit.states.inFront(false)
+        kit.callBegins()
+        wait(5_000)
+    }
+
+    /** 20 s, iOS's time asserted to be kept while [kit]'s Camp is live. */
+    private fun TestScope.partsInTime(kit: IPhone, what: String) = repeat(200) {
+        if (kit.camp.view.value.phase in Camp.LIVE) assertTrue(kit.tasked, "$what: the task ended after ${it * 100} ms of the Camp's last jobs")
+        wait(100)
+    }
+
+    @Test
+    fun `a host's Camp goes to the member listening while a call still has the time for it and nothing plays here after it`() = runTest {
+        val meanwhile = listOf<Pair<String, (IPhone) -> Unit>>(
+            "the call goes on" to {},
+            "it ends with leave to resume" to { it.callEnds(mayResume = true) },
+            "it ends without" to { it.callEnds(mayResume = false) },
+            "headphones out" to { it.states.outputChanged(lost = true) },
+            "KJB opened" to { it.states.inFront(true) },
+        )
+        for (immediate in listOf(false, true)) for ((case, does) in meanwhile) {
+            val what = "$case, immediate $immediate"
+            val kit = hosting(immediate)
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS + 1
+            wait(2_000)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER), "too soon")
+            kit.taskMs--
+            // While the hand-over is on its way.
+            kit.link.slowMs = 2_000
+            wait(1_500)
+            does(kit)
+            partsInTime(kit, what)
+            assertEquals(1, kit.sim.net.signals(CampSignalType.HAND_OVER).size, what)
+            assertEquals(CampPhase.HOSTING, kit.sim["wren"].view.phase, what)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE, what)
+            assertFalse(kit.tasked, "$what: the task is given back")
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "$what: silent")
+            kit.callEnds(mayResume = true)
+            wait(5_000)
+            assertFalse(kit.engine.isHeard || kit.engine.playWhenReady, "$what: still silent")
+        }
+    }
+
+    @Test
+    fun `a host silent beside another app's sound or after a call with no leave to resume hands its Camp over before KJB sleeps`() = runTest {
+        val ways = listOf<Pair<String, (IPhone) -> Unit>>(
+            "another app's sound" to {
+                it.states.pause()
+                it.others = true
+                it.states.inFront(false)
+            },
+            "a call's end" to {
+                it.states.inFront(false)
+                it.called()
+            },
+        )
+        for (immediate in listOf(false, true)) for ((case, leaves) in ways) {
+            val way = "$case, immediate $immediate"
+            val kit = hosting(immediate)
+            leaves(kit)
+            wait(10_000)
+            assertEquals(CampPhase.HOSTING, kit.camp.view.value.phase, "$way: opened now it would still host")
+            assertEquals(0 to true, kit.given to kit.tasked, way)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER), way)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+            partsInTime(kit, way)
+            assertEquals(1, kit.sim.net.signals(CampSignalType.HAND_OVER).size, way)
+            assertEquals(CampPhase.HOSTING, kit.sim["wren"].view.phase, way)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE, way)
+            assertFalse(kit.tasked, way)
+            assertFalse(kit.link.holds.any { it.isActive }, way)
+        }
+    }
+
+    @Test
+    fun `a host's Camp handed over in a call keeps iOS's time till its live link is let go`() = runTest {
+        for (immediate in listOf(false, true)) {
+            val kit = hosting(immediate)
+            val lettingGo = Job()
+            kit.link.lettingGo = lettingGo
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+            wait(5_000)
+            assertFalse(kit.camp.view.value.phase in Camp.LIVE)
+            assertTrue(kit.tasked, "immediate $immediate: its close has yet to ask for time of its own")
+            lettingGo.complete()
+            wait(1_000)
+            assertFalse(kit.tasked)
+        }
+    }
+
+    @Test
+    fun `a call that ends with no leave to resume lets a member's live link go before KJB sleeps and a push that wakes KJB leaves it so`() = runTest {
+        for (asleep in listOf(false, true)) {
+            val kit = listening()
+            calledInBackground(kit)
+            if (asleep) {
+                kit.taskMs = PhoneStates.TASK_SPARE_MS
+                wait(2_000)
+                kit.sim.net.freeze("kit")
+                wait(20_000)
+                kit.sim.net.thaw("kit")
+                wait(3_000)
+                assertTrue("drop" in kit.link.thawCalls, "the freeze is seen")
+                assertEquals(1, kit.link.holds.size, "a push takes no link")
+                kit.taskMs = 30_000
+            }
+            kit.callEnds(mayResume = false)
+            wait(2_000)
+            assertEquals(!asleep, kit.link.holds.single().isActive, "in time, asleep before: $asleep")
+            assertTrue(kit.tasked)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS
+            wait(2_000)
+            assertFalse(kit.link.holds.single().isActive, "asleep before: $asleep")
+            assertFalse(kit.tasked)
+            assertEquals(1, kit.given)
+            assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+            kit.states.inFront(true)
+            wait(2_000)
+            assertEquals(listOf(false, true), kit.link.holds.map { it.isActive }, "asleep before: $asleep")
+        }
+    }
+
+    @Test
+    fun `a host's Camp that plays for nobody ends as a call outlives KJB's time`() = runTest {
+        val kit = hostRanOut()
+        calledInBackground(kit)
+        kit.taskMs = PhoneStates.TASK_SPARE_MS + Camp.ACK_WAIT_MS
+        wait(5_000)
+        assertEquals(CampPhase.ENDED, kit.camp.view.value.phase)
+        assertEquals(CampPhase.ENDED, kit.sim["wren"].view.phase)
+        assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.HAND_OVER))
+    }
+
+    @Test
+    fun `a member in a call that outlives KJB's time stays in the Camp and lets the live link go till KJB is back T-I3-10`() = runTest {
+        for (front in listOf(true, false)) {
+            val kit = listening()
+            calledInBackground(kit)
+            kit.taskMs = PhoneStates.TASK_SPARE_MS + 1
+            wait(2_000)
+            assertTrue(kit.link.holds.single().isActive, "too soon")
+            kit.taskMs--
+            wait(2_000)
+            assertFalse(kit.link.holds.single().isActive)
+            assertFalse(kit.tasked)
+            assertEquals(CampPhase.LISTENING, kit.camp.view.value.phase)
+            assertNull(kit.camp.view.value.away)
+            assertEquals(emptyList(), kit.sim.net.signals(CampSignalType.LEAVE) + kit.sim.net.signals(CampSignalType.STEP_OUT))
+            kit.camp.networkChanged()
+            wait(1_000)
+            assertEquals(1, kit.link.holds.size, "a new network does not take it")
+
+            if (front) kit.states.inFront(true) else kit.callEnds(mayResume = true)
+            wait(2_000)
+            assertEquals(2, kit.link.holds.size, "in front: $front")
+            assertTrue(kit.link.holds.last().isActive)
+        }
+    }
+
     @Test
     fun `a Camp that ends while held in the background lets KJB rest and gives the session back`() = runTest {
         val kit = silentInBackground()
@@ -1017,14 +1367,17 @@ class SlotCampTest {
         val kit = listening()
         runsOut(kit)
         kit.others = true
+        kit.taskMs = PhoneStates.TASK_SPARE_MS
         kit.states.inFront(false)
         wait(5_000)
         assertFalse(kit.graph.running)
         assertEquals(1, kit.given)
+        assertFalse(kit.link.holds.single().isActive, "the live link is let go")
         assertFalse("drop" in kit.link.thawCalls)
         kit.states.inFront(true)
         wait(1_000)
         assertTrue("drop" in kit.link.thawCalls)
+        assertTrue(kit.link.holds.last().isActive)
     }
 
     @Test

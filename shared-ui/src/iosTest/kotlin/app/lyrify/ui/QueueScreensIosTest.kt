@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -17,10 +20,12 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
@@ -40,8 +45,8 @@ import kotlin.test.assertEquals
 
 /**
  * A queue's names, place, buttons and dialogs, and the Queues page on the iPhone: its list, Clear all, a row's Delete
- * and Pin, Select, and what each says. The Queue sheet and a queue's own page are asked on Android only, with the
- * iPhone's switches (QueueUndoTest).
+ * and Pin, Select, and what each says; the Queue sheet's list under a song held at its edges. The rest of the Queue sheet
+ * and a queue's own page are asked on Android only, with the iPhone's switches (QueueUndoTest).
  */
 @OptIn(ExperimentalTestApi::class)
 class QueueScreensIosTest {
@@ -196,6 +201,32 @@ class QueueScreensIosTest {
     }
 
     @Test
+    fun aRowSwipedToTheStartOpensByTheFingersWayAndSpeedAsOnAndroid() = runComposeUiTest {
+        showQueuesPage()
+        // In dp. The first three end short of half of what opens, the last one past it: only its speed shuts it.
+        val pulls = listOf(
+            Triple("a quick flick", List(6) { 10 }, true),
+            Triple("a flick that starts gently", GENTLE_FLICK, true),
+            Triple("a slow pull", List(50) { 1 }, false),
+            Triple("160 dp, flicked back at the end", List(16) { 10 } + List(4) { -12 }, false),
+        )
+        val opened = pulls.associate { (pull, moves) ->
+            pullBy(onNodeWithText("Night Ferry"), { center }, moves.map { it * density.density }, way = Offset(-1f, 0f))
+            val open = onAllNodesWithText("Delete").fetchSemanticsNodes().isNotEmpty()
+            // A tap on the row shuts it.
+            if (open) onNodeWithText("Night Ferry").performClick()
+            waitForIdle()
+            pull to open
+        }
+        assertEquals(pulls.associate { (pull, _, opens) -> pull to opens }, opened)
+        // Open, its buttons still take their tap, though they lie on what is dragged.
+        pullBy(onNodeWithText("Night Ferry"), { center }, List(6) { 10 * density.density }, way = Offset(-1f, 0f))
+        onNodeWithText("Delete").performClick()
+        waitForIdle()
+        assertEquals(listOf("delete q3"), asked)
+    }
+
+    @Test
     fun aRowsDeleteAndPinAndSelectsDeleteReachThePlayerAndSayWhatTheyDid() = runComposeUiTest {
         showQueuesPage()
         fun act(action: String) {
@@ -219,6 +250,33 @@ class QueueScreensIosTest {
         says("1 queue deleted")
         assertEquals("delete all [q3]", asked.last())
         undoIt()
+    }
+
+    @Test
+    fun aSongHeldAtTheQueueSheetsEdgesRidesItToItsEndAndBackToItsStart() = runComposeUiTest {
+        coverPort = IosCovers
+        val long = MutableStateFlow(QueueBook(listOf(queue("q1", SourceKind.ALBUM, 120)), "q1"))
+        val graph = object : UiGraph by offline {
+            override val player = object : PlayerUiPort by this@QueueScreensIosTest.player {
+                override val book = long
+                override fun move(queueId: String, from: Int, to: Int): Boolean {
+                    long.value = long.value.move(queueId, from, to)
+                    return true
+                }
+            }
+        }
+        show { CompositionLocalProvider(LocalUiGraph provides graph, LocalLedger provides remember { mutableStateOf(LedgerState()) }) { QueueSheet(onClose = {}) } }
+        fun hold(end: Float) {
+            val handle = onNodeWithContentDescription("Move Tide Bell 2.mp3")
+            val way = end - handle.fetchSemanticsNode().boundsInRoot.center.y
+            // One move more than the way: the first only starts the drag.
+            pullBy(handle, { center }, List(21) { way / 20 }) { mainClock.advanceTimeBy(10_000) }
+        }
+        val others = (0L until 120L) - 2L
+        hold(onRoot().fetchSemanticsNode().size.height - 3f)
+        assertEquals(others + 2L, long.value.current?.items?.map { it.uid })
+        hold(3f)
+        assertEquals(listOf(2L) + others, long.value.current?.items?.map { it.uid })
     }
 
     @Test

@@ -39,6 +39,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.IosHuddleGraph
+import app.lyrify.huddle.OwnNotices
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.library.FavouritesPort
 import app.lyrify.library.Deleted
@@ -84,6 +85,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.datetime.YearMonth
 import okio.Path
@@ -107,12 +109,16 @@ import platform.UIKit.popoverPresentationController
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionSound
 import platform.UserNotifications.UNAuthorizationStatus
+import platform.UserNotifications.UNAuthorizationStatusDenied
 import platform.UserNotifications.UNAuthorizationStatusNotDetermined
+import platform.UserNotifications.UNMutableNotificationContent
+import platform.UserNotifications.UNNotificationRequest
+import platform.UserNotifications.UNNotificationSound
 import platform.UserNotifications.UNUserNotificationCenter
+import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_sync
 import kotlin.coroutines.resume
-import kotlin.coroutines.suspendCoroutine
 
 /**
  * Huddle from the process's graph ([IosHuddleGraph.graph]) with its Camp and friends' song files, the songs in KJB's folder
@@ -124,7 +130,7 @@ internal object IosUiGraph : UiGraph {
     override val features: UiFeatures = UiFeatures(
         ai = false, downloads = false, tones = false, companion = false, startWhenConnected = false, widgets = false,
         lockLyrics = false, crossfade = false, tagEditing = false, coversTags = false, updates = false, trash = false,
-        insights = false, huddle = true, photos = true, camp = false, sendSongs = false, songFiles = true, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
+        insights = false, huddle = true, photos = true, camp = true, sendSongs = true, songFiles = true, player = true, playCounts = false, lyricsSearch = false, otherPlayers = false, songSheets = true, suggestions = false,
         books = true, newPlaylists = true, backupFiles = false, playerSound = false, mediaService = false, phoneAccess = false, crashReports = false,
         lyricsLookup = false, selectLyrics = false, equalizer = false, outputPicker = true, wakesItself = false, tools = true,
     )
@@ -165,14 +171,16 @@ internal object IosUiGraph : UiGraph {
 
     override val unmetered: StateFlow<Boolean> get() = IosHuddleGraph.graph().unmetered
 
-    /** None till I5's notices: nothing to keep quiet. */
+    /** Nothing to do: KJB's own notifications ask the graph's own front ([IosHuddleGraph.show]). */
     override fun huddleInFront(): Job = Job()
 
     /** iOS's own answer: an iPhone restored from an iCloud backup brings KJB's asked mark without having been asked. */
-    override suspend fun noticesUndecided(): Boolean = suspendCoroutine { done ->
-        UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings ->
-            done.resume(undecided(settings?.authorizationStatus))
-        }
+    override suspend fun noticesUndecided(): Boolean = undecided(noticesStatus())
+
+    override suspend fun noticesRefused(): Boolean = refused(noticesStatus())
+
+    private suspend fun noticesStatus(): UNAuthorizationStatus? = suspendCancellableCoroutine { done ->
+        UNUserNotificationCenter.currentNotificationCenter().getNotificationSettingsWithCompletionHandler { settings -> done.resume(settings?.authorizationStatus) }
     }
 
     /** iOS asks only once of itself; later calls answer without a prompt. */
@@ -383,6 +391,9 @@ private fun routeButton(): AVRoutePickerView = AVRoutePickerView().apply {
 /** Whether iOS has not asked yet ([status] from its notification settings; null when it gave none). */
 internal fun undecided(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusNotDetermined
 
+/** Whether KJB may not notify, as the person told iOS ([status] as for [undecided]). */
+internal fun refused(status: UNAuthorizationStatus?): Boolean = status == UNAuthorizationStatusDenied
+
 /** UIActivityViewController over the top screen from [root], the key window's; false without a window, and Share link says so. */
 internal class IosShareSheet(private val root: () -> UIViewController?) : ShareSheet {
     override fun shareText(text: String): Boolean = shareFrom(root, listOf(text))
@@ -442,16 +453,44 @@ internal fun shareSheetOn(top: UIViewController, sheet: UIViewController): UIVie
     }
 }
 
-/** The iPhone's covers until I4's artwork loader: none, so every song shows the default cover. */
-internal object IosCovers : CoverPort {
-    override val versions: StateFlow<Map<String, Int>> = MutableStateFlow(emptyMap())
+/** KJB's own notifications in iOS's Notification Center, saying [sent] or [knock]; iOS shows none without its permission. */
+internal class IosNotices(private val sent: String, private val knock: String) : OwnNotices {
+    private val center get() = UNUserNotificationCenter.currentNotificationCenter()
 
-    @Composable
-    override fun Cover(model: Any, at: CoverAt, modifier: Modifier) = Unit
+    /** The ids that may show now. Main thread only. */
+    private val wanted = mutableSetOf<String>()
 
-    @Composable
-    override fun backdropReady(art: SongArt): Boolean = false
+    override fun sent() = add(SENT, sent)
 
-    @Composable
-    override fun ReadAhead(covers: List<SongArt>, playerPx: Int, barPx: Int) = Unit
+    override fun knocked() = add(KNOCK, knock)
+
+    override fun knockOver() = remove(KNOCK)
+
+    override fun opened() = remove(SENT, KNOCK)
+
+    private fun add(id: String, words: String) {
+        wanted += id
+        val content = UNMutableNotificationContent().apply {
+            setTitle("KJB")
+            setBody(words)
+            setSound(UNNotificationSound.defaultSound)
+        }
+        center.addNotificationRequest(UNNotificationRequest.requestWithIdentifier(id, content, null)) { error ->
+            if (error != null) NSLog("KJB: a notification not shown: ${error.code}")
+            // iOS may have added it only after its remove.
+            dispatch_async(dispatch_get_main_queue()) { if (id !in wanted) remove(id) }
+        }
+    }
+
+    private fun remove(vararg ids: String) {
+        wanted -= ids.toSet()
+        center.removePendingNotificationRequestsWithIdentifiers(ids.toList())
+        center.removeDeliveredNotificationsWithIdentifiers(ids.toList())
+    }
+
+    private companion object {
+        /** The server's `apns-collapse-id` (huddle-server/src/lib/push.ts): iOS keeps one notification of an id, the newest. */
+        const val SENT = "kjb"
+        const val KNOCK = "kjb-knock"
+    }
 }

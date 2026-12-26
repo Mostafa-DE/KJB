@@ -2,10 +2,11 @@ import XCTest
 
 // U2h-b: a Huddle invite link reaches the shell through KJBApp.swift, with KJB open and at a cold start. Its code is cut
 // short, so the sheet that says so is the proof and nothing is sent. Offline and in a folder of its own, as LaunchTest. That
-// iOS picks KJB for the link needs Apple's file on Huddle's server and a real iPhone (I6).
+// iOS picks KJB for the link needs Apple's file on Huddle's server and a real iPhone (I6). The link names
+// the test build's host (project.yml).
 final class OpenLinkTest: XCTestCase {
     func testAnInviteLinkOpensItsSheetWithKJBOpenAndAtAColdStart() {
-        let link = URL(string: "https://kjb-huddle.up.railway.app/i#AQSkZ_-x")!
+        let link = URL(string: "https://huddle.invalid/i#AQSkZ_-x")!
         let app = XCUIApplication()
         app.launchArguments = ["-KJBHuddleOffline", UUID().uuidString]
         app.launch()

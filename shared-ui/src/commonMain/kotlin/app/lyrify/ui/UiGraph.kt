@@ -299,8 +299,9 @@ interface UiGraph {
     val unmetered: StateFlow<Boolean>
 
     /**
-     * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards and invites show in KJB,
-     * not as notifications, until the job is cancelled.
+     * KJB in front for Huddle's notifications ([HuddleHost], from start to stop): friends' cards, invites and asks to join
+     * your Camp show in KJB, not as notifications, until the job is cancelled. Does nothing on the iPhone, whose Huddle graph
+     * follows the front itself.
      */
     fun huddleInFront(): Job
 
@@ -309,6 +310,9 @@ interface UiGraph {
      * iPhone's settings come back from an iCloud backup with the mark of a phone that asked. Android keeps its mark alone.
      */
     suspend fun noticesUndecided(): Boolean
+
+    /** Whether the phone's settings keep KJB from notifying, which the iPhone's Settings say; Android does not ask. */
+    suspend fun noticesRefused(): Boolean
 
     /** Asks the phone, once called, to let KJB notify ([HuddleHost]'s first friend) when it does not yet; nothing when it does. */
     @Composable
@@ -378,11 +382,11 @@ data class UiFeatures(
     val insights: Boolean,
     val huddle: Boolean,
     val photos: Boolean,
-    /** A Camp to start or join: off on the iPhone until its player plays one, so nothing offers one that cannot start. */
+    /** A Camp to start or join. */
     val camp: Boolean,
-    /** Send a friend a song picked from the library: off on the iPhone until it can send files (I2d) and the picker lists a big library off the main thread. */
+    /** Send a friend a song, an album or a playlist from its own sheet, or a song picked from the library. */
     val sendSongs: Boolean,
-    /** Get a friend's copy of a song not here, and Settings' Wi-Fi only, Download songs and Song requests: on exactly where [UiGraph.songFiles] is not `NoSongFiles`. */
+    /** Get a friend's copy of a song not here, and Settings' Wi-Fi only, Download songs and Song requests: on where [UiGraph.songFiles] is the process's own. */
     val songFiles: Boolean,
     /** Play a friend's song or card and the player it opens, and Playlists' Queues row. */
     val player: Boolean,
@@ -417,7 +421,7 @@ data class UiFeatures(
     val equalizer: Boolean,
     /** "Play on" in the player's "⋯" ([UiGraph.playOn], [UiGraph.outputButton]). */
     val outputPicker: Boolean,
-    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up and KJB fetches once it is open. */
+    /** A friend's message wakes KJB, which fetches it by itself; off, the phone shows the wake-up, whatever Settings says of friends' open Camps, and KJB fetches once it is open. */
     val wakesItself: Boolean,
     /** The Tools tab with Settings in it, and Hide and Hide folder, whose way back is there. */
     val tools: Boolean,

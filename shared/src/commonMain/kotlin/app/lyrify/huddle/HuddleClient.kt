@@ -146,7 +146,7 @@ class HuddleClient(
     override suspend fun inbox(boxes: List<String>, after: Map<String, Long>, waitMs: Long): Map<String, List<Posted>>? {
         val began = ticks()
         val read = LinkedHashMap<String, MutableList<Posted>>()
-        // The server lets plays go as it hands them out: once a page came, what was read is kept, and the next sync asks again.
+        // Once a page came, what was read is kept, and the next sync asks again: the server keeps a play until its ack (D12).
         var answered = false
         // Held on the server only by the first call, and only when one call asks every box.
         var wait = if (boxes.distinct().size <= MAX_IDS) waitMs else 0
@@ -157,7 +157,8 @@ class HuddleClient(
             repeat(MAX_PAGES) {
                 if (asking.isEmpty()) return@repeat
                 val ask = JsonArray(asking.map { (box, after) -> JsonObject(buildMap { put(MAILBOX, JsonPrimitive(box)); after?.let { put(AFTER, JsonPrimitive(it)) } }) })
-                val json = call("messages/inbox", JsonObject(buildMap { put(MAILBOXES, ask); if (wait > 0) put(WAIT, JsonPrimitive(wait)) }).toString(), waitMs = wait)?.takeIf { it.code == OK }?.json
+                // It acks plays once Huddle kept them, so no page's after lets one go (D12).
+                val json = call("messages/inbox", JsonObject(buildMap { put(MAILBOXES, ask); put(ACKS, JsonArray(listOf(JsonPrimitive(PLAYS)))); if (wait > 0) put(WAIT, JsonPrimitive(wait)) }).toString(), waitMs = wait)?.takeIf { it.code == OK }?.json
                 wait = 0
                 val pages = json?.get(MAILBOXES) as? JsonArray ?: return read.takeIf { answered }
                 answered = true
@@ -270,16 +271,16 @@ class HuddleClient(
     /** [json]'s `urls`, each text; null when one is not. */
     private fun links(json: JsonObject): List<String>? = (json[URLS] as? JsonArray)?.map { (it as? JsonPrimitive)?.takeIf(JsonPrimitive::isString)?.content ?: return null }
 
-    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", emptyMap(), body) { false }?.status
+    override suspend fun put(url: String, body: ByteArray): Int? = bucket(url, "PUT", mapOf("User-Agent" to userAgent), body) { false }?.status
 
     // A range is a part at most (1 MiB): within what an answer may be.
     override suspend fun get(url: String, from: Long, to: Long): Got? =
-        bucket(url, "GET", mapOf("Range" to "bytes=$from-$to"), null) { true }?.let { answer -> answer.body?.let { Got(answer.status, it) } }
+        bucket(url, "GET", mapOf("User-Agent" to userAgent, "Range" to "bytes=$from-$to"), null) { true }?.let { answer -> answer.body?.let { Got(answer.status, it) } }
 
     /**
-     * [method] on the bucket's presigned [url], as it is (no header of KJB's is signed in it); null for a link that is not
-     * HTTPS, or no answer. A redirect is not followed: its status is the answer. The log gets the method and why only,
-     * never the link.
+     * [method] on the bucket's presigned [url], as it is, under KJB's own User-Agent, never the phone's (no header of
+     * KJB's is signed in the link); null for a link that is not HTTPS, or no answer. A redirect is not
+     * followed: its status is the answer. The log gets the method and why only, never the link.
      */
     private suspend fun bucket(url: String, method: String, headers: Map<String, String>, body: ByteArray?, readsBodyOf: (Int) -> Boolean): HttpAnswer.Answered? {
         if (!url.startsWith("https://")) return null
@@ -418,6 +419,7 @@ class HuddleClient(
         private const val AFTER = "after"
         private const val MORE = "more"
         private const val ACKS = "acks"
+        private const val PLAYS = "plays"
         private const val UP_TO = "upTo"
         private const val WAIT = "wait"
         private const val NOW = "now"

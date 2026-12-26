@@ -21,6 +21,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -111,10 +112,10 @@ fun ActionRow(
  * A row of the player's "⋯" sheet in its part, half a row wide (left alone, the whole row): the sheet's row ([ActionRow])
  * on a card of its own, as tall as the other in its row. [description] is what TalkBack says instead of its words. With a
  * [button] of the system's ([UiGraph.outputButton]), that is the whole tile, takes the tap in [onClick]'s place and says
- * its name; KJB's icon and words are only drawn on it.
+ * its name; KJB's icon and words are only drawn on it. Dimmed and fixed when not [enabled].
  */
 @Composable
-fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null, button: (@Composable (Modifier, Color) -> Unit)? = null) {
+fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: String? = null, description: String? = null, enabled: Boolean = true, button: (@Composable (Modifier, Color) -> Unit)? = null) {
     val shape = RoundedCornerShape(14.dp)
     val color = MaterialTheme.colorScheme.surfaceContainerHigh
     if (button != null) {
@@ -133,6 +134,7 @@ fun RowScope.MenuTile(icon: Int, text: String, onClick: () -> Unit, supporting: 
             .background(color, shape)
             .then(if (description != null) Modifier.semantics { contentDescription = description } else Modifier),
         supporting = supporting,
+        enabled = enabled,
         onClick = onClick,
     )
 }
@@ -269,7 +271,9 @@ private const val FOCUS_TRIES = 60
 fun FullScreen(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Dialog(onDismissRequest = onDismiss, properties = confirmDialogProperties()) {
         PlainDialogWindow()
-        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, content = content)
+        Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+            CompositionLocalProvider(LocalLayerPlace provides LayerPlace.WINDOW, content = content)
+        }
     }
 }
 

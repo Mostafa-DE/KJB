@@ -66,8 +66,9 @@ import kotlin.concurrent.atomics.incrementAndFetch
  *   that carry a song's file, goes to the parts plugged in ([plug], [HuddleFeatures]). A card, a Camp invite and a RESEND
  *   wake the friend's phone ([Friend.push]); your profile tells friends your wake-up address ([setPush]) and what this
  *   KJB speaks ([Messages.LEVEL]).
- * - The history stays on the phone (user 2026-11-23, the server keeps nothing once delivered): every card both ways, for
- *   good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps each friend's latest play.
+ * - The history stays on the phone (user 2026-11-23, the server keeps a message only till it is acknowledged or too old):
+ *   every card both ways, for good, and friends' plays of [PLAYS_KEPT_MS], in plays.db ([HuddleLog]); huddle.json keeps
+ *   each friend's latest play.
  *   A friend who leaves (their goodbye, or removed) is a past friend ([HuddleState.past]): their keys and mailboxes go,
  *   nothing of theirs is read again, their plays reach no Suggestions, and the history stays until [deleteHistory].
  *
@@ -220,7 +221,7 @@ class Huddle(
 
     init {
         // A play the live link took after KJB left is kept as it comes, by the read a sync makes (by HTTP then, with what the
-        // socket took: [HuddleSocket.waiting]): the server let it go as it pushed it (council c2 round 2, Grok).
+        // socket took: [HuddleSocket.waiting]): an older server let it go as it pushed it (council c2 round 2, Grok).
         socket?.let { link -> scope.launch { link.lingered.collect { if (it > 0) fetch(0) } } }
     }
 
@@ -833,7 +834,7 @@ class Huddle(
      * to [WAIT_MS], and again as soon as one answers, so a friend's play or pause shows in a second (in Library, on the
      * player and the Now bar too); without friends every [FAST_MS]. Both at once share one loop, which stops once both let
      * go. While it runs the live link ([HuddleSocket]) is open, and reads go through it (news pushed the moment it lands),
-     * else the held HTTP read; it closes a minute after. A sync without an answer is tried again after each of [RETRY_MS]'s
+     * else the held HTTP read; it closes [SocketTimes.lingerMs] after. A sync without an answer is tried again after each of [RETRY_MS]'s
      * waits from its end, then each hour until one answers. Each sync is a job of its own in [scope], so one under way
      * runs on when KJB goes, and KJB back in front waits for its answer before asking again ([holding]).
      */
@@ -1237,7 +1238,8 @@ class Huddle(
      * opened with its friend's key, kept once, then acknowledged; a goodbye makes the friend a past friend, and what came
      * after it is not read; a now goes to [live] only. One that does not open, or a profile whose photo this phone could not
      * write (cf2), is read again at [NOT_OPENED_RETRIES] syncs, unacknowledged with what came after it, then acknowledged
-     * too. A play goes from the server once read and a now or a
+     * too. A play is acknowledged as a card is, as the server keeps it until then (D12), and one it hands again is dropped
+     * by its id ([Friend.seenPlays]); a now or a
      * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
      * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
@@ -1252,8 +1254,8 @@ class Huddle(
             if (friends.isEmpty()) return true
             val boxes = friends.map { it.inBox }
             // Held outside [one]: a card, a play or a now of yours goes meanwhile, and Undo answers at once. By HTTP, with what
-            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play the server let go as it pushed it. Not
-            // held once KJB left the link: the linger keep waits behind this read.
+            // the live link took that is not kept yet ([HuddleSocket.waiting]): a play an older server let go as it pushed it.
+            // Not held once KJB left the link: the linger keep waits behind this read.
             val posted = socket?.inbox(boxes, readTo, waitMs) ?: server.inbox(boxes, readTo, if (socket?.wanted == false) 0 else waitMs)?.let { read ->
                 val took = socket?.waiting(boxes, readTo).orEmpty()
                 (read.keys + took.keys).associateWith { box -> (read[box].orEmpty() + took[box].orEmpty()).distinctBy { it.seq } }
@@ -1284,8 +1286,8 @@ class Huddle(
                 var kept = 0
                 var dropped = 0
                 // Seen before this read: a Camp signal the server sends again goes to no part twice, a profile's photo is written
-                // once.
-                val seen = now().friends.associate { it.id to it.seen.toSet() }
+                // once, a play is kept once.
+                val seen = now().friends.associate { it.id to it.seen.toSet() + it.seenPlays }
                 for (friend in stillHere) {
                     // A mailbox with nothing in it is read too: it found none that does not open. Only past what was kept already:
                     // an answer older than that never covers a newer now.
@@ -1294,7 +1296,7 @@ class Huddle(
                     val key = HuddleCrypto.decode(friend.inKey)
                     // A box that does not open (another key, sealed for the other way, changed, a newer KJB's): its seq.
                     val closed = ArrayList<Long>()
-                    // A play goes from the server once read, a now when a newer one comes: only a box with anything else is acknowledged.
+                    // A now goes when a newer one comes: only a box with anything else is acknowledged, one of plays too (D12).
                     var acks = false
                     // Their newest profile not seen before, with its seq.
                     var profile: Pair<Long, Message.Profile>? = null
@@ -1310,14 +1312,14 @@ class Huddle(
                         // no later than that, so one read again (the live link hands it until it is kept) is dated the same.
                         if (message == null) {
                             closed += one.seq
-                        } else {
+                        } else if (message !is Message.Play || message.id !in seen[friend.id].orEmpty()) {
                             read += friend.id to when (message) {
                                 is Message.Now -> message.copy(at = one.at)
                                 is Message.Play -> message.copy(at = minOf(message.at, one.at))
                                 else -> message
                             }
                         }
-                        if (message !is Message.Play && message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
+                        if (message !is Message.Now && message !is Message.CampState && message !is Message.CampReact) acks = true
                         if (message is Message.Profile && message.id !in seen[friend.id].orEmpty()) profile = one.seq to message
                         // Their last word: what came after it is never read, so a past friend's history takes nothing new.
                         if (message is Message.Bye) break
@@ -1457,9 +1459,12 @@ class Huddle(
             if (message is Message.Now || message is Message.CampState || message is Message.CampReact || (message as? Message.CampSignal)?.type == CampSignalType.HERE) continue
             if (message is Message.Play) {
                 // Each friend's latest play only (every play is in the history, [fetch]); the one just read first, so it wins
-                // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: the ids
-                // kept are those of cards and goodbyes only.
-                state = state.copy(plays = latestPlays(listOf(FriendPlay(friendId, at, message.song, message.favourite)) + state.plays))
+                // a tie (two cut to now from a clock ahead: read in order, the later is the newer). Plays are many: their ids go
+                // apart from those of cards and goodbyes.
+                state = state.copy(
+                    plays = latestPlays(listOf(FriendPlay(friendId, at, message.song, message.favourite)) + state.plays),
+                    friends = state.friends.map { if (it.id == friendId) it.copy(seenPlays = (it.seenPlays + message.id).takeLast(SEEN_PLAYS_MAX)) else it },
+                )
                 continue
             }
             if (message.id in friend.seen) continue
@@ -1606,6 +1611,9 @@ class Huddle(
         /** The newest cards friends sent that [inbox] reads: the page's Sent to you, its badges and the start screen's card. */
         private const val INBOX_MAX: Int = 100
         private const val SEEN_MAX: Int = 200
+
+        /** As many as the server keeps of a box's plays (huddle-server LIMITS.mailboxPlays): any it can hand again. */
+        private const val SEEN_PLAYS_MAX: Int = 500
         private const val MESSAGE_ID_BYTES: Int = 16
         private const val FRIEND_ID_BYTES: Int = 8
 

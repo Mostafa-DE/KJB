@@ -8,6 +8,8 @@
     <string name="ob_line_now">Hum the tune and let it go</string>
     <string name="ob_line_next">Morning finds us on the road</string>
     <string name="ob_welcome_text">KJB plays your songs and shows the lyrics as they are sung. It finds your music, saves lyrics next to each song, and keeps working in the background.</string>
+    <!-- Where KJB looks no lyrics up (the iPhone). -->
+    <string name="ob_welcome_text_no_lookup">KJB plays your songs and shows their lyrics as they are sung. Add your music, make playlists, and listen with friends in Huddle.</string>
     <string name="ob_get_started">Get started</string>
 
     <!-- First run: Find your music (required). The body is setup_files_detail; %1$s is ob_files_switch, set in bold. -->

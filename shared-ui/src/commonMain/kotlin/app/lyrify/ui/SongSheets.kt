@@ -139,8 +139,9 @@ import org.jetbrains.compose.resources.stringResource
  * [playerMenuRows]), each in its part; [onRow] does what each says, but for Go to album and Go to artist, the head's
  * links ([onAlbum], [onArtist]; a tag of several artists asks which one first, [ArtistLink]). Share asks Song or Lyrics
  * first for a song with lyrics to share ([onShareLyrics], [ShareChoice]). [ui] gives a list's song its heart, its
- * lyrics' status and its book; [player], the song playing its own tiles' words (Sleep's time left, Stop the part);
- * [hasChapters] reads whether a song's file has any, for Mark as book, and leaves the main thread itself.
+ * lyrics' status and its book; [player], the song playing its own tiles' words (Sleep's time left, Stop the part), and
+ * [playing] says whether that is this song: the rows about its spot or its mood are dimmed, in their plain words, while
+ * another one plays; [hasChapters] reads whether a song's file has any, for Mark as book, and leaves the main thread itself.
  */
 @Composable
 fun SongMenuSheet(
@@ -154,6 +155,7 @@ fun SongMenuSheet(
     onDismiss: () -> Unit,
     ui: LibraryUi? = null,
     player: PlayerUi? = null,
+    playing: Boolean = true,
     bookmarks: (@Composable () -> Unit)? = null,
     hasChapters: (suspend (Song) -> Boolean)? = null,
     onRow: (SheetRow) -> Unit,
@@ -214,12 +216,12 @@ fun SongMenuSheet(
                                         }
                                         SheetRow.MORE_LIKE -> MenuTile(glyph(Glyph.EXPLORE), stringResource(Res.string.suggest_more_like), onClick = { onRow(row) })
                                         SheetRow.PLAY_NEXT -> MenuTile(glyph(Glyph.QUEUE_PLAY_NEXT), stringResource(Res.string.lib_play_next), onClick = { onRow(row) })
-                                        SheetRow.KEEP_MOOD -> MenuTile(glyph(Glyph.GRAPHIC_EQ), stringResource(if (player?.queue?.mood != null) Res.string.suggest_keep_mood_stop else Res.string.suggest_keep_mood), onClick = { onRow(row) })
+                                        SheetRow.KEEP_MOOD -> MenuTile(glyph(Glyph.GRAPHIC_EQ), stringResource(if (playing && player?.queue?.mood != null) Res.string.suggest_keep_mood_stop else Res.string.suggest_keep_mood), onClick = { onRow(row) }, enabled = playing)
                                         SheetRow.SPEED -> MenuTile(glyph(Glyph.SPEED), stringResource(Res.string.player_menu_speed), onClick = { onRow(row) })
                                         // Out of the player's second row since 3.1; what a running timer has left shows under its name.
                                         SheetRow.SLEEP -> player?.let { SleepTile(it) { onRow(row) } }
-                                        SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) })
-                                        SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) })
+                                        SheetRow.REPEAT_PART -> MenuTile(glyph(Glyph.REPEAT), stringResource(if (playing && player != null && rememberPartOn(player)) Res.string.part_stop else Res.string.player_menu_ab), onClick = { onRow(row) }, enabled = playing)
+                                        SheetRow.BOOKMARK -> MenuTile(glyph(Glyph.BOOKMARK_ADD), stringResource(Res.string.player_menu_bookmark), onClick = { onRow(row) }, enabled = playing)
                                         SheetRow.BOOKMARKS -> MenuTile(glyph(Glyph.BOOKMARK), stringResource(Res.string.bookmarks_title), onClick = { onRow(row) })
                                         SheetRow.PLAY_ON -> MenuTile(glyph(Glyph.SPEAKER), stringResource(Res.string.player_menu_play_on), onClick = { onRow(row) }, button = LocalUiGraph.current.outputButton)
                                         // KJB's equalizer (AudioScreens.kt); the phone's own sound effects open from inside it.
@@ -481,18 +483,20 @@ fun SelectionMoreSheet(count: Int, onInfo: (() -> Unit)?, onEditTags: (() -> Uni
 
 /**
  * KJB's own "Move 2 songs to trash?", before the phone's: from the song sheet, a selection, the player and Duplicates. On a
- * phone without a trash "Delete 2 songs?" ([UiGraph.deleteSongs]).
+ * phone without a trash "Delete 2 songs?", or one song by its [title] ([UiGraph.deleteSongs]).
  */
 @Composable
-fun SongTrashDialog(count: Int, onCancel: () -> Unit, onConfirm: () -> Unit) {
+fun SongTrashDialog(count: Int, onCancel: () -> Unit, title: String = "", onConfirm: () -> Unit) {
     val forGood = LocalUiGraph.current.deleteSongs != null
     ConfirmDialog(
-        title = pluralStringResource(if (forGood) Res.plurals.lib_song_delete_title else Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
+        title = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_title, count, plainNumber(count.toLong()), title) else pluralStringResource(Res.plurals.dupes_trash_title, count, plainNumber(count.toLong())),
         text = if (forGood) pluralStringResource(Res.plurals.lib_song_delete_text, count) else stringResource(Res.string.lib_trash_text),
         confirm = stringResource(if (forGood) Res.string.lib_song_delete else Res.string.dupes_trash_confirm),
         dismiss = stringResource(Res.string.remove_cancel),
         onConfirm = onConfirm,
         onDismiss = onCancel,
+        // A song's tag can be of any length, and the buttons must stay on the screen.
+        titleLines = if (forGood) 2 else Int.MAX_VALUE,
     )
 }
 

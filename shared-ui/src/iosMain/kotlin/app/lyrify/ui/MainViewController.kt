@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.uikit.LocalUIViewController
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,8 @@ import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.camp_notice_knock
+import app.lyrify.sharedui.huddle_notice_sent
 import app.lyrify.sharedui.tools_bookmarks
 import app.lyrify.sharedui.tools_bookmarks_none
 import app.lyrify.sharedui.tour_open_player
@@ -59,6 +62,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.stringResource
 import platform.Foundation.NSLog
 import platform.UIKit.UIUserInterfaceStyle
@@ -94,6 +98,8 @@ fun MainViewController(): UIViewController {
     return kjbViewController {
         IosApp()
         WindowTheme()
+        // Here, not in [IosApp], which tests show: an iPhone test has no app to notify for.
+        LaunchedEffect(Unit) { IosHuddleGraph.graph().show(IosNotices(sent = getString(Res.string.huddle_notice_sent), knock = getString(Res.string.camp_notice_knock))) }
     }.apply { overrideUserInterfaceStyle = interfaceStyleOf(IosSettings.now()?.display?.theme ?: ThemeChoice.SYSTEM) }
 }
 
@@ -199,8 +205,16 @@ private fun IosShell(settings: Settings) {
             SharedTransitionLayout(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).doubleTapHost(doubleTaps)) {
                 // Under the views, but over the views a back swipe from a page goes back to, as on Android.
                 val overViews = swipe.taking is BackTaking.Pages
-                Box(Modifier.fillMaxSize().zIndex(if (overViews) 2f else 0f).backPeek(swipe) { swipe.taking is BackTaking.Pages }) {
-                    CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom)) {
+                // Under an open view it says nothing: VoiceOver reaches what is covered too.
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .zIndex(if (overViews) 2f else 0f)
+                        .backPeek(swipe) { overViews }
+                        .inertUnless { swipe.pagesTakeTouches(nav.state) }
+                        .then(if (nav.state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
+                ) {
+                    CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerPlace provides if (nav.state.views.isEmpty()) LayerPlace.TOP else LayerPlace.COVERED) {
                         Box(Modifier.fillMaxSize().nestedScroll(hide)) {
                             PageLayers(pages, swipe, LocalLayoutDirection.current == LayoutDirection.Rtl, reduced, order = items, reachable = reachable) { shown ->
                                 holder.SaveableStateProvider(shown.key) {
@@ -256,6 +270,7 @@ private fun IosShell(settings: Settings) {
                         barTop = barTop,
                         slot = slot,
                         still = chromeStill,
+                        previewed = overViews,
                         hidden = hides && hide.hidden,
                         selection = nav.selectionBar,
                         bar = {

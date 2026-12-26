@@ -5,6 +5,8 @@ the entitlements. The screen is Kotlin: `:shared-ui`'s `MainViewController`, lin
 Nothing here builds without a Mac: GitHub Actions builds it (`.github/workflows/ios-test.yml` and `ios.yml`), and
 lyrify-bench handoff/ios/design.md 10.1 has the pipeline.
 
+A Debug build, as Xcode runs it, has no Huddle: it names a server that does not exist (`project.yml`).
+
 ## The icon
 
 `Assets.xcassets/AppIcon.appiconset/AppIcon.png` is the Android app's launcher icon as it ships

@@ -28,7 +28,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import okio.utf8Size
-import kotlin.concurrent.Volatile
 import kotlin.concurrent.atomics.AtomicLong
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
@@ -186,21 +185,34 @@ class HuddleSocket(
     private val _lingered = MutableStateFlow(0L)
 
     /**
-     * Counted at each play that came while the socket lingers ([close]): the server let it go as it pushed it and no read
-     * is held, so Huddle keeps it at once, never only here in memory, where a process Android ends would lose it.
+     * Counted at each play that came while the socket lingers ([close]): no read is held, so Huddle keeps it at once, never
+     * only here in memory, where a process Android ends would lose it (and an older server let it go as it pushed it).
      */
     val lingered: StateFlow<Long> = _lingered.asStateFlow()
+
+    private val _held = MutableStateFlow(false)
+
+    /** [wanted], as it changes. */
+    val held: StateFlow<Boolean> = _held.asStateFlow()
 
     /**
      * Held open: between [open] and [close]. Set under [lock]; once false (KJB left) Huddle holds no HTTP read either, as
      * it would not see a play this link took (Grok review, c2fix round 3).
      */
-    @Volatile
-    var wanted = false
-        private set
+    var wanted: Boolean
+        get() = _held.value
+        private set(on) {
+            _held.value = on
+        }
 
     /** The socket open or opening; null between sockets. */
     private var socket: SocketLink? = null
+
+    /**
+     * The socket let go (KJB left a minute ago, or the network changed) until its own close or failure: the server may have
+     * pushed a play into it before it heard, so its `msgs` are still read (D12).
+     */
+    private var leaving: SocketLink? = null
 
     /** This socket's `hello` went; the server said `ready` to it, and `synced` once its replay was through. */
     private var greeted = false
@@ -268,6 +280,7 @@ class HuddleSocket(
                     val closing = socket ?: return@launch
                     log("huddle: socket closed")
                     gone()
+                    leaving = closing
                     closing.close(NORMAL)
                 }
             }
@@ -284,6 +297,7 @@ class HuddleSocket(
             socket?.let { left ->
                 log("huddle: socket moved to a new network")
                 gone()
+                leaving = left
                 left.cancel()
             }
             reconnect?.cancel()
@@ -315,15 +329,15 @@ class HuddleSocket(
         }
         synchronized(lock) {
             if (fellBack || (held != null && socket !== held && asked.all { news[it].isNullOrEmpty() })) return null
-            // Kept here until Huddle's next read says it kept them ([watch]): the server let a play go as it pushed it.
+            // Kept here until Huddle's next read says it kept them ([watch]).
             return asked.mapNotNull { box -> news[box]?.sortedBy { it.seq }?.takeIf { it.isNotEmpty() }?.let { box to it } }.toMap()
         }
     }
 
     /**
      * What came on this link for [boxes] and Huddle has not kept yet ([after], by box, the newest seq it kept), for a read
-     * by HTTP while [inbox] answers none (KJB left, the socket closed or coming back): a play the server let go as it pushed
-     * it is only here (council c2, Grok). What Huddle kept goes.
+     * by HTTP while [inbox] answers none (KJB left, the socket closed or coming back): a play an older server let go as it
+     * pushed it is only here (council c2, Grok). What Huddle kept goes.
      */
     fun waiting(boxes: List<String>, after: Map<String, Long>): Map<String, List<Posted>> = synchronized(lock) {
         boxes.distinct().mapNotNull { box ->
@@ -464,6 +478,7 @@ class HuddleSocket(
      */
     private fun dropped(dropped: SocketLink, code: Int?, status: Int?, retryAfterMs: Long) {
         synchronized(lock) {
+            if (dropped === leaving) leaving = null
             if (dropped !== socket) return
             val opened = ready
             gone()
@@ -505,13 +520,16 @@ class HuddleSocket(
         }
     }
 
-    /** One socket's events, read only while it is the socket ([socket]). */
+    /** One socket's events, read only while it is the socket ([socket]), and its `msgs` while it is [leaving]. */
     private inner class Listener : SocketEvents {
         override fun opened(link: SocketLink) {
             synchronized(lock) {
                 if (link !== socket) return
                 greeted = true
-                link.send(JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)))).toString())
+                // It acknowledges plays (D12), so the server keeps each until then and never lets one go at a pong.
+                link.send(
+                    JsonObject(mapOf(TYPE to JsonPrimitive(HELLO), VERSION to JsonPrimitive(1), BOXES to named(), APP to JsonPrimitive(userAgent.take(APP_MAX)), ACKS to JsonArray(listOf(JsonPrimitive(PLAYS))))).toString(),
+                )
                 // A server that opens but never says ready is a failed open.
                 readyWait = scope.launch {
                     delay(times.readyMs)
@@ -529,7 +547,7 @@ class HuddleSocket(
             // Not JSON: passed over, as a frame of a type this KJB does not know.
             val frame = jsonObject(text) ?: return
             synchronized(lock) {
-                if (link !== socket) return
+                if (link !== socket && (link !== leaving || frame.text(TYPE) != MSGS)) return
                 when (frame.text(TYPE)) {
                     READY -> {
                         ready = true
@@ -543,8 +561,8 @@ class HuddleSocket(
                     }
                     MSGS -> {
                         val box = frame.text(MAILBOX) ?: return
-                        // Read on or not, a box let go meanwhile is not waited for.
-                        reading -= box
+                        // Read on or not, a box let go meanwhile is not waited for; one the leaving link hands answers no read.
+                        if (link === socket) reading -= box
                         if (box !in boxes) return
                         val serverNow = frame.long(NOW)
                         val came = news.getOrPut(box) { ArrayList() }
@@ -650,6 +668,7 @@ class HuddleSocket(
         private const val AFTER = "after"
         private const val KIND = "kind"
         private const val PLAY = "play"
+        private const val PLAYS = "plays"
         private const val DATA = "data"
         private const val ACKS = "acks"
         private const val UP_TO = "upTo"

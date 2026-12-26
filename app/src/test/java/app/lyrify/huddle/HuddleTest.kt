@@ -397,7 +397,7 @@ class HuddleTest {
         assertEquals(Kind.PLAY, server.kinds.values.last())
         wren.sync()
         assertEquals(listOf(FriendPlay(juniperOnWren.id, now - 1, bell, favourite = true)), wrenState.now.plays)
-        assertTrue("a play is gone from the server once read", server.waiting(wrenOnJuniper.outBox).isEmpty())
+        assertTrue("a play is gone from the server once acknowledged", server.waiting(wrenOnJuniper.outBox).isEmpty())
 
         assertTrue(juniper.sharePlays(wrenOnJuniper.id, false))
         juniper.played(lantern, now)
@@ -2065,7 +2065,7 @@ class HuddleTest {
     }
 
     @Test
-    fun `a friend's now shows on the other phone in memory only, and a read of only plays and nows asks no acknowledgement`() = runTest {
+    fun `a friend's now shows on the other phone in memory only, and a read of only nows asks no acknowledgement, one with a play asks one`() = runTest {
         val (wren, wrenState) = phone("Wren")
         val (juniper, _) = phone("Juniper")
         val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
@@ -2080,13 +2080,17 @@ class HuddleTest {
         assertTrue("in memory only, never in huddle.json", wrenState.now.live.isEmpty())
         assertFalse("never in huddle.json", HuddleJson.encode(wren.state.first()).contains("\"live\""))
         assertEquals("the play is kept as before", listOf(FriendPlay(juniperOnWren.id, now, bell)), wrenState.now.plays)
-        assertEquals("a play goes once read, a now stays the newest: nothing to acknowledge", acks, server.requests.count { it == "ack" })
+        assertEquals("a play is acknowledged, as the server keeps it until then (D12)", acks + 1, server.requests.count { it == "ack" })
         assertEquals(listOf(Kind.NOW), server.waiting(wrenOnJuniper.outBox).map { server.kinds[it.seq] })
+        juniper.listening(NowState.PAUSED, 31_000, now + Huddle.NOW_GAP_MS) { bell to true }
+        advanceTimeBy(Huddle.NOW_GAP_MS + 1)
+        assertTrue(wren.sync())
+        assertEquals("a now stays the newest: nothing to acknowledge", acks + 1, server.requests.count { it == "ack" })
         // A card still is acknowledged.
         juniper.send(wrenOnJuniper.id, song)
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.sync()
-        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(acks + 2, server.requests.count { it == "ack" })
     }
 
     @Test
@@ -2699,7 +2703,7 @@ class HuddleTest {
         rook.accept(rook.parse(link(wren))!!)
         assertTrue(wren.sync())
         val count = { wrenState.now.friends.single { it.id == juniperOnWren.id }.notOpenedReads }
-        // One that does not open, then gone from the server unacknowledged (a play goes once read, a card after 30 days).
+        // One that does not open, then gone from the server unacknowledged (a play goes after 24 hours, a card after 30 days).
         server.replay(juniperOnWren.inBox, HuddleCrypto.encode(ByteArray(120) { 7 }))
         assertTrue(wren.sync())
         assertEquals(1, count())
@@ -2897,6 +2901,27 @@ class HuddleTest {
         assertEquals(inbox, lost.cards())
         assertEquals(2_500, lost.friendPlays("f1", 0, 10_000).size)
         assertEquals(plays.size, HuddleFriends(lost).since(0).size)
+    }
+
+    @Test
+    fun `plays read whose history write fails are not acknowledged and stay on the server, then are kept and acknowledged at the next sync`() = runTest {
+        val wrenHistory = history()
+        val (wren, _) = phone("Wren", history = wrenHistory)
+        val (juniper, _) = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        juniper.played(bell, now)
+        juniper.played(lantern, now + 1)
+        val acks = server.requests.count { it == "ack" }
+        val plays = { server.waiting(wrenOnJuniper.outBox).count { server.kinds[it.seq] == Kind.PLAY } }
+        wrenHistory.failing = true
+        assertFalse(wren.sync())
+        assertEquals("a play not kept is not acknowledged", acks, server.requests.count { it == "ack" })
+        assertEquals("so the server keeps both, whatever after the read asked (D12)", 2, plays())
+        wrenHistory.failing = false
+        assertTrue(wren.sync())
+        assertEquals(setOf(bell, lantern), wren.friendPlays(juniperOnWren.id, 0, 10).map { it.song }.toSet())
+        assertEquals(acks + 1, server.requests.count { it == "ack" })
+        assertEquals(0, plays())
     }
 
     @Test
@@ -3690,7 +3715,7 @@ class HuddleTest {
     fun `the server's clock is read for a Camp`() = runTest {
         val (wren, _) = phone("Wren")
         testScheduler.advanceTimeBy(5_000)
-        assertEquals((now + 5_000).toDouble(), wren.serverClock()!!.serverMs, 0.0)
+        assertEquals(now + 5_000 + 0.456, wren.serverClock()!!.serverMs, 0.0)
         server.online = false
         assertNull(wren.serverClock())
     }
@@ -4007,13 +4032,15 @@ class HuddleTest {
         val marked = song("Music/Night Readings/01 Lantern Keeper.mp3")
         // Marked and hidden: in no book of the library, and no song of it.
         val hidden = song("Music/Night Readings/02 Quiet Orchard.mp3")
+        // Marked Not a book, then hidden while a Camp plays it: only its path looks like a book's.
+        val kept = song("Audiobooks/Brass Bell.m4b")
         val podcast = song("Podcasts/Tide Talk.mp3", isPodcast = true)
         var reads = 0
         val library = flow {
             reads++
             emit(LibraryState.Loading)
             delay(1_000)
-            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref))), BookMarks(songs = setOf(marked.path, hidden.path)))))
+            emit(LibraryState.Ready(Library.of(listOf(music, book, marked, hidden, kept, podcast), Settings(library = LibrarySettings(hiddenSongs = listOf(hidden.ref, kept.ref))), BookMarks(songs = setOf(marked.path, hidden.path), notSongs = setOf(kept.path)))))
         }
         val favourites = flowOf(listOf(music.ref))
         val (wren, _) = phone("Wren")
@@ -4028,6 +4055,7 @@ class HuddleTest {
         assertEquals(Messages.song(music) to true, juniper.sharedSong(music.path, library, favourites))
         assertEquals(Messages.song(music) to false, juniper.sharedSong(music.path, library, flowOf(emptyList())))
         for (none in listOf(book, marked, hidden, podcast)) assertNull(none.path, juniper.sharedSong(none.path, library, favourites, inCamp = { bell }))
+        assertEquals(bell to false, juniper.sharedSong(kept.path, library, favourites, inCamp = { bell }))
 
         val gone = song("Music/Brass Bell.mp3")
         assertNull(juniper.sharedSong(gone.path, library, favourites))

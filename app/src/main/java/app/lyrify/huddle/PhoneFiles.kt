@@ -37,11 +37,14 @@ import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.lyrics.LocalTrack
 import app.lyrify.models.inForeground
+import app.lyrify.tags.durableCopy
+import app.lyrify.tags.fsyncDirectory
 import app.lyrify.ui.readLrc
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -154,8 +157,25 @@ class SongFileWorker(context: Context, params: WorkerParameters) : CoroutineWork
  * into the kjb folder ([SongFiles.kjbFolder]) through [SharedWrites] and scanned into the library, the disk's room, the jobs
  * ([SongFileWorker]), and Settings > Huddle.
  */
-internal class PhoneFiles(private val context: Context) : FilePhone {
+internal class PhoneFiles(
+    private val context: Context,
+    private val volume: () -> File = Environment::getExternalStorageDirectory,
+    private val writes: SharedWrites = Lyrify.writes,
+    private val canWrite: () -> Boolean = Environment::isExternalStorageManager,
+    private val syncDir: (File) -> Unit = ::fsyncDirectory,
+    /** Tells the library of a song saved, or moved back. */
+    private val scan: suspend (File) -> Unit = { song ->
+        withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+            suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(song.path), arrayOf(DownloadFolders.mime(song.extension))) { _, _ -> done.resume(Unit) } }
+        }
+        LibraryGraph.repository(context).refresh()
+    },
+    private val log: (String) -> Unit = { Log.w(LOG_TAG, it) },
+) : FilePhone {
     private val hasher = ContentHasher()
+
+    /** Held from a save's choice of its name to its last move, so [clearCutShort] never comes between: a job may save as KJB starts. */
+    private val saving = Mutex()
 
     override suspend fun hash(path: String, size: Long): String? = withContext(Dispatchers.IO) {
         hasher.full(AudioFile(id = 0, path = path, displayName = File(path).name, title = "", durationMs = 0, size = size))
@@ -163,45 +183,102 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? = withContext(Dispatchers.IO) {
         if (!canSave()) return@withContext null
-        // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
-        val root = Environment.getExternalStorageDirectory().path.let { if (Lyrify.writes.testFolderOnly) "$it/${SharedWrites.TEST_FOLDER}" else it }
-        val folder = SongFiles.kjbFolder(File(root))
+        val folder = kjbFolder()
         val name = listOfNotNull(song.artist, song.title.takeIf(String::isNotBlank)).joinToString(" - ").ifEmpty { context.getString(R.string.huddle_file_name) }
-        // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
-        val again = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L }
-        val target = again ?: DownloadFolders.free(folder, safeName("$name.$ext", ext))
-        val hidden = File(folder, ".${target.name}.part")
-        if (!Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !Lyrify.writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
-        // Written down before the name is taken: a run stopped from here on finds it ([at]).
-        if (!chosen(target.path)) return@withContext null
-        try {
-            folder.mkdirs()
-            Files.copy(part.toNioPath(), hidden.toPath(), StandardCopyOption.REPLACE_EXISTING)
-            // The name is taken by creating it, so nothing is ever replaced.
-            if (again == null || !target.exists()) Files.createFile(target.toPath())
+        val target = saving.withLock {
+            // Never a name whose hidden copy is there, nor its own again: it may be all there is of a saved song ([clearCutShort]).
+            // Written down by a run stopped before its song was there (c5): only ever the empty name it took, or none.
+            val again = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L && !hiddenCopy(it).exists() }
+            val target = again ?: DownloadFolders.free(folder, safeName("$name.$ext", ext)) { it.exists() || hiddenCopy(it).exists() }
+            val hidden = hiddenCopy(target)
+            if (!writes.allows(SharedWrite.RECEIVED_SAVE, target.path) || !writes.allows(SharedWrite.RECEIVED_SAVE, hidden.path)) return@withContext null
+            // Written down before the name is taken: a run stopped from here on finds it ([at]).
+            if (!chosen(target.path)) return@withContext null
             try {
-                Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                // On storage before the server and the part let it go.
+                durableCopy(part.toFile(), hidden, ::sync)
+                // The name is taken by creating it, so nothing is ever replaced.
+                if (again == null || !target.exists()) Files.createFile(target.toPath())
+                try {
+                    Files.move(hidden.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (e: IOException) {
+                    // The name taken goes too, so no empty song stays in the kjb folder (fx17).
+                    if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
+                    throw e
+                }
+                sync(folder)
             } catch (e: IOException) {
-                // The name taken goes too, so no empty song stays in the kjb folder (fx17).
-                if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
-                throw e
+                log("song file: not saved (${e.javaClass.simpleName})")
+                if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
+                return@withContext null
             }
-        } catch (e: IOException) {
-            Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
-            if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
-            return@withContext null
+            target
         }
         // Not written down: it goes, so a run that tries again never leaves a second copy (u6).
         if (!moved(target.path)) {
-            if (Lyrify.writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
+            if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
             return@withContext null
         }
-        withTimeoutOrNull(SCAN_TIMEOUT_MS) {
-            suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(target.path), arrayOf(DownloadFolders.mime(ext))) { _, _ -> done.resume(Unit) } }
-        }
-        LibraryGraph.repository(context).refresh()
+        scan(target)
         target.path
     }
+
+    private fun hiddenCopy(song: File) = File(song.parentFile, ".${song.name}$HIDDEN")
+
+    /** Refused on some storage: the song is saved all the same, and [clearCutShort] makes good a move a flat battery undid. */
+    private fun sync(folder: File) = try {
+        syncDir(folder)
+    } catch (e: IOException) {
+        log("song file: its folder not synced (${e.javaClass.simpleName})")
+    }
+
+    /**
+     * The hidden copies left in the kjb folder by saves cut short, as KJB starts. One whose song the book has as [saved]
+     * under its name, with nothing there, is that song, its last move undone by a flat battery: moved again, and given
+     * back. The others are deleted; none while the book cannot be read ([saved] null).
+     */
+    suspend fun clearCutShort(saved: List<IncomingFile>?): List<File> {
+        if (saved == null) return emptyList()
+        return saving.withLock {
+            withContext(Dispatchers.IO) {
+                kjbFolder().listFiles { _, name -> name.startsWith(".") && name.endsWith(HIDDEN) }.orEmpty().mapNotNull { hidden ->
+                    val song = File(hidden.parentFile, hidden.name.removePrefix(".").removeSuffix(HIDDEN))
+                    val rows = saved.filter { it.saved == song.path && it.file.size == hidden.length() && song.length() == 0L }
+                    if (rows.isEmpty()) {
+                        if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
+                        return@mapNotNull null
+                    }
+                    // Hashed as the song it is: its own name ends in no format, which gives another hash.
+                    val hash = hasher.full(AudioFile(id = 0, path = hidden.path, displayName = song.name, title = "", durationMs = 0, size = hidden.length()), song.name)
+                    // Not that song after all, or not read or moved now: left for the next start.
+                    if (rows.none { it.file.hash == hash } || !writes.allows(SharedWrite.RECEIVED_SAVE, song.path)) return@mapNotNull null
+                    try {
+                        Files.move(hidden.toPath(), song.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                        song.also { sync(hidden.parentFile!!) }
+                    } catch (e: IOException) {
+                        log("song file: not moved back (${e.javaClass.simpleName})")
+                        null
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * KJB starts: what saves cut short left cleared or moved back ([clearCutShort]), the saved songs looked for again if any
+     * were moved back, [songs] started, then the library told of those moved back ([scan]).
+     */
+    suspend fun start(songs: SongFiles) {
+        val back = clearCutShort(songs.saved())
+        // The book's first read looked for them before they were back: their cards would offer the friend's copy.
+        if (back.isNotEmpty()) songs.lookAgain()
+        songs.start()
+        // Last, as the phone's scan may take long: a Camp joined meanwhile would lose its song to the late start.
+        back.forEach { scan(it) }
+    }
+
+    // A build that changes only its test folder keeps the same folders inside it, as Downloads does.
+    private fun kjbFolder(): File = SongFiles.kjbFolder(volume().let { if (writes.testFolderOnly) File(it, SharedWrites.TEST_FOLDER) else it })
 
     override fun stored(path: String): StoredSong = StoredFile(File(path))
 
@@ -209,7 +286,7 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     override fun arrival(part: String, size: Long, keep: Boolean, waitMs: Long, window: Int, whole: Boolean): SongArrival = Arrival(File(part), size, keep, waitMs, window, whole)
 
-    override fun canSave(): Boolean = Environment.isExternalStorageManager()
+    override fun canSave(): Boolean = canWrite()
 
     override fun room(size: Long): Boolean = listOf(context.noBackupFilesDir, Environment.getExternalStorageDirectory()).all { folder ->
         try {
@@ -256,6 +333,9 @@ internal class PhoneFiles(private val context: Context) : FilePhone {
 
     private companion object {
         const val SCAN_TIMEOUT_MS = 30_000L
+
+        /** The end of a save's hidden copy: no download's or cut's, whose own may lie in the same folder. */
+        const val HIDDEN = ".received.part"
     }
 }
 

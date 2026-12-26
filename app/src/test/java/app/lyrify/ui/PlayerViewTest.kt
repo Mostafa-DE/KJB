@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,10 +37,12 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsFocused
@@ -55,6 +58,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -76,19 +80,25 @@ import app.lyrify.huddle.Friend
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleState
+import app.lyrify.library.Deleted
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.song
+import app.lyrify.player.Bookmark
+import app.lyrify.player.PlayerExtras
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Repeat
+import app.lyrify.player.SongState
+import app.lyrify.player.SongStateStorage
 import app.lyrify.player.SourceKind
 import app.lyrify.player.Transport
+import app.lyrify.player.abPart
 import app.lyrify.player.playerUi
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.PlayerUiSettings
@@ -137,6 +147,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -891,6 +902,186 @@ class PlayerViewTest {
         compose.onNode(onMenu and hasText(sharedWords("share"))).performClick()
         compose.waitUntil("the song is shared at once", 5_000) { shared.isNotEmpty() }
         assertEquals(listOf(listOf("Amber Lantern")), shared)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theMenuStaysTheSongsItWasOpenedOnWhenTheNextBeginsUnderIt() {
+        // Its last row deletes the song, on a phone without a trash for good.
+        val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
+        val both = Library.of(listOf(lantern, birch), Settings())
+        fun plays(at: Int) = playerUi(QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book, Repeat.OFF, place = null, Transport(), both, now = 0)
+        var forGood by mutableStateOf(false)
+        var lyrics by mutableStateOf(false)
+        val done = mutableListOf<String>()
+        over({ app ->
+            object : UiGraph by app {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+                override val deleteSongs: (suspend (List<Song>) -> Deleted?)? get() = if (!forGood) null else { songs -> Deleted(songs.map { it.ref }, left = 0).also { done += "delete ${songs.map { it.title }}" } }
+                override val songTools = object : SongTools by app.songTools!! {
+                    @Composable
+                    override fun rememberMoveToTrash(): (List<Song>?, () -> Unit) -> Unit = { songs, _ -> if (!forGood) done += "trash ${songs?.map { it.title }}" }
+                }
+                override val shareSheet = object : ShareSheet {
+                    override fun shareText(text: String): Boolean = error("a song's file is no text")
+
+                    override suspend fun shareSongs(songs: List<Song>, title: (Song) -> String): Shared = Shared.Opened.also { done += "share ${songs.map(title)}" }
+                }
+
+                @Composable
+                override fun rememberLyricsShare(path: String, entry: LedgerEntry?): LyricsShare? = LyricsShare.SYNCED.takeIf { lyrics && path == lantern.path }
+
+                override suspend fun shareLyrics(song: Song, title: String, entry: LedgerEntry?, file: Boolean): Shared = Shared.Opened.also { done += "lyrics of ${song.title}" }
+            }
+        }) { PlayerView(Settings()) }
+        fun openedThenNext() {
+            loaded.value = plays(0)
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+            compose.waitForIdle()
+            loaded.value = plays(1)
+            compose.waitForIdle()
+        }
+        // The player behind them shows the next song by now, so the only one of this name is the menu's head, then the sheet's.
+        for (row in listOf("player_menu_add_to", "huddle_send", "player_menu_info")) {
+            openedThenNext()
+            compose.onNodeWithText("Amber Lantern").assertExists()
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().performClick()
+            compose.waitUntil("$row is the menu's song's", 10_000) {
+                compose.onAllNodesWithText(sharedWords("player_menu_go_to")).fetchSemanticsNodes().isEmpty() && compose.onAllNodesWithText("Amber Lantern", substring = true).fetchSemanticsNodes().isNotEmpty()
+            }
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            compose.waitForIdle()
+        }
+        // The trash first: it says nothing here, and a delete's message lies over the menu's end, where these rows are.
+        for (words in listOf(listOf("lib_move_to_trash", sharedPlural("dupes_trash_title", 1, "1"), "dupes_trash_confirm"), listOf("lib_song_delete", "Delete “Amber Lantern”?", "lib_song_delete"))) {
+            openedThenNext()
+            compose.onNodeWithText(sharedWords(words[0])).performScrollTo().performClick()
+            compose.waitForIdle()
+            val asked = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.PaneTitle)).fetchSemanticsNodes().map { it.config[SemanticsProperties.PaneTitle] }
+            assertTrue("${words[1]} is asked, not $asked", words[1] in asked)
+            compose.onNodeWithText(sharedWords(words[2])).performClick()
+            compose.waitForIdle()
+            forGood = true
+        }
+        openedThenNext()
+        compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
+        compose.waitUntil("the song is shared", 5_000) { done.size == 3 }
+        // The next song has no lyrics to share.
+        lyrics = true
+        openedThenNext()
+        compose.onNodeWithText(sharedWords("share")).performScrollTo().performClick()
+        // By what a screen reader says: the player behind has a "Lyrics" of its own.
+        compose.onNodeWithContentDescription(sharedWords("share_lyrics")).performClick()
+        val asText = "As text, The words, without times"
+        try {
+            compose.waitUntil("Share lyrics is open", 5_000) { compose.onAllNodesWithContentDescription(asText).fetchSemanticsNodes().isNotEmpty() }
+        } catch (e: ComposeTimeoutException) {
+            val shown = compose.onAllNodes(hasClickAction()).fetchSemanticsNodes().map { it.config.getOrNull(SemanticsProperties.ContentDescription) ?: it.config.getOrNull(SemanticsProperties.Text) }
+            throw AssertionError("no Share lyrics, but $shown", e)
+        }
+        compose.onNodeWithContentDescription(asText).performClick()
+        compose.waitUntil("its lyrics are shared", 5_000) { done.size == 4 }
+        assertEquals(listOf("trash [Amber Lantern]", "delete [Amber Lantern]", "share [Amber Lantern]", "lyrics of Amber Lantern"), done)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun theMenusRowsAboutASpotOrTheMoodWaitForTheirSongAndItsBookmarksAreItsOwn() {
+        val birch = song("Music/Made up/Birch Harbour.mp3", title = "Birch Harbour")
+        val both = Library.of(listOf(lantern, birch), Settings())
+        fun queued(at: Int) = QueueBook().play(listOf(lantern.ref, birch.ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
+        fun plays(book: QueueBook) = checkNotNull(playerUi(book, Repeat.OFF, place = null, Transport(), both, now = 0))
+        val marked = PlayerExtras(
+            object : SongStateStorage {
+                override suspend fun load() = SongState(bookmarks = mapOf(lantern.path to listOf(Bookmark(1, 61_000, "Bridge")), birch.path to listOf(Bookmark(2, 5_000, "Coda"))), nextBookmarkId = 3)
+
+                override suspend fun save(state: SongState) = true
+            },
+            CoroutineScope(Dispatchers.Unconfined),
+        )
+        val asked = mutableListOf<String>()
+        over({ app ->
+            object : UiGraph by app {
+                override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(both))
+                override val extras = marked
+                override val player = object : PlayerUiPort by app.player {
+                    override fun keepMood(on: Boolean) = true.also { asked += "mood $on" }
+
+                    override fun jumpTo(song: SongRef, positionMs: Long) {
+                        asked += "${song.path} at $positionMs"
+                    }
+                }
+            }
+        }) { PlayerView(Settings()) }
+        compose.waitUntil("the bookmarks are read", 5_000) { marked.ready.value }
+        fun opened() {
+            loaded.value = plays(queued(0))
+            compose.waitForIdle()
+            compose.onNodeWithContentDescription(sharedWords("player_more")).performClick()
+            compose.waitForIdle()
+        }
+        fun node(row: String) = compose.onNodeWithText(sharedWords(row)).fetchSemanticsNode().config
+        fun came() = Triple(marked.state.value.part?.path, marked.state.value.bookmarksOf(lantern.path).size to marked.state.value.bookmarksOf(birch.path).size, asked.toList())
+        val rows = mapOf(
+            "player_menu_ab" to Triple(lantern.path, 1 to 1, emptyList()),
+            "player_menu_bookmark" to Triple(lantern.path, 2 to 1, emptyList()),
+            "suggest_keep_mood" to Triple(lantern.path, 2 to 1, listOf("mood true")),
+        )
+        fun dimmed() = rows.keys.filter { SemanticsProperties.Disabled in node(it) }
+        val nothing = Triple(null, 1 to 1, emptyList<String>())
+        // The same song from another queue is another play of it.
+        val again = queued(0).play(listOf(lantern.ref), 0, QueueSource(SourceKind.PICKED, "picked", ""), now = 2).book
+        assertNotEquals(plays(queued(0)).item.uid, plays(again).item.uid)
+        // The next one begins, and the tap comes before the rows are drawn again.
+        for (next in listOf(queued(1), again)) {
+            for (row in rows.keys) {
+                opened()
+                val tap = checkNotNull(node(row)[SemanticsActions.OnClick].action)
+                compose.runOnUiThread {
+                    loaded.value = plays(next)
+                    tap()
+                }
+                compose.waitForIdle()
+            }
+            assertEquals("taps as ${plays(next).item} begins", nothing, came())
+        }
+        opened()
+        loaded.value = plays(queued(1))
+        compose.waitForIdle()
+        assertEquals("with the next song playing", rows.keys.toList(), dimmed())
+        for (row in rows.keys) {
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().performTouchInput { click() }
+            compose.waitForIdle()
+            assertEquals("$row with the next song playing", nothing, came())
+        }
+        loaded.value = plays(again)
+        compose.waitForIdle()
+        assertEquals("with its song playing from another queue", rows.keys.toList(), dimmed())
+        // The next song's part and mood give the menu's rows no words.
+        marked.change { it.copy(part = abPart(birch.path, 0, 60_000)) }
+        loaded.value = plays(queued(1).moodOn())
+        compose.waitForIdle()
+        val onMenu = hasClickAction() and hasAnyAncestor(hasScrollAction() and hasAnyDescendant(hasText(sharedWords("player_menu_playback"))))
+        val said = listOf("player_menu_ab", "part_stop", "suggest_keep_mood", "suggest_keep_mood_stop").filter { compose.onAllNodes(onMenu and hasText(sharedWords(it))).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals(listOf("player_menu_ab", "suggest_keep_mood"), said)
+        marked.change { it.copy(part = null) }
+        // Its own song plays again under the same menu.
+        loaded.value = plays(queued(0))
+        compose.waitForIdle()
+        assertEquals("with its song playing again", emptyList<String>(), dimmed())
+        for ((row, due) in rows) {
+            compose.onNodeWithText(sharedWords(row)).performScrollTo().performClick()
+            compose.waitForIdle()
+            assertEquals("$row with its song playing", due, came())
+            opened()
+        }
+        loaded.value = plays(queued(1))
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("bookmarks_title")).performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Coda").assertDoesNotExist()
+        compose.onNodeWithText("Bridge").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf("mood true", "${lantern.path} at 61000"), asked)
     }
 
     @Test(timeout = TIMEOUT_MS)

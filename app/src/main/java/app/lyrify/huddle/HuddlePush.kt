@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.util.Log
+import android.widget.Toast
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -32,7 +33,10 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
@@ -43,32 +47,12 @@ import kotlin.coroutines.resume
 /** One of Huddle's notification channels: its [id], its name ([title], a string) and how it alerts ([importance]). */
 data class PushChannel(val id: String, val title: Int, val importance: Int)
 
-/**
- * A notification a friend's message brings while KJB is not in front ([HuddlePush]), built from the opened, sealed
- * message only: the wake-up that made KJB read it carries nothing.
- */
-sealed interface PushNotice {
-    val channel: PushChannel
-
-    /** "<name> started a Camp. Join?" with Join and Not now (item 108): the friend [friendId]'s Camp [campId], playing [song]. */
-    data class CampStarted(val friendId: String, val name: String, val campId: String, val song: CardSong) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.CAMP
+/** Where [PushNotice] shows on Android. */
+val PushNotice.channel: PushChannel
+    get() = when (this) {
+        is PushNotice.CampStarted -> HuddlePush.CAMP
+        is PushNotice.SongAsked, is PushNotice.CardSent -> HuddlePush.SONGS
     }
-
-    /**
-     * "<name> asks for <title> again" (spec 3.4): the friend [friendId]'s song file expired before they had it, and they
-     * ask for [song] again (a RESEND); or, [copy], "<name> wants your copy of <title>" (item 140, a WANT kept for you to
-     * choose), with Send and Not now (fx13). Its tap opens what you and they sent each other.
-     */
-    data class SongAsked(val friendId: String, val name: String, val song: CardSong, val copy: Boolean = false) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-
-    /** "<name> sent you a song" (an album, a playlist; item 92): the card [cardId] from the friend [friendId]. */
-    data class CardSent(val friendId: String, val name: String, val cardId: String, val card: Card) : PushNotice {
-        override val channel: PushChannel get() = HuddlePush.SONGS
-    }
-}
 
 /** Where Huddle's notifications go ([PhoneNotices]; a list in tests). */
 interface PushNotices {
@@ -76,6 +60,12 @@ interface PushNotices {
 
     /** The Camp [campId]'s invite is over (the Camp ended, or Join or Not now was tapped): its notification goes. */
     fun campOver(campId: String)
+
+    /** One more friend asks to join this phone's Camp: one notification for all who ask, alerting again for each. */
+    fun knocked()
+
+    /** No friend asks any more, or KJB is in front, where the Camp asks by itself: that notification goes. */
+    fun knockOver()
 }
 
 /**
@@ -84,9 +74,10 @@ interface PushNotices {
  * KJB then syncs once ([HuddleWakeWorker]) and shows what the sealed messages it read hold, from this part plugged into
  * Huddle ([received]).
  *
- * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it. A Camp's end takes its invite away always.
- * - A WANT only when the song files ([SongFiles], plugged before this part) kept it for you to choose ([asks]: with "Song
- *   requests from friends" on Ask me, or a copy that could not go now); one sent at once, or not here, needs nothing of you.
+ * - Only while KJB is not in front ([inFront]); in front, Huddle's pages show it, and the Camp's sheet asks for a friend who
+ *   wants to join. A Camp's end takes its invite away always.
+ * - Which messages bring one is [noticeOf]'s; the song files ([SongFiles]) are plugged before this part, so [asks] has a WANT's.
+ * - A friend asking to join this phone's own Camp needs no wake-up, as the host's KJB runs then: [knocks] shows it.
  * - The address friends' KJB wakes this phone at is [address]'s.
  *
  * Logs name steps only, never a name, an address or an id.
@@ -108,15 +99,38 @@ class HuddlePush(
 
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
-     * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
-     * front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
+     * before the job runs; to the cancel, as the check may wait on past it for a network that does not answer): friends'
+     * cards, invites and asks to join your Camp show in KJB, without a notification, and one of an ask goes. Each time it
+     * comes to the front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
      */
     fun inFront(): Job {
         fronts.incrementAndGet()
-        return scope.launch {
-            address.check()
-            awaitCancellation()
-        }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
+        notices.knockOver()
+        val check = scope.launch { address.check() }
+        return Job(scope.coroutineContext.job).also {
+            it.invokeOnCompletion {
+                fronts.decrementAndGet()
+                check.cancel()
+            }
+        }
+    }
+
+    /**
+     * Follows the friends asking to join this phone's Camp ([CampView.knocks] of [camp]), as the iPhone's KJB does: shown
+     * as another one asks while KJB is not in front, gone once none does, so also one left by a KJB Android ended.
+     */
+    suspend fun knocks(camp: Flow<CampView>) {
+        var asking = emptySet<String>()
+        camp.map { view -> view.knocks.mapTo(HashSet()) { it.friendId } }.distinctUntilChanged().collect { now ->
+            if (now.isEmpty()) {
+                notices.knockOver()
+            } else if (fronts.get() == 0 && !asking.containsAll(now)) {
+                notices.knocked()
+                // KJB came to the front on another thread meanwhile.
+                if (fronts.get() > 0) notices.knockOver()
+            }
+            asking = now
+        }
     }
 
     override suspend fun received(friend: Friend, message: Message) {
@@ -125,21 +139,7 @@ class HuddlePush(
             return
         }
         if (fronts.get() > 0) return
-        when {
-            // A Camp's song file is the Camp's to fetch (Camp.kt), not a song sent to you.
-            message is Message.Share && message.card.file?.campId == null -> notices.show(PushNotice.CardSent(friend.id, friend.shownName, message.id, message.card))
-            // An open Camp's invite (to every friend, cm1) only with "Friends' open Camps" on; it shows in KJB anyway. None
-            // from a host on a KJB before 4.4, whose Camp this phone cannot join (ss1): its card says "Needs KJB 4.4".
-            message is Message.CampSignal && message.type == CampSignalType.INVITE -> if (friend.level >= Messages.CAMP_LEVEL && (message.join == CampJoin.INVITE || openCamps())) {
-                notices.show(PushNotice.CampStarted(friend.id, friend.shownName, message.campId ?: return, message.song ?: return))
-            }
-            message is Message.CampSignal && message.type == CampSignalType.RESEND -> notices.show(PushNotice.SongAsked(friend.id, friend.shownName, message.song ?: return))
-            // A need it (u6) names its file: it answers a card on request, never an ask (council).
-            message is Message.CampSignal && message.type == CampSignalType.WANT && message.fileId == null -> {
-                val song = message.song ?: return
-                if (asks().any { it.friendId == friend.id && it.fileId == null && it.song == song }) notices.show(PushNotice.SongAsked(friend.id, friend.shownName, song, copy = true))
-            }
-        }
+        notices.show(noticeOf(friend, message, asks, openCamps) ?: return)
     }
 
     companion object {
@@ -208,8 +208,9 @@ internal class FirebaseTokens(private val context: Context) : PushTokens {
 
 /**
  * Huddle's notifications on the phone: the three channels ([HuddlePush.CHANNELS], made together so Settings lists them
- * all), a friend's card (opens what you and they sent each other, grouped by friend) and a Camp invite (Join, Not now;
- * gone after [INVITE_SHOWN_MS], as the Library card). Private on the lock screen; nothing without the permission.
+ * all), a friend's card (opens what you and they sent each other, grouped by friend), a Camp invite (Join, Not now;
+ * gone after [INVITE_SHOWN_MS], as the Library card) and friends asking to join your Camp (KJB's own sheet answers, naming
+ * them). Private on the lock screen; nothing without the permission.
  */
 internal class PhoneNotices(private val context: Context) : PushNotices {
     private val manager = context.getSystemService(NotificationManager::class.java)
@@ -226,8 +227,8 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
                     .setContentText(notice.song.title)
                     .setCategory(Notification.CATEGORY_SOCIAL)
                     .setVisibility(Notification.VISIBILITY_PRIVATE)
-                    // KJB as it opens, its Camp card on Library; no extra, so one PendingIntent serves every invite.
-                    .setContentIntent(PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE))
+                    // Its Camp card is on Library.
+                    .setContentIntent(asItOpens())
                     .addAction(
                         Notification.Action.Builder(
                             null,
@@ -348,6 +349,33 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
 
     override fun campOver(campId: String) = manager.cancel(campId(campId))
 
+    override fun knocked() {
+        if (!notificationsAllowed(context)) return
+        channels(context)
+        val words = context.getString(R.string.camp_notice_knock)
+        manager.notify(
+            KNOCK,
+            Notification.Builder(context, HuddlePush.CAMP.id)
+                .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(words)
+                .setStyle(Notification.BigTextStyle().bigText(words))
+                .setCategory(Notification.CATEGORY_SOCIAL)
+                .setVisibility(Notification.VISIBILITY_PRIVATE)
+                .setContentIntent(asItOpens())
+                .setAutoCancel(true)
+                // Android takes it away even with KJB ended or the phone asleep, where the Camp cannot.
+                .setTimeoutAfter(Camp.ASK_JOIN_MS)
+                .build(),
+        )
+    }
+
+    override fun knockOver() = manager.cancel(KNOCK)
+
+    /** A tap that opens KJB as it opens; no extra, so one PendingIntent serves every Camp notification. */
+    private fun asItOpens(): PendingIntent =
+        PendingIntent.getActivity(context, OPEN_CAMPS, Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE)
+
     /** The friend [friendId]'s ask for your copy of [song] answered from its notification ([SongAskReceiver]): it goes. */
     fun answered(friendId: String, song: CardSong) = manager.cancel("asked:$friendId:${song.title}".hashCode())
 
@@ -358,10 +386,13 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
         private const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
 
         /**
-         * An invite's tap, KJB as it opens: not 0, the AI's notifications' code. PendingIntents that differ in their extras
+         * [asItOpens]'s code: not 0, the AI's notifications' code. PendingIntents that differ in their extras
          * only are one, so with 0 an invite would open the AI page, or the AI's notification KJB as it opens.
          */
         private const val OPEN_CAMPS = 9
+
+        /** The notification of friends asking to join your Camp. */
+        private val KNOCK = "knock".hashCode()
 
         /** Huddle's three channels, made or kept as they are (the user's own changes stay). */
         fun channels(context: Context) {
@@ -384,7 +415,7 @@ class CampNotNowReceiver : BroadcastReceiver() {
 /**
  * A friend's ask for your copy of a song, its notification's Send or Not now (fx13): answered as the Huddle page's
  * ([SongFiles.reply], on the song files' own scope while the broadcast is held open); the notification goes once it is,
- * and stays to be tried again when it could not go.
+ * and stays to be tried again when it could not go. A Send that did not go says so, as the page's.
  */
 class SongAskReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -395,8 +426,15 @@ class SongAskReceiver : BroadcastReceiver() {
             return
         }
         val pending = goAsync()
-        HuddleGraph.files(context).reply(friendId, song, intent.getBooleanExtra(EXTRA_SEND, false)) { answered -> if (answered) PhoneNotices(context).answered(friendId, song) }
-            .invokeOnCompletion { pending.finish() }
+        val send = intent.getBooleanExtra(EXTRA_SEND, false)
+        // Finished on the main thread, after the toast: KJB may be stopped once its receiver is.
+        HuddleGraph.files(context).reply(friendId, song, send) { answered ->
+            if (answered) {
+                PhoneNotices(context).answered(friendId, song)
+            } else if (send) {
+                context.mainExecutor.execute { Toast.makeText(context, R.string.huddle_file_not_sent, Toast.LENGTH_LONG).show() }
+            }
+        }.invokeOnCompletion { context.mainExecutor.execute { pending.finish() } }
     }
 
     companion object {

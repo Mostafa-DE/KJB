@@ -9,6 +9,7 @@ import app.lyrify.huddle.IosHuddleGraph
 import app.lyrify.lyrics.EmbeddedLyrics
 import app.lyrify.moveWithoutReplacing
 import app.lyrify.phoneLog
+import app.lyrify.player.CoverFound
 import app.lyrify.player.PlayerCore
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
@@ -97,6 +98,7 @@ class IosLibraryGraph internal constructor(
         move = ::moveWithoutReplacing,
         originOf = ::originOf,
         keepOrigin = ::keepOrigin,
+        log = phoneLog,
     )
 
     val repository = LibraryRepository(
@@ -151,7 +153,7 @@ class IosLibraryGraph internal constructor(
         val gone = deleted?.songs.orEmpty().map { it.path }.toSet()
         if (gone.isNotEmpty()) {
             withContext(Dispatchers.Main) { player.trashed(gone) }
-            playlists.forget(gone)
+            if (!playlists.forget(gone)) phoneLog("delete: the playlists aren't saved")
         }
         repository.refresh()
         deleted
@@ -165,7 +167,10 @@ class IosLibraryGraph internal constructor(
         internal val NEXT_LOOK = 3.seconds
 
         private val lock = SynchronizedObject()
-        private var made: IosLibraryGraph? = null
+
+        /** The process's graph once made ([graph]), for a read that must not make one. */
+        internal var made: IosLibraryGraph? = null
+            private set
 
         /** The process's graph; [folder] is read only when it is made. */
         fun graph(folder: () -> Path = { documents() }): IosLibraryGraph = synchronized(lock) {
@@ -244,10 +249,16 @@ internal class AvTagReader(
         ))
     }
 
-    /** The first picture in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; null for none, or a file that can't be read. Blocking. */
-    fun artwork(path: Path): ByteArray? = autoreleasepool {
-        open(path).takeIf { failure(it, FolderSource.SONG_MS) == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.let { it.bytes?.readBytes(it.length.toInt()) } }
+    /** The [picture] in the file at [path], of any size; null for none, or a file that can't be read. Blocking. */
+    fun artwork(path: Path): ByteArray? = (picture(path, Int.MAX_VALUE) as? CoverFound.Own)?.cover
+
+    /** The first picture of at most [bytesMax] in the file at [path], but of a FLAC's the one [EmbeddedLyrics.flacPicture] takes; [CoverFound.NoArt] when it has none, null when it can't be read. Blocking. */
+    fun picture(path: Path, bytesMax: Int = EmbeddedLyrics.MAX_PICTURE_BYTES): CoverFound<ByteArray>? = autoreleasepool {
+        val asset = open(path)
+        val failure = failure(asset, FolderSource.SONG_MS)
+        val bytes = asset.takeIf { failure == null }?.metadata?.firstNotNullOfOrNull { item -> (item as? AVMetadataItem)?.takeIf { it.commonKey() == AVMetadataCommonKeyArtwork }?.dataValue()?.takeIf { it.length in 1uL..bytesMax.toULong() }?.let { it.bytes?.readBytes(it.length.toInt()) } }
             ?: EmbeddedLyrics.flacPicture(path)
+        bytes?.let { CoverFound.Own(it) } ?: CoverFound.NoArt.takeIf { failure == null }
     }
 
     /** Loads [asset]'s tags and length; null once it has them. */

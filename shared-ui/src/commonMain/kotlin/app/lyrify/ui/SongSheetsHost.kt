@@ -35,18 +35,19 @@ import org.jetbrains.compose.resources.stringResource
  * `val sheets = rememberSongSheets()`, call `sheets.openSong(ref)` on a tap, and place this once on the page.
  */
 @Composable
-fun SongSheetsHost(sheets: SongSheets, onActed: () -> Unit = {}) {
-    rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onActed) }
+fun SongSheetsHost(sheets: SongSheets, onLeft: () -> Unit = {}, onActed: () -> Unit = {}) {
+    rememberLibraryUi()?.let { SongSheetsHost(sheets, it, onLeft, onActed) }
 }
 
 /**
  * The sheet or dialog [sheets] has open, over the page: the song sheet, Add to, Lyrics, Song info, the selection's More,
- * the name dialogs, Move to trash (KJB's dialog, then the phone's), the Tone editor and the cutter. Each action closes it
- * and says what it did, with Undo; [onActed] hears it too, so a selection ends. The song sheet's album and artist open
- * their pages with this host's place, so Back from them shows the sheet here again.
+ * the name dialogs, Move to trash (KJB's dialog, then the phone's; without a trash KJB's alone), the Tone editor and the
+ * cutter. Each action closes it and says what it did, with Undo but for a delete; [onActed] hears it too, so a selection
+ * ends, and [onLeft] a delete that left a song. The song sheet's album and artist open their pages with this host's place,
+ * so Back from them shows the sheet here again.
  */
 @Composable
-fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) {
+fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onLeft: () -> Unit = {}, onActed: () -> Unit = {}) {
     val graph = LocalUiGraph.current
     val features = graph.features
     if (!features.songSheets) return
@@ -286,15 +287,18 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onActed: () -> Unit = {}) 
                 doneLater { actions.newPlaylist(name, open.songs) }
             }
         }
-        is OpenSheet.Trash -> SongTrashDialog(open.songs.size, onCancel = sheets::close) {
-            sheets.close()
-            val songs = open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }
-            moveToTrash?.invoke(songs, onActed)
-            graph.deleteSongs?.let { delete ->
-                lasting.launch {
-                    val deleted = songs?.let { delete(it) }
-                    onActed()
-                    toasts.say(deleted)
+        is OpenSheet.Trash -> {
+            // As they were when it asked: a file put in one's place since isn't deleted for it.
+            val asked = remember(open, ui.library == null) { open.songs.mapNotNull(::songOf) }
+            SongTrashDialog(open.songs.size, onCancel = sheets::close, title = asked.firstOrNull()?.let(ui::title) ?: open.songs.first().path.substringAfterLast('/')) {
+                sheets.close()
+                moveToTrash?.invoke(open.songs.mapNotNull(::songOf).takeIf { it.size == open.songs.size }, onActed)
+                graph.deleteSongs?.let { delete ->
+                    lasting.launch {
+                        val deleted = if (asked.size == open.songs.size) delete(asked) else null
+                        if (deleted?.left == 0) onActed() else onLeft()
+                        toasts.say(deleted)
+                    }
                 }
             }
         }

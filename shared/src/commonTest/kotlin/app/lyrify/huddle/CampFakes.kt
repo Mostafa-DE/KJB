@@ -3,11 +3,18 @@ package app.lyrify.huddle
 import app.lyrify.library.SongRef
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.suspendCoroutine
+import kotlin.test.assertNotNull
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -32,6 +39,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var online = true
     var rttMs = 40L
 
+    /** How long each read of the server's clock takes; [rttMs] is only what its sample says. */
+    var clockMs = 0L
+
     /** How far the server's clock answers are off the server's clock the Camp runs on (another server's, one stepped). */
     var skewMs = 0L
 
@@ -52,6 +62,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     var sentMs = 0L
     var ids = 0
     val holds = mutableListOf<Job>()
+
+    /** What a hold let go waits for before it is done. */
+    var lettingGo: Job? = null
     val clockReads: Int get() = reads
     private var reads = 0
 
@@ -63,6 +76,9 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
 
     /** The next posts to each friend (by id) whose answer, once made, is null: the friend's key read no more (Huddle.post). */
     val nullAnswers = HashMap<String, Int>()
+
+    /** The next Camp signals of each type that never reach the server: NO_ANSWER, nothing delivered. */
+    val signalsLost = HashMap<CampSignalType, Int>()
 
     /** The next Camp signals to each friend (by id) that reach it with their answer lost: NO_ANSWER all the same. */
     val answersLost = HashMap<String, Int>()
@@ -120,6 +136,10 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
             failed += friendId to message
             return PostAnswer.NO_ANSWER
         }
+        if (message is Message.CampSignal && (signalsLost[message.type] ?: 0) > 0) {
+            signalsLost[message.type] = signalsLost.getValue(message.type) - 1
+            return PostAnswer.NO_ANSWER
+        }
         deliver(friendId, wake, message)
         if (message is Message.CampState && (stateAnswersLost[friendId] ?: 0) > 0) {
             stateAnswersLost[friendId] = stateAnswersLost.getValue(friendId) - 1
@@ -135,11 +155,18 @@ internal class FakeLink(private val me: () -> HuddleState, private val ticks: ()
     override suspend fun serverClock(): ClockSample? {
         reads++
         if (!online || frozen.value) return null
+        delay(clockMs)
         val sent = ticks()
         return ClockSample(sent, server() + skewMs + rttMs / 2.0, sent + rttMs * 1_000_000)
     }
 
-    override fun hold(): Job = Job().also { holds += it }
+    override fun hold(): Job = CoroutineScope(Dispatchers.Unconfined).launch {
+        try {
+            awaitCancellation()
+        } finally {
+            withContext(NonCancellable) { lettingGo?.join() }
+        }
+    }.also { holds += it }
 
     /** How often the Camp read its huddle: once a tick, and on most of its paths. */
     var huddleReads = 0
@@ -267,12 +294,20 @@ internal class FakePlayer(private val clock: () -> Long, private val boot: () ->
     /** How long a song's hash takes to read, by hash, for [copy]. */
     var copyMs = mapOf<String, Long>()
 
+    /** The next looks for a [copy] cut short, as by the system that stops the sync they run in. */
+    var copyCuts = 0
+
     /** Whether a copy waits till the test goes on with [copyHeld]; a cancel meanwhile does not end it (its read under way). */
     var holdsCopy = false
     var copyHeld: Continuation<Unit>? = null
 
     override suspend fun copy(song: CardSong, hash: String): CampCopy? {
         copyMs[hash]?.let { delay(it) }
+        if (copyCuts > 0) {
+            copyCuts--
+            currentCoroutineContext().cancel(CancellationException("the sync stopped"))
+            currentCoroutineContext().ensureActive()
+        }
         if (holdsCopy) suspendCoroutine { copyHeld = it }
         return CampCopy(mine[hash], others[hash]).takeIf { libraryRead }
     }
@@ -343,6 +378,9 @@ internal class FakeFiles : CampFiles {
     val played = mutableListOf<String>()
     var ended = 0
 
+    /** Run in [ended]: a Camp's end is under way, not told yet. */
+    var atEnd = {}
+
     /** How long a send takes to put its file in the book (its hash read, the server's file made), then to post its card. */
     var sendMs = 0L
     var postMs = 0L
@@ -353,12 +391,47 @@ internal class FakeFiles : CampFiles {
     /** Each card a send posts, to whom: none unset ([Net.cards]). */
     var cards: ((friendId: String, card: Card) -> Unit)? = null
 
-    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
+    /** Its KJB is older and its songs have an ending KJB doesn't send: each goes as this card alone, as its library names it, with no file. */
+    var alone: CardSong? = null
+
+    /** Each card sent once more to a friend who asked again ([cardAgain]). */
+    val again = mutableListOf<Triple<SongRef, List<String>, String>>()
+
+    /** How often the disk was looked at ([playableNow]), and how long each look takes. */
+    var looks = 0
+    var looksMs = 0L
+
+    /** The next sends the server gives no answer to: no file made, no card. */
+    var sendsLost = 0
+
+    /** The sends begun, a card's again too. */
+    var tries = 0
+
+    private suspend fun answered(): Boolean {
+        tries++
         delay(sendMs)
+        if (sendsLost == 0) return true
+        sendsLost--
+        return false
+    }
+
+    override suspend fun send(song: SongRef, friendIds: List<String>, campId: String): Boolean {
+        if (!answered()) return false
         booked += song
         delay(postMs)
-        friendIds.forEach { cards?.invoke(it, Card(CardKind.SONG, listOf(CardSong(song.path, "", null, 0)), file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId))) }
+        friendIds.forEach { card(song, it, campId) }
         return sent.add(Triple(song, friendIds, campId))
+    }
+
+    override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean {
+        if (!answered()) return false
+        card(song, friendId, campId)
+        return again.add(Triple(song, listOf(friendId), campId))
+    }
+
+    private fun card(song: SongRef, friendId: String, campId: String) {
+        val file = SongFile(song.path, "mp3", "f".repeat(22), "files.example", 1, 1, 1, campId = campId).takeIf { alone == null }
+        cards?.invoke(friendId, Card(CardKind.SONG, listOf(alone ?: CardSong(song.path, "", null, 0)), file = file))
     }
 
     /** Songs whose upload this phone has under way. */
@@ -377,7 +450,11 @@ internal class FakeFiles : CampFiles {
     /** Songs [playable] still names from an earlier look, though their files were deleted since. */
     val gone = mutableSetOf<String>()
 
-    override suspend fun playableNow(hash: String): SongRef? = here[hash]?.takeIf { hash !in gone }
+    override suspend fun playableNow(hash: String): SongRef? {
+        looks++
+        delay(looksMs)
+        return here[hash]?.takeIf { hash !in gone }
+    }
 
     override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = hash in here
 
@@ -387,6 +464,7 @@ internal class FakeFiles : CampFiles {
 
     override fun ended() {
         ended++
+        atEnd()
     }
 }
 
@@ -478,13 +556,17 @@ internal class Net(private val scope: TestScope, names: List<String>, old: Set<S
         scope.runCurrent()
     }
 
-    /** [name]'s sends post their cards as Huddle.send does: each held [Huddle.UNDO_MS], then posted on its own. */
+    /**
+     * [name]'s sends post their cards as Huddle.send does: each held [Huddle.UNDO_MS], then posted on its own, its file named
+     * by the song's hash as SongFiles names it.
+     */
     fun cards(name: String) {
         val phone = phones.getValue(name)
         phone.files.cards = { friendId, card ->
             scope.backgroundScope.launch {
                 delay(Huddle.UNDO_MS)
-                phone.link.post(friendId) { id, at -> Message.Share(id, at, card) }
+                val file = card.file?.let { file -> file.copy(hash = assertNotNull(phone.player.mine.entries.firstOrNull { it.value.path == file.hash }, "$name sent ${file.hash}, no song of theirs").key) }
+                phone.link.post(friendId) { id, at -> Message.Share(id, at, card.copy(file = file)) }
             }
         }
     }

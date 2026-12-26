@@ -23,11 +23,11 @@ import javax.xml.parsers.DocumentBuilderFactory
  * clock too: shared/build.gradle.kts runs those alone, as Apple's network and player keep real time and fail beside the
  * long CPU-bound tests, and a test's name is all its filter can go by. :shared-ui's sources keep the same rules, but they
  * may use Compose, which :shared's may not, and lifecycle-runtime-compose, lifecycleScope (lifecycle-runtime's, Huddle's
- * invite), Lifecycle and repeatOnLifecycle (the player's clock), an owner and registry of a test's own and
+ * invite), Lifecycle and repeatOnLifecycle (the player's clock), withResumed (a sheet that comes back), an owner and registry of a test's own and
  * navigationevent (the iPhone's back swipe), multiplatform too. Only the library graph names Documents, which the Files app shows: KJB's own data stays out of it.
  * The iPhone's share sheet is made in one place, and in no test. The sets are listed from the folders on disk, so a new
- * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the uses written
- * down here, and its two purpose strings aren't empty.
+ * one is read too. And what the iPhone app tells Apple of itself: its privacy manifest names exactly the data the
+ * server keeps and the uses written down here, and its two purpose strings aren't empty.
  */
 class SharedSourceRulesTest {
     @get:Rule
@@ -144,7 +144,7 @@ class SharedSourceRulesTest {
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.compose.LifecycleResumeEffect", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.compose.LifecycleResumeEffect"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.ViewModel", UI_IMPORTS))
-        // Of the rest of lifecycle, lifecycleScope, Lifecycle, its owner and registry, and repeatOnLifecycle alone.
+        // Of the rest of lifecycle, lifecycleScope, Lifecycle, its owner and registry, repeatOnLifecycle and withResumed alone.
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.lifecycleScope", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScope"))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.LifecycleOwner\nimport androidx.lifecycle.LifecycleRegistry", UI_IMPORTS))
@@ -152,6 +152,7 @@ class SharedSourceRulesTest {
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.lifecycle.lifecycleScopeOf", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.Lifecycle", UI_IMPORTS))
         assertEquals(emptyList<String>(), broken("import androidx.lifecycle.repeatOnLifecycle", UI_IMPORTS))
+        assertEquals(emptyList<String>(), broken("import androidx.lifecycle.withResumed", UI_IMPORTS))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.Lifecycle"))
         assertEquals(listOf(IMPORTS.pattern), broken("import androidx.lifecycle.repeatOnLifecycle"))
         assertEquals(listOf(UI_IMPORTS.pattern), broken("import androidx.activity.compose.BackHandler", UI_IMPORTS))
@@ -216,7 +217,7 @@ class SharedSourceRulesTest {
     }
 
     @Test
-    fun `the iPhone's privacy manifest names these uses and no others and its two purpose strings say something`() {
+    fun `the iPhone's privacy manifest names what the server keeps and these uses and no others`() {
         // Without the DTD its first lines name, which is on Apple's server.
         val factory = DocumentBuilderFactory.newInstance().apply { setFeature("http://apache.org/xml/features/nonvalidating/load-external-dtd", false) }
         val manifest = plist(factory.newDocumentBuilder().parse(File("../iosApp/Sources/PrivacyInfo.xcprivacy")).documentElement.parts().single())
@@ -225,15 +226,27 @@ class SharedSourceRulesTest {
         assertEquals(
             mapOf(
                 "NSPrivacyTracking" to false,
+                "NSPrivacyCollectedDataTypes" to listOf("EmailsOrTextMessages", "DeviceID").map { type ->
+                    mapOf(
+                        "NSPrivacyCollectedDataType" to "NSPrivacyCollectedDataType$type",
+                        "NSPrivacyCollectedDataTypeLinked" to false,
+                        "NSPrivacyCollectedDataTypeTracking" to false,
+                        "NSPrivacyCollectedDataTypePurposes" to listOf("NSPrivacyCollectedDataTypePurposeAppFunctionality"),
+                    )
+                },
                 "NSPrivacyAccessedAPITypes" to uses.map { (category, reasons) -> mapOf("NSPrivacyAccessedAPIType" to "NSPrivacyAccessedAPICategory$category", "NSPrivacyAccessedAPITypeReasons" to reasons) },
             ),
             manifest,
         )
+    }
 
+    @Test
+    fun `the iPhone app has a text for the camera, the microphone and the Music app, and plays on in the background`() {
         val project = File("../iosApp/project.yml").readLines()
-        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription").forEach { key ->
-            assertTrue(key, project.single { it.trim().startsWith("$key:") }.substringAfter(':').substringBefore(" #").trim(' ', '"', '\'').isNotEmpty())
-        }
+        fun said(key: String) = project.singleOrNull { it.trim().startsWith("$key:") }.orEmpty().substringAfter(':').substringBefore(" #").trim(' ', '"', '\'')
+        // Without the Music app's text iOS ends KJB when it asks for its songs; Compose brings the other two (project.yml).
+        listOf("NSCameraUsageDescription", "NSMicrophoneUsageDescription", "NSAppleMusicUsageDescription").forEach { key -> assertTrue(key, said(key).isNotEmpty()) }
+        assertEquals("UIBackgroundModes", "[audio]", said("UIBackgroundModes"))
     }
 
     @Test
@@ -462,7 +475,7 @@ class SharedSourceRulesTest {
 
     private companion object {
         val IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.sqlite\.(?!db\.|framework\.)|\.datastore\.core\.)|org\.junit)\.""")
-        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|LifecycleOwner|LifecycleRegistry|lifecycleScope|repeatOnLifecycle)\b|\.navigationevent\.)|org\.junit)\.""")
+        val UI_IMPORTS = Regex("""(?m)^\s*import\s+(java|javax|android|androidx(?!\.compose\.|\.lifecycle\.compose\.|\.lifecycle\.(?:Lifecycle|LifecycleOwner|LifecycleRegistry|lifecycleScope|repeatOnLifecycle|withResumed)\b|\.navigationevent\.)|org\.junit)\.""")
         val SYNCHRONIZED = Regex("""@(kotlin\.jvm\.)?Synchronized\b""")
         val JVM_VOLATILE = Regex("""\bkotlin\.jvm\.Volatile\b""")
         val BARE_VOLATILE = Regex("""@Volatile\b""")

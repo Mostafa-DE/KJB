@@ -76,6 +76,18 @@ class HuddleSocketIosTest {
     }
 
     @Test
+    fun `the socket port does not tell Huddle's server the phone's languages`() = standIn { port ->
+        val events = Events()
+        val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", mapOf("User-Agent" to "KJB/test"), PROTOCOL, events)
+        val peer = withTimeout(5_000) { peers.receive() }
+        assertEquals("opened", events.next(link))
+        // CI's log shows what else it carries, as it shows no assertion message.
+        println("sent /ws ${peer.headers.entries()}")
+        assertEquals("*", peer.headers[HttpHeaders.AcceptLanguage])
+        link.cancel()
+    }
+
+    @Test
     fun `the socket port takes a burst of sends under 16 MiB at once and what reaches the peer comes in order with a close of 1000 or none and nothing once closed`() = standIn { port ->
         val events = Events()
         val link = KtorSockets(0).open("ws://127.0.0.1:$port/ws", emptyMap(), PROTOCOL, events)
