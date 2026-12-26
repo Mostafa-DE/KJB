@@ -194,14 +194,15 @@ class PhoneStates(
     /**
      * The queues or the library are not read yet: a Play waits [LOAD_MS] for its songs and no longer. They may come at the
      * phone's first unlock, hours later, and KJB never starts by itself then. In the background the task lasts as long, but iOS
-     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1).
+     * may refuse the sound there, asked for only once the songs are in: the Play is refused then (I6, design.md A1). Away from
+     * a Camp on the person's Pause, told only now, the Play is the Camp's, as in [play].
      */
     private fun playOnceLoaded() {
         loading?.cancel()
         if (!front) beginTask()
         val until = nowMs() + LOAD_MS
         loading = scope.launch {
-            while (engine.loaded.isEmpty() && nowMs() < until) delay(LOAD_LOOK_MS)
+            while (engine.loaded.isEmpty() && camp?.paused != true && nowMs() < until) delay(LOAD_LOOK_MS)
             loading = null
             // KJB may have been suspended in the wait.
             if (nowMs() < until) play(tapped) else log("a Play found no song to play")

@@ -145,7 +145,7 @@ class IosPlayerGraph(
 
     internal val engine = SlotEngine(newNodes(::fileAt), Follower(), log, ::following)
 
-    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }, following = ::following) {
+    private val bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, liveCamp.value) }, following = ::following, liveCamp = { liveCamp.value }) {
         states.pause()
         parts.queueStopped()
     }

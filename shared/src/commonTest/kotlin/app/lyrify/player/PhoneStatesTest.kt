@@ -54,7 +54,7 @@ class PhoneStatesTest {
     private inner class FakeCamp : CampHold {
         override var holds = false
         override val following get() = this@PhoneStatesTest.following
-        override val paused = false
+        override var paused = false
         override var spareMs = PhoneStates.TASK_SPARE_MS
         var front = true
         var starts = true
@@ -255,6 +255,36 @@ class PhoneStatesTest {
         after(60_000)
         assertEquals(1, graph.calls.count { it.startsWith("schedule 0") })
         assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `a Play that waits for its songs is the Camp's once this phone is away from it on the person's Pause`() {
+        states.play()
+        after(1_000)
+        assertEquals(emptyList(), asked)
+        camp.paused = true
+        after(100)
+        assertTrue(engine.playWhenReady)
+        assertEquals(listOf("activate true"), asked)
+    }
+
+    @Test
+    fun `away from a Camp on the person's Pause a Play in a call is refused alike with a song loaded and with none and one the phone allows goes on`() {
+        camp.paused = true
+        val told = listOf(items, emptyList()).map { songs ->
+            engine.load(songs, if (songs.isEmpty()) -1 else 0, 0)
+            refusals = 0
+            call()
+            states.play()
+            after(60_000)
+            assertFalse(engine.playWhenReady, "of ${songs.size}")
+            (refusals to refusedInCall).also { callEnds() }
+        }
+        assertEquals(1, told[0].first)
+        assertEquals(told[0], told[1])
+        assertFalse(engine.playWhenReady, "started by itself")
+        states.play()
+        assertTrue(engine.playWhenReady)
     }
 
     @Test

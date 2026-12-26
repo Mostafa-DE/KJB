@@ -206,7 +206,7 @@ class PlaybackService : MediaLibraryService() {
         PlayerGraph.audioSessionId = engine.audioSessionId
         // The song playing gone with none after it (Remove from queue, the trash): the player stops where the queue waits,
         // and the parts hear that nothing is left to play (a sleep timer by songs ends).
-        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of, following = { CampPart.following.value }) {
+        bridge = QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) }, coverVersion = CoverVersions::of, following = { CampPart.following.value }, liveCamp = { CampPart.liveCamp.value }) {
             engine.setPlayWhenReady(false)
             parts.forEach(ServicePart::queueStopped)
         }

@@ -7,6 +7,7 @@ import app.lyrify.huddle.Camp
 import app.lyrify.huddle.CampAction
 import app.lyrify.huddle.CampControl
 import app.lyrify.huddle.CampCopy
+import app.lyrify.huddle.CampNow
 import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampPlace
 import app.lyrify.huddle.CampSignalType
@@ -160,7 +161,7 @@ class SlotCampTest {
             camp = slot,
         )
 
-        private val bridge = QueueBridge(engine, following = { slot.following }) { states.pause() }
+        private val bridge = QueueBridge(engine, following = { slot.following }, liveCamp = { slot.liveCamp.value }) { states.pause() }
 
         init {
             slot.connect()
@@ -425,6 +426,41 @@ class SlotCampTest {
             assertNull(kit.camp.view.value.away, what)
             assertTrue(kit.engine.isHeard, what)
         }
+    }
+
+    @Test
+    fun `the only song of a queue left from an earlier Camp taken out while it plays on in another Camp is their Pause till their Play`() = runTest {
+        val whistle = CardSong("Tin Whistle", "Kit Calloway", "Harbour Glass", 180_000)
+        val sim = sim()
+        val wren = sim["wren"]
+        wren.player.mine += "h-whistle" to refs[3]
+        wren.player.now = CampNow(whistle, "h-whistle", 10_000, true, emptyList(), queue = listOf(whistle to refs[3]))
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        val kit = IPhone(this, sim, has = listOf(2, 3))
+        kit.joins()
+        wait(15_000)
+        kit.assertInStep()
+        val earlier = wren.view.campId!!
+        wren.camp.end()
+        wait(2_000)
+        wren.player.now = playing
+        assertTrue(wren.camp.start(listOf("f-kit"), CampSettings()))
+        runCurrent()
+        kit.joins()
+        wait(10_000)
+        assertTrue(kit.camp.view.value.filling && kit.engine.isHeard)
+        val left = kit.core.book.value.current!!
+        assertEquals(listOf(refs[3]) to earlier, left.items.map { it.song } to left.source.key)
+        assertTrue(earlier != kit.slot.liveCamp.value, "another Camp")
+        kit.removesPlaying()
+        wait(10_000)
+        assertFalse(kit.engine.playWhenReady)
+        assertEquals(StepOut.PAUSED, kit.camp.view.value.away)
+        kit.states.play()
+        wait(10_000)
+        assertNull(kit.camp.view.value.away)
+        assertTrue(kit.engine.isHeard)
     }
 
     @Test

@@ -296,21 +296,23 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * A stop is the person's own Pause to a live Camp's follower, which then puts nothing on till their Play. So while it
  * drives the player ([following]), [stop] is told only where the person took the song out, never as the follower put
  * another on in its place or as its file is gone; and also for the only song of a queue of their own, which the follower
- * would fill at once (its Camp's queue emptied takes this phone out of the Camp by itself).
+ * would fill at once, one left from an earlier Camp too (the live Camp's, [liveCamp], emptied takes this phone out of the
+ * Camp by itself).
  */
 class QueueBridge(
     private val port: PlayerPort,
     private val repeat: () -> Repeat = { Repeat.OFF },
     private val coverVersion: (String) -> Int = { 0 },
     private val following: () -> Boolean = { false },
+    private val liveCamp: () -> String? = { null },
     private val stop: () -> Unit = {},
 ) {
     private var loadedId: String? = null
     private var jumps: Long = 0
     private var leftJumps: Long = 0
 
-    /** The queue last seen is a Camp's. */
-    private var ofCamp = false
+    /** The queue last seen. Whether it is the live Camp's is asked as it is emptied: a Camp may end, and another begin, with no [sync] between. */
+    private var seen: Queue? = null
 
     /** The path the player was handed for each song it holds, by uid. */
     private var paths: Map<Long, String> = emptyMap()
@@ -321,14 +323,14 @@ class QueueBridge(
     fun sync(book: QueueBook, find: (SongRef) -> Song?) {
         val queue = book.current
         if (queue == null) {
-            if (following() && !ofCamp && port.loaded.isNotEmpty()) stop()
+            if (following() && !onLiveCamp(seen, liveCamp()) && port.loaded.isNotEmpty()) stop()
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
             loadedId = null
             paths = emptyMap()
             handed = emptyMap()
             return
         }
-        ofCamp = queue.source.kind == SourceKind.CAMP
+        seen = queue
         val projected = projection(queue, find)
         // Read before any song is handed over: a cover changed meanwhile is handed again at the next sync.
         val now = projected.associate { it.uid to (it.song to coverVersion(it.song.path)) }

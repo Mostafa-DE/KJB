@@ -1920,12 +1920,15 @@ class CampPartTest {
     }
 
     @Test
-    fun `the queue bridge and the player hear the same Repeat`() {
+    fun `the queue bridge and the player hear the same Repeat and the bridge the live Camp on both phones`() {
         // Repeat all in a live Camp: the player plays Repeat off, so the bridge must not keep the queue for a round that never
         // comes. The rule itself: QueueBridgeTest (repeatPlayed).
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText().replace(Regex("\\s+"), " ")
         assertTrue(service.contains("QueueBridge(engine, repeat = { repeatPlayed(core.book.value.current, core.repeat.value, CampPart.liveCamp.value) },"))
         assertTrue(service.contains("core.repeat, CampPart.liveCamp, ::repeatPlayed) .collect { engine.setRepeat(it); player.changed() }"))
+        assertTrue(service.contains("following = { CampPart.following.value }, liveCamp = { CampPart.liveCamp.value }) { engine.setPlayWhenReady(false)"))
+        val iphone = File("../shared/src/iosMain/kotlin/app/lyrify/player/PlayerGraph.ios.kt").readText().replace(Regex("\\s+"), " ")
+        assertTrue(iphone.contains("following = ::following, liveCamp = { liveCamp.value }) { states.pause()"))
     }
 
     @Test
