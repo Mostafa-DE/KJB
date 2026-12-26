@@ -56,7 +56,7 @@ final class PlayerStartTest: XCTestCase {
         let row = app.buttons["Delete from phone"]
         XCTAssertTrue(row.waitForExistence(timeout: 30), "the menu's last row\n\(app.debugDescription)")
         for _ in 0..<4 where !row.isHittable { app.swipeUp() }
-        row.tap()
+        tapAtRest(row)
         XCTAssertTrue(app.descendants(matching: .any)["Delete “Harbour Glass”?"].waitForExistence(timeout: 30), "the question names the song\n\(app.debugDescription)")
         shoot("C6 the question")
         let file = try container().appendingPathComponent("Documents/Harbour Glass.wav")
