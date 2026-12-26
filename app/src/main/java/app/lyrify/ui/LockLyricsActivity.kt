@@ -234,6 +234,11 @@ class LockLyricsActivity : ComponentActivity() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         listening = true
+        // Unlocked while it opened (a finger that wakes and unlocks the phone): said before this listened.
+        if (!getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+            close()
+            return
+        }
         val ledger = LedgerRepository(this)
         // No ToastSlot over the lock screen: a message there drops at once.
         setKjbContent(ToastState.Detached) {
