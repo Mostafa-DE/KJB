@@ -466,7 +466,9 @@ class SlotEngine(
      * [rest] is refused. False when it did not start.
      */
     fun stayAwake(on: Boolean): Boolean = entry {
-        awake.value = on && (graph.running || graph.start())
+        // What a held start had scheduled went as the phone stopped the graph: made ready again with it, or its let-go plays silence.
+        if (on && !graph.running) if (campHolding) playAgain() else graph.start()
+        awake.value = on && graph.running
         awake.value
     }
 

@@ -461,6 +461,23 @@ class SlotCampTest {
     }
 
     @Test
+    fun `a held start whose output changes behind the front has its song on the slot that plays once let go`() = runTest {
+        // Silent already, it holds the start for all of the time the Camp leaves its phones.
+        val kit = silentInBackground()
+        kit.sim["wren"].camp.control(CampAction.PREVIOUS)
+        var waited = 0
+        while (!kit.engine.campHolding && waited++ < 500) wait(10)
+        assertTrue(kit.engine.campHolding, "no start held")
+        kit.graph.stopItself()
+        kit.states.configurationChanged()
+        wait(PhoneStates.SETTLE_MS)
+        assertEquals(true to true, kit.engine.campHolding to kit.engine.running, "held on a graph the Camp's silence started again")
+        wait(5_000)
+        kit.assertInStep()
+        assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard")
+    }
+
+    @Test
     fun `a Camp that ends in a held start on no song does not play the person's songs as their folder comes back`() = runTest {
         val kit = invited()
         kit.away = true
