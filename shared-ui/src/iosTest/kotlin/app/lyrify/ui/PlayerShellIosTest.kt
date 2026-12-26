@@ -728,7 +728,6 @@ class PlayerShellIosTest {
         val asked = player.asked.toList()
         runOnUiThread { nav().open(Page.Artist("Kit Calloway")) }
         waitForViews(player = false, lyrics = false, at = "the artist")
-        val arrow = onNode(back).fetchSemanticsNode().boundsInRoot.center
         val tab = onNode(hasContentDescription("Library") and isSelectable()).fetchSemanticsNode().boundsInRoot.center
         mainClock.autoAdvance = false
         runOnUiThread {
@@ -740,8 +739,12 @@ class PlayerShellIosTest {
             assertEquals(listOf(1, 1), listOf(drawn(hasContentDescription("Back")), drawn(playerView)), "the page still fades: it and the player are drawn")
             assertEquals(listOf(false, true), listOf(said(back), said(playerView)), "the player is said, the page is not")
         }
-        for ((what, at) in listOf("place over the player's Pause" to pause, "Back" to arrow, "dock" to tab)) {
-            runWithoutImplicitWait { onRoot().performTouchInput { click(at) } }
+        // Back is tapped where it is drawn by then: beside the page as it shrinks the player takes the tap.
+        for ((what, at) in listOf("Back" to null, "dock" to tab, "place over the player's Pause" to pause, "Back, later" to null)) {
+            runWithoutImplicitWait {
+                val place = at ?: onNode(hasContentDescription("Back"), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.center
+                onRoot().performTouchInput { click(place) }
+            }
             mainClock.advanceTimeByFrame()
             assertEquals(listOf(FullScreen.Player) to asked, nav().state.views to player.asked.toList(), "a tap on the page's $what: the views, and what the player was asked")
         }
