@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# build.sh: both versions as app.lyrify.bench, minified as a release is and signed with this job's debug key, to
+# build.sh [mended]: both versions as app.lyrify.bench, minified as a release is and signed with this job's debug key, to
 # old.apk and new.apk in RUNNER_TEMP, and both versions' store tests. Then no build here may name a server. The new tree is
-# the current folder, 4.6.0's is old/.
+# the current folder, 4.6.0's is old/. With mended, for Android 12 and older: old.apk is 4.6.0 with one block taken out of its
+# manifest, as the real one ends as it starts there; that one is real.apk.
 set -euo pipefail
 here="$PWD/.github/emulator/update"
 # The debug key's folder: this runner's own settings would send Gradle to another.
@@ -19,7 +20,7 @@ echo "changed in 4.6.0's tree, its tests alone:"; git -C old status --short
 # variants of KJB in hand ran out of memory, and would stay beside the emulator.
 build() {
   local tree=$1 v=$2 task; shift 2
-  for task in :app:assembleBenchmarkRelease :app:testsTo; do
+  for task in ${tasks:-:app:assembleBenchmarkRelease :app:testsTo}; do
     echo "== $v $task  $(date -u +%T)"
     (cd "$tree" && ./gradlew --no-daemon --no-configuration-cache -Pkotlin.compiler.execution.strategy=in-process --init-script "$here/../../gradle/central-mirror.init.gradle.kts" \
       --init-script "$here/tests.init.gradle" -PtestsTo="$RUNNER_TEMP/tests-$v" "$@" $task)
@@ -27,11 +28,22 @@ build() {
   cp "$tree"/app/build/outputs/apk/benchmarkRelease/*.apk "$RUNNER_TEMP/$v.apk"
 }
 build old old -PhuddleHost=huddle.invalid -PnoLiveName
+versions="old new"
+if [ "${1:-}" = mended ]; then
+  versions="real old new"
+  mv "$RUNNER_TEMP/old.apk" "$RUNNER_TEMP/real.apk"
+  manifest=app/src/main/AndroidManifest.xml
+  sed -i '/<!-- androidx.core adds this one for dynamic receivers/,+7d' old/$manifest
+  echo "== 4.6.0 with its manifest mended: all that is changed in the app"
+  git -C old --no-pager diff -- app/src/main
+  [ "$(git -C old diff --numstat -- . ':!app/src/test' | tr '\t' ' ')" = "0 8 $manifest" ] || { echo "STOPPED: not the one block"; exit 1; }
+  tasks=:app:assembleBenchmarkRelease build old old -PhuddleHost=huddle.invalid -PnoLiveName
+fi
 build . new
 
 echo "== the names in both versions' builds"
 aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
-for v in old new; do
+for v in $versions; do
   tree=.; [ $v = new ] || tree=old
   # The installed build and the store tests' own.
   for type in benchmarkRelease debug; do
@@ -53,6 +65,16 @@ for v in old new; do
 done
 grep -q "name='app.lyrify.bench' versionCode='26' versionName='4.6.0" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is not 4.6.0"; exit 1; }
 grep -q "name='app.lyrify.bench' versionCode='27' versionName='4.7.0" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is no higher version"; exit 1; }
+
+if [ "${1:-}" = mended ]; then
+  # Both entries, the permission and KJB's asking for it, are in the mended one alone.
+  for v in real old; do
+    "$aapt2" dump permissions "$RUNNER_TEMP/$v.apk" | grep 'DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' | tee "$RUNNER_TEMP/$v-entries.txt" || true
+    echo "$v: $(wc -l < "$RUNNER_TEMP/$v-entries.txt") entries"
+  done
+  cmp <(sed -n 1p "$RUNNER_TEMP/real.txt") <(sed -n 1p "$RUNNER_TEMP/old.txt") || { echo "STOPPED: not the same 4.6.0"; exit 1; }
+  [ ! -s "$RUNNER_TEMP/real-entries.txt" ] && [ "$(wc -l < "$RUNNER_TEMP/old-entries.txt")" = 2 ] || { echo "STOPPED: not the two entries"; exit 1; }
+fi
 
 echo "== the store tests, with a network and without"
 "$here/first.sh"
