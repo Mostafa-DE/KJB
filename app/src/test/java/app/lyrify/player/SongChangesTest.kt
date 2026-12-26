@@ -751,8 +751,9 @@ class SongChangesTest {
      * one more as the session tells the phone the song again (Media3 1.11.1's MediaSessionLegacyStub), and may be one more
      * after a post without it, if the notification's own wait for it ends later still (DefaultMediaNotificationProvider).
      * KJB posts the same twice [again] once the taps are over, for a post Android dropped, only if it shows something new
-     * ([NotificationRepost]). The cover is there before the first of the two, and from then on the count is exact; what the
-     * player brings for the tap named [late] comes between them.
+     * ([NotificationRepost]). Up to KJB's first post that one more may come; after it, the cover there, the posts are counted
+     * exactly. The usual taps bring no update between KJB's two. The tap named [late] does, the player held from before it
+     * until the first: only there does a wait wrongly begun again show.
      */
     private fun taps(queued: Int, late: String? = null) {
         queued(queued)
@@ -771,61 +772,59 @@ class SongChangesTest {
                 if (events.containsAny(Player.EVENT_PLAYBACK_STATE_CHANGED, Player.EVENT_PLAY_WHEN_READY_CHANGED, Player.EVENT_MEDIA_METADATA_CHANGED, Player.EVENT_TIMELINE_CHANGED)) changes++
             }
         })
-        val go = CountDownLatch(1)
-        val held = CompletableFuture<Boolean>()
-        fun hold() {
-            val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
-            Handler((playing as ExoPlayer).playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
-        }
-        fun posts(what: String, details: Int = 0, again: Int = 0, act: () -> Unit) {
+        fun posts(what: String, details: Int = 0, again: Boolean = false, act: () -> Unit) {
             Sent.clear()
             changes = 0
             val song = marked()
+            val go = CountDownLatch(1)
+            val held = CompletableFuture<Boolean>()
+            var posted = 0
+            var heard = 0
             try {
+                if (what == late) {
+                    val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
+                    Handler((playing as ExoPlayer).playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
+                }
                 act()
-                if (again > 0) {
+                if (again) {
                     waitFor("$what: the song's cover", step = 1) { shown().run { extras.getCharSequence(Notification.EXTRA_TITLE).toString() == marked() && getLargeIcon() != null } }
                     waitFor("$what: KJB's first post, its second still to come") { toPost() == 1 }
+                    posted = Sent.notifications
+                    heard = changes
+                    val told = (Sent.metadata.size - 1).coerceAtLeast(0)
+                    val named = heard + told + 1
+                    assertTrue("$what: $posted notifications up to KJB's first for $heard changes, the song told again $told times, ${Sent.coverless} without its cover", posted in named..named + Sent.coverless.coerceAtMost(1))
                 }
             } finally {
-                if (what == late) go.countDown()
+                go.countDown()
             }
-            val posted = Sent.notifications
-            val heard = changes
             if (what == late) {
                 assertTrue("$what: the player held until KJB's first post", held.get(5, TimeUnit.SECONDS))
                 // A look is 1 ms of the phone's and 15 ms or more of the test's: the wait gives up long before KJB's second post.
                 waitFor("$what: what the player held back", step = 1) { changes > heard }
             }
             repeat(20) { pass(500) }
-            if (again > 0) assertEquals("$what: posts for ${changes - heard} changes after KJB's first post, and its second", changes - heard + 1, Sent.notifications - posted)
+            assertEquals("$what: posts for ${changes - heard} changes${if (again) " after KJB's first post, and its second" else ""}", changes - heard + if (again) 1 else 0, Sent.notifications - posted)
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
-            val told = (Sent.metadata.size - 1).coerceAtLeast(0)
-            val named = changes + told + again
-            assertTrue("$what: ${Sent.notifications} notifications for $changes changes, the song told again $told times, ${Sent.coverless} without its cover", Sent.notifications in named..named + Sent.coverless.coerceAtMost(1))
             val buttons = shown().actions.map { it.title.toString() }
             assertEquals("$what: the song on the notification", marked(), shown().extras.getCharSequence(Notification.EXTRA_TITLE).toString())
             assertTrue("$what: its buttons $buttons", buttons.containsAll(listOf(if (player.playWhenReady) "Pause" else "Play", heart)))
         }
         if (late == "Play") {
-            // A place read already brings nothing after a Play: the player is held before it reads this one.
-            hold()
-            tap { onSeekTo(150_000) }
+            // A song ready to play brings nothing after a Play; one stopped is loaded by it.
+            tap { onStop() }
             settled()
         }
-        posts("Play", again = 2) { tap { onPlay() } }
+        posts("Play", again = true) { tap { onPlay() } }
         posts("playing on") { }
         posts("a seek") { tap { onSeekTo(10_000) } }
         heart = "Remove from Favourites"
-        posts("the heart", again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
+        posts("the heart", again = true) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
         posts("Shuffle") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
         heart = "Favourite this song"
-        posts("Next", details = 2, again = 2) {
-            if (late == "Next") hold()
-            tap { onSkipToNext() }
-        }
-        posts("Pause", again = 2) { tap { onPause() } }
+        posts("Next", details = 2, again = true) { tap { onSkipToNext() } }
+        posts("Pause", again = true) { tap { onPause() } }
     }
 
     @Test
