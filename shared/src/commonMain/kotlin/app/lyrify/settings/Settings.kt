@@ -832,7 +832,7 @@ object SettingsJson {
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
                     sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = askFirst(it, version, d.huddle.askFirst),
-                    received = d.huddle.received,
+                    received = received(it, version, d.huddle.received),
                     openCamps = it.flag("openCamps", d.huddle.openCamps),
                 )
             } ?: d.huddle,

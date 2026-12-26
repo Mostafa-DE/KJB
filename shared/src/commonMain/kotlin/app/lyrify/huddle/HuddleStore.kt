@@ -407,7 +407,7 @@ object HuddleBackup {
         val key = state.backupKey
         val packed = Buffer()
         GzipSink(packed).buffer().use { out ->
-            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList()))).writeByte('\n'.code)
+            out.writeUtf8(HuddleJson.encode(state.copy(inbox = emptyList(), outbox = emptyList(), backupKey = null, push = null, dropping = emptyList(), playsRead = null))).writeByte('\n'.code)
             // Your photo and those of the friends in it (4.3, av1), a line each: a KJB before passes over them.
             photos.filterKeys { id -> id == OWN || state.friends.any { it.id == id } }.forEach { (id, photo) ->
                 out.writeUtf8(JsonObject(mapOf(PHOTO_LINE to JsonObject(mapOf(PHOTO_ID to JsonPrimitive(id), PHOTO_JPEG to JsonPrimitive(HuddleCrypto.encode(photo.jpeg)))))).toString()).writeByte('\n'.code)
@@ -873,6 +873,7 @@ fun keptCardArgs(card: KeptCard): Array<Any?> = arrayOf(
     if ((card as? Received)?.opened == true) 1L else 0L,
     if ((card as? Received)?.dismissed == true) 1L else 0L,
     if ((card as? Sent)?.delivered == false) 0L else 1L,
+    if ((card as? Received)?.played == false) 0L else 1L,
 )
 
 /** [play]'s values in [PlaysSchema.KEEP_FRIEND_PLAY]'s order. */

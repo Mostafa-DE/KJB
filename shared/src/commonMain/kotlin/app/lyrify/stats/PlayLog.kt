@@ -639,6 +639,21 @@ object PlaysSchema {
             "ALTER TABLE camp_visits ADD COLUMN others INTEGER",
         ),
         listOf("ALTER TABLE camp_visits ADD COLUMN in_ms INTEGER"),
+        listOf("ALTER TABLE huddle_cards ADD COLUMN played INTEGER NOT NULL DEFAULT 1"),
+        // Each play numbered with the log's next write as it is written or changed, by the file itself, so a KJB from
+        // before does it too. Not on a change of `written` alone: that is the numbering.
+        listOf(
+            "CREATE TABLE IF NOT EXISTS play_writes (id INTEGER PRIMARY KEY CHECK (id = 0), n INTEGER NOT NULL)",
+            "INSERT OR IGNORE INTO play_writes (id, n) VALUES (0, 0)",
+            "ALTER TABLE plays ADD COLUMN written INTEGER",
+            "CREATE INDEX IF NOT EXISTS plays_by_write ON plays (written)",
+            "CREATE TRIGGER IF NOT EXISTS plays_written_new AFTER INSERT ON plays BEGIN " +
+                "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+            // Every play column but written: a column added to plays later goes in this list too.
+            "CREATE TRIGGER IF NOT EXISTS plays_written_changed AFTER UPDATE OF path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, " +
+                "song_key, ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested ON plays BEGIN " +
+                "UPDATE play_writes SET n = n + 1; UPDATE plays SET written = (SELECT n FROM play_writes) WHERE path = NEW.path AND started_at = NEW.started_at; END",
+        ),
     )
 
     val VERSION: Int = STEPS.size
@@ -771,7 +786,7 @@ object PlaysSchema {
     const val FORGET: String = "UPDATE interactions SET words = NULL WHERE at = ? AND kind = 'search'"
 
     /** A Huddle card, kept once: one of the same message id there already stays as it is (opened, delivered). */
-    const val KEEP_CARD: String = "INSERT OR IGNORE INTO huddle_cards (id, friend, sent, at, card, opened, dismissed, delivered) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    const val KEEP_CARD: String = "INSERT OR IGNORE INTO huddle_cards (id, friend, sent, at, card, opened, dismissed, delivered, played) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
 
     /** A friend's play, kept once: one with all the same values there already is the same play, sent again. */
     const val KEEP_FRIEND_PLAY: String = "INSERT INTO friend_plays (friend, at, title, artist, album, duration_ms, favourite) SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 " +
@@ -794,7 +809,7 @@ object PlaysSchema {
 
     const val FORGET_FRIEND_PLAYS: String = "DELETE FROM friend_plays WHERE friend = ?"
 
-    private const val CARD_COLUMNS: String = "SELECT id, friend, sent, at, card, opened, dismissed, delivered FROM huddle_cards"
+    private const val CARD_COLUMNS: String = "SELECT id, friend, sent, at, card, opened, dismissed, delivered, played FROM huddle_cards"
 
     /** One card by its message id. */
     const val CARD: String = "$CARD_COLUMNS WHERE id = ?"
