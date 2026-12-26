@@ -455,7 +455,7 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
             try {
                 swipe.collect { swiped.snapTo(it.progress) }
             } catch (e: CancellationException) {
-                // Not in the swipe's own job, which is over: there Material's own never grows back.
+                // Not in the swipe's own job, which is over: nothing would move there.
                 scope.launch { swiped.animateTo(0f) }
                 throw e
             }

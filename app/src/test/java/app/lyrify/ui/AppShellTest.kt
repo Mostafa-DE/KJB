@@ -16,6 +16,9 @@ import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
 import android.view.KeyEvent
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
 import android.window.OnBackInvokedCallback
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
@@ -28,8 +31,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +43,8 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -882,7 +889,7 @@ class AppShellTest {
         val skip = hasContentDescription(sharedWords("whats_new_skip"))
         compose.waitUntil("What's new shows", 10_000) { said(skip) }
         compose.waitForIdle()
-        compose.runOnUiThread { phonesBack(ShadowDialog.getLatestDialog()) }
+        phonesBack()
         compose.waitForIdle()
         assertFalse("What's new is still there", said(skip))
         assertFalse(compose.activity.isFinishing)
@@ -910,11 +917,109 @@ class AppShellTest {
         compose.runOnUiThread { sheet.onBackPressedDispatcher.dispatchOnBackCancelled() }
         compose.waitForIdle()
         assertEquals("a swipe let go", whole, width(), 0.5f)
-        compose.runOnUiThread { phonesBack(sheet) }
+        phonesBack()
         compose.waitForIdle()
         assertEquals("the song's sheet is still there", 0, drawn(handle))
         assertTrue("Back was the page's too", said(row))
         assertFalse(compose.activity.isFinishing)
+    }
+
+    @Test
+    @Config(sdk = [34, 36])
+    fun thePhonesBackIsAnsweredByTheWindowOnTopAndByNothingUnderIt() {
+        // Under the shell's own dispatcher (TourHost), over a page that takes every Back it gets. How many layers are open.
+        var surface by mutableStateOf("")
+        var open by mutableIntStateOf(0)
+        var page = 0
+        val close = { open-- }
+        val field = FocusRequester()
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides Tour(), LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        BackHandler { page++ }
+                        if (open > 0) when (surface) {
+                            "a sheet", "two sheets", "a dialog over a sheet" -> LyrifySheet(onDismiss = { close() }) { Text("Wren") }
+                            "a sheet of steps" -> SheetFlow("step", onDismiss = { close() }) { LyrifySheet(onDismiss = { close() }) { Text(it) } }
+                            "a sheet at work" -> LyrifySheet(onDismiss = { close() }, dismissible = false) { Text("Wren") }
+                            "a sheet typed in" -> LyrifySheet(onDismiss = { close() }) {
+                                LyrifyField("Wren", {}, Modifier.focusRequester(field))
+                                LaunchedEffect(Unit) { field.requestFocus() }
+                            }
+                            "a dialog" -> ConfirmDialog("Wren", "Yes", "No", onConfirm = {}, onDismiss = { close() })
+                            "a menu" -> LyrifyMenu(expanded = true, onDismiss = { close() }) { Text("Wren") }
+                        }
+                        if (open > 1) when (surface) {
+                            "two sheets" -> LyrifySheet(onDismiss = { close() }) { Text("Auk") }
+                            "a dialog over a sheet" -> ConfirmDialog("Auk", "Yes", "No", onConfirm = {}, onDismiss = { close() })
+                        }
+                    }
+                }
+            }
+        }
+        fun settle() = repeat(3) {
+            compose.waitForIdle()
+            compose.mainClock.advanceTimeBy(250)
+        }
+        // Layers open at first, then after each Back, and how many Backs the page got.
+        val expected = mapOf(
+            "no window" to listOf(0 to 1),
+            "a sheet" to listOf(0 to 0),
+            "a sheet of steps" to listOf(0 to 0),
+            "a sheet typed in" to listOf(0 to 0),
+            "a sheet at work" to listOf(1 to 0),
+            "two sheets" to listOf(1 to 0, 0 to 0, 0 to 1),
+            "a dialog" to listOf(0 to 0),
+            "a dialog over a sheet" to listOf(1 to 0, 0 to 0),
+            "a menu" to listOf(0 to 0),
+        )
+        fun answers(swipe: Boolean) = expected.mapValues { (name, backs) ->
+            surface = name
+            open = if (name == "no window") 0 else if (backs.size > 1) 2 else 1
+            page = 0
+            settle()
+            backs.map {
+                phonesBack(swipe)
+                settle()
+                open to page
+            }.also {
+                open = 0
+                settle()
+            }
+        }
+        assertEquals("the button", expected, answers(swipe = false))
+        if (Build.VERSION.SDK_INT >= 36) assertEquals("a swipe", expected, answers(swipe = true))
+    }
+
+    @Test
+    fun backOverTheTourClosesASheetOfTheShellsFirstAsItsWindowIsOnTop() {
+        val tour = Tour()
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        var sheet by mutableStateOf(true)
+        compose.setContent {
+            LyrifyTheme {
+                CompositionLocalProvider(LocalTour provides tour, LocalToasts provides remember { ToastState() }) {
+                    TourHost {
+                        TourShell(nav, songs = true, bar = false, ownSong = false)
+                        if (sheet) LyrifySheet(onDismiss = { sheet = false }) { Text("Wren") }
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        fun waits(what: String, done: () -> Boolean) = compose.waitUntil(what, 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            done()
+        }
+        compose.runOnUiThread { tour.start() }
+        waits("the tour shows") { said(hasText(sharedWords("tour_skip"))) }
+        phonesBack()
+        waits("the sheet stays") { !sheet }
+        assertNotNull("Back skipped the tour under the sheet", tour.state)
+        waits("the sheet's window stays") { WindowInspector.getGlobalWindowViews().size == 1 }
+        phonesBack()
+        assertNull(tour.state)
     }
 
     @Test
@@ -1136,16 +1241,22 @@ class AppShellTest {
     }
 
     /**
-     * Back as the phone sends it to the window in front, [dialog]'s: the callback on top in that window's own dispatcher
-     * where KJB's Back is one (Android 16), and the key before that.
+     * Back as the phone sends it, to the window on top: the topmost callback of that window's own dispatcher on Android 16,
+     * where it can follow a finger first ([swipe]), and the key before that.
      */
-    private fun phonesBack(dialog: Dialog) {
+    private fun phonesBack(swipe: Boolean = false) = compose.runOnUiThread {
+        val window = WindowInspector.getGlobalWindowViews().last()
         if (Build.VERSION.SDK_INT >= 36) {
-            val root = ReflectionHelpers.callInstanceMethod<Any>(dialog.window!!.decorView, "getViewRootImpl")
+            val root = ReflectionHelpers.callInstanceMethod<Any>(window, "getViewRootImpl")
             val dispatcher = ReflectionHelpers.callInstanceMethod<Any>(root, "getOnBackInvokedDispatcher")
-            ReflectionHelpers.callInstanceMethod<OnBackInvokedCallback>(dispatcher, "getTopCallback").onBackInvoked()
+            val back = ReflectionHelpers.callInstanceMethod<OnBackInvokedCallback>(dispatcher, "getTopCallback")
+            if (swipe && back is OnBackAnimationCallback) {
+                back.onBackStarted(BackEvent(0f, 900f, 0f, BackEvent.EDGE_LEFT))
+                back.onBackProgressed(BackEvent(300f, 900f, 0.5f, BackEvent.EDGE_LEFT))
+            }
+            back.onBackInvoked()
         } else {
-            listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { dialog.window!!.decorView.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) }
+            listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { window.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) }
         }
     }
 

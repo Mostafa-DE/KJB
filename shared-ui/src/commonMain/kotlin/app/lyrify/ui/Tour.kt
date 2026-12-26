@@ -531,7 +531,7 @@ class TourTargets {
  * The shell ([content]) with the tour over it. While the tour shows, the shell takes no touch, TalkBack can't reach
  * anything under the dimmed layer (the card is always there to take the focus), and the shell's Back handlers stand down:
  * the phone's Back skips the tour. What opened beside the shell takes Back before it, whichever came first; what a page
- * opened stands down with the shell.
+ * opened stands down with the shell, but for a sheet on Android: its own window is on top, and hears Back first.
  */
 @Composable
 fun TourHost(content: @Composable () -> Unit) {

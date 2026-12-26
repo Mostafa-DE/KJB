@@ -523,6 +523,34 @@ class IosShellTest {
     }
 
     @Test
+    fun backClosesASongsSheetOpenedInsideTheShellAndItsPageStays() = runComposeUiTest {
+        // As backOverTheTour..., but the sheet is a page's own: under the tour's dispatcher and its root's.
+        own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true, tourSeen = true))))
+        val tide = Song(SongRef("Tide.mp3"), "Made-up Tide", "Wren", null, null, 200_000, null, null, null, null, "", null, null, 4_000_000, "audio/mpeg")
+        val graph = object : UiGraph by offline {
+            override val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(tide), Settings())))
+        }
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        setContent {
+            CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigationEventDispatcherOwner provides owner) {
+                IosApp()
+            }
+        }
+        val more = hasContentDescription("More for Made-up Tide") and onScreen
+        val sheet = hasContentDescription("Close sheet")
+        waitFor(more)
+        onNode(more).performClick()
+        waitFor(sheet)
+        waitForIdle()
+        runOnUiThread { back.backCompleted() }
+        waitUntil(timeoutMillis = 10_000) { onAllNodes(sheet).fetchSemanticsNodes().isEmpty() }
+        onNode(more).assertExists()
+    }
+
+    @Test
     fun settingsJsonRestoredWithSetupDoneOpensOnTheShell() = runComposeUiTest {
         // U1g: an iCloud restore brings setupDone; the iPhone's onboarding asks nothing, so nothing is left to ask.
         own.start(SettingsJson.encode(Settings().let { it.copy(nav = it.nav.copy(setupDone = true, tourSeen = true)) }))
