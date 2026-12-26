@@ -67,6 +67,28 @@ heard() {
   playing "the screen on again"
   echo "still the same process, $process"
 }
+# whats_new: whether What's new lies over the page.
+whats_new() {
+  for _ in $(seq 5); do
+    if page; then
+      if python3 "$here/page.py" "$T/page.xml" "Skip What's new" > /dev/null; then echo there; else echo gone; fi
+      return 0
+    fi
+    sleep 2
+  done
+  echo "the page can't be read"
+}
+# looks: for the reader and never judged, as in the backup check: does Back put What's new away, or a drag down?
+looks() {
+  local is; is=$(whats_new)
+  echo "LOOK: What's new, $((SECONDS - opened_at)) s after the start: $is"; screen
+  [ "$is" = there ] || return 0
+  phone shell input keyevent KEYCODE_BACK; sleep 4
+  is=$(whats_new); echo "LOOK: What's new after Back: $is"; screen
+  [ "$is" = there ] || return 0
+  phone shell "s=\$(wm size | tail -1 | sed 's/.*: //'); w=\${s%x*}; h=\${s#*x}; input swipe \$((w / 2)) \$((h * 40 / 100)) \$((w / 2)) \$((h * 90 / 100)) 400"; sleep 4
+  echo "LOOK: What's new after a drag down: $(whats_new)"
+}
 
 real_with_data() {
   local why
@@ -114,6 +136,7 @@ new_with_data() {
   fresh "$T/new.apk" "$T/filled"
   start; stays 180
   words
+  looks
   phone shell input keyevent KEYCODE_MEDIA_PLAY
   heard
 }
