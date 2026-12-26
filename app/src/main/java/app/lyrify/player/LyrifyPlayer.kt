@@ -309,12 +309,7 @@ class LyrifyPlayer(
             .setSeekBackIncrementMs(skips.backMs)
             .setSeekForwardIncrementMs(skips.forwardMs)
             .setMaxSeekToPreviousPositionMs(MAX_SEEK_TO_PREVIOUS_MS)
-        if (items.isEmpty() || view.index < 0) {
-            // No songs shown, so no old places: the next queue is shown round its own song, and a tap on it counts at once.
-            kept = null
-            movedAt = null
-            return state.setPlaybackState(Player.STATE_IDLE).build()
-        }
+        if (items.isEmpty() || view.index < 0) return state.setPlaybackState(Player.STATE_IDLE).build()
         // The engine's songs as they were (the same list: GaplessEngine keeps it until they change) and the same lengths
         // are the timeline as it was, handed again: nothing to build, and Media3's compare ends at once. Only a song the
         // library has no length for, playing, takes the decoded one ([sessionLengthMs]).

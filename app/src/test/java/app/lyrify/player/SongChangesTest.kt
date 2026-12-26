@@ -251,19 +251,21 @@ class SongChangesTest {
     }
 
     @Test
-    fun `a long queue played after the one before was cleared is shown round its own song, and a tap on it plays at once`() {
+    fun `a tap on the list the car had before the queue was cleared and another long one played plays no wrong song`() {
         queued()
-        core.switch { it.jump(it.currentId!!, 4_999, 2) }
-        pass(100)
+        val old = Sent.queue[60]
         core.change { it.removeUids(it.currentId!!, it.current!!.items.map { song -> song.uid }) }
         pass(100)
         assertEquals("songs loaded once cleared", 0, player.mediaItemCount)
         core.change { it.play(PHONE.keys.map(::ref), 5_049, QueueSource(SourceKind.SONGS, "songs", ""), now = 3).book }
         pass(500)
-        val shown = onPhone()
-        tap { onSkipToQueueItem(Sent.queue[60].queueId) }
+        assertEquals("the songs shown", listOf(200, "Paper Lantern 5000", "Paper Lantern 5199"), onPhone())
+        tap { onSkipToQueueItem(old.queueId) }
+        assertEquals("the song after a tap on the old list", "Paper Lantern 5050", marked())
 
-        assertEquals("the songs shown, and the one a tap on the 61st plays", listOf(200, "Paper Lantern 5000", "Paper Lantern 5199", "Paper Lantern 5060"), shown + marked())
+        pass(2_000)
+        tap { onSkipToQueueItem(Sent.queue[60].queueId) }
+        assertEquals("the song after a tap on the new one", "Paper Lantern 5060", marked())
     }
 
     @Test
