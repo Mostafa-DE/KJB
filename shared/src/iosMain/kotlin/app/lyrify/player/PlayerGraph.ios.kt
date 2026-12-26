@@ -414,6 +414,7 @@ class IosPlayerGraph(
 
         /** Android's parkAtEnd: KJB waits at its first song, paused; a live Camp's follower goes on from there. */
         override fun onEnded() {
+            whyTold += "THE QUEUE ENDED"
             // An emptied player also ends: that play stopped where it was.
             tracker.end(if (engine.loaded.isEmpty()) PlayEnd.STOPPED else PlayEnd.FINISHED)
             if (engine.loaded.isNotEmpty() && !following()) {

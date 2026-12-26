@@ -1850,6 +1850,45 @@ class PlayerGraphIosTest {
         assertTrue(right, "told each time: $places")
     }
 
+    /**
+     * [seeks] forty times, each heard for about a second of song: what the graph and the player did in it. With [heeds] a done
+     * reaches the player, else it is only noted and the song plays on. Fails by nothing.
+     */
+    private fun whyDone(what: String, seeks: List<Long>, heeds: Boolean, each: (IosPlayerGraph, Int) -> Unit = { _, _ -> }) {
+        val player = playingPast(500)
+        dones = heeds
+        for (round in 1..40) {
+            output.left.clear()
+            output.right.clear()
+            whyTold.clear()
+            seeks.forEach(player::seekTo)
+            var turns = 0
+            mainUntil(60.seconds, turns = 0, each = { output.render() }) {
+                if (turns == 40) each(player, round)
+                ++turns > 100 || !player.engine.playWhenReady
+            }
+            println("why: $what, $round: at ${player.engine.positionMs} ms after $turns turns, asked to play ${player.engine.playWhenReady}, paused for ${player.states.pausedFor}, ${output.left.count { abs(it) > OfflineOutput.HEARD }} of ${output.left.size} samples sound; $whyTold")
+            if (!player.engine.playWhenReady) player.setPlayWhenReady(true)
+        }
+        // The last one to its end: when a done comes that is not early.
+        dones = true
+        whyTold.clear()
+        player.seekTo(4_000)
+        mainUntil(60.seconds, turns = 0, each = { output.render() }) { !player.engine.playWhenReady }
+        println("why: $what, to the end: asked to play ${player.engine.playWhenReady}; $whyTold")
+    }
+
+    @Test
+    fun `why done after two seeks and a longer queue`() = whyDone("two seeks and a longer queue", listOf(0, 4_000), heeds = true) { player, round ->
+        player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("Music/gone $round.wav")))).book }
+    }
+
+    @Test
+    fun `why done after two seeks`() = whyDone("two seeks", listOf(0, 4_000), heeds = false)
+
+    @Test
+    fun `why done after one seek`() = whyDone("one seek", listOf(4_000), heeds = false)
+
     @Test
     fun `the lock screen has a book's speed and in a live Camp 1 whatever its drift`() {
         songs = listOf(song("Music/long-48000-0.wav"))

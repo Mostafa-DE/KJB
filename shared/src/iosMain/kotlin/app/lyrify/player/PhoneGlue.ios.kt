@@ -150,7 +150,10 @@ internal fun phoneNotices(states: PhoneStates, left: () -> Unit, log: (String) -
     // In the order they come, and never waited for: iOS posts some on threads of its own, the engine's from inside it.
     fun sound(name: String?, act: ((String?) -> ULong?) -> Unit) = center.addObserverForName(name, null, null) { notice ->
         synchronized(lock) { waiting.addLast { act { key -> (notice?.userInfo?.get(key) as? NSNumber)?.unsignedLongLongValue } } }
-        dispatch_async(dispatch_get_main_queue()) { next()?.invoke() }
+        dispatch_async(dispatch_get_main_queue()) {
+            whyTold += "NOTICE $name ${notice?.userInfo}"
+            next()?.invoke()
+        }
     }
 
     // Without a queue, as only then Apple promises it told before UIKit's post on the main thread returns: KJB may be

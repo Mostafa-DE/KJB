@@ -42,6 +42,10 @@ import platform.posix.usleep
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log2
+import kotlin.time.TimeSource
+
+/** What the graph and the player did, in order, for the tests that ask why. Main thread only. */
+internal val whyTold = mutableListOf<String>()
 
 /**
  * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch,
@@ -142,10 +146,13 @@ internal class AvNodeGraph(
         held.source = source
         held.ran = engine.running
         val generation = held.generation
+        whyTold += "scheduled $slot from $fromFrame"
         // .dataPlayedBack is never told while the engine renders by hand (tests).
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
         held.node.scheduleSegment(source.file, source.first + fromFrame, (source.frames - fromFrame).toUInt(), null, told) { _ ->
+            val came = TimeSource.Monotonic.markNow()
             dispatch_async(dispatch_get_main_queue()) {
+                whyTold += "DONE $slot from $fromFrame, stopped since ${held.generation != generation}, rendered ${lastRender(slot)?.frame} of ${source.frames - fromFrame}, came ${came.elapsedNow().inWholeMicroseconds} us ago"
                 // The engine's own stop runs this too: the slot then tells no render, started again or not.
                 if (held.generation == generation && lastRender(slot) != null) done()
             }
@@ -173,12 +180,14 @@ internal class AvNodeGraph(
         if (!engine.running) return 0
         held.start = start
         held.askedAt = held.clock
+        whyTold += "plays $slot at $start, clock ${held.clock}"
         held.node.playAtTime(AVAudioTime(sampleTime = start, atRate = rate))
         return 0
     }
 
     override fun stop(slot: Int) {
         val held = slots[slot]
+        if (held.source != null) whyTold += "stopped $slot, rendered ${lastRender(slot)?.frame}"
         held.generation++
         held.start = null
         held.source = null
