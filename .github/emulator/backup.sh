@@ -149,19 +149,24 @@ clear_row() {
 }
 # pick_folder: Android's own page, from wherever it opens (its top folder, which it lets nobody use, or the folder used last) down
 # to Music/KJB test, known by the shelves in it. A touch that leaves the page as it was is never given again, the next way is
-# taken: 1 a tap, 2 a finger, 3 and 4 the same from the list in place of the tiles.
+# taken: 1 a tap, 2 a finger, 3 and 4 the same from the list in place of the tiles. Android 11's page can miss its button when it
+# opens in the folder used last, till another folder is opened: then out to Music, and in again.
 pick_folder() {
-  local turn name way=1
+  local turn name out way=1
   sleep 3
   : > "$T/picker-was.txt"
   for turn in $(seq 8); do
-    if see "~Big Shelf" > /dev/null; then tap "Use this folder"; tap Allow; return 0; fi
+    out=
+    if see "~Big Shelf" > /dev/null; then
+      if see "Use this folder" > /dev/null; then tap "Use this folder"; tap Allow; return 0; fi
+      out=1; echo "Android's page shows the folder without \"Use this folder\": out of it, and in again"
+    fi
     python3 "$here/page.py" "$T/page.xml" > "$T/picker.txt"
     if cmp -s "$T/picker.txt" "$T/picker-was.txt"; then way=$((way + 1)); fi
     [ $way -le 4 ] || break
-    name="KJB test"; see "$name" > /dev/null || name=Music
+    name="KJB test"; [ -z "$out" ] && see "$name" > /dev/null || name=Music
     if [ $way = 3 ] && see "List view" > /dev/null; then tap "List view"; fi
-    clear_row "$name"
+    if [ -n "$out" ]; then at=$(see Music) || lost "no way out of the folder"; else clear_row "$name"; fi
     python3 "$here/page.py" "$T/page.xml" > "$T/picker-was.txt"
     echo "Android's page, turn $turn: \"$name\" at $at, way $way"
     case $way in 1 | 3) phone shell input tap $at ;; *) finger $at ;; esac
@@ -169,7 +174,7 @@ pick_folder() {
   done
   phone logcat -d -v time 2>&1 | grep -iE 'documentsui|externalstorage' | grep -v AccessibilityNodeInfoDumper | tail -20 | cut -c1-300 || true
   tr '>' '\n' < "$T/page.xml" | sed -nE 's/.* text="([^"]+)".* bounds="([^"]+)".*/   \2 \1/p'
-  lost "Android's page never came to the shelves of Music/KJB test"
+  lost "Android's page never came to the shelves of Music/KJB test with its button"
 }
 # back_up <name>: saved by KJB through Android's own page, fetched as <name>.zip; its files read too.
 back_up() {
