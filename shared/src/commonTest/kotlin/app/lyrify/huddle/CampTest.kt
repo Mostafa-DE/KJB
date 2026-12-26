@@ -7344,8 +7344,48 @@ class CampTest {
     }
 
     @Test
-    fun `two members listed as no one whose songs go in together are each said to have added their own`() = runTest {
-        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren") { huddle -> huddle.copy(friends = huddle.friends.map { friend -> friend.copy(self = null) }) } })
+    fun `a member's dedicated song that was lost is said not added and goes to a new host though one listed as no one has it queued`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        listOf(kit, auk).forEach { it.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin")) }
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+        assertTrue(kit.camp.add(listOf(tinSong)))
+        wait(1_000)
+        assertEquals(listOf<String?>(null), auk.view.state!!.next.filter { it.hash == "h-tin" }.map { it.by })
+        auk.link.signalsLost[CampSignalType.ADD] = 1
+        val note = CampDedication("s-rook", "for you")
+        assertTrue(auk.camp.add(listOf(tinSong), note))
+        wait(Camp.UNPLACED_MS + 2_000)
+        val told = auk.said.filterIsInstance<CampSaid.NotAdded>()
+        assertTrue(wren.camp.leave("f-rook"))
+        wait(2_000)
+        assertEquals(CampPhase.HOSTING, net["rook"].view.phase)
+        val again = net.signals(CampSignalType.ADD, "rook").filter { it.from == "auk" }.map { (it.message as Message.CampSignal).dedication }
+        assertEquals(listOf(CampSaid.NotAdded(tin)) to listOf<CampDedication?>(note), told to again)
+    }
+
+    @Test
+    fun `a member's dedicated song that was lost is said not added though one listed as no one has it playing at once in a Camp that ran out`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
+        val long = tin.copy(durationMs = 600_000)
+        listOf(kit, auk).forEach { it.player.songs = mapOf(tinSong.path to CampSong(long, "h-tin")) }
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+        wait(700_000)
+        assertTrue(wren.camp.ranOutAt(), "the Camp ran out")
+        auk.link.signalsLost[CampSignalType.ADD] = 1
+        assertTrue(auk.camp.add(listOf(tinSong), CampDedication("s-wren", "for you")))
+        wait(1_000)
+        assertTrue(kit.camp.add(listOf(tinSong)))
+        wait(1_000)
+        assertEquals("h-tin" to null, auk.view.state!!.let { it.hash to it.by })
+        wait(Camp.UNPLACED_MS + 2_000)
+        assertEquals(listOf(CampSaid.NotAdded(long)), auk.said.filterIsInstance<CampSaid.NotAdded>())
+    }
+
+    @Test
+    fun `two members listed as no one and by one name whose songs go in together are each said to have added their own`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren") { huddle -> huddle.copy(friends = huddle.friends.map { friend -> friend.copy(name = "Kit", self = null) }) } })
         val (wren, kit, auk) = listOf("wren", "kit", "auk").map { net[it] }
         auk.player.songs = mapOf(copperMoon.path to CampSong(bell, "h-copper"))
         kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"))
@@ -7355,7 +7395,7 @@ class CampTest {
         runCurrent()
         wren.files.here += mapOf("h-copper" to copperMoon, "h-tin" to tinSong)
         wait(2_000)
-        assertEquals(listOf<CampSaid>(CampSaid.Added("auk", bell), CampSaid.Added("kit", tin)), wren.said.filterIsInstance<CampSaid.Added>())
+        assertEquals(listOf<CampSaid>(CampSaid.Added("Kit", bell), CampSaid.Added("Kit", tin)), wren.said.filterIsInstance<CampSaid.Added>())
     }
 
     @Test
