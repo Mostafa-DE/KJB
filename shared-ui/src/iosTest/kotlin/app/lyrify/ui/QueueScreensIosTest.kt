@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -23,6 +25,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import app.lyrify.data.LedgerState
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Queue
@@ -262,11 +265,12 @@ class QueueScreensIosTest {
                 }
             }
         }
-        show { CompositionLocalProvider(LocalUiGraph provides graph) { QueueSheet(onClose = {}) } }
+        show { CompositionLocalProvider(LocalUiGraph provides graph, LocalLedger provides remember { mutableStateOf(LedgerState()) }) { QueueSheet(onClose = {}) } }
         fun hold(end: Float) {
             val handle = onNodeWithContentDescription("Move Tide Bell 2.mp3")
             val way = end - handle.fetchSemanticsNode().boundsInRoot.center.y
-            pullBy(handle, { center }, List(20) { way / 20 }) { mainClock.advanceTimeBy(10_000) }
+            // One move more than the way: the first only starts the drag.
+            pullBy(handle, { center }, List(21) { way / 20 }) { mainClock.advanceTimeBy(10_000) }
         }
         val others = (0L until 120L) - 2L
         hold(onRoot().fetchSemanticsNode().size.height - 3f)
