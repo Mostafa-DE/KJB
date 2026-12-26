@@ -6,6 +6,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.graphics.Bitmap
 import android.graphics.drawable.ColorDrawable
 import android.media.MediaRouter2
@@ -819,15 +821,21 @@ class AppShellTest {
 
     /**
      * The dock listens for the Downloads add-on as KJB opens. Before Android 13 that needs androidx's own permission in
-     * KJB's manifest; never granted here, so the merged manifest alone decides.
+     * KJB's manifest. Robolectric grants nothing at install: here KJB gets what Android gives it then, the signature
+     * permissions its merged manifest both declares and asks for.
      */
     @Test
     @Config(sdk = [30, 31, 32])
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun beforeAndroid13TheRealShellOpensAndHearsOfTheDownloadsAddon() {
+        val app = compose.activity.application
+        val manifest = app.packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+        manifest.permissions.orEmpty()
+            .filter { it.protection == PermissionInfo.PROTECTION_SIGNATURE && it.name in manifest.requestedPermissions.orEmpty() }
+            .forEach { Shadows.shadowOf(app).grantPermissions(it.name) }
         showShell(Tour(), track = null)
         compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
-        val heard = Shadows.shadowOf(compose.activity.application).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_PACKAGE_ADDED) }
+        val heard = Shadows.shadowOf(app).registeredReceivers.filter { it.intentFilter.hasAction(Intent.ACTION_PACKAGE_ADDED) }
         assertTrue("$heard", heard.isNotEmpty())
     }
 
