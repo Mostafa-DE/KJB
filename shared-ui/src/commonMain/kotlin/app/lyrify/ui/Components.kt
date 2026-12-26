@@ -513,14 +513,16 @@ private fun SheetWindow(onDismiss: () -> Unit, dismissible: Boolean = true, cont
 /**
  * A sheet's scrolling content with its [room] for a message, its toast slot ([toasts]) and its pinned footer. A drag down
  * from anywhere on them closes the sheet once the content is scrolled to its top ([dragDownCloses]), not only from the
- * strip above (phone test 2026-11-11). A sheet with its own [list] ends as one without room, and has to keep the rest of
- * the room itself, as that list's end padding ([toastRoom] less [SHEET_END]).
+ * strip above (phone test 2026-11-11); from a message and the footer, which don't scroll, wherever the content stands.
+ * A sheet with its own [list] ends as one without room, and has to keep the rest of the room itself, as that list's end
+ * padding ([toastRoom] less [SHEET_END]).
  */
 @Composable
 private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?, spacing: Dp, padding: Dp, scroll: ScrollState, list: LazyListState?, toasts: Boolean, room: Boolean, content: @Composable ColumnScope.() -> Unit) {
     val sheet = remember { NestedScrollDispatcher() }
     val kept = remember { mutableSetOf<PointerId>() }
-    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { list?.canScrollBackward?.not() ?: (scroll.value == 0) }) {
+    fun atTop() = list?.canScrollBackward?.not() ?: (scroll.value == 0)
+    Column(Modifier.weight(1f, fill = false).nestedScroll(NoNestedScroll, sheet).dragDownCloses(sheet, kept) { atTop() }) {
         Column(
             Modifier
                 .weight(1f, fill = false)
@@ -528,9 +530,10 @@ private fun ColumnScope.SheetBody(footer: (@Composable ColumnScope.() -> Unit)?,
                 .padding(start = padding, end = padding, top = 2.dp, bottom = if (room && list == null) toastRoom() else SHEET_END),
             verticalArrangement = Arrangement.spacedBy(spacing),
         ) { CompositionLocalProvider(LocalSheetFingers provides kept) { content() } }
-        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP))
+        // Only while the drag above doesn't answer: two fingers never both pull the sheet.
+        if (toasts) ToastSlot(Modifier.padding(horizontal = 12.dp), padding = PaddingValues(bottom = SHEET_TOAST_GAP), pill = Modifier.dragDownCloses(sheet, remember { mutableSetOf() }) { !atTop() })
         if (footer != null) {
-            Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
+            Column(Modifier.fillMaxWidth().dragDownCloses(sheet, remember { mutableSetOf() }) { !atTop() }.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = footer)
         }
     }
 }
@@ -585,8 +588,9 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
 }
 
 /**
- * The strip around a sheet's handle dragged as its content is ([dragDownCloses]): the sheet's own drag misreads the
- * finger's speed on the iPhone, and passes [RestedPull] by. The strip is as wide as the card; wrapContentWidth keeps the handle in it from being stretched along.
+ * The strip around a sheet's handle dragged as its content is ([dragDownCloses]): the sheet's own drag passes
+ * [RestedPull] by, and on the iPhone it misreads the finger's speed. The strip is as wide as the card; wrapContentWidth
+ * keeps the handle in it from being stretched along.
  */
 @Composable
 private fun Modifier.dragStrip(): Modifier {
@@ -605,12 +609,13 @@ val LocalSheetFingers = staticCompositionLocalOf<MutableSet<PointerId>?> { null 
 /** A nested scroll node that consumes nothing: the sheet's drag only dispatches through it. */
 private val NoNestedScroll = object : NestedScrollConnection {}
 
-/** A finger's way back shorter than this is no change of direction: the slowest fling's, 50 dp/s, in the 40 ms that make a rest. */
+/** A finger's way back shorter than this, however long it rests, is no change of direction: as far as the slowest fling, 50 dp/s, goes in 40 ms. */
 private val FINGER_TREMBLE = 2.dp
 
 /**
  * Lets a pull that rests before the lift close the [sheet] from Material's 56 dp on, if it last went down: at a speed of
- * exactly 0 Material 1.5 takes the nearest place, half the sheet's way.
+ * exactly 0 Material 1.5 takes the nearest place, half the sheet's way. The sheet moves after [onPostScroll], so the last
+ * move is read at the lift.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 private class RestedPull(private val sheet: SheetState, private val tremble: Float) : NestedScrollConnection {
@@ -636,6 +641,7 @@ private class RestedPull(private val sheet: SheetState, private val tremble: Flo
 
     override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
         follow()
+        // Taking 1 px/s up leaves Material 1 px/s down, and for a speed that slow it asks its 56 dp.
         return if (down && available.y == 0f) Velocity(0f, -1f) else Velocity.Zero
     }
 }

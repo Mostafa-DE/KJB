@@ -760,7 +760,7 @@ fun toastPlace(float: ToastFloat, slotWidth: Int, size: IntSize, gap: Int): IntO
  * composed and one alone shows the message, by where its layer lies ([LocalLayerPlace]): one raised under an open sheet
  * appears in the sheet, and never under a view. Put the slot after the content it floats over, so it draws on top. A newer
  * message replaces the one shown at once, unless that one [Toast.holds] its place: the old one fades, the new one rises in
- * (the prototype's toastIn).
+ * (the prototype's toastIn). [pill] goes on the message itself, as the slot has no height to touch.
  */
 @Composable
 fun ToastSlot(
@@ -768,6 +768,7 @@ fun ToastSlot(
     padding: PaddingValues = PaddingValues(0.dp),
     float: ToastFloat = ToastFloat.UP,
     state: ToastState = LocalToasts.current,
+    pill: Modifier = Modifier,
 ) {
     val slot = rememberUpdatedState(LocalLayerPlace.current)
     DisposableEffect(state) {
@@ -795,7 +796,7 @@ fun ToastSlot(
         label = "toast",
         modifier = modifier.floatOver(float, gap),
     ) { message ->
-        if (message != null) ToastPill(message, state)
+        if (message != null) ToastPill(message, state, pill)
     }
 }
 
