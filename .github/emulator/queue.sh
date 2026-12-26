@@ -145,7 +145,8 @@ retag() {
   start
   kjb_was=$(one pidof $app)
   still
-  phone shell input keyevent KEYCODE_MEDIA_PLAY; sleep 30
+  # To KJB's session itself: a key goes to the window on top, and on a slow machine that was Android's own "isn't responding".
+  phone shell cmd media_session dispatch play; sleep 30
   plays "the big queue does not play"
   before=$(memory $app); system_before=$(memory system system_server)
   # Far from the song playing, the 701st.
