@@ -462,7 +462,7 @@ class SheetDismissTest {
         compose.settle()
         val sheet = compose.onNodeWithText(words)
         val rest = place().top
-        fun pull(back: Int = 0, at: TouchInjectionScope.() -> Offset = { center }, held: () -> Unit = {}) {
+        fun pull(back: Int = 0, up: Int = 0, at: TouchInjectionScope.() -> Offset = { center }, held: () -> Unit = {}) {
             sheet.performTouchInput { down(at()) }
             (List(20) { 8 } + List(back) { -2 }).forEach { way ->
                 sheet.performTouchInput { moveBy(Offset(0f, way.dp.toPx())) }
@@ -473,6 +473,7 @@ class SheetDismissTest {
             held()
             sheet.performTouchInput {
                 advanceEventTime(300)
+                repeat(up) { moveBy(Offset(0f, -0.5f.dp.toPx())) }
                 up()
             }
             compose.settle()
@@ -482,6 +483,8 @@ class SheetDismissTest {
         // At work it has no handle to find: the strip's middle is 13 dp over the content.
         pull(at = { topCenter - Offset(0f, 13.dp.toPx()) })
         assertEquals("by its strip", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
+        pull(up = 2)
+        assertEquals("1 dp up as it lifts", Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
 
         // The work ends under a finger that moved up and rests: the sheet goes back up. Without the move up that pull puts it away.
         fun workEnds() {

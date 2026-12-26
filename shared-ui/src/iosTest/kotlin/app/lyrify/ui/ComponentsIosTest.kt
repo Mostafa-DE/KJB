@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -253,6 +254,42 @@ class ComponentsIosTest {
         assertEquals(1, away)
     }
 
+    /** A sheet scrolled by [scrolled] px, pulled 160 dp by its [grip], closes if the finger goes up less than 2 dp as it lifts, in however many moves. */
+    private fun closesByALiftThatGoesUpLessThan2Dp(scrolled: Int, grip: ComposeUiTest.() -> SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset = { center }) = runComposeUiTest {
+        var open by mutableStateOf(0)
+        val toasts = ToastState()
+        setContent {
+            CompositionLocalProvider(LocalToasts provides toasts) {
+                LyrifyTheme {
+                    if (open > 0) {
+                        LyrifySheet(onDismiss = { open = 0 }, scroll = rememberScrollState(scrolled), footer = { BasicText("Done", Modifier.height(48.dp)) }) { BasicText("Notes", Modifier.height(2_000.dp)) }
+                    }
+                }
+            }
+            LaunchedEffect(open) { if (open > 0) toasts.show("Kept") }
+        }
+        val lifts = listOf(0L, 100L).flatMap { still -> listOf(0.5f, 1f, 1.9f).flatMap { up -> listOf(1, 2, 5).map { Triple(still, up, it) } } } + Triple(100L, 2.1f, 5) + Triple(100L, 6f, 3)
+        val closed = lifts.mapIndexed { n, (still, up, moves) ->
+            open = n + 1
+            waitForIdle()
+            pullBy(grip(), from, List(20) { 8 * density.density }, back = List(moves) { -up * density.density / moves }) { mainClock.advanceTimeBy(still) }
+            lifts[n] to (open == 0)
+        }
+        assertEquals(lifts.map { it to (it.second < 2f) }, closed)
+    }
+
+    @Test
+    fun `a lift that goes up less than 2 dp closes a sheet by its content`() = closesByALiftThatGoesUpLessThan2Dp(0, { onNodeWithText("Notes") }) { topCenter + Offset(0f, 20.dp.toPx()) }
+
+    @Test
+    fun `a lift that goes up less than 2 dp closes a sheet by its handle`() = closesByALiftThatGoesUpLessThan2Dp(0, { onNodeWithTag(SHEET_HANDLE_TAG) })
+
+    @Test
+    fun `a lift that goes up less than 2 dp closes a sheet by its footer`() = closesByALiftThatGoesUpLessThan2Dp(200, { onNodeWithText("Done") })
+
+    @Test
+    fun `a lift that goes up less than 2 dp closes a sheet by a message`() = closesByALiftThatGoesUpLessThan2Dp(200, { onNodeWithText("Kept") })
+
     @Test
     fun `a sheet at work pulled by its strip follows the finger and goes back up unanswered`() = runComposeUiTest {
         var away = 0
@@ -340,18 +377,20 @@ internal fun ComposeUiTest.untilInSight(act: () -> Unit) {
 /**
  * A finger down on [node] at [from], moved [way] by each of [moves] in px, a frame of 16 ms each, and lifted. What it drags
  * is laid out after each move, as on a phone: moves sent in one go all meet it where it was at first. [held] runs before
- * the lift.
+ * the lift and the moves [back] just before that.
  */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), held: () -> Unit = {}) {
+internal fun ComposeUiTest.pullBy(node: SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset, moves: List<Float>, way: Offset = Offset(0f, 1f), back: List<Float> = emptyList(), held: () -> Unit = {}) {
     mainClock.autoAdvance = false
     try {
         node.performTouchInput { down(from()) }
-        moves.forEach { move ->
-            node.performTouchInput { moveBy(way * move) }
+        fun move(by: Float) {
+            node.performTouchInput { moveBy(way * by) }
             waitForIdle()
         }
+        moves.forEach(::move)
         held()
+        back.forEach(::move)
         // Not in the finally: with the sheet already gone it would throw over what failed first.
         node.performTouchInput { up() }
     } finally {
