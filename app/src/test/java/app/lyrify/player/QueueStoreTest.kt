@@ -681,6 +681,9 @@ class QueueStoreTest {
         runCurrent()
         core.setRepeat(Repeat.ALL)
         core.savePlace(core.book.value.current!!.items[0].uid, 4_000)
+        // The service ends: the place is in the queues in memory, and in no file.
+        core.savePlaceNow(core.book.value.current!!.items[0].uid, 5_000)
+        assertEquals(5_000L, core.book.value.current!!.positionMs)
         core.flush()
         advanceTimeBy(20_000)
         runCurrent()

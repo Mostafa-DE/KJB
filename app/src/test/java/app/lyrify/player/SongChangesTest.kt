@@ -23,6 +23,7 @@ import android.os.Parcel
 import android.os.Process
 import android.os.storage.StorageManager
 import android.provider.MediaStore
+import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.common.Timeline
 import androidx.media3.session.MediaController
@@ -328,27 +329,104 @@ class SongChangesTest {
     }
 
     @Test
-    fun `songs taken out, put in and moved before the one playing leave that one marked on the phone`() {
+    fun `the queue changed round a paused song is one update for the phone and nothing for KJB's own parts`() = changedRound(playing = false, crossfade = 0)
+
+    @Test
+    fun `the queue changed round the song playing is no new song and no seek to KJB's own parts`() = changedRound(playing = true, crossfade = 0)
+
+    @Test
+    fun `the queue changed round the song playing with Crossfade on is no new song and no seek to KJB's own parts`() = changedRound(playing = true, crossfade = 5)
+
+    /** What plays, history, friends, the Camp, the sleep timer and the place kept hear comes from the engine: [heard] has it all. */
+    private fun changedRound(playing: Boolean, crossfade: Int) {
         queued(40)
+        val engine = service.get().playbackEngine
+        engine.setCrossfade(crossfade)
         playAt(9)
+        waitFor("the song") { player.playbackState == Player.STATE_READY }
         settled()
+        if (playing) {
+            tap { onPlay() }
+            waitFor("the music") { player.currentPosition > 0 }
+        }
+        val heard = mutableListOf<String>()
+        engine.addListener(object : EngineListener {
+            override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
+                heard += "song $uid"
+            }
+
+            override fun onSeeked(fromMs: Long, toMs: Long) {
+                heard += "seek"
+            }
+
+            override fun onEnded() {
+                heard += "end"
+            }
+        })
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                heard += "the session's song"
+            }
+
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                if (reason != Player.DISCONTINUITY_REASON_INTERNAL) heard += "the session's jump $reason"
+            }
+        })
         val queue = core.book.value.currentId!!
-        core.change { it.removeUids(queue, setOf(it.current!!.items[2].uid)) }
+        fun items() = core.book.value.current!!.items
+        fun same(what: String, act: () -> Unit) {
+            assertEquals("before $what: heard", emptyList<String>(), heard)
+            // Far from the song's end, as in [taps]: this seek is the test's own.
+            if (playing) tap { onSeekTo(10_000) }
+            heard.clear()
+            Sent.clear()
+            val before = player.currentPosition
+            act()
+            // Past both of the notification's reposts.
+            repeat(if (playing) 1 else 14) { pass(500) }
+            assertEquals("$what: heard", emptyList<String>(), heard)
+            assertEquals("$what: the song marked", "Paper Lantern 10", marked())
+            assertEquals("$what: the song in the queue", ref(10), core.book.value.current!!.current!!.song)
+            assertTrue("$what: from $before back to ${player.currentPosition}", player.currentPosition >= before)
+            assertEquals("$what: queues", 1, Sent.queues)
+            assertEquals("$what: the song's details", 0, Sent.metadata.size)
+            if (!playing) assertEquals("$what: notifications", 1, Sent.notifications)
+        }
+        same("a song before it gone") { core.change { it.removeUids(queue, setOf(items()[2].uid)) } }
+        same("a song moved before it") { core.change { it.move(queue, 20, 0) } }
+        same("a song after it gone") { core.change { it.removeUids(queue, setOf(items()[15].uid)) } }
+        same("the song itself moved") { core.change { it.move(queue, it.current!!.index, 3) } }
+        same("Shuffle on") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
+        same("Shuffle off") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
+
+        // A title that waits goes with the next change: one update for both.
+        Sent.clear()
+        retag(30, "Tide Bell")
+        pass(SHOWN_WITHIN_MS)
+        assertEquals("queues for a title that waits", 0, Sent.queues)
+        same("a song before it gone, a title waiting") { core.change { it.removeUids(queue, setOf(items()[0].uid)) } }
+        assertTrue("the title that waited", Sent.queue.any { it.description.title == "Tide Bell" })
+
+        val next = items()[core.book.value.current!!.index + 1]
+        core.change { it.removeUids(queue, setOf(it.current!!.current!!.uid)) }
         pass(500)
-        assertEquals("a song before it gone", "Paper Lantern 10", marked())
-        core.change { it.move(queue, 20, 0) }
-        pass(500)
-        assertEquals("a song moved before it", "Paper Lantern 10", marked())
-        assertEquals("queues handed over", 2, Sent.queues)
-        assertEquals("the song playing did not change", 0, Sent.metadata.size)
+        assertEquals("the song itself gone: songs started, and seeks", listOf("song ${next.uid}"), heard.filterNot { it.startsWith("the session") })
+        assertEquals(songOf(next.song.mediaStoreId!!)?.title, marked())
     }
 
     @Test
     fun `songs moved, removed and added outside the 200 the phone has hand it nothing`() {
         queued()
         playAt(4_999)
+        waitFor("the song") { player.playbackState == Player.STATE_READY }
         settled()
         val queue = core.book.value.currentId!!
+        var jumps = 0
+        player.addListener(object : Player.Listener {
+            override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
+                jumps++
+            }
+        })
         fun uid(place: Int) = core.book.value.current!!.items[place].uid
         core.change { it.move(queue, 100, 50) }
         pass(500)
@@ -359,6 +437,7 @@ class SongChangesTest {
         core.change { it.addTo(queue, listOf(ref(1)))!!.book }
         pass(500)
         nothingSent()
+        assertEquals("jumps told", 0, jumps)
         assertEquals("the song the phone marks", "Paper Lantern 5000", marked())
 
         tap { onSkipToQueueItem(Sent.queue[60].queueId) }
@@ -631,16 +710,19 @@ class SongChangesTest {
             }
         })
         fun posts(what: String, details: Int = 0, more: Int = 0, again: Int = 0, act: () -> Unit) {
+            // Far from the song's end (200 s): a test plays all it has buffered at once (65.6 s), and the next song's details would count here.
+            if (player.playWhenReady) tap { onSeekTo(10_000) }
             Sent.clear()
             changes = 0
+            val song = marked()
             act()
             repeat(20) { pass(500) }
+            if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
             assertTrue("$what: ${Sent.notifications} notifications for $changes changes", Sent.notifications in changes + again..changes + more + again)
         }
         posts("Play", again = 2) { tap { onPlay() } }
         posts("playing on") { }
-        // Far from the song's end: a test plays all it has buffered at once (65.6 s).
         posts("a seek") { tap { onSeekTo(10_000) } }
         posts("the heart", more = 1, again = 2) { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } }
         posts("Shuffle") { tap { onCustomAction(COMMAND_SHUFFLE, Bundle.EMPTY) } }
