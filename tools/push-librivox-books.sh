@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Puts real audiobooks on a connected phone for audiobook mode's device tests (BookChaptersDeviceTest,
+# Puts real audiobooks on the emulator ANDROID_SERIAL names for audiobook mode's device tests (BookChaptersDeviceTest,
 # LibriVoxBooksDeviceTest): public-domain LibriVox recordings from archive.org, plus two of the generated fixtures.
-# Run it by hand from anywhere, with the phone connected over adb:
+# Run it by hand from anywhere:
 #
-#   tools/push-librivox-books.sh [--with-big-m4b] [CACHE_DIR]
-#   tools/push-librivox-books.sh --remove
+#   ANDROID_SERIAL=emulator-5554 tools/push-librivox-books.sh [--real-phone] [--with-big-m4b] [CACHE_DIR]
+#   ANDROID_SERIAL=emulator-5554 tools/push-librivox-books.sh [--real-phone] --remove
+#
+# --real-phone: ANDROID_SERIAL names a real phone. Only in a phone session its owner has said yes to.
 #
 # 1. Download into CACHE_DIR (default "$HOME/Downloads/kjb-librivox"), one folder per book, skipping a file already
 #    there only when its SHA-256 is the one pinned below. curl (HTTPS only, redirects too) writes to a .part file, and
@@ -16,7 +18,7 @@
 #      Aesop 3: the 25 per-chapter MP3s (a folder book). With --with-big-m4b also the book as one .m4b (93 MB,
 #        285 QuickTime chapters), the big stress test: opt-in because of its size.
 #      Velveteen: an .m4b.
-# 2. Push with adb ($ADB, default "adb"; set ANDROID_SERIAL if more than one device is connected). Every LibriVox
+# 2. Push with adb ($ADB, default "adb"). Every LibriVox
 #    file is checked against its pin again right before it is pushed, the cached ones too. First
 #    "$ADB get-state" must say "device", else the script stops. Each book goes to its own folder under
 #    "/sdcard/Audiobooks/KJB test/" (Book A to Book D, see the push step). "/sdcard/Music/KJB test/Books outside/"
@@ -91,19 +93,20 @@ declare -A SHA256=(
 
 usage() {
   cat <<EOF
-Usage: $(basename "$0") [--with-big-m4b] [CACHE_DIR]
-       $(basename "$0") --remove
+Usage: ANDROID_SERIAL=emulator-5554 $(basename "$0") [--real-phone] [--with-big-m4b] [CACHE_DIR]
+       ANDROID_SERIAL=emulator-5554 $(basename "$0") [--real-phone] --remove
 
 Downloads a few public-domain LibriVox books (into CACHE_DIR, default \$HOME/Downloads/kjb-librivox),
-pushes them and two generated fixtures to "$PHONE_BOOKS/" on the connected phone,
+pushes them and two generated fixtures to "$PHONE_BOOKS/" on that emulator,
 rescans, and prints the device-test commands.
 
   --with-big-m4b  also download and push the 93 MB .m4b with 285 chapters (the stress test)
   --remove        delete "$PHONE_BOOKS" and "$PHONE_OUTSIDE"
                   from the phone, then rescan
+  --real-phone    ANDROID_SERIAL names a real phone, and its owner said yes
   -h, --help      show this
 
-Env: ADB (default "adb"), ANDROID_SERIAL (which phone, when more than one is connected).
+Env: ANDROID_SERIAL (needed), ADB (default "adb").
 EOF
 }
 
@@ -143,8 +146,8 @@ need_device() {
   local state
   state="$("$ADB" get-state 2>/dev/null)" || state=""
   if [ "$state" != "device" ]; then
-    echo "No phone ready: \"$ADB get-state\" says \"${state:-nothing}\". Connect the phone, allow USB debugging" >&2
-    echo "on it, check \"$ADB devices\" (set ANDROID_SERIAL if more than one is listed), then run this again." >&2
+    echo "No phone ready: \"$ADB get-state\" says \"${state:-nothing}\". Is $ANDROID_SERIAL in \"$ADB devices\"," >&2
+    echo "with USB debugging allowed on it? Then run this again." >&2
     exit 1
   fi
 }
@@ -169,17 +172,25 @@ scan() {
 
 with_big=0
 remove=0
+real_phone=0
 cache="$HOME/Downloads/kjb-librivox"
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help) usage; exit 0 ;;
     --with-big-m4b) with_big=1 ;;
     --remove) remove=1 ;;
+    --real-phone) real_phone=1 ;;
     -*) echo "unknown option: $1" >&2; usage >&2; exit 2 ;;
     *) cache="$1" ;;
   esac
   shift
 done
+
+# A phone on adb is somebody's own: only an emulator, or the phone named with its owner's yes. Before any adb command.
+if [[ ! "${ANDROID_SERIAL:-}" =~ ^emulator-[0-9]+$ ]] && { [ "$real_phone" = 0 ] || [ -z "${ANDROID_SERIAL:-}" ]; }; then
+  echo "Set ANDROID_SERIAL to an emulator (emulator-5554). A real phone needs its owner's yes, ANDROID_SERIAL and --real-phone." >&2
+  exit 2
+fi
 
 if [ "$remove" = 1 ]; then
   need_device
@@ -237,17 +248,17 @@ cat <<EOF
 Pushed. To run the device tests, from $REPO, on the installed debug build and its test APK
 (never connectedDebugAndroidTest: it uninstalls KJB dev and wipes its data):
 
-  adb install -r app/build/outputs/apk/debug/app-debug.apk
-  adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+  adb -s $ANDROID_SERIAL install -r app/build/outputs/apk/debug/app-debug.apk
+  adb -s $ANDROID_SERIAL install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 
-One time only, All files access for KJB dev (already granted on your phone; install -r keeps it):
+One time only, All files access for KJB dev (install -r keeps it):
 
-  adb shell appops set --uid app.lyrify.debug MANAGE_EXTERNAL_STORAGE allow
+  adb -s $ANDROID_SERIAL shell appops set --uid app.lyrify.debug MANAGE_EXTERNAL_STORAGE allow
 
 Then (tools/run-book-device-tests.sh runs these and counts passes, skips and failures):
 
-  adb shell am instrument -w -e class app.lyrify.books.BookChaptersDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
-  adb shell am instrument -w -e class app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
+  adb -s $ANDROID_SERIAL shell am instrument -w -e class app.lyrify.books.BookChaptersDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
+  adb -s $ANDROID_SERIAL shell am instrument -w -e class app.lyrify.books.LibriVoxBooksDeviceTest app.lyrify.debug.test/app.lyrify.TestRunner
 
-To take the books off the phone again: $(basename "$0") --remove
+To take the books off it again: $(basename "$0") --remove
 EOF
