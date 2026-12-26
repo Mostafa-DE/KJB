@@ -29,6 +29,7 @@ import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
 import app.lyrify.player.PhoneStates
 import app.lyrify.player.QueueSource
+import app.lyrify.player.Render
 import app.lyrify.player.SlotEngineTest
 import app.lyrify.player.SongFormat
 import app.lyrify.player.SourceKind
@@ -1506,22 +1507,53 @@ class HuddleGraphIosTest {
         made.files.putIncoming(emptyList())
         val kept = folder / "Documents" / "Rook - Paper Lantern.mp3"
         val nodes = SlotEngineTest.FakeNodeGraph().apply { listOf("kjbfile://$FILE", "kjb-docs:/${kept.name}").forEach { formats[it] = SongFormat(48_000, 200 * 48_000) } }
-        var fileOf: (String) -> Path? = { null }
-        val player = player(made, emptyList(), library = library.repository.state, nodes = { nodes.also { _ -> fileOf = it } })
         // The song plays by the phone's clock, as the Camp counts it.
         val began = TimeSource.Monotonic.markNow()
         var played = 0L
+        fun goesOn() {
+            val since = began.elapsedNow().inWholeMilliseconds - played
+            played += since
+            nodes.advance(since)
+        }
+        val stops = mutableListOf<Pair<Long, Long>>()
+        var fileOf: (String) -> Path? = { null }
+        val player = player(made, emptyList(), library = library.repository.state, nodes = {
+            fileOf = it
+            // Its place and clock are read as they are now, as AvNodeGraph's, never as old as this test's last turn.
+            object : NodeGraph by nodes {
+                override val nowNs: Long
+                    get() {
+                        goesOn()
+                        return nodes.nowNs
+                    }
+
+                override fun lastRender(slot: Int): Render? {
+                    goesOn()
+                    return nodes.lastRender(slot)
+                }
+
+                override fun stop(slot: Int) {
+                    goesOn()
+                    nodes.earMs()?.let { place -> stops += Clock.System.now().toEpochMilliseconds() to place }
+                    nodes.stop(slot)
+                }
+            }
+        })
         var stopped = false
+        var turned = TimeSource.Monotonic.markNow()
+        val gaps = mutableListOf<Duration>()
         fun plays() {
-            val now = began.elapsedNow().inWholeMilliseconds
-            nodes.advance(now - played)
-            played = now
+            val gap = turned.elapsedNow()
+            if (gap > 100.milliseconds) gaps += gap
+            turned = TimeSource.Monotonic.markNow()
+            goesOn()
             if (!player.playing.value) stopped = true
         }
         fun begun() = nodes.calls.filter { it.startsWith("schedule") || it.startsWith("play") || it.startsWith("stop") }
 
         val campId = "Y2FtcC1vbmUtMTIzNDU2Nw"
         val at = Clock.System.now().toEpochMilliseconds()
+        fun said() = "${nodes.calls}, ahead of the Camp by ${stops.map { (now, place) -> place - (now - at) }} ms as stopped, turns apart by $gaps"
         made.camp.received(rook, Message.CampSignal("i1", at, campId, CampSignalType.INVITE, song = card.song, startedAt = at))
         assertTrue(made.camp.join(campId))
         // As the switch in the Camp: Save is offered only where the host lets members keep its songs.
@@ -1542,7 +1574,7 @@ class HuddleGraphIosTest {
                     since = TimeSource.Monotonic.markNow()
                 }
             }) { since.elapsedNow() > 4.seconds },
-            "never in step: ${nodes.calls}",
+            "never in step: ${said()}",
         )
         assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)
         assertTrue(made.files.incoming.value.getValue(FILE).temporary)
@@ -1552,15 +1584,27 @@ class HuddleGraphIosTest {
         assertTrue(mainUntil(20.seconds, each = ::plays) { saving.isCompleted }, "not saved")
         assertEquals(KeepAnswer.SAVED, saving.await())
         assertTrue(mainUntil(20.seconds, each = ::plays) { (library.repository.state.value as? LibraryState.Ready)?.library?.songs?.size == 1 }, "the library lists it")
-        // Several of the follower's looks.
-        assertFalse(mainUntil(3.seconds, turns = 0, each = ::plays) { stopped || begun() != last }, "the song was cut by Save: ${nodes.calls}")
+        // Several of the follower's looks, two of them late: a Mac may stand still.
+        val saved = TimeSource.Monotonic.markNow()
+        var stalls = 0
+        assertFalse(
+            mainUntil(4.seconds, turns = 0, each = {
+                plays()
+                if (stalls < 2 && saved.elapsedNow() > (500 + stalls * 900).milliseconds) {
+                    stalls++
+                    usleep(600_000u)
+                }
+            }) { stopped || begun() != last },
+            "the song was cut by Save: ${said()}",
+        )
+        assertEquals(2, stalls)
         assertEquals(CampPhase.LISTENING, made.camp.view.value.phase)
 
         val more = made.oneMore()
         val leaving = CoroutineScope(Dispatchers.Default).async { made.camp.leave() }
         assertTrue(mainUntil(20.seconds, each = ::plays) { leaving.isCompleted && more !in made.files.incoming.value }, "not left: ${made.camp.view.value.phase}")
         assertTrue(leaving.await())
-        assertFalse(mainUntil(1.seconds, turns = 0, each = ::plays) { stopped || begun() != last }, "the song was cut as they left: ${nodes.calls}")
+        assertFalse(mainUntil(1.seconds, turns = 0, each = ::plays) { stopped || begun() != last }, "the song was cut as they left: ${said()}")
 
         player.setPlayWhenReady(false)
         player.setPlayWhenReady(true)
