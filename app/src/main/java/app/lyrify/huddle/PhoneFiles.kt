@@ -163,6 +163,7 @@ internal class PhoneFiles(
     private val writes: SharedWrites = Lyrify.writes,
     private val canWrite: () -> Boolean = Environment::isExternalStorageManager,
     private val syncDir: (File) -> Unit = ::fsyncDirectory,
+    /** Tells the library of a song saved, or moved back. */
     private val scan: suspend (File) -> Unit = { song ->
         withTimeoutOrNull(SCAN_TIMEOUT_MS) {
             suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(song.path), arrayOf(DownloadFolders.mime(song.extension))) { _, _ -> done.resume(Unit) } }
@@ -263,7 +264,10 @@ internal class PhoneFiles(
         }
     }
 
-    /** KJB starts: what saves cut short left cleared or moved back ([clearCutShort]), then [songs] started. */
+    /**
+     * KJB starts: what saves cut short left cleared or moved back ([clearCutShort]), the saved songs looked for again if any
+     * were moved back, [songs] started, then the library told of those moved back ([scan]).
+     */
     suspend fun start(songs: SongFiles) {
         val back = clearCutShort(songs.saved())
         // The book's first read looked for them before they were back: their cards would offer the friend's copy.

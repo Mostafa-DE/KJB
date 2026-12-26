@@ -7330,7 +7330,11 @@ class SongFilesTest {
         savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(emptyList())
         assertTrue("in the test folder alone", fenced.isFile)
         // In the app, as the song files are made.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().contains("\n            filesStart = scope.launch { phone.start(songs) }\n"))
+        assertEquals(
+            "nothing else starts, clears or scans",
+            listOf("filesStart = scope.launch { phone.start(songs) }"),
+            File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readLines().map(String::trim).filter { line -> listOf(".start(", ".scan(", "clearCutShort").any { it in line } },
+        )
     }
 
     @Test
@@ -7450,7 +7454,9 @@ class SongFilesTest {
         for (came in listOf(false, true)) {
             val at = if (came) "the Camp's copy here" else "the Camp's copy still to come"
             val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-            val stopped = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            // Each KJB stopped before the next opens the book.
+            val first = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            val second = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             try {
                 withTimeout(60_000) {
                     val bytes = Random(if (came) 114 else 113).nextBytes(200_000)
@@ -7459,20 +7465,21 @@ class SongFilesTest {
                     val sent = card.file!!
                     server.files.getValue(fileId).tokens += "t-camp"
                     val receiver = Side("receiver-$came", server, listOf(juniper), FakePhone().apply { real = savingPhone() })
-                    val files = receiver.files(scope)
+                    val files = receiver.files(first)
                     files.received(juniper, Message.Share("m1", 2_000, card))
                     assertEquals(at, FileStep.DONE, files.receive(fileId))
                     val saved = files.incoming.value.getValue(fileId)
+                    first.coroutineContext.job.cancelAndJoin()
                     val song = File(saved.saved!!)
                     val hidden = File(song.parentFile, ".${song.name}.received.part")
                     assertTrue(song.renameTo(hidden))
 
                     // KJB starts, and a Camp plays the song before it is back. KJB stops again.
                     if (!came) server.downloadsLeft = 0
-                    val camp = receiver.files(stopped)
+                    val camp = receiver.files(second)
                     camp.fetch(sent.copy(campId = "k".repeat(22), token = "t-camp"), CampFetch.TEMPORARY)
                     val row = camp.incoming.first { rows -> rows[fileId]?.let { it.card != null && (it.stage == FileStage.SAVED) == came } == true }.getValue(fileId)
-                    stopped.coroutineContext.job.cancelAndJoin()
+                    second.coroutineContext.job.cancelAndJoin()
                     assertEquals("$at, the saved card held aside", saved, row.card)
                     assertTrue("$at, the song still to be moved back", hidden.isFile)
 
@@ -7483,15 +7490,14 @@ class SongFilesTest {
                     assertEquals("$at, the song alone", listOf(song.name), song.parentFile!!.list().orEmpty().toList())
                     assertArrayEquals(at, bytes, song.readBytes())
                     assertEquals("$at, the Camp's row its card again", saved, again.incoming.value[fileId])
-                    assertEquals("$at, played from there", SongRef(song.path), again.playable(sent.hash))
+                    assertEquals("$at, played from there", SongRef(song.path), again.playableNow(sent.hash))
                     assertEquals("$at, on its card", saved, withTimeoutOrNull(5_000) { again.cards.first { it[fileId] == saved } }?.get(fileId))
                     assertEquals("$at, the Camp's own copy gone", emptyList<String>(), listOf(receiver.dir, File(receiver.root, "camp")).flatMap { it.list().orEmpty().toList() })
                     assertTrue("$at, its token given back", "t-camp" in server.ackTokens)
                     assertTrue(song.delete())
                 }
             } finally {
-                stopped.cancel()
-                scope.cancel()
+                listOf(first, second, scope).forEach { it.cancel() }
             }
         }
     }
