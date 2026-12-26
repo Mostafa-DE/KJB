@@ -840,7 +840,8 @@ class ReorderHandleTest {
         moves(5)
         // Past the first drop's settling.
         compose.mainClock.advanceTimeBy(400)
-        moves(20)
+        // As far as two places take, less than half a row over: px lost to the first drop's settling are a place lost.
+        moves(14)
         handle("Lantern Moss 2.mp3").performTouchInput { up() }
         compose.mainClock.autoAdvance = true
         settle()
@@ -1013,6 +1014,24 @@ class ReorderHandleTest {
         }
         settle()
         assertEquals(listOf(2L, 4L, 5L, 6L, 3L), ids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aCampQueueSongPassesTheNextOneHalfwayToItsPlaceTheGapBetweenThemCounted() {
+        campQueue(host = true)
+        val row = handle("Lantern Moss 3").fetchSemanticsNode().parent!!.size.height
+        val place = handle("Lantern Moss 4").fetchSemanticsNode().positionInRoot.y - handle("Lantern Moss 3").fetchSemanticsNode().positionInRoot.y
+        assertTrue("$row, $place", place > row + 9)
+        // A few px short of halfway to the next place, then as many over it.
+        for ((over, order) in listOf(-3f to listOf(1L, 2L, 3L, 4L, 5L, 6L), 3f to listOf(1L, 2L, 4L, 3L, 5L, 6L))) {
+            handle("Lantern Moss 3").performTouchInput {
+                down(center)
+                repeat(10) { moveBy(Offset(0f, (viewConfiguration.touchSlop + place / 2 + over) / 10)) }
+                up()
+            }
+            settle()
+            assertEquals("$over", order, ids())
+        }
     }
 
     @Test(timeout = TIMEOUT_MS)
@@ -2044,7 +2063,7 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
-    fun aHeldPlaylistSongWhoseListAnotherFingerScrollsAwayLandsWhereItWasHeld() {
+    fun aHeldPlaylistSongWhoseListAnotherFingerScrollsAwayStaysInHandAndLandsWhereItIsLetGo() {
         val moves = mutableListOf<List<SongRef>>()
         val songs = (1..120).map { made("%03d Shore Song %d".format(it, it), "Shore Song $it") }
         compose.setContent { Shell { Rows(songs, moves) } }
@@ -2054,9 +2073,11 @@ class ReorderHandleTest {
         compose.onRoot().performTouchInput { down(from) }
         repeat(25) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -SONG_ROW.toPx() / 10)) } }
         compose.onNode(hasScrollToNodeAction() and SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).performScrollToIndex(90)
+        // Still in hand there: a row more up.
+        repeat(10) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -SONG_ROW.toPx() / 10)) } }
         compose.onRoot().performTouchInput { up() }
         settle()
-        assertEquals(listOf(songs.map { it.ref }.toMutableList().apply { add(5, removeAt(7)) }), moves)
+        assertEquals(listOf(songs.map { it.ref }.toMutableList().apply { add(4, removeAt(7)) }), moves)
         // Back in the top edge with no finger on it, the row scrolls nothing.
         list().performScrollToIndex(5)
         val stood = list().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
