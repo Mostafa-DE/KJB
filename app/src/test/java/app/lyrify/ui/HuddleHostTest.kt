@@ -339,12 +339,13 @@ class HuddleHostTest {
         val saved = File(activity.filesDir, "Made-up Tide.mp3").apply { writeText("audio") }
         val file = SongFile("h-tide", "mp3", "file-tide", "huddle.example", 4_000_000, 1, Long.MAX_VALUE)
         val now = System.currentTimeMillis()
+        val log = history()
         try {
             inTime("the song saved") {
                 HuddleGraph.filesStart!!.join()
                 files.putIncoming(listOf(IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = saved.path, at = now)))
                 HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
-                assertTrue(history().keep(emptyList(), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), 0))
+                assertTrue(log.keep(emptyList(), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), 0))
             }
             compose.setContent {
                 Shell {

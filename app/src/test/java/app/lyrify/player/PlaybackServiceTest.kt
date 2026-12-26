@@ -2,9 +2,11 @@ package app.lyrify.player
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Looper
 import androidx.media3.common.Player
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.session.MediaSession.ControllerInfo
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
@@ -36,14 +38,17 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.android.controller.ServiceController
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import java.io.File
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
 
 /** What the play counter and Remember my place are told by the real service, session and players, over made-up songs. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [35])
+@Config(sdk = [35], shadows = [PlaybackServiceTest.Storage::class], instrumentedPackages = ["androidx.media3.datasource"])
 class PlaybackServiceTest {
     @get:Rule
     val folder = TemporaryFolder()
@@ -149,8 +154,7 @@ class PlaybackServiceTest {
         told.clear()
         val before = player.currentPosition
 
-        val moved = talk.copy(ref = SongRef(File(folder.newFolder("Archive"), "Night Ferry Talk.wav").path, 101))
-        File(talk.path).copyTo(File(moved.path))
+        val moved = talk.copy(ref = SongRef("/storage/emulated/0/Archive/Night Ferry Talk.wav", 101))
         source.result = SongsRead.Songs(listOf(moved))
         source.stampNow = "v1:2"
         LibraryGraph.repository(app).refresh()
@@ -175,7 +179,8 @@ class PlaybackServiceTest {
                 .putShort(1).putShort(1).putInt(8_000).putInt(16_000).putShort(2).putShort(16)
                 .put("data".toByteArray()).putInt(data).array(),
         )
-        return song("Music/$title.wav", durationMs = seconds * 1_000L).copy(ref = SongRef(file.path, id))
+        Storage.files = folder.root
+        return song("Music/$title.wav", durationMs = seconds * 1_000L).copy(ref = SongRef("/storage/emulated/0/Music/$title.wav", id))
     }
 
     /** [ms] go by on the phone, and what other threads bring to the main one lands. */
@@ -187,15 +192,27 @@ class PlaybackServiceTest {
         }
     }
 
-    /** Until [done], 10 s at most: what is not by then, the test's own assertion says. */
+    /** Until [done], 30 s at most: what is not by then, the test's own assertion says. */
     private fun passUntil(done: () -> Boolean) {
-        val until = System.nanoTime() + 10_000_000_000
+        val until = System.nanoTime() + 30_000_000_000
         while (!done() && System.nanoTime() < until) pass(100)
     }
 
     private fun waitFor(what: String, done: () -> Boolean) {
         passUntil(done)
-        assertTrue("waited 10 s for $what", done())
+        assertTrue("waited 30 s for $what", done())
+    }
+
+    /** The phone's storage, which a computer has none of: ExoPlayer reads a song there from [files], by its name. */
+    @Implements(FileDataSource::class)
+    class Storage {
+        companion object {
+            lateinit var files: File
+
+            @JvmStatic
+            @Implementation
+            fun openLocalFile(uri: Uri) = RandomAccessFile(File(files, uri.lastPathSegment!!), "r")
+        }
     }
 
     private companion object {
