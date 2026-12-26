@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.lyrify.books.BookNow
@@ -464,6 +466,10 @@ private fun PlayerLink(text: String, onClick: (() -> Unit)?, modifier: Modifier)
         )
     }
 }
+
+/** The way [words] read: red, the tests' stub. */
+@Composable
+fun wordsDirection(words: String): LayoutDirection = LocalLayoutDirection.current
 
 /** A chapter's title, or "Chapter 7" when the file names none. */
 @Composable
