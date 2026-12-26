@@ -7190,6 +7190,16 @@ class CampTest {
     }
 
     @Test
+    fun `a member is listed by who they are at the next word from them once the host knows`() = runTest {
+        val net = camped(beforeJoins = { it.change("wren", kitIs(null)) })
+        net.change("wren", kitIs("s-kit"))
+        net["wren"].camp.received(net.friend("wren", "kit"), Message.CampSignal("m-here", 0, camp(net), CampSignalType.HERE))
+        // Well before the next heartbeat.
+        wait(Camp.COALESCE_MS + 100)
+        assertEquals("s-kit", net["auk"].view.state!!.members.single { it.name == "kit" }.self)
+    }
+
+    @Test
     fun `a member who says they are the host is listed and floats as no one never as the host`() = runTest {
         // Two phones of one person: a backup of the first restored on the second gives both one self (HuddleState.restored).
         val net = camped(listOf("auk", "kit"), beforeJoins = {
@@ -7268,6 +7278,17 @@ class CampTest {
     }
 
     @Test
+    fun `a member listed as no one who claims another member's self adds and dedicates nothing in their name`() = runTest {
+        val net = camped(listOf("auk", "kit"), CampSettings(membersAdd = true), beforeJoins = { it.change("wren", kitIs("s-auk")) })
+        val (wren, kit) = listOf("wren", "kit").map { net[it] }
+        kit.player.songs = mapOf(tinSong.path to CampSong(tin, "h-tin"))
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
+        assertTrue(kit.camp.add(listOf(tinSong), CampDedication("s-wren", "for you")))
+        wait(1_000)
+        assertEquals(null to null, wren.camp.timeline!!.entries.single { it.hash == "h-tin" }.let { it.by to it.dedication })
+    }
+
+    @Test
     fun `a member listed as no one who claims another member's self gets none of their song credit controls or friend requests`() = runTest {
         val net = camped(listOf("auk", "kit", "rook"), beforeJoins = { it.change("wren", kitIs("s-auk")) })
         val (wren, kit) = listOf("wren", "kit").map { net[it] }
@@ -7279,11 +7300,16 @@ class CampTest {
         wait(1_000)
         // Kit's own phone says it is Auk too, so it sends the Next that Auk may make.
         net.change("kit") { it.copy(self = "s-auk") }
+        wren.player.mine = wren.player.mine + ("h-tin" to tinSong)
         kit.camp.control(CampAction.NEXT)
-        assertEquals(1, net.signals(CampSignalType.CONTROL, to = "wren").size, "their Next goes out")
+        assertTrue(kit.camp.add(listOf(tinSong)))
+        wait(1_000)
+        assertTrue(kit.camp.pick("h-ferry", 0))
+        assertEquals(listOf(1, 2, 1), listOf(CampSignalType.CONTROL, CampSignalType.ADD, CampSignalType.PICK).map { net.signals(it, to = "wren").size }, "their Next, their suggestion and their song, their pick go out")
         wren.camp.received(net.friend("wren", "kit"), Message.CampSignal("m-meet", 0, camp(net), CampSignalType.MEET_ASK, who = "s-rook", code = "iv-1"))
         wait(1_000)
-        assertEquals(listOf(listOf(null), "h-lantern", emptyList<Any>()), listOf(credit, wren.view.state!!.hash, net.signals(CampSignalType.MEET, to = "rook")), "their suggestion's credit, the song after their Next under Auk's controls, requests passed on")
+        val state = wren.view.state!!
+        assertEquals(listOf(listOf(null), "h-lantern", listOf("h-bell", "h-ferry"), emptyList<Any>()), listOf(credit, state.hash, state.next.map { it.hash }, net.signals(CampSignalType.MEET, to = "rook")), "their suggestion's credit, the song after their Next and their pick under Auk's controls, the songs next after their add, requests passed on")
     }
 
     @Test
