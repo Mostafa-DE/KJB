@@ -61,6 +61,8 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -612,8 +614,8 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
                 when (moment.action) {
                     CampAction.NEXT -> getString(Res.string.camp_moved_next, name)
                     CampAction.PREVIOUS -> getString(Res.string.camp_moved_previous, name)
-                    // A seek to the start, a Previous that started the song again too (Camp's fold).
-                    CampAction.SEEK -> if (moment.positionMs == 0L) getString(Res.string.camp_moved_top, name) else getString(Res.string.camp_moved_seek, name, clock(moment.positionMs))
+                    // A seek to the start (0:00 on the clock), a Previous that started the song again too (Camp's fold).
+                    CampAction.SEEK -> if (moment.positionMs < 1_000) getString(Res.string.camp_moved_top, name) else getString(Res.string.camp_moved_seek, name, clock(moment.positionMs))
                     null -> getString(Res.string.camp_moved_pick, name, moment.song?.title ?: return null)
                     // A Play or a Pause, which no move names.
                     else -> return null
@@ -637,9 +639,10 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
 @HiddenFromObjC
 fun campWords(note: CampNote, measurer: TextMeasurer, style: TextStyle, width: Int): String {
     val name = note.name ?: return note.words
+    // Laid out as the bubble's own text, a pick's up to its song, with the dots that may stand there for it.
     return (name.length downTo 1).asSequence()
         .map { kept -> if (kept == name.length) note.words else note.words.replaceFirst(name, clip(name, kept).orEmpty() + "…") }
-        .firstOrNull { words -> measurer.measure(words, style, constraints = Constraints(maxWidth = width)).getLineForOffset((note.title?.let { words.lastIndexOf(it) } ?: words.length) - 1) <= 1 }
+        .firstOrNull { words -> !measurer.measure(note.title?.let { words.substring(0, words.lastIndexOf(it)) + "…" } ?: words, style, TextOverflow.Ellipsis, maxLines = BUBBLE_LINES, constraints = Constraints(maxWidth = width)).hasVisualOverflow }
         ?: note.words.replaceFirst(name, "…")
 }
 
@@ -766,13 +769,19 @@ fun CampHeader(view: CampView, onClose: () -> Unit, onSettings: () -> Unit, onMe
     }
     val byes = BYE_WORDS.map { stringResource(it) }
     val noteOf by rememberUpdatedState<suspend (CampMoment) -> CampNote?> { moment -> campNote(moment, huddle.self, settings?.camp?.cleanWords == true, campSocial(view, huddle), { self -> campReactor(view, huddle, self) ?: known[self] }, byes) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(camp) {
         camp.moments.collect { moment ->
             snapshotFlow { read }.first { it }
-            // A dedication's bubble keeps its time and its Thanks: a move while it shows says nothing, then or after.
-            noteOf(moment)?.takeUnless { moment is CampMoment.Moved && note?.value?.dedication == true }?.let { note = IndexedValue(++notes, it) }
+            // A dedication, or a bubble with a button (Thanks, Say hi), keeps its time: a move while it shows says nothing, then or
+            // after. Nor does one that comes while KJB is stopped: its bubble would wait and tell it as new once KJB opens again.
+            noteOf(moment)?.takeUnless {
+                moment is CampMoment.Moved && (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) || note?.value?.let { shown -> shown.dedication || shown.reply != null } == true)
+            }?.let { note = IndexedValue(++notes, it) }
         }
     }
+    // Only a move's note names its mover.
+    LifecycleStartEffect(Unit) { onStopOrDispose { if (note?.value?.name != null) note = null } }
     CampBand(
         title = if (hosting) stringResource(Res.string.camp_yours) else stringResource(Res.string.camp_with, host),
         sync = campSync(view, huddle, missing, streams = playing in streaming.values, temporary = incoming.values.any { it.file.hash == playing && it.temporary }, getting = getting, serverNow = camp.serverNow(), ranOut = camp.ranOutAt(line, camp.serverNow() ?: now), loaded = ui != null),
@@ -1186,7 +1195,7 @@ fun CampBubble(note: CampNote, tail: Float?, onReply: (String) -> Unit, modifier
                         remember(note, width) { if (width > 0) campWords(note, measurer, style, width) else note.words },
                         style = style,
                         color = BrandLilac,
-                        maxLines = 2,
+                        maxLines = BUBBLE_LINES,
                         overflow = TextOverflow.Ellipsis,
                         onTextLayout = { width = it.layoutInput.constraints.maxWidth },
                         modifier = Modifier.weight(1f, fill = false).clearAndSetSemantics {},
@@ -2173,6 +2182,7 @@ private const val NOTE_MS = 3_400L
 private const val DEDICATION_MS = 6_500L
 private const val DEDICATION_YOURS_MS = 9_000L
 private const val BUBBLE_IN_MS = 380
+private const val BUBBLE_LINES = 2
 private const val BUBBLE_OUT_MS = 300
 private const val ADDED_MS = 4_000L
 private val BUBBLE_REACH = 26.dp

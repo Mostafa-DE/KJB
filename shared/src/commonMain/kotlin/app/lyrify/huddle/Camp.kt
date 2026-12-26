@@ -1999,8 +1999,9 @@ class Camp(
 
     /**
      * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, which its states carry for
-     * [REACT_RIDE_MS]; and another phone's move waiting to show ([heardMove]) with its timer. On purpose, the host's own
-     * queue's player, a Remove of the song playing and a car's or voice's Play now name no one.
+     * [REACT_RIDE_MS], one held for its song's file once that song starts; and another phone's move waiting to show
+     * ([heardMove]) with its timer. On purpose, the host's own queue's player, a Remove of the song playing and a car's or
+     * voice's Play now name no one.
      */
     private var lastMove: CampMove? = null
     private var showing: Pair<CampMoment.Moved, Job>? = null
@@ -3653,7 +3654,7 @@ class Camp(
                 waitingT = null
                 stop()
                 files.ended()
-                _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList(), cues = emptyList()), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
+                _view.update { it.copy(phase = CampPhase.ENDED, state = state.copy(reactions = emptyList(), cues = emptyList(), moved = null), waiting = false, invites = it.invites.filterNot { invite -> invite.campId == state.campId }) }
                 state.closing?.let { _moments.tryEmit(CampMoment.Closed(state.campId, it)) }
                 return
             }
@@ -3708,8 +3709,8 @@ class Camp(
             answered(state.k?.takeIf { k -> state.rev != null && waitingT?.let { k.t >= it } == true })
             // A host on its own queue answers none: a tap made under it chains on nothing (18.27 item 6).
             if (state.rev == null || state.k?.let { it.t >= (waitingT ?: Long.MAX_VALUE) && it.outcome != Timeline.Outcome.HELD } == true) waitingT = null
-            // Kept without its reactions and cues: they show once, and a member who comes to host never sends them on.
-            val bare = state.copy(reactions = emptyList(), cues = emptyList())
+            // Kept without its reactions, its cues and who moved: they show once, and a member who comes to host never sends them on.
+            val bare = state.copy(reactions = emptyList(), cues = emptyList(), moved = null)
             val shown = if (real != null && v.state != null) shown(bare, v.state) else bare
             // Out of the update, which may run again: it keeps when this start was first seen past its end.
             val waits = pastWake(bare, serverNow)
@@ -3773,9 +3774,10 @@ class Camp(
                 _view.update { it.copy(suggestAnswer = answer) }
             }
             arrivedCues(state.cues, own).forEach { _moments.tryEmit(momentOf(v, it, serverNow)) }
-            // Only while listening: one a join's first state carries, or one heard while out on its own music, is seen, never
-            // shown, so the state that still carries it after the join or the Rejoin says nothing either.
-            state.moved?.let { move -> if (v.phase == CampPhase.LISTENING) heardMove(state.campId, move, own) else firstSeen(move.id) }
+            // While listening, or paused just for itself, the Camp still in front of it. One a join's first state carries, or one
+            // heard while out on its own music, is seen, never shown, so the state that still carries it after the join or the
+            // Rejoin says nothing either.
+            state.moved?.let { move -> if (v.phase == CampPhase.LISTENING || v.phase == CampPhase.STEPPED_OUT && v.away == StepOut.PAUSED) heardMove(state.campId, move, own) else firstSeen(move.id) }
             arrived(state.reactions, own)
         }
         floats.forEach(_reactions::tryEmit)
@@ -3878,6 +3880,8 @@ class Camp(
             lock.withLock {
                 if (showing?.first !== moment || _view.value.campId != campId) return@launch
                 showing = null
+                // A phone that slept meanwhile tells nothing old as it wakes.
+                if (abs((serverNow() ?: return@launch) - move.at) > REACT_STALE_MS + MOVE_QUIET_MS) return@launch
             }
             _moments.tryEmit(moment)
         }
@@ -4481,7 +4485,8 @@ class Camp(
             val atOnce = command is Timeline.Command.Tapping && command.by.phone == line.host && pending == null
             val folded = line.apply(command, serverNow, startLead() - (if (atOnce) COALESCE_MS else 0), startLead(seek = true) - (if (atOnce) COALESCE_MS else 0))
             this.line = folded
-            // Who moved: a tap folded now that moved the room or waits to (held), named by its mover, the host by its own self.
+            // Who moved: a tap folded now that moved the room, named by its mover, the host by its own self. One held for its
+            // song's file is told as that song starts, never once another move took its place.
             val tap = command as? Timeline.Command.Tapping
             val took = tap
                 ?.takeIf { new -> line.taps.none { it.by == new.by } }
@@ -4495,12 +4500,21 @@ class Camp(
             }
             val picked = (command as? Timeline.Command.Pick)?.let { pick -> folded.entries.firstOrNull { it.id == pick.id }?.card }
             val campId = _view.value.campId
-            if (took != null && mover != null && campId != null && (action != null || picked != null)) {
+            val move = if (took != null && mover != null && (action != null || picked != null)) {
                 // A Previous that starts the same song again (past its first 3 s, or on the first song) changed no song: its start.
                 val restart = action == CampAction.PREVIOUS && took.target?.entryId == took.base?.entryId
-                val move = CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, if (restart) CampAction.SEEK else action, if (action == CampAction.SEEK) took.targetMs else 0, picked, asked.takeIf { command is Timeline.Command.Skip })
-                lastMove = move
-                heardMove(campId, move, line.host)
+                CampMove(HuddleCrypto.encode(ByteArray(ID_BYTES).also(random::nextBytes)), serverNow, mover, if (restart) CampAction.SEEK else action, if (action == CampAction.SEEK) took.targetMs else 0, picked, asked.takeIf { command is Timeline.Command.Skip })
+            } else {
+                val started = line.taps.firstOrNull { it.outcome == Timeline.Outcome.HELD }?.let { held -> folded.taps.firstOrNull { it.by == held.by && it.outcome == Timeline.Outcome.APPLIED } }
+                // A picked song whose file can't be read goes on to the one after it, which nobody picked.
+                lastMove?.takeIf { it.at == started?.foldedAt && (it.song == null || it.song.title == folded.entries.firstOrNull { entry -> entry.id == started?.target?.entryId }?.card?.title) }?.copy(at = serverNow)
+            }
+            // A place sought in a song still held is heard by no one.
+            if (move != null && campId != null && (folded.held == null || move.action != CampAction.SEEK)) {
+                // The song change rides on over its mover's seek right after it, as [heardMove] shows it: one send may carry both.
+                val over = move.action == CampAction.SEEK && lastMove?.let { it.self == move.self && it.action != CampAction.SEEK && serverNow - it.at < MOVE_QUIET_MS } == true
+                if (!over) lastMove = move
+                if (folded.held == null) heardMove(campId, move, line.host)
             }
             val state = _view.value.state
             val sent = state?.let { base -> folded.at(serverNow, base) }
@@ -5019,7 +5033,7 @@ class Camp(
                     gone = gone,
                     closing = closing,
                     suggestAnswer = null,
-                    moved = lastMove?.takeIf { serverNow - it.at < REACT_RIDE_MS },
+                    moved = lastMove?.takeIf { move -> serverNow - move.at < REACT_RIDE_MS && written?.taps.orEmpty().none { it.move && it.outcome != Timeline.Outcome.APPLIED && it.foldedAt == move.at } },
                 )
                 listMoments(state.campId, state.members, huddle.self)
                 lastSent = nowMs()
