@@ -530,8 +530,8 @@ internal fun campAdder(playing: Message.CampState, view: CampView, huddle: Huddl
 /**
  * A Camp moment as its bubble says it (4.5, design 5.2; [campNote]): its [words], from [face] (null for one the host lists
  * as no one, or for you while this phone does not know who it is; the bubble shows it unless its tail points at theirs),
- * for [ms]; TalkBack hears it when it should [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks). A [loud] swear line glows red, a [dedication]
- * gold.
+ * for [ms]; TalkBack hears it when it should [announce] it. Its one button sends the cue [reply] (Say hi, ❤️ Thanks).
+ * A [loud] swear line glows red, a [dedication] gold.
  */
 @HiddenFromObjC
 data class CampNote(val words: String, val face: CampFace?, val ms: Long, val announce: Boolean = false, val reply: String? = null, val loud: Boolean = false, val dedication: Boolean = false)
@@ -541,10 +541,11 @@ data class CampNote(val words: String, val face: CampFace?, val ms: Long, val an
  * their self ([faceOf]); your own moments are You's, those made before this phone knew who it is too, which name no one.
  * Any other that names no one is from a member the host lists so: a phrase says its words with no face, the rest nothing.
  * A join offers Say hi in a Camp with its [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and
- * shows [DEDICATION_YOURS_MS], another [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
- * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
- * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
- * phone never knew. A goodbye's line is its words in [byes] ([BYE_WORDS] as read).
+ * shows [DEDICATION_YOURS_MS], another [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications
+ * and the new host, never phrases, celebrations, drinks or lost connections. A phrase is in the reader's words
+ * ([cueWords], [clean]). None for the closing line ([CampRainHost]), this phone's own new mic (the Camp says so,
+ * [CampHost]), a code no phone knows, or someone this phone never knew. A goodbye's line is its words in [byes]
+ * ([BYE_WORDS] as read).
  */
 @HiddenFromObjC
 suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: Boolean, faceOf: (String) -> CampFace?, byes: List<String>): CampNote? {
