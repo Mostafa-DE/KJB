@@ -937,6 +937,23 @@ class HuddleGraphIosTest {
     }
 
     @Test
+    fun `a friend's song deleted in Files since is on no card once the library is read again`() = runBlocking {
+        befriend()
+        val library = library()
+        val made = launch(started = true, http = friendsSong(audio(300_000)), library = library)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        val lantern = CardSong("Paper Lantern", "Rook", null, 200_000)
+        assertTrue(mainUntil(20.seconds) { made.matcher.value?.match(lantern) is Match.Found }, "${made.files.incoming.value}, ${made.matcher.value?.match(lantern)}")
+        assertTrue(mainUntil { made.files.cards.value[FILE]?.stage == FileStage.SAVED }, "${made.files.cards.value}")
+
+        FileSystem.SYSTEM.delete(folder / "Documents" / "Rook - Paper Lantern.mp3")
+        library.repository.refresh()
+        assertTrue(mainUntil(20.seconds) { made.matcher.value?.match(lantern) == Match.Missing }, "${made.matcher.value?.match(lantern)}")
+        assertTrue(mainUntil { made.files.cards.value.isEmpty() }, "${made.files.cards.value}")
+    }
+
+    @Test
     fun `a friend's song is found by the file saved for it and another by a Yes`() = runBlocking {
         befriend()
         val library = library()
