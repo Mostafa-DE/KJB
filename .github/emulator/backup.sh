@@ -89,7 +89,7 @@ pick_backup() {
 # restore <old|new> <made>: that version, set up and empty, restores <made>.zip; what it then holds goes to read-<made>-in-<version>.
 restore() {
   local name="$2-in-$1"
-  step "$2 restored by the $1 version"
+  if [ "$1" = old ]; then step "$2 restored by $was"; else step "$2 restored by the new version"; fi
   phone uninstall $app
   fresh "$T/$1.apk" "$T/empty"
   phone push "$T/$2.zip" "$card/Download/KJB check.zip"
@@ -116,9 +116,10 @@ songs
 step "filled by 4.6.0's stores, and a phone set up and nothing more"
 store_test old Fill460Test PHONE_DIR="$T/filled"
 store_test old Fill460Test EMPTY=1 PHONE_DIR="$T/empty"
+step "$was, filled"
 fresh "$T/old.apk" "$T/filled"
 back_up made-old
-step "the new KJB over it"
+step "the new KJB over $was"
 phone install -r "$T/new.apk"
 reach
 back_up made-new
@@ -141,10 +142,10 @@ for name in made-old-in-new made-new-in-old made-new-in-new; do
   cmp "$T/$measure.txt" "$T/$name.txt" || red+=("$name says something else")
   python3 "$here/compare.py" restored "$T/read-$measure" "$T/read-$name" || red+=("$name")
 done
-step "not judged: what a restore by 4.6.0 leaves behind or reads anew"
+step "not judged: what a restore by $was leaves behind or reads anew"
 read_by old made-old read-made-old
 python3 "$here/compare.py" restored "$T/read-made-old" "$T/read-$measure" || true
 
-now_at="the comparisons"
+now_at="the comparisons with $was"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"
-echo "CHECK 3 GREEN on Android $(one getprop ro.build.version.release)"
+echo "CHECK 3 GREEN on Android $(one getprop ro.build.version.release), against $was"
