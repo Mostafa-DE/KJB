@@ -13,7 +13,12 @@ import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -25,6 +30,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performFirstLinkClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.printToString
 import androidx.compose.ui.test.v2.runComposeUiTest
 import androidx.compose.ui.text.LinkAnnotation
@@ -39,15 +45,23 @@ import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
 import app.lyrify.books.bookSource
+import app.lyrify.huddle.CampJoin
 import app.lyrify.huddle.CampLog
+import app.lyrify.huddle.CampMember
+import app.lyrify.huddle.CampMemberState
+import app.lyrify.huddle.CampPhase
 import app.lyrify.huddle.CampRecap
+import app.lyrify.huddle.CampSignalType
+import app.lyrify.huddle.CampSong
 import app.lyrify.huddle.CampView
 import app.lyrify.huddle.Card
 import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FriendPlay
+import app.lyrify.huddle.HttpPort
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.Message
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.RecapSong
 import app.lyrify.library.Deleted
@@ -75,6 +89,7 @@ import app.lyrify.sinceBootNanos
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
 import okio.FileSystem
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -105,8 +120,8 @@ class PlayerShellIosTest {
     private val lantern = song("Music/Paper Lantern.mp3", "Paper Lantern", "Kit Calloway", "Harbour Glass", 200_000)
     private val bell = song("Music/Bell Buoy.mp3", "Bell Buoy", "Rook Tern", "Low Water", 180_000)
     private val orchard = song("Stories/Quiet Orchard.m4b", "Quiet Orchard", "Auk Tern", null, 18_000_000)
-    private val music = listOf(tide, lantern, bell)
-    private val songs = Library.of(music + orchard, Settings())
+    private var music = listOf(tide, lantern, bell)
+    private var songs = Library.of(music + orchard, Settings())
     private val library = MutableStateFlow<LibraryState>(LibraryState.Ready(songs))
 
     /** Placed, and not off the side: Library's pager also places the tabs beside the one shown. */
@@ -148,8 +163,8 @@ class PlayerShellIosTest {
     private var features by mutableStateOf<(UiFeatures) -> UiFeatures>({ it })
     private var made: OfflineGraph? = null
 
-    private fun graph(huddle: HuddleState? = null, lists: List<Playlist> = emptyList()): UiGraph {
-        val offline = OfflineGraph(state = huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
+    private fun graph(huddle: HuddleState? = null, lists: List<Playlist> = emptyList(), http: HttpPort = Offline): UiGraph {
+        val offline = OfflineGraph(http, huddle, cardMatcher = MutableStateFlow(CardMatcher(music))).also { made = it }
         return object : UiGraph by offline {
             override val features get() = this@PlayerShellIosTest.features(offline.features)
             override val library = this@PlayerShellIosTest.library
@@ -197,7 +212,9 @@ class PlayerShellIosTest {
         onNode(matching).performClick()
     }
 
-    private fun ComposeUiTest.words(): Set<String> = onAllNodes(onScreen).fetchSemanticsNodes().flatMapTo(HashSet()) { node ->
+    private fun ComposeUiTest.words(): Set<String> = said().toSet()
+
+    private fun ComposeUiTest.said(): List<String> = onAllNodes(onScreen).fetchSemanticsNodes().flatMap { node ->
         node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() + node.config.getOrNull(SemanticsProperties.Text).orEmpty().map { it.text }
     }
 
@@ -853,35 +870,183 @@ class PlayerShellIosTest {
         assertEquals(listOf(tide), deleted)
     }
 
-    @Test
-    fun thePlayerItsMenuAndItsQueueOfferNoCampWhileTheIphoneHasNone() = runComposeUiTest {
-        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
-        runOnUiThread {
-            player.play(music.map { it.ref }, 0, SongsTabSource)
-            nav().show(FullScreen.Player)
-        }
+    /** The shell with Wren's Camp there to join and Auk's own music playing. */
+    private fun ComposeUiTest.showWrensCamp(played: Boolean = true) {
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren), self = "s-auk"), http = campServer()))
+        if (played) runOnUiThread { player.play(music.map { it.ref }, 0, SongsTabSource) }
+        val now = Clock.System.now().toEpochMilliseconds()
+        runBlocking { checkNotNull(made).camp.received(IosShellTest.wren, Message.CampSignal("m1", now, IosShellTest.CAMP, CampSignalType.INVITE, song = IosShellTest.tide, startedAt = now, join = CampJoin.FREE)) }
+        waitFor(hasText("Wren's Camp") and onScreen)
+    }
+
+    /** The player's queue, then its menu, say nothing of a Camp beside what the player itself says. */
+    private fun ComposeUiTest.assertNoCampInQueueAndMenu() {
+        val offered = said().filter { "Camp" in it }
+        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
         fun noCamp(where: String) {
             settle()
-            assertEquals(emptyList(), words().filter { "Camp" in it }, where)
+            assertEquals(emptyMap(), said().filter { "Camp" in it }.groupingBy { it }.eachCount().filter { (word, times) -> times > offered.count { it == word } }, where)
         }
-        waitFor(hasContentDescription("Close the player") and onScreen)
-        noCamp("the player")
-        // The same player with the Camp on, so the words looked for are the player's.
-        runOnUiThread { features = { it.copy(camp = true) } }
-        waitFor(hasContentDescription("Start a Camp") and inPlayer)
-        runOnUiThread { features = { it } }
-        noCamp("the player again")
         val before = words()
         onNode(hasContentDescription("Queue") and inPlayer).performClick()
-        waitFor(hasText("All queues") and onScreen)
+        waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isNotEmpty() }
         noCamp("the queue")
+        onNode(hasText("All queues") and onScreen).assertExists()
         // Shut as VoiceOver does it.
-        val queue = SemanticsMatcher.expectValue(SemanticsProperties.PaneTitle, "Queue")
         onNode(queue).performSemanticsAction(SemanticsActions.Dismiss)
         waitUntil(timeoutMillis = 5_000) { onAllNodes(queue).fetchSemanticsNodes().isEmpty() }
         tap(hasContentDescription("More options") and inPlayer)
         settle()
         assertFalse(before.containsAll(words()), "the menu showed nothing")
         noCamp("the menu")
+    }
+
+    @Test
+    fun joiningAFriendsCampFromLibraryOpensThePlayerUnderTheCampsHeader() = runComposeUiTest {
+        showWrensCamp()
+        onNode(hasContentDescription("Close the player") and onScreen).assertDoesNotExist()
+        tap(hasText("Join") and hasClickAction() and onScreen)
+        waitFor(hasText("Camp with Wren") and inPlayer)
+        assertEquals(CampPhase.JOINING, checkNotNull(made).camp.view.value.phase)
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
+    }
+
+    @Test
+    fun inAFriendsCampThePlayersQueueIsTheCampsWithWhoControlsIt() = runComposeUiTest {
+        showWrensCamp()
+        val camp = checkNotNull(made).camp
+        val now = Clock.System.now().toEpochMilliseconds()
+        val state = Message.CampState(
+            "m2", now, IosShellTest.CAMP, seq = 1, serverMs = now, positionMs = 0, playing = true, song = IosShellTest.tide, hash = "h-tide", autoSend = false,
+            next = listOf(CampSong(IosShellTest.tide.copy(title = "Made-up Reef"), "h-reef", "s-wren")), members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk")),
+        )
+        runBlocking {
+            assertTrue(camp.join(IosShellTest.CAMP))
+            camp.received(IosShellTest.wren, state)
+        }
+        runOnUiThread { nav().show(FullScreen.Player) }
+        waitFor(hasText("Camp with Wren") and inPlayer)
+        waitUntil("Wren's songs are here", 10_000) { camp.view.value.state != null }
+        tap(hasContentDescription("Queue") and inPlayer)
+        waitFor(hasText("Camp queue") and onScreen)
+        waitFor((hasText("Made-up Reef", substring = true) or hasContentDescription("Made-up Reef", substring = true)) and onScreen)
+        waitFor(hasText("Shared by everyone in the Camp. Wren controls it.") and onScreen)
+    }
+
+    @Test
+    fun outOfACampThePlayerOffersOneAndItsQueueAndMenuSayNothingOfIt() = runComposeUiTest {
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        waitFor(hasContentDescription("Start a Camp") and inPlayer)
+        settle()
+        assertNoCampInQueueAndMenu()
+    }
+
+    @Test
+    fun neitherThePlayerNorItsQueueNorItsMenuOffersACampWithoutTheFeature() = runComposeUiTest {
+        // Changed on purpose (slice 6): the iPhone has the Camp, so it is off for this test alone.
+        features = { it.copy(camp = false) }
+        show(graph(HuddleState(name = "Auk", friends = listOf(IosShellTest.wren))))
+        runOnUiThread {
+            player.play(music.map { it.ref }, 0, SongsTabSource)
+            nav().show(FullScreen.Player)
+        }
+        waitFor(hasContentDescription("Close the player") and onScreen)
+        settle()
+        assertEquals(emptyList(), words().filter { "Camp" in it }, "the player")
+        assertNoCampInQueueAndMenu()
+    }
+
+    /** A phone with no song on it, before anything is shown. */
+    private fun noMusic() {
+        music = emptyList()
+        songs = Library.of(emptyList(), Settings())
+        library.value = LibraryState.Ready(songs)
+    }
+
+    /**
+     * Wren's Camp joined from Library on a phone that has never played, up to where it listens; its song is not here, and
+     * nothing of this phone's plays for it. Wren sends songs or not ([sends]).
+     */
+    private fun ComposeUiTest.joinedWithNothingPlayed(sends: Boolean) {
+        showWrensCamp(played = false)
+        tap(hasText("Join") and hasClickAction() and onScreen)
+        val camp = checkNotNull(made).camp
+        waitFor(hasText("Camp with Wren") and inPlayer) { "as KJB joins: ${camp.view.value.phase}, ${nav().state.views}" }
+        assertEquals(CampPhase.JOINING, camp.view.value.phase)
+        settle()
+        assertEquals(listOf<FullScreen>(FullScreen.Player), nav().state.views)
+        // Nobody let this phone in yet: nothing to skip, and no song is promised.
+        for (button in listOf("Previous", "Next", "Favourite this song", "More options")) onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled()
+        onAllNodes(hasContentDescription("Available once downloaded")).assertCountEquals(0)
+        val now = Clock.System.now().toEpochMilliseconds()
+        runBlocking {
+            camp.received(
+                IosShellTest.wren,
+                Message.CampState(
+                    "m2", now, IosShellTest.CAMP, seq = 1, serverMs = now, positionMs = 0, playing = true, song = IosShellTest.tide, hash = "h-tide", autoSend = sends,
+                    members = listOf(CampMember("Auk", CampMemberState.LISTENING, self = "s-auk")),
+                ),
+            )
+        }
+        waitUntil("Wren's state is heard", 10_000) { camp.view.value.phase == CampPhase.LISTENING }
+        // As the player's own turn says it (SlotFollow): this test's plays nothing by itself.
+        runOnUiThread { camp.filling(true) }
+    }
+
+    @Test
+    fun joinOnAPhoneThatHasNeverPlayedKeepsThePlayerOpenWithWhatComesAndLeave() = runComposeUiTest {
+        noMusic()
+        joinedWithNothingPlayed(sends = true)
+        waitFor(hasText("Getting ${IosShellTest.tide.title} from Wren") and inPlayer)
+        // Previous and Next go to the Camp.
+        for (button in listOf("Previous", "Next")) onNode(hasContentDescription(button) and inPlayer).assertIsEnabled()
+        // Greyed, a tap on each does nothing; a seek button offers VoiceOver none either.
+        val seeks = listOf("Back 30 seconds", "Forward 10 seconds")
+        val asked = player.asked.toList()
+        for (button in seeks + "Play") onNode(hasContentDescription(button) and inPlayer).assertIsNotEnabled().performTouchInput { click() }
+        settle()
+        assertEquals(asked, player.asked.toList())
+        // A seek goes to the Camp here, which would say that Wren controls.
+        assertEquals(emptyList(), words().filter { "controls this Camp" in it })
+        for (button in seeks) onNode(hasContentDescription(button) and inPlayer).assert(SemanticsMatcher.keyNotDefined(SemanticsActions.OnClick))
+        // Wren controls: Previous says so, and Next offers the ask alone, with no song to play on one's own.
+        tap(hasContentDescription("Previous") and inPlayer)
+        waitFor(hasText("Wren controls this Camp. Next lets you ask to skip."))
+        tap(hasContentDescription("Next") and inPlayer)
+        waitFor(hasText("Ask to skip") and onScreen)
+        assertEquals(emptyList(), words().filter { "on my own" in it || "on your own" in it })
+        tap(hasText("Cancel") and hasClickAction() and onScreen)
+        waitUntil("Next's sheet goes", 10_000) { onAllNodes(hasText("Ask to skip")).fetchSemanticsNodes().isEmpty() }
+        assertEquals(asked, player.asked.toList())
+        // The heart and More name no song's action: there is none.
+        val waits = onAllNodes(hasContentDescription("Available once downloaded") and inPlayer)
+        waits.assertCountEquals(2)
+        for (at in 0..1) waits[at].assertIsNotEnabled()
+        tap(hasContentDescription("Leave") and inPlayer)
+        // The Leave sheet's own.
+        tap(hasText("Leave") and hasClickAction() and onScreen)
+        waitFor(hasText("You left the Camp"))
+        waitUntil("the player closes once the Camp is left", 10_000) { onAllNodes(inPlayer).fetchSemanticsNodes().isEmpty() }
+        assertEquals(emptyList(), nav().state.views)
+        assertEquals(CampPhase.LEFT, checkNotNull(made).camp.view.value.phase)
+    }
+
+    @Test
+    fun joinWithAnEmptyLibraryAndAHostThatSendsNoSongsSaysSo() = runComposeUiTest {
+        noMusic()
+        joinedWithNothingPlayed(sends = false)
+        waitFor(hasText("Wren isn't sending songs") and inPlayer)
+        waitFor(hasText("Waiting for Wren") and inPlayer)
+        settle()
+        assertEquals(emptyList(), words().filter { "Playing your music" in it })
+        // The heart and More promise no download.
+        val greyed = onAllNodes(hasContentDescription("Wren isn't sending songs") and inPlayer)
+        greyed.assertCountEquals(2)
+        for (at in 0..1) greyed[at].assertIsNotEnabled()
+        onNode(hasContentDescription("Leave") and inPlayer).assertExists()
     }
 }

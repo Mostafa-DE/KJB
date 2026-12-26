@@ -72,6 +72,8 @@ import app.lyrify.huddle.campSocial
 import app.lyrify.books.BookNow
 import app.lyrify.books.bookNow
 import app.lyrify.books.knownBookPart
+import app.lyrify.huddle.CampView
+import app.lyrify.huddle.StepOut
 import app.lyrify.library.SongRef
 import app.lyrify.library.albumKey
 import app.lyrify.player.PlayerUi
@@ -162,8 +164,9 @@ private class OwnPlayer(override val now: OwnNow?, private val connection: Playe
 // The player
 
 /**
- * The player, over everything; it closes itself when nothing is loaded, once the queues are read. The shell's [settings],
- * already read: its first frame is the player, never a blank page while they are read again (u2fix).
+ * The player, over everything; it closes itself when nothing is loaded, once the queues are read, but in a Camp stays,
+ * with its people, what it waits for and Leave. The shell's [settings], already read: its first frame is the player, never
+ * a blank page while they are read again (u2fix).
  */
 @Composable
 @HiddenFromObjC
@@ -173,23 +176,60 @@ fun PlayerView(settings: Settings) {
     val connection = remember(graph) { graph.player }
     val store = rememberSettingsStore()
     val ui = connection.ui.collectAsStateWithLifecycle().value
-    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads.
-    LaunchedEffect(connection) {
-        connection.awaitNothingLoaded()
-        nav.close(FullScreen.Player)
+    val camp = rememberCamp()
+    // On a cold start the queues are read after the player opens: it waits for them, and closes only if nothing loads;
+    // never while a Camp plays here, which may have begun during that wait. Each time it is opened: opened again while it
+    // still slides away, it is this same player.
+    LaunchedEffect(connection, camp) {
+        while (true) {
+            snapshotFlow { FullScreen.Player in nav.state.views }.first { it }
+            camp.view.first { !campPlayer(it) }
+            connection.awaitNothingLoaded()
+            if (!campPlayer(camp.view.value)) nav.close(FullScreen.Player)
+        }
     }
     // Opened over a field with the keyboard up (Search, as a Camp's join or a tap that plays opens it): the field lets
     // go, so the keyboard goes down and never covers the controls or the queue's handle (u2fix).
     val focus = LocalFocusManager.current
     val headed = LocalLayerHeaded.current
     LaunchedEffect(headed) { if (headed) focus.clearFocus(force = true) }
+    val close = { nav.close(FullScreen.Player) }
+    // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
+    // where the Camp says ([rememberCampSteer]).
+    val campView = rememberCampView()
+    val inCamp = campPlayer(campView)
+    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
+    // Here, so a sheet stays open as the Camp's first song loads under it.
+    CampSheetsHost(campSheet) { campSheet = it }
+    val scope = rememberCoroutineScope()
+    // The last Camp here, still shown while the player slides away from it.
+    val lastCamp = remember { Kept<CampView?>(null) }
+    if (inCamp) lastCamp.value = campView else if (ui != null) lastCamp.value = null
     if (ui == null) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        val shown = lastCamp.value
+        if (shown != null) {
+            PlayerFrame(onClose = close) {
+                Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                    CampHeader(shown, onClose = close, onSettings = { campSheet = CampSheet.Settings }, onMembers = { campSheet = CampSheet.Members })
+                    CampBars()
+                    Spacer(Modifier.weight(1f))
+                    Column(Modifier.padding(horizontal = 24.dp, vertical = 4.dp)) {
+                        // While joining there is no song to skip, and nobody hears an ask.
+                        MainRow(
+                            ui = null, settings, connection, steer = rememberCampSteer(shown, ui = null) { campSheet = CampSheet.Next }.takeIf { shown.phase != CampPhase.JOINING },
+                            onRejoin = if (shown.away == StepOut.PAUSED) ({ scope.launch { camp.rejoin() } }) else null,
+                        )
+                        CampRow(shown, ui = null, onQueue = { campSheet = CampSheet.Queue }, onLibrary = { nav.select(DockTab.LIBRARY) }, onMore = {}, onEnd = { campSheet = if (shown.phase == CampPhase.HOSTING) CampSheet.End else CampSheet.Leave })
+                    }
+                }
+                ToastSlot(Modifier.statusBarsPadding().padding(top = PLAYER_BAR + 6.dp).padding(horizontal = 12.dp), float = ToastFloat.DOWN)
+            }
+        } else {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background))
+        }
         return
     }
-    val scope = rememberCoroutineScope()
     val toasts = LocalToasts.current
-    val close = { nav.close(FullScreen.Player) }
     var lyricsRoute by remember { mutableStateOf<PlayerRoute?>(null) }
     // The side songs show, turned at once by a tap: the settings keep it in the background, never holding the turn up on
     // the disk. While a turn's write runs they are not followed, so the older side of a quick turn and back never shows
@@ -215,11 +255,6 @@ fun PlayerView(settings: Settings) {
     }
     val queue = remember(scope) { QueueDrag(scope) }
     val reduced = LocalReducedMotion.current
-    // A Camp (CampScreen.kt): the Campfire header and the Camp's row while it plays here; Next, Previous and seeks go
-    // where the Camp says ([rememberCampSteer]).
-    val campView = rememberCampView()
-    val inCamp = campPlayer(campView)
-    var campSheet by rememberSaveable(stateSaver = CampSheetSaver) { mutableStateOf<CampSheet?>(null) }
     // The Camp row's More: the player's "⋯" on this phone's own copy of what plays (fx5).
     var campMore by remember { mutableStateOf<SongRef?>(null) }
     // The Camp's reaction picker, open or not: its button ends the title row, the picker hangs from it (CampScreen.kt).
@@ -368,7 +403,6 @@ fun PlayerView(settings: Settings) {
     if (chapterSheet) ChapterSheet(ui) { chapterSheet = false }
     lyricsRoute?.let { PlayerLyricsSheet(it, ui) { lyricsRoute = null } }
     PlayerExtrasHost(extras, ui)
-    CampSheetsHost(campSheet) { campSheet = it }
     campMore?.let { own ->
         val mine = ui.copy(item = ui.item.copy(song = own), song = ui.library?.resolver?.find(own) ?: ui.song)
         PlayerMenuSheet(mine, shownTitle(ui, settings.library), lyricsShare, tone = false, cut = false, onDismiss = { campMore = null }, onRoute = { extras.route(it, mine, settings.library, lyricsShare) }, camp = true)

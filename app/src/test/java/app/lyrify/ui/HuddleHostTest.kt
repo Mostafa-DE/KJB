@@ -1439,7 +1439,7 @@ class HuddleHostTest {
         }
         // Android as it is.
         saysAllBut("_wake_iphone")
-        // The iPhone in release 1: its Camps, songs, song files and Settings on.
+        // The iPhone as it is: its Camps, songs, song files and Settings on.
         change = { it.copy(camp = true, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
         saysAllBut("_wake")
         // No Settings, so no word of a choice there.
@@ -1449,7 +1449,7 @@ class HuddleHostTest {
         saysAllBut("_wake_iphone", "_songs")
         change = { it.copy(camp = true, wakesItself = true, sendSongs = true, songFiles = false, tools = true) }
         saysAllBut("_wake_iphone", "_files", "_copy")
-        // An iPhone as it is.
+        // Without the Camp.
         change = { it.copy(camp = false, wakesItself = false, sendSongs = true, songFiles = true, tools = true) }
         saysAllBut("_wake", "_camp", "_camp_songs", "_camp_open", "_camp_files", "_camp_requests")
     }
