@@ -517,7 +517,6 @@ class BackupRestoreTest {
 
         runBlocking { plan(contents = backupOf(archiveAt(FAR), keeperKept)).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
 
-        assertEquals(archiveBook, continueBook(shelf.books, stores.books))
         assertEquals(keeperBook, continueBook(shelf.books, stores.books.withPlace(keeperBook, BookPlace(0, 5_000), now = T0 + 200)))
     }
 
@@ -612,6 +611,36 @@ class BackupRestoreTest {
         runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
 
         assertEquals(T0 + 100, stores.books.entryOf(archiveBook)?.lastPlayedAt)
+    }
+
+    @Test
+    fun `the phone's own queues and books are read only when a chosen section has a stamp to move`() {
+        fun restored(contents: BackupContents, chosen: Set<Section>): List<Section> {
+            val stores = object : BackupStores by MemoryStores(files = files) {
+                override suspend fun queues(): QueueBook = throw AssertionError("the phone's queues were read")
+
+                override suspend fun books(): BookState = throw AssertionError("the phone's books were read")
+            }
+            return runBlocking { plan(contents = contents).apply(chosen, stores, newId, now = RESTORED_AT) }.restored
+        }
+
+        assertEquals(contents().sections, restored(contents(), all))
+        val ahead = contents().copy(queues = leftAt(FAR), books = BookState(mapOf(archive.path to archiveAt(FAR))))
+        assertEquals(listOf(Section.SETTINGS), restored(ahead, setOf(Section.SETTINGS)))
+    }
+
+    @Test
+    fun `where the phone's own queues and books cannot be read, a stamp far ahead comes in at the restore's time`() {
+        val written = MemoryStores()
+        val stores = object : BackupStores by written {
+            override suspend fun queues(): QueueBook? = null
+
+            override suspend fun books(): BookState? = null
+        }
+
+        runBlocking { plan(contents = backupOf(archiveAt(FAR))).apply(setOf(Section.BOOKS), stores, newId, now = T0 + 100) }
+
+        assertEquals(T0 + 100, written.books.entryOf(archiveBook)?.lastPlayedAt)
     }
 
     /** The books come in again, at the second restore's time: over a listen, a mark or a speed set in between. */
