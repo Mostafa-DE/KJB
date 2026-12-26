@@ -748,6 +748,32 @@ class SongChangesTest {
     }
 
     @Test
+    fun `KJB started paused with the whole phone queued hands the phone little in its first half minute`() = firstHalfMinute(play = false)
+
+    @Test
+    fun `KJB started and played with the whole phone queued hands the phone little in its first half minute`() = firstHalfMinute(play = true)
+
+    /** From the service's start at the 701st of 7,500 songs, ten songs beside it retagged a second apart: what reaches the phone. */
+    private fun firstHalfMinute(play: Boolean) {
+        queued()
+        playAt(700)
+        service.destroy()
+        readLibrary()
+        Sent.clear()
+        val end = SystemClock.elapsedRealtime() + 30_000
+        service = started()
+        waitFor("the queue") { player.mediaItemCount >= 200 }
+        if (play) tap { onPlay() }
+        (702L..711L).forEach { retag(it, "Tide Bell $it") }
+        pass(end - SystemClock.elapsedRealtime())
+
+        assertEquals("playing", play, player.isPlaying)
+        assertEquals("the song", "Paper Lantern 701", marked())
+        val sent = "${Sent.notifications} notifications, ${Sent.queues} queues, the longest of ${Sent.longest} songs, ${Sent.queueBytes} bytes, ${Sent.states} states"
+        assertTrue(sent, Sent.notifications in 1..8 && Sent.queues in 1..3 && Sent.longest <= 200 && Sent.queueBytes < 400_000 && Sent.states in 1..30)
+    }
+
+    @Test
     fun `a song added to a short queue goes to the phone once`() = added(40, queues = 1)
 
     @Test
@@ -1276,8 +1302,9 @@ class SongChangesTest {
         /** Of those, the ones without the song's cover. */
         var coverless = 0
 
-        /** What the phone's own controllers may do now, among the rest. */
+        /** What the phone's own controllers may do now, among the rest, and how often it was handed over. */
         var state: PlaybackState? = null
+        var states = 0
 
         /** Where the phone hands on a tap outside KJB. */
         var phone: MediaSession.Callback? = null
@@ -1292,6 +1319,7 @@ class SongChangesTest {
             notifications = 0
             titles.clear()
             coverless = 0
+            states = 0
         }
     }
 
@@ -1321,6 +1349,7 @@ class SongChangesTest {
         @Implementation
         fun setPlaybackState(state: PlaybackState?) {
             Sent.state = state
+            Sent.states++
         }
 
         @Implementation
