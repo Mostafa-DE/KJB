@@ -6,6 +6,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.Chapter
+import app.lyrify.books.ReadChapters
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
 import app.lyrify.library.Library
@@ -84,7 +85,7 @@ class SlotPartsTest {
             books,
             { path, _ ->
                 chaptersOf += path
-                listOf(Chapter(0, 60_000, "One"), Chapter(60_000, 600_000, "Two"))
+                ReadChapters(listOf(Chapter(0, 60_000, "One"), Chapter(60_000, 600_000, "Two")))
             },
             test.backgroundScope,
         )

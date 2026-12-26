@@ -283,7 +283,7 @@ class BookStateTest {
         assertEquals(0, dropped)
         assertEquals(text, BooksJson.encode(state))
 
-        val file = song("Audiobooks/The Salt Archive.m4b", title = "The Salt Archive", artist = "Ada Quill", durationMs = 36_000_000, sizeBytes = 300_000_000).copy(modifiedAt = 1_800_000_000_000)
+        val file = song("Audiobooks/The Salt Archive.m4b", title = "The Salt Archive", artist = "Ada Quill", durationMs = 36_000_000).copy(sizeBytes = 300_000_000, modifiedAt = 1_800_000_000_000)
         val archive = booksOf(listOf(file), BookMarks()).single()
         val kept = state.entryOf(archive)!!
         assertNotEquals("read once again", chaptersStamp(file), kept.chaptersStamp)

@@ -37,6 +37,11 @@ class Media3ChapterReaderTest {
     }
 
     @Test
+    fun `a chapter Media3 reads past a short MediaStore length is kept within the length it reads`() = runTest {
+        assertEquals(listOf(0L, 4_000L, 8_000L), read(File("src/androidTest/assets/books/lantern-chpl-only.m4b"), 6_000)?.map { it.startMs })
+    }
+
+    @Test
     fun `a chapter past a short mvhd is kept within MediaStore's length`() = runTest {
         assertEquals(listOf(0L, 4_000L, 8_000L), read(lasting(1), 12_000)?.map { it.startMs })
     }
