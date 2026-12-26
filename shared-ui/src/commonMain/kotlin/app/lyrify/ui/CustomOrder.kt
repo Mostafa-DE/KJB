@@ -48,6 +48,8 @@ import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -391,12 +393,14 @@ fun rowMoves(place: Int, size: Int): List<RowMove> = listOfNotNull(
  * How far a list scrolls this frame while a held row is near its edges: back while the row's [top] is within [edge] px
  * of the list's [start], on while its [bottom] is within [edge] of its [end] (in both, a short list's, toward the one it
  * is deeper in), faster the deeper, up to [most] px once the row's middle is at that end (where the finger's [travel]
- * ends) and past it. Zero anywhere else.
+ * ends) and past it. Zero anywhere else, and a short list keeps such a place: an edge takes a third of it at most, and
+ * leaves the row's own height between the two.
  */
 fun edgeScroll(top: Float, bottom: Float, start: Float, end: Float, edge: Float, most: Float): Float {
-    val deep = edge + (bottom - top) / 2
-    val up = start + edge - top
-    val down = bottom - (end - edge)
+    val near = minOf(edge, (end - start) / 3, (end - start - (bottom - top)) / 2).coerceAtLeast(0f)
+    val deep = near + (bottom - top) / 2
+    val up = start + near - top
+    val down = bottom - (end - near)
     val depth = when {
         up > 0f && up >= down -> -(up / deep).coerceAtMost(1f)
         down > 0f -> (down / deep).coerceAtMost(1f)
@@ -605,10 +609,11 @@ class SongReorder(
 }
 
 /**
- * A page's [SongReorder] for its list [state] of [entries]: a tick per place passed and, while a row is held, the list
- * scrolling near its edges ([edgeStep]) with the row staying under the finger. A new order shows at once: [places] gives
- * each row's place among the entries, read when the row is let go, before anything can change them; then [store] stores
- * the songs shown in their new order, in turn, and gives what to say when it could not.
+ * A page's [SongReorder] for its list [state] of [entries]: a tick for each place the finger passes ([SongReorder.ride]
+ * has the list's own) and, while a row is held, the list scrolling near its edges ([edgeStep]) with the row staying
+ * under the finger. A new order shows at once: [places] gives each row's place among the entries, read when the row is
+ * let go, before anything can change them; then [store] stores the songs shown in their new order, in turn, and gives
+ * what to say when it could not.
  */
 @Composable
 fun rememberSongReorder(state: LazyListState, entries: OrderedEntries, places: () -> List<Int>, store: suspend (order: List<SongRef>) -> Outcome?): SongReorder {
@@ -704,12 +709,13 @@ internal class FingerTravel {
 }
 
 /**
- * Where a held row's middle may go: the room the list shows its rows in, from under the header keyed [pinned] while shown
- * (else its content's start) to the end of the viewport less its padding. Half a gap and a pixel inside it: the row's
- * place, at most half a row and the gap after it from the row, then stays among the rows the list lays out.
+ * Where a held row's middle may go: the room the list shows its rows in, from under the header keyed [pinned] once that is
+ * pinned (else its content's start) to the end of the viewport less its padding. With the page at its top the header is
+ * still further down, and the row lifted there has to get up to where it will be. Half a gap and a pixel inside it: the
+ * row's place, at most half a row and the gap after it from the row, then stays among the rows the list lays out.
  */
 internal fun LazyListLayoutInfo.room(pinned: Any?): ClosedFloatingPointRange<Float> {
-    val top = (pinned?.let { header -> visibleItemsInfo.firstOrNull { it.key == header } }?.let { it.offset + it.size } ?: 0).toFloat()
+    val top = (pinned?.let { header -> visibleItemsInfo.firstOrNull { it.key == header } }?.size ?: 0).toFloat()
     val inset = mainAxisItemSpacing / 2f + 1f
     return top + inset..maxOf(top + inset, viewportEndOffset - afterContentPadding - inset)
 }
@@ -720,8 +726,8 @@ internal fun LazyListLayoutInfo.room(pinned: Any?): ClosedFloatingPointRange<Flo
  * edge only once the [finger] has headed that way by a touch slop: a row lifted in an edge, held still or taken the
  * other way, scrolls nothing. Each time it starts it ramps up ([edgeRamp]). The row stays under the finger: what the
  * list scrolls is its [ride] too, a place being its row and the gap to the next, at the frame's time. The list stops as
- * the row is let go, at either end, or once the row is out of the edges. Every reorderable list's: a custom order's
- * ([rememberSongReorder]) and a queue's ([Reorder]).
+ * the row is let go, at either end, or once the row is out of the edges or, scrolled off by another finger, of sight.
+ * Every reorderable list's: a custom order's ([rememberSongReorder]) and a queue's ([Reorder]).
  */
 @Composable
 internal fun EdgeScroll(state: LazyListState, finger: FingerTravel, held: () -> Any?, offset: () -> Float, pinned: Any? = null, ride: (dy: Float, row: Float, nanos: Long) -> Unit) {
@@ -739,7 +745,7 @@ internal fun EdgeScroll(state: LazyListState, finger: FingerTravel, held: () -> 
         // headed for, or at the list's end that way.
         fun step(info: LazyListLayoutInfo, row: LazyListItemInfo, most: Float): Float {
             val dy = edgeStep(info, row, shift(), edge, most, pinned)
-            return if (dy < 0f && state.canScrollBackward || dy > 0f && finger.down >= slop && state.canScrollForward) dy else 0f
+            return if (dy < 0f && finger.up >= slop && state.canScrollBackward || dy > 0f && state.canScrollForward) dy else 0f
         }
         fun row(info: LazyListLayoutInfo) = info.visibleItemsInfo.firstOrNull { it.key == key }
         while (true) {
@@ -797,6 +803,7 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
     val list by rememberUpdatedState(songs)
     val at by rememberUpdatedState(place)
     val reduced = LocalReducedMotion.current
+    val item = LocalPinnableContainer.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -805,18 +812,27 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
             .clearAndSetSemantics {}
             .pointerInput(reorder, key) {
                 // The gesture also ends when its row leaves the list (scrolled away under another row held), so it
-                // lets go only of a row it lifted.
+                // lets go only of a row it lifted. The list keeps the held one till it has landed, as a queue's.
                 var lifted = false
+                var kept: PinnableContainer.PinnedHandle? = null
                 val letGo = {
                     if (lifted) {
                         lifted = false
                         reorder.drop(list)
-                        scope.launch { reorder.settle(motion(tween(Motion.SHORT_MS, easing = Motion.Standard), reduced)) }
+                        val pin = kept
+                        scope.launch {
+                            try {
+                                reorder.settle(motion(tween(Motion.SHORT_MS, easing = Motion.Standard), reduced))
+                            } finally {
+                                pin?.release()
+                            }
+                        }
                     }
                 }
                 detectDragGestures(
                     onDragStart = {
                         lifted = true
+                        kept = item?.pin()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         reorder.start(list, at, key)
                     },

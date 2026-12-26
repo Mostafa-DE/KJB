@@ -43,14 +43,22 @@ class CustomOrderTest {
     }
 
     @Test
-    fun aHeldRowInBothEdgesOfAShortRoomScrollsTowardTheOneItIsDeeperIn() {
-        // A room 100 px tall, its edges 64 px deep: a 60 px row is in both wherever it is.
-        val nearFoot = edgeScroll(30f, 90f, 0f, 100f, 64f, 10f)
-        assertTrue(nearFoot > 0f, "$nearFoot")
-        assertEquals(-nearFoot, edgeScroll(10f, 70f, 0f, 100f, 64f, 10f))
-        // As deep in each, up.
-        val middle = edgeScroll(20f, 80f, 0f, 100f, 64f, 10f)
-        assertTrue(middle < 0f, "$middle")
+    fun aShortRoomHasAPlaceWhereAHeldRowScrollsNothing() {
+        // The Queue sheet on a phone on its side: a 60 px row midway in 145 px is in neither edge, whichever way it went.
+        fun at(top: Float, room: Float = 145f) = edgeScroll(top, top + 60f, 0f, room, 64f, 5000f)
+        assertEquals(0f, at(42.5f))
+        assertTrue(at(30f) < 0f, "${at(30f)}")
+        assertTrue(at(55f) > 0f, "${at(55f)}")
+        // With room for more, an edge is a third of it at most: 240 px keeps 80 between them, however deep they are.
+        fun wide(top: Float) = edgeScroll(top, top + 60f, 0f, 240f, 200f, 5000f)
+        assertEquals(0f, wide(81f))
+        assertEquals(0f, wide(99f))
+        assertTrue(wide(79f) < 0f, "${wide(79f)}")
+        assertTrue(wide(101f) > 0f, "${wide(101f)}")
+        // The most is still where the finger's travel ends; a room shorter than the row has no edges to speak of.
+        assertEquals(-5000f, at(-30f))
+        assertEquals(5000f, at(115f))
+        assertEquals(0f, at(0f, room = 60f))
     }
 
     @Test
@@ -154,6 +162,46 @@ class CustomOrderTest {
         assertEquals(-500f, finger.follow(-500f))
         assertEquals(500f, finger.up)
         assertEquals(0f, finger.down)
+    }
+
+    @Test
+    fun aRowLiftedWithAPageAtItsTopGetsUpToWhereItsButtonsWillBePinned() {
+        // The buttons 126 px down the page, under its head, 68 px tall: pinned, their foot is at 68.
+        val info = layout(rows = listOf(row(126, key = "buttons", size = 68), row(194)))
+        assertEquals(69f - 224f..999f - 224f, info.travel("row", pinned = "buttons"))
+    }
+
+    @Test
+    fun aHeldRowPassesEachRowByThatRowsHeightAndTakesItsPlaceWithinHalfARowOfIt() {
+        // The rows a held 60 px row passes: two as tall, a suggestion with its reason, a short one.
+        val heights = listOf(60f, 60f, 74f, 40f)
+        fun step(index: Int, offset: Float, row: Float = 60f) = reorderStep(index, 5, offset, row) { heights[it] }
+        assertEquals(2 to 44f, step(2, 44f))
+        assertEquals(3 to -29f, step(2, 45f))
+        // Back again only once as near the place it left: never to and fro where it stands.
+        assertEquals(3 to -44f, step(3, -44f))
+        assertEquals(2 to 29f, step(3, -45f))
+        // Past them all, what is left is what the rows' own heights leave.
+        assertEquals(4 to 6f, step(0, 60f + 60f + 74f + 40f + 6f))
+        assertEquals(0 to -6f, step(4, -(60f + 60f + 74f + 40f + 6f)))
+        // A row shorter than the held one: past half of it, and there it stays.
+        assertEquals(3 to 20f, step(3, 20f, row = 90f))
+        assertEquals(4 to -19f, step(3, 21f, row = 90f))
+        assertEquals(4 to -19f, step(4, -19f, row = 90f))
+    }
+
+    @Test
+    fun aHeldRowPassesACardWithTheRowAfterItAndStaysOnItsSideWhileTheCardsHeightIsNotKnown() {
+        // An 80 px card between places 2 and 3 (Autoplay's), the rows 100 px: 180 px a place there.
+        fun step(index: Int, offset: Float, card: Float?) = reorderStep(index, 5, offset, 100f) { if (it == 2) card?.plus(100f) else 100f }
+        assertEquals(2 to 130f, step(2, 130f, 80f))
+        assertEquals(3 to -49f, step(2, 131f, 80f))
+        assertEquals(4 to -20f, step(2, 260f, 80f))
+        assertEquals(3 to -130f, step(3, -130f, 80f))
+        assertEquals(2 to 49f, step(3, -131f, 80f))
+        assertEquals(1 to 40f, step(2, -60f, 80f))
+        assertEquals(2 to 300f, step(2, 300f, null))
+        assertEquals(3 to -300f, step(3, -300f, null))
     }
 
     /** A 1000 px list's layout as Compose gives it, with [before] and [after] px of padding. */

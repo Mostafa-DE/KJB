@@ -637,7 +637,7 @@ fun CampQueue(onClose: () -> Unit, window: Boolean = true, toasts: Boolean = tru
     val playing = songs.firstOrNull()?.first?.id
     val queue = hostQueue(songs).takeIf { view.phase == CampPhase.HOSTING && !view.ownQueue }
     val list = rememberLazyListState()
-    val reorder = remember(list) { Reorder(list::keepPlace, { list.layoutInfo }) }
+    val reorder = remember(list) { Reorder(list) }
     SettleReorder(queue?.items, reorder)
     EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> queue?.let { reorder.drag(it, dy, row) } }
     val timeline = view.state?.takeIf { queue == null }?.let { state -> state.rebased(camp.serverNow() ?: now) }?.let { state -> listOfNotNull(state.song?.let { CampSong(it, state.hash.orEmpty(), state.by, state.favourite, dedication = state.dedication) }) + state.next }.orEmpty()

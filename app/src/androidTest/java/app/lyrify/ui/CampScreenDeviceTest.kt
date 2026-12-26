@@ -252,7 +252,7 @@ class CampScreenDeviceTest {
                     onPlay = { done += "play ${rows[it].item!!.uid}" },
                     onOut = { done += "out ${it.uid}" },
                     onMove = { item, by -> done += "move ${item.uid} $by" },
-                    reorder = remember { Reorder({}, { LazyListState().layoutInfo }) },
+                    reorder = remember { Reorder(LazyListState()) },
                     handle = { _, title, _ -> Box(Modifier.size(48.dp).semantics { contentDescription = "Move $title" }) },
                     onDismiss = {},
                 )
