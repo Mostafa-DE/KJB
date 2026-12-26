@@ -382,7 +382,7 @@ private fun PlaysPage(friendId: String, onBack: () -> Unit) {
         } else {
             // A day's heading over its first play, as playDays groups them.
             val rows = plays.orEmpty()
-            IndexedList(rememberListIndex(rows, zone, headed = { it == 0 || dayOf(rows[it].at, zone).date != dayOf(rows[it - 1].at, zone).date }, rowKey = { play -> "play ${play.at} ${play.song} ${play.favourite}" }) { IndexKey.Added(it.at) }, list, padding) {
+            IndexedList(rememberListIndex(rows, zone, headed = { it == 0 || dayOf(rows[it].at, zone).date != dayOf(rows[it - 1].at, zone).date }, rowKey = { Triple(it.at, it.song, it.favourite) }) { IndexKey.Added(it.at) }, list, padding) {
                 LazyColumn(
                     state = list,
                     modifier = Modifier.fillMaxSize(),

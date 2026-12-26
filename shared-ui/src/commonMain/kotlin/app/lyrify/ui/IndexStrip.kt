@@ -152,11 +152,14 @@ class ListIndex internal constructor(
     /** This index while the list has [items] more at its end. */
     internal fun withAdded(items: Int): ListIndex = ListIndex(stops, size, rows, rowOf, stopOf, keyOf, items)
 
-    /** The row the [item] of the rows' items is or heads, from 0; the first above them, the last below. */
+    /** The row the [item] of the rows' items is or heads, from 0; the first above them, the last below (the thumb over [added] rows: "120 of 120"). */
     fun row(item: Int): Int = if (size == 0) 0 else rowOf[item.coerceIn(0, size - 1)]
 
-    /** The stop of the [item] of the rows' items (a row without one keeps the stop before it); -1 above the rows or before any stop, the last below, among the [added] say. */
-    fun stop(item: Int): Int = stopOf.getOrElse(item.coerceAtMost(size - 1)) { -1 }
+    /** The stop of the [item] of the rows' items (a row without one keeps the stop before it), the last one among the [added]; -1 above the rows, before any stop, or below them all. */
+    fun stop(item: Int): Int = if (item < size + added) stopOf.getOrElse(item.coerceAtMost(size - 1)) { -1 } else -1
+
+    /** How many of a list's [total] items are below the rows this has: [after], and the [added] ones once the list has them, as it is laid out only later in the frame they come in. */
+    internal fun below(total: Int, after: Int): Int = if (total < size + added + after) after else after + added
 
     /** The key [row] was sorted by (null: none, its own order), for the thumb's bubble. */
     fun key(row: Int): IndexKey? = keyOf.getOrNull(row)
@@ -279,22 +282,25 @@ private const val LONG_SCREENS = 4L
 
 /**
  * The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change;
- * null until the first is. [rowKey]: each row's key, the one its list keys its items by.
+ * null until the first is. [rowKey]: what tells each row from the list's others, as its list's item keys do.
  */
 @Composable
 fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, rowKey: (T) -> Any?, key: (T) -> IndexKey?): ListIndex? {
-    val indexed by produceState<Pair<List<T>, ListIndex>?>(null, rows, *keys) {
-        value = rows to withContext(Dispatchers.Default) { listIndex(rows, headed, key) }
+    val indexed by produceState<IndexedRows<T>?>(null, rows, *keys) {
+        value = IndexedRows(rows, withContext(Dispatchers.Default) { listIndex(rows, headed, key) })
     }
     // Until a page just read is in the index, its rows are known to be at the end: counted as above, they moved the thumb's words.
     // Every old row in its place by its key, as its own data may change meanwhile (a card opened, a length filled in) and a
     // playlist may hold its last song twice; the last one first, as any other change moves it.
     return remember(indexed, rows) {
-        indexed?.let { (had, index) ->
+        indexed?.run {
             if (had.isNotEmpty() && rows.size > had.size && rowKey(rows[had.lastIndex]) == rowKey(had.last()) && had.indices.all { rowKey(rows[it]) == rowKey(had[it]) }) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
         }
     }
 }
+
+/** The rows [had] and their [index]. No data class: two of them are never compared row by row. */
+private class IndexedRows<T>(val had: List<T>, val index: ListIndex)
 
 /** The index of a song page's [songs] in their [sort] ([songIndexKey]), its rows keyed by path ([songRowKeys]). */
 @Composable
@@ -320,7 +326,7 @@ private class StripList(
  * and [index] is worked out: a panel between the page's bars ([padding]) at the screen's edge ([stripEnd]), shown only
  * while the rows fill the list's top and a finger moves the list or is on it. Nothing in the list leaves room for it, so
  * a long list is as wide as a short one (the owner, 2026-11-28). The rows [index] has are the list's last items but
- * [after].
+ * [after], and its added ones ([ListIndex.below]).
  */
 @Composable
 fun IndexedList(index: ListIndex?, state: LazyListState, padding: PaddingValues, after: Int = 0, list: @Composable () -> Unit) {
@@ -369,7 +375,7 @@ private fun IndexedList(index: ListIndex?, strip: StripList, padding: PaddingVal
     val shown = index?.takeIf { long }
     // The strip and the handle belong to the rows: while any of the items above them shows (the friends, Built for you, a
     // page's hero, the count and its buttons), they stay hidden, even while the list moves (the owner's r3).
-    val atRows by remember(strip, shown, after) { derivedStateOf { shown != null && listItem(strip.first(), strip.total(), after + shown.added, shown.size) >= 0 } }
+    val atRows by remember(strip, shown, after) { derivedStateOf { shown != null && listItem(strip.first(), strip.total(), shown.below(strip.total(), after), shown.size) >= 0 } }
     Box(Modifier.fillMaxSize()) {
         list()
         if (shown != null) {
@@ -403,7 +409,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
     val words = index.stops.map { stopWords(it) }
     val stripWords = stringResource(Res.string.index_strip)
     val density = LocalDensity.current
-    val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), after + index.added, index.size)) } }
+    val current by remember(index, strip, after) { derivedStateOf { index.stop(listItem(strip.first(), strip.total(), index.below(strip.total(), after), index.size)) } }
     // A slide goes on through a new index of the same stops (Songs works its index out again on a ledger write or a play
     // logged), as the handle's drag does; it reads the newest.
     val latest by rememberUpdatedState(index)
@@ -446,7 +452,7 @@ private fun LetterStrip(index: ListIndex, strip: StripList, after: Int, atRows: 
         onDispose { rows?.remove(strip) }
     }
     fun jump(stop: Int) {
-        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), after + latest.added, latest.size, it)) }
+        latest.stops[stop].item?.let { jumps.trySend(jumpItem(strip.total(), latest.below(strip.total(), after), latest.size, it)) }
     }
     // Read here, so TalkBack's words follow the list.
     val shownFirst = current
@@ -616,7 +622,7 @@ private fun ListHandle(index: ListIndex, strip: StripList, after: Int, atRows: B
     // As the strip's: touches and Back kept off for as long as it is drawn.
     val drawn by remember(shows) { derivedStateOf { shows || alpha.value > 0f } }
     val fraction by remember(strip) { derivedStateOf { handleFraction(strip.first(), strip.total(), strip.shown()) } }
-    val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), after + index.added, index.size)) } }
+    val top by remember(index, strip, after) { derivedStateOf { index.row(listItem(strip.first(), strip.total(), index.below(strip.total(), after), index.size)) } }
     val noYear = stringResource(Res.string.lib_no_year)
     // The pattern, filled in where it is read: asking for the words with the row during composition would draw the thumb
     // again for each row a fling passes (council round 2).
