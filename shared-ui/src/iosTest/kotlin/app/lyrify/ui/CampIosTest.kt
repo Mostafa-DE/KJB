@@ -155,7 +155,7 @@ class CampIosTest {
             }
             assertEquals(listOf("Wren", "Kit"), asking())
             setContent {
-                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY))) {
+                CompositionLocalProvider(LocalToasts provides rememberToastState(null), LocalUiGraph provides graph, LocalNavigator provides Navigator(NavState.start(DockTab.LIBRARY)), LocalLedger provides remember { mutableStateOf(LedgerState()) }) {
                     LyrifyTheme { CampHost() }
                 }
             }

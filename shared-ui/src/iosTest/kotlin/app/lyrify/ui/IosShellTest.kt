@@ -508,7 +508,8 @@ class IosShellTest {
         tourWaits("the sheet that came before the tour stays") { !shown(sheet) }
         assertTrue(shown(card), "Back skipped the tour under the sheet")
         openedInvite.value = inviteLink("Rook")
-        tourWaits("no sheet over the tour") { shown(sheet) }
+        // Back before the sheet has been in sight answers nothing.
+        tourWaits("no sheet over the tour") { shown(sheet and onScreen) }
         runOnUiThread { back.backCompleted() }
         tourWaits("the sheet that came after the tour stays") { !shown(sheet) }
         assertTrue(shown(card), "Back skipped the tour under the later sheet")
