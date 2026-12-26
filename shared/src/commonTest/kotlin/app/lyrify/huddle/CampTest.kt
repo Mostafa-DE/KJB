@@ -10405,6 +10405,79 @@ class CampTest {
     }
 
     @Test
+    fun `a phone still joining hears once that its host's Camp is not open any more and one only invited hears nothing`() = runTest {
+        val overs = listOf<Pair<String, suspend (Camp) -> Unit>>(
+            "End" to { it.end() },
+            "End with a closing line" to { it.end(closing = "goodnight") },
+            "Invite only" to { assertTrue(it.changeRules(CampSettings(join = CampJoin.INVITE))) },
+        )
+        for ((over, does) in overs) for (join in listOf(CampJoin.ASK, CampJoin.FREE)) {
+            val what = "$over, $join"
+            val net = Net(this, listOf("wren", "kit", "moss"), v43 = setOf("wren", "kit", "moss"))
+            val host = net["wren"]
+            val kit = net["kit"]
+            host.player.now = playing
+            assertTrue(host.camp.start(emptyList(), CampSettings(join = join)))
+            runCurrent()
+            assertTrue(kit.camp.join(camp(net)))
+            // Asked and waiting; or let in by itself, the JOIN not at its host yet.
+            if (join == CampJoin.ASK) wait(5_000)
+            assertEquals(CampPhase.JOINING, kit.view.phase, what)
+            does(host.camp)
+            runCurrent()
+            val end = net.signals(CampSignalType.END, to = "kit").single().message
+            assertEquals(CampPhase.NONE, kit.view.phase, what)
+            assertEquals(listOf<CampSaid>(CampSaid.NotOpen("wren")), kit.said, what)
+            kit.camp.received(net.friend("kit", "wren"), end)
+            wait(90_000)
+            assertEquals(listOf<CampSaid>(CampSaid.NotOpen("wren")), kit.said, "$what, once")
+            assertEquals(CampPhase.NONE to emptyList<CampSaid>(), net["moss"].view.phase to net["moss"].said.toList(), "$what, only invited")
+        }
+    }
+
+    @Test
+    fun `a phone still joining is told of its Camp's end once whichever of the END and the ended state comes first`() = runTest {
+        for (stateFirst in listOf(true, false)) {
+            val net = Net(this, listOf("wren", "kit", "moss"))
+            val host = net["wren"]
+            val kit = net["kit"]
+            host.player.now = playing
+            assertTrue(host.camp.start(listOf("f-moss"), CampSettings(join = CampJoin.ASK)))
+            runCurrent()
+            assertTrue(net["moss"].camp.join(camp(net)))
+            assertTrue(kit.camp.join(camp(net)))
+            wait(5_000)
+            assertEquals(CampPhase.JOINING, kit.view.phase)
+            kit.link.online = false
+            host.camp.end()
+            runCurrent()
+            val told = listOf(net.states("moss").last().also { assertTrue(it.ended) }, net.signals(CampSignalType.END, to = "kit").single().message)
+            for (message in if (stateFirst) told else told.reversed()) kit.camp.received(net.friend("kit", "wren"), message)
+            runCurrent()
+            // The ended phase is said by the screen.
+            assertEquals(if (stateFirst) CampPhase.ENDED else CampPhase.NONE, kit.view.phase)
+            assertEquals(if (stateFirst) emptyList() else listOf<CampSaid>(CampSaid.NotOpen("wren")), kit.said)
+        }
+    }
+
+    @Test
+    fun `an END says nothing to a phone that let its join go nor one for another Camp to a phone that joins`() = runTest {
+        val net = Net(this, listOf("wren", "kit", "moss"))
+        net["wren"].player.now = playing
+        assertTrue(net["wren"].camp.start(emptyList(), CampSettings(join = CampJoin.ASK)))
+        runCurrent()
+        for (name in listOf("kit", "moss")) assertTrue(net[name].camp.join(camp(net)))
+        wait(5_000)
+        net["moss"].camp.received(net.friend("moss", "wren"), Message.CampSignal("end", 0, "camp-other", CampSignalType.END))
+        assertEquals(CampPhase.JOINING to emptyList<CampSaid>(), net["moss"].view.phase to net["moss"].said.toList())
+        assertTrue(net["kit"].camp.leave())
+        net["wren"].camp.end()
+        runCurrent()
+        assertEquals(1, net.signals(CampSignalType.END, to = "kit").size)
+        assertEquals(emptyList(), net["kit"].said)
+    }
+
+    @Test
     fun `a Camp handed over keeps who can join cm1`() = runTest {
         val net = camped(listOf("kit", "juniper"), settings = CampSettings(join = CampJoin.FREE))
         assertTrue(net["wren"].camp.leave("f-kit"))

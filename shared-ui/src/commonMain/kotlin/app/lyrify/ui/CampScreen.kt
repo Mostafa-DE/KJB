@@ -209,6 +209,7 @@ import app.lyrify.sharedui.camp_not_added_said
 import app.lyrify.sharedui.camp_not_joined
 import app.lyrify.sharedui.camp_not_let_in
 import app.lyrify.sharedui.camp_not_now
+import app.lyrify.sharedui.camp_not_open
 import app.lyrify.sharedui.camp_not_sending
 import app.lyrify.sharedui.camp_on_count
 import app.lyrify.sharedui.camp_open
@@ -1989,6 +1990,7 @@ fun CampHost() {
                 is CampSaid.Brought -> getString(Res.string.camp_brought, said.by, said.name)
                 is CampSaid.Asked -> getString(Res.string.camp_bring_asked, said.host)
                 is CampSaid.NotLetIn -> getString(Res.string.camp_not_let_in, said.name)
+                is CampSaid.NotOpen -> getString(Res.string.camp_not_open, said.name)
                 CampSaid.NoAnswer -> getString(Res.string.huddle_no_answer)
                 is CampSaid.Friends -> getString(Res.string.huddle_joined, said.name)
                 is CampSaid.RequestSent -> getString(Res.string.camp_request_sent, said.name)

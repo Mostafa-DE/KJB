@@ -5586,11 +5586,42 @@ class CampPlayerLayoutTest {
     @Test
     fun aCampThatEndsWhileThisPhoneJoinsSaysSoAsThePlayerCloses() = joinedWithNothingLoaded(sends = false, told = true, heard = false) { camp, nav, _ ->
         assertEquals(CampPhase.JOINING, camp.view.value.phase)
-        runBlocking { camp.received(campKit, state.copy(id = "s-end", campId = CAMP_ID, serverMs = camp.serverNow()!!, ended = true)) }
+        runBlocking { camp.received(campKit, endedState(camp)) }
         assertEquals(CampPhase.ENDED, camp.view.value.phase)
         says(sharedWords("camp_ended_recap"))
         closes(nav, "Kit ended the Camp, the player")
     }
+
+    /** Kit's Camp is over while this phone still joins, as [told] in that order: [words] are said, once, and the player closes. */
+    private fun overWhileJoining(words: String, phase: CampPhase, told: (Camp) -> List<Message>) = joinedWithNothingLoaded(sends = false, told = true, heard = false) { camp, nav, _ ->
+        assertEquals(CampPhase.JOINING, camp.view.value.phase)
+        runBlocking { told(camp).forEach { camp.received(campKit, it) } }
+        assertEquals(phase, camp.view.value.phase)
+        says(words)
+        toasts.current?.dismiss(acted = true)
+        compose.waitUntil("\"$words\" goes", 10_000) {
+            shadowOf(Looper.getMainLooper()).idle()
+            toasts.current?.toast?.text != words
+        }
+        saysNothing()
+        closes(nav, "Kit's Camp is over, the player")
+    }
+
+    private fun end(closing: String? = null) = Message.CampSignal("i-end", System.currentTimeMillis(), CAMP_ID, CampSignalType.END, closing = closing)
+
+    private fun endedState(camp: Camp) = state.copy(id = "s-end", campId = CAMP_ID, serverMs = camp.serverNow()!!, ended = true)
+
+    @Test
+    fun anEndWhileThisPhoneJoinsSaysTheCampIsNotOpenAnyMoreAsThePlayerCloses() = overWhileJoining(sharedWords("camp_not_open", "Kit"), CampPhase.NONE) { listOf(end()) }
+
+    @Test
+    fun anEndWithAClosingLineWhileThisPhoneJoinsSaysTheCampIsNotOpenAnyMore() = overWhileJoining(sharedWords("camp_not_open", "Kit"), CampPhase.NONE) { listOf(end("goodnight")) }
+
+    @Test
+    fun anEndBeforeTheEndedStateWhileThisPhoneJoinsIsOneSentence() = overWhileJoining(sharedWords("camp_not_open", "Kit"), CampPhase.NONE) { camp -> listOf(end(), endedState(camp)) }
+
+    @Test
+    fun anEndAfterTheEndedStateWhileThisPhoneJoinsIsOneSentence() = overWhileJoining(sharedWords("camp_ended_recap"), CampPhase.ENDED) { camp -> listOf(endedState(camp), end()) }
 
     @Test
     fun aHostWhoseOnlySongIsDeletedFromThePhoneKeepsTheCampsQueueAndThePlayer() {
