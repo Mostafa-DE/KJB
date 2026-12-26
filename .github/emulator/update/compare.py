@@ -25,7 +25,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-SHOWN = 25
+SHOWN = 60
 # Made again from the songs or the plays, or Android's own: they may differ and even go. Printed, never red. The
 # profile installer keeps the time KJB was last installed, which an update changes.
 MADE_AGAIN = ("databases/search.db", "files/for-you.json", "files/weekly-mix.json", "files/similar-artists.json", "no_backup/", "files/profileInstalled", "files/profileinstaller_")
