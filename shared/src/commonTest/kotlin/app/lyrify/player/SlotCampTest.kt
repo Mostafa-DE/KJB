@@ -159,7 +159,7 @@ class SlotCampTest {
             camp = slot,
         )
 
-        private val bridge = QueueBridge(engine) { putOn -> if (!putOn || !slot.following) states.pause() }
+        private val bridge = QueueBridge(engine, following = { slot.following }) { states.pause() }
 
         init {
             slot.connect()

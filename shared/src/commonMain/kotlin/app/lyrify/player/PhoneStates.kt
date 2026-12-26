@@ -56,6 +56,9 @@ interface CampHold {
     /** The Camp's follower drives the player: not for a member away on their own music. */
     val following: Boolean
 
+    /** This phone is out of the live Camp on the person's Pause: their Play brings it back, with nothing loaded too. */
+    val paused: Boolean
+
     /** KJB came to the front or left it: the cap counts the time in the background alone. */
     fun front(on: Boolean)
 
@@ -181,7 +184,7 @@ class PhoneStates(
     /** The person's Play, [tapped] in KJB or pressed on the lock screen or headphones. */
     fun play(tapped: Boolean = false) {
         this.tapped = tapped
-        if (engine.loaded.isEmpty()) return playOnceLoaded()
+        if (engine.loaded.isEmpty() && camp?.paused != true) return playOnceLoaded()
         if (!phone.activate()) return refused(held)
         stops = 0
         start(tapped = tapped)

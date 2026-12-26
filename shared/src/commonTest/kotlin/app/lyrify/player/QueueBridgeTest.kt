@@ -415,6 +415,29 @@ class QueueBridgeTest {
     }
 
     @Test
+    fun `while a live Camp's follower drives the player only a song the person takes out stops it`() {
+        val camp = QueueSource(SourceKind.CAMP, "camp-1", "Wren")
+        val removed = { book: QueueBook -> book.remove(book.currentId!!, book.current!!.current!!.uid)!!.book }
+        val trashed = { book: QueueBook -> book.forget(setOf(book.current!!.current!!.song.path)) }
+        val byController = { book: QueueBook -> book.removeUids(book.currentId!!, setOf(book.current!!.current!!.uid)) }
+        val gone = { book: QueueBook -> book.also { missing += it.current!!.current!!.song.path } }
+        val putOn = { book: QueueBook -> book.playAlong(refs[0], 0, book.current!!.source, now = 2).book.let { it.campNext(it.currentId!!, null) ?: it } }
+        for (following in listOf(true, false)) for (songs in listOf(1, 2)) for (source in listOf(playlistSource, camp)) {
+            // Outside a Camp an emptied queue stops nothing here, and a Camp's emptied queue is its follower's to see.
+            val takenOut = songs == 2 || following && source != camp
+            listOf(removed to takenOut, trashed to takenOut, byController to takenOut, gone to !following, putOn to (songs == 2 && !following)).forEachIndexed { i, (change, stops) ->
+                missing.clear()
+                val at = FakePort()
+                val bridge = QueueBridge(at, following = { following }) { at.calls += "stop" }
+                val book = QueueBook().play(refs.take(songs), songs - 1, source, now = 1).book
+                bridge.sync(book, find)
+                bridge.sync(change(book), find)
+                assertEquals(stops, "stop" in at.calls, "change $i of $songs from ${source.kind}, following $following: ${at.calls}")
+            }
+        }
+    }
+
+    @Test
     fun `with nothing after the song playing that leaves Repeat one stops the player too and Repeat all goes round`() {
         // Repeat one: no next song, as the player's Next reads it.
         repeat = Repeat.ONE

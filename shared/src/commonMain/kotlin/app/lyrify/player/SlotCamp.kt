@@ -126,6 +126,8 @@ class SlotCamp(
             field = on
         }
 
+    override val paused: Boolean get() = camp.view.value.run { phase in Camp.LIVE && away == StepOut.PAUSED }
+
     override val liveCamp: StateFlow<String?> = camp.view.map { view -> view.campId?.takeIf { view.phase in Camp.LIVE } }.stateIn(scope, SharingStarted.Eagerly, null)
 
     /** The title index of the library it was made from ([SongMatcher.nearest]). */

@@ -399,7 +399,7 @@ class CampSimTest {
             init {
                 engine.setCrossfade(0)
                 // The stop is PlaybackService's.
-                val bridge = QueueBridge(engine) { putOn -> if (!putOn || !following) engine.setPlayWhenReady(false) }
+                val bridge = QueueBridge(engine, following = { following }) { engine.setPlayWhenReady(false) }
                 // The test's clock: Dispatchers.Unconfined's delay runs on the real one, and a lag would never end in the virtual time.
                 scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) { core.book.collect { book ->
                     if (bridgeLagMs > 0) delay(bridgeLagMs)

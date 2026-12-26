@@ -54,6 +54,7 @@ class PhoneStatesTest {
     private inner class FakeCamp : CampHold {
         override var holds = false
         override val following get() = this@PhoneStatesTest.following
+        override val paused = false
         override var spareMs = PhoneStates.TASK_SPARE_MS
         var front = true
         var starts = true
