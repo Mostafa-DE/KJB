@@ -138,6 +138,43 @@ restore() {
   leave "$name"
   read_by "$1" "$name" "read-$name"
 }
+# lock_page: whether KJB's lyrics page is among Android's open pages; the page on top and the lock screen with it.
+lock_page() {
+  one dumpsys activity activities > "$T/pages.txt"
+  if [ ! -s "$T/pages.txt" ]; then echo "not known, Android's pages can't be read"
+  elif grep 'Hist .*LockLyricsActivity' "$T/pages.txt" > /dev/null; then echo there; else echo gone; fi
+  grep -oE '[kK]eyguardShowing=[a-z]+|[a-z]*ResumedActivity[:=].*' "$T/pages.txt" | sort -u | cut -c1-160 | sed 's/^/   /'
+}
+# lyrics_locked: the lyrics over the lock screen, which has no code: are they gone 5 s after unlocking? The new version, on the
+# filled phone, "Show when locked" on; the songs it plays have lyrics beside them.
+lyrics_locked() {
+  local n song plays=
+  cp -r "$T/filled" "$T/locked"
+  python3 -c 'import json, sys
+f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdefault("lyrics", {})["showWhenLocked"] = True; open(f, "w").write(json.dumps(v))' "$T/locked/files/datastore/settings.json"
+  phone uninstall $app
+  fresh "$T/new.apk" "$T/locked"
+  phone shell appops set $app SYSTEM_ALERT_WINDOW allow
+  phone shell locksettings set-disabled false
+  for n in $(seq 0 2 38); do printf '[00:%02d.00]Paper boat line %d\n' "$n" "$n"; done > "$T/lines.lrc"
+  sed -n '701,710s/\.mp3\t.*//p' "$IDS" > "$T/play.txt"
+  while read -r song; do phone push "$T/lines.lrc" "$song.lrc" < /dev/null > /dev/null; done < "$T/play.txt"
+  opened
+  for n in $(seq 36); do said > "$T/said-now.txt"; ! grep 'library: 7500 songs read' "$T/said-now.txt" || break; sleep 5; done
+  phone shell input keyevent KEYCODE_MEDIA_PLAY
+  for n in $(seq 10); do
+    sleep 3
+    one dumpsys media_session | grep -A15 "package=$app" > "$T/kjb-session.txt"
+    if grep -E 'state=(PLAYING\(3\)|3),' "$T/kjb-session.txt" | cut -c1-160; then plays=1; break; fi
+  done
+  [ -n "$plays" ] || { echo "LOOK: the lyrics over the lock screen were not reached: no song plays"; words; return 0; }
+  phone shell input keyevent KEYCODE_SLEEP; sleep 8; screen
+  phone shell input keyevent KEYCODE_WAKEUP; sleep 5; screen
+  echo "LOOK: the phone locked and its screen on, the lyrics page: $(lock_page)"; words
+  phone shell wm dismiss-keyguard; sleep 5
+  echo "LOOK: 5 s after unlocking, the lyrics page: $(lock_page)"; screen
+  phone logcat -d | grep USER_PRESENT | tail -3 | cut -c1-400 | sed 's/^/   /'
+}
 
 red=()
 ready
@@ -174,6 +211,8 @@ done
 step "not judged: what a restore by $was leaves behind or reads anew"
 read_by old made-old read-made-old
 python3 "$here/compare.py" restored "$T/read-made-old" "$T/read-$measure" || true
+step "not judged: the lyrics over the lock screen, once it is unlocked"
+lyrics_locked 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
 
 now_at="the comparisons with $was"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"
