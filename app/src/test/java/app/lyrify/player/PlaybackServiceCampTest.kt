@@ -28,6 +28,7 @@ import app.lyrify.huddle.campPlace
 import app.lyrify.library.FakeLibrarySource
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
+import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
@@ -199,6 +200,13 @@ class PlaybackServiceCampTest {
         if (left) {
             allClockReads()
             hosts()
+            waitUntil("the Camp before is told") { CampPart.liveCamp.value != null }
+            // Its queue is seen while it is live, as the library is read again; and no more till a song is taken out.
+            val again = ferry.copy(title = "Ferry $id")
+            source.result = SongsRead.Songs(listOf(again, tin))
+            LibraryGraph.repository(app).refresh()
+            waitUntil("the library is read again") { (LibraryGraph.repository(app).state.value as? LibraryState.Ready)?.library?.song(ferry.path)?.title == again.title }
+            goOn(500)
             asked("the Camp before is over") { camp.leave() }
             waitUntil("the Camp before lets the player go") { !CampPart.following.value }
         }
@@ -328,19 +336,24 @@ class PlaybackServiceCampTest {
         waitUntil("the Camp lets the player go") { !CampPart.following.value }
     }
 
+    /** Each way the person takes the song playing out. */
+    private val ways = listOf<Pair<String, () -> Unit>>(
+        "removed" to { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } },
+        "trashed" to { core.trashed(setOf(tin.path)) },
+        "by a controller" to {
+            val session = PlaybackService::class.java.getDeclaredField("session").apply { isAccessible = true }
+            (session.get(service.get()) as MediaSession).player.run { removeMediaItem(currentMediaItemIndex) }
+        },
+    )
+
     @Test
     fun `the person's own last song taken out while they listen stops this phone till their Play`() {
-        val session = PlaybackService::class.java.getDeclaredField("session").apply { isAccessible = true }
-        for (songs in listOf(1, 2)) {
-            takenOut(songs, "removed") { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
-            takenOut(songs, "trashed") { core.trashed(setOf(tin.path)) }
-            takenOut(songs, "by a controller") { (session.get(service.get()) as MediaSession).player.run { removeMediaItem(currentMediaItemIndex) } }
-        }
+        for (songs in listOf(1, 2)) for ((way, takes) in ways) takenOut(songs, way, takes = takes)
     }
 
     @Test
     fun `the person's only song left from a Camp before and taken out in another stops this phone till their Play`() {
-        takenOut(1, "removed", left = true) { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
+        for ((way, takes) in ways) takenOut(1, way, left = true, takes)
     }
 
     @Test
