@@ -500,10 +500,9 @@ class ReorderHandleTest {
     /**
      * [title]'s handle dragged to the window's [bottom] edge (else its top), held there [ms], then [back] at the other edge
      * as long, then let go; [meanwhile] once it is there. In each frame its middle is in the list's room, unless [other]
-     * songs have come in its place by the end; held there still, it stays by the edge. Not so in the [camp]'s: its order is
-     * laid out a frame after the ride's step, and the row shows a place off for that frame.
+     * songs have come in its place by the end; held there still, it stays by the edge.
      */
-    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 8_000, back: Boolean = false, tremble: Float = 0f, other: Boolean = false, camp: Boolean = false, meanwhile: () -> Unit = {}) {
+    private fun holdAtEdge(title: String, bottom: Boolean, ms: Long = 8_000, back: Boolean = false, tremble: Float = 0f, other: Boolean = false, meanwhile: () -> Unit = {}) {
         // The Camp queue's sheet is a window of its own: the window is the tallest root, the handle in it. The finger is
         // on the handle's root, so it goes on should the list drop the row.
         val roots = compose.onAllNodes(isRoot()).fetchSemanticsNodes()
@@ -555,7 +554,7 @@ class ReorderHandleTest {
         val room = list().fetchSemanticsNode().let { it.positionInRoot.y..it.positionInRoot.y + it.size.height }
         val top = maxOf(room.start, buttons.minOrNull() ?: 0f)
         if (bottom == back) assertTrue("$top: ${held.min()}", held.min() >= top - 1)
-        if (!camp && tremble == 0f) {
+        if (tremble == 0f) {
             // The list's end padding is under the foot; a queue page's header ends a little under its buttons.
             val foot = room.endInclusive - 48 * compose.density.density
             if (bottom) assertTrue("$foot: ${rode.min()}", rode.min() >= foot - 3) else assertTrue("$top: ${rode.max()}", rode.max() <= top + 40)
@@ -1094,9 +1093,9 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheCampQueuesEdgesRidesItToItsEndAndBackUnderTheSongPlaying() {
         campQueue(host = true, count = 60)
-        holdAtEdge("Lantern Moss 2", bottom = true, camp = true)
+        holdAtEdge("Lantern Moss 2", bottom = true)
         assertEquals((1L..60L) - 2L + 2L, ids())
-        holdAtEdge("Lantern Moss 2", bottom = false, camp = true)
+        holdAtEdge("Lantern Moss 2", bottom = false)
         assertEquals((1L..60L).toList(), ids())
     }
 
