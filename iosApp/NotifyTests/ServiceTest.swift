@@ -111,6 +111,17 @@ final class ServiceTest: XCTestCase {
         XCTAssertEqual(server.asked.count, 2)
     }
 
+    func testTimeThatRunsOutBeforeTheSecondQuestionEndsItThere() throws {
+        server.answer = .init(body: try inbox())
+        let began = Date()
+        XCTAssertEqual(shown(service(seconds: 1)), fixed)
+        XCTAssertLessThan(Date().timeIntervalSince(began), 2)
+        RunLoop.main.run(until: Date().addingTimeInterval(2.5))
+        XCTAssertEqual(server.asked.count, 1)
+        XCTAssertNil(place.object(forKey: "read"))
+        XCTAssertLessThanOrEqual(NotificationService.seconds, 20)
+    }
+
     func testWithNothingKeptByKJBTheServersOwnWordsShow() {
         XCTAssertEqual(shown(NotificationService(read: { _ in nil }, place: place)), fixed)
         XCTAssertNil(place.object(forKey: "read"))
