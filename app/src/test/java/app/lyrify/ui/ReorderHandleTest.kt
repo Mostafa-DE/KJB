@@ -890,6 +890,15 @@ class ReorderHandleTest {
         val from = handle("Lantern Moss 8.mp3").fetchSemanticsNode().boundsInRoot.center
         compose.onRoot().performTouchInput { down(from) }
         repeat(25) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) } }
+        // Its last move a place and back, between two frames.
+        compose.mainClock.autoAdvance = false
+        step {
+            compose.onRoot().performTouchInput {
+                moveBy(Offset(0f, -QUEUE_ROW.toPx()), delayMillis = 0)
+                moveBy(Offset(0f, QUEUE_ROW.toPx()), delayMillis = 0)
+            }
+        }
+        compose.mainClock.autoAdvance = true
         list().performScrollToIndex(90)
         val stood = stands()
         repeat(10) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) } }

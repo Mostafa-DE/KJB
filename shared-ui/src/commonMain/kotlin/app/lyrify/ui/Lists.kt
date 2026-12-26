@@ -656,7 +656,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
     /** Its item in the layout an order changed under: while it is still there, the list hasn't laid the new order out. */
     private var was: Int? = null
 
-    /** The first item that order may have changed. */
+    /** The first item its last change moved. */
     private var top = 0
 
     private var places: (Queue) -> IntRange = { it.items.indices }
@@ -718,8 +718,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
             val moved = rows.toMutableList().apply { add(into, removeAt(at)) }
             // A held Autoplay song takes the card along past the queue's own songs, from the item over it or to there.
             val along = !own && moved.indexOfFirst { it.suggested == Suggested.AUTOPLAY } != rows.indexOfFirst { it.suggested == Suggested.AUTOPLAY }
-            val upper = minOf(item, item + into - at + card) - if (along) 1 else 0
-            top = if (was == null) upper else minOf(top, upper)
+            top = minOf(item, item + into - at + card) - if (along) 1 else 0
             was = was ?: item
             item += into - at + card
             order = moved
