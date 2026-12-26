@@ -24,6 +24,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
+import app.lyrify.BuildConfig
 import app.lyrify.data.LedgerState
 import app.lyrify.models.NpuChips
 import app.lyrify.player.StartWhenConnected
@@ -85,6 +86,16 @@ class SettingsPageTest {
         show { AndroidPage(all) }
         assertFalse(SettingItem.TOUR in drawn())
         assertEquals(SettingItem.WHATS_NEW, drawn().first { it.section == SettingsSection.ABOUT })
+    }
+
+    @Test
+    fun `What's new names this build's release and shows the cards up to it, none of a release still to come`() {
+        show { AndroidPage(all) }
+        val due = whatsNewDue(0, BuildConfig.VERSION_CODE)
+        compose.onNodeWithText("See what came in KJB ${due.first().name}").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText(sharedWords("whats_new_eyebrow", due.first().name).uppercase()).assertExists()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, due.sumOf { it.cards.size })).assertExists()
     }
 
     @Test
