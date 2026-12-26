@@ -7,11 +7,14 @@ import app.lyrify.data.writeSynced
 import app.lyrify.library.FolderSource
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongRef
 import app.lyrify.library.SongsRead
 import app.lyrify.library.TagsRead
 import app.lyrify.library.originOf
+import app.lyrify.player.QueueBook
 import app.lyrify.settings.HuddleSettings
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.Settings
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CompletableDeferred
@@ -86,7 +89,7 @@ class PhoneFilesIosTest {
 
     private fun phone(folder: Path = documents, settings: Settings = Settings(), disk: FileSystem = files): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk)
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk, { QueueBook() }, { PlaylistsState() })
     }
 
     private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
@@ -108,7 +111,7 @@ class PhoneFilesIosTest {
         val marked = mutableListOf<String>()
         val kept = UnlockedFiles { marked += "${it.name} ${files.metadata(it).size}" }
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept).arriving()
+        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept, { QueueBook() }, { PlaylistsState() }).arriving()
 
         arrival.put(0)
         arrival.keepMap()
@@ -125,7 +128,7 @@ class PhoneFilesIosTest {
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
         val library = repository(source)
         withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready } }
-        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files)
+        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files, { QueueBook() }, { PlaylistsState() })
 
         val saved = phone.save(
             part,
@@ -323,7 +326,7 @@ class PhoneFilesIosTest {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files).room(1), "not known is not none")
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files, { QueueBook() }, { PlaylistsState() }).room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 
@@ -337,9 +340,9 @@ class PhoneFilesIosTest {
 
     @Test
     fun `the Huddle settings are the iPhone's`() = runBlocking {
-        val phone = phone(settings = Settings(huddle = HuddleSettings(wifiOnly = true, askFirst = false, autoDownload = false)))
-        assertEquals(listOf(true, false, false), listOf(phone.wifiOnly(), phone.askFirst(), phone.autoDownload()))
-        assertEquals(listOf(false, true, true), phone().run { listOf(wifiOnly(), askFirst(), autoDownload()) })
+        val phone = phone(settings = Settings(huddle = HuddleSettings(wifiOnly = true, askFirst = false, received = ReceivedSongs.ASK_FIRST)))
+        assertEquals(listOf(true, false, ReceivedSongs.ASK_FIRST), listOf(phone.wifiOnly(), phone.askFirst(), phone.receivedSongs()))
+        assertEquals(listOf(false, true, ReceivedSongs.LISTEN_FIRST), phone().run { listOf(wifiOnly(), askFirst(), receivedSongs()) })
     }
 
     @Test

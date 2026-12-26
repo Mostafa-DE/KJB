@@ -80,8 +80,9 @@ import app.lyrify.sharedui.set_health
 import app.lyrify.sharedui.set_hidden
 import app.lyrify.sharedui.set_huddle_ask
 import app.lyrify.sharedui.set_huddle_ask_sheet
-import app.lyrify.sharedui.set_huddle_download
 import app.lyrify.sharedui.set_huddle_open_camps
+import app.lyrify.sharedui.set_huddle_received
+import app.lyrify.sharedui.set_huddle_received_sheet
 import app.lyrify.sharedui.set_huddle_wifi
 import app.lyrify.sharedui.set_levelling
 import app.lyrify.sharedui.set_levelling_sheet
@@ -192,7 +193,7 @@ val SettingItem.icon: Int
         SettingItem.DL_CLIPBOARD -> glyph(Glyph.CONTENT_PASTE)
         SettingItem.DL_UPDATE -> glyph(Glyph.SYSTEM_UPDATE)
         SettingItem.HUDDLE_WIFI -> glyph(Glyph.WIFI)
-        SettingItem.HUDDLE_DOWNLOAD -> glyph(Glyph.DOWNLOAD)
+        SettingItem.HUDDLE_RECEIVED -> glyph(Glyph.DOWNLOAD)
         SettingItem.HUDDLE_OPEN_CAMPS -> glyph(Glyph.LOCAL_FIRE_DEPARTMENT)
         SettingItem.HUDDLE_ASK -> glyph(Glyph.SEND)
         SettingItem.BACKUP_NOW -> glyph(Glyph.BACKUP)
@@ -259,7 +260,7 @@ val SettingItem.title: StringResource
         SettingItem.DL_CLIPBOARD -> Res.string.set_dl_clipboard
         SettingItem.DL_UPDATE -> Res.string.set_dl_update
         SettingItem.HUDDLE_WIFI -> Res.string.set_huddle_wifi
-        SettingItem.HUDDLE_DOWNLOAD -> Res.string.set_huddle_download
+        SettingItem.HUDDLE_RECEIVED -> Res.string.set_huddle_received
         SettingItem.HUDDLE_OPEN_CAMPS -> Res.string.set_huddle_open_camps
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask
         SettingItem.BACKUP_NOW -> Res.string.set_backup_now

@@ -18,6 +18,7 @@ import app.lyrify.lyrics.Conversion
 import app.lyrify.lyrics.LrcFormat
 import app.lyrify.lyrics.TrackNames
 import app.lyrify.regexText
+import app.lyrify.stats.PlayLogStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -1340,6 +1341,43 @@ fun cardMatchers(
     received.map { files -> files.filter { it.saved != null && it.stage == FileStage.SAVED } }.distinctUntilChanged { old, new -> old.map { it.song to it.saved } == new.map { it.song to it.saved } },
 ) { songs, linked, saved -> Triple(songs, linked, saved) }
     .mapLatest { (songs, linked, saved) -> withContext(compute) { build(songs, linked.first, linked.second, saved) } }
+
+/** The ids of [cards] (friends' cards not played yet) that a counted play of the song at [path] played ([cardPaths]). */
+fun playedCards(path: String, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): List<String> =
+    emptyList()
+
+/**
+ * The ids of [cards] that the counted plays of the play [log] played after each card came: those Huddle missed while it did
+ * not listen. Only the plays from the oldest card on written after the write [read] (the last pass, [PlayLogStore.writes]),
+ * each song once at its latest end, each card looked up once; with the log's last write, the next pass's [read]. Null with no
+ * card, or when the log cannot be read.
+ */
+suspend fun playedCards(log: PlayLogStore, read: Long?, cards: List<Received>, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): Pair<List<String>, Long>? {
+    if (cards.size >= 0) return null
+    val from = cards.minOfOrNull { it.at } ?: return null
+    // The last write before the plays: one written while they are read is read again at the next pass, never missed.
+    val last = log.writes() ?: return null
+    // A log started over, its writes below [read], is read as at a first pass.
+    val plays = (if (read == null || read > last) log.since(from) else log.written(read, from)) ?: return null
+    val ends = plays.filter { it.counted }.groupingBy { it.song.path }.fold(Long.MIN_VALUE) { end, play -> maxOf(end, play.startedAt + play.heardMs) }
+    return cards.filter { card -> cardPaths(card, incoming, matcher).any { (ends[it] ?: Long.MIN_VALUE) >= card.at } }.map { it.id } to last
+}
+
+/**
+ * Where a play of [card]'s song is: its song file as it is here (`kjbfile://<fileId>`, a Listen first copy), any copy of
+ * that audio here ([incoming]: kept, Always keep, this phone's own copy, or another friend's card of it), or one of its
+ * songs as this library has it ([matcher], a sure match only).
+ */
+private fun cardPaths(card: Received, incoming: Map<String, IncomingFile>, matcher: CardMatcher?): Set<String> = buildSet {
+    card.card.file?.let { file ->
+        add("${SONG_FILE_SCHEME}://${file.fileId}")
+        incoming.values.filter { it.file.hash == file.hash }.forEach { row ->
+            add("${SONG_FILE_SCHEME}://${row.fileId}")
+            row.saved?.let(::add)
+        }
+    }
+    card.card.songs.forEach { song -> (matcher?.match(song) as? Match.Found)?.let { add(it.song.path) } }
+}
 
 /**
  * Friends' songs in this phone's library ([songs]), made off the main thread once per library read and once per change

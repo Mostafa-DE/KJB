@@ -109,7 +109,7 @@ class SettingsPageTest {
                 SettingItem.REMEMBER, SettingItem.CLIPS, SettingItem.SKIPS,
                 SettingItem.TABS, SettingItem.SKIP_FOLDERS, SettingItem.HIDDEN, SettingItem.SPLIT_ARTISTS, SettingItem.FILE_NAMES,
                 SettingItem.THEME, SettingItem.PURE_BLACK, SettingItem.BAR,
-                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK,
+                SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_RECEIVED, SettingItem.HUDDLE_ASK,
                 SettingItem.TOUR, SettingItem.LICENCES,
             ),
             drawn(),
@@ -153,7 +153,7 @@ class SettingsPageTest {
     @Test
     fun `Friends' open Camps is a row only where KJB itself tells of them`() {
         show(uiGraph.features.copy(wakesItself = false)) { AndroidPage(all) }
-        assertEquals(listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK), drawn().filter { it.section == SettingsSection.HUDDLE })
+        assertEquals(listOf(SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_RECEIVED, SettingItem.HUDDLE_ASK), drawn().filter { it.section == SettingsSection.HUDDLE })
         search(sharedWords(SettingItem.HUDDLE_OPEN_CAMPS.title))
         assertFalse(SettingItem.HUDDLE_OPEN_CAMPS in drawn())
     }

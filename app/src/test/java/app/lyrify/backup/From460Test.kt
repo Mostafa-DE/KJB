@@ -6,6 +6,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.net.Uri
 import android.os.Looper
 import android.provider.MediaStore
@@ -13,7 +15,10 @@ import androidx.datastore.dataStoreFile
 import app.lyrify.books.BookPlace
 import app.lyrify.downloads.DownloadState
 import app.lyrify.huddle.CampHistory
+import app.lyrify.huddle.Card
+import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileFriends
 import app.lyrify.huddle.FilePhone
 import app.lyrify.huddle.GoldenServer
 import app.lyrify.huddle.Huddle
@@ -21,10 +26,15 @@ import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotoFiles
 import app.lyrify.huddle.HuddleServer
+import app.lyrify.huddle.PhoneFiles
+import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.SongFilesGoldenPhone
 import app.lyrify.huddle.SqlHuddleLog
+import app.lyrify.huddle.cardMatcher
 import app.lyrify.library.CollectionKind
+import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.player.PlaceFile
 import app.lyrify.player.PlayerCore
@@ -33,10 +43,14 @@ import app.lyrify.player.QueueFiles
 import app.lyrify.player.Repeat
 import app.lyrify.player.queuesStore
 import app.lyrify.settings.LibraryTab
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.MoodOffer
 import app.lyrify.stats.OpenHelperSql
+import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlaysDb
+import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.StoredPlay
 import app.lyrify.tags.Settled
@@ -54,12 +68,18 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import okio.Path.Companion.toOkioPath
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -106,11 +126,7 @@ class From460Test {
     @Test
     @Config(instrumentedPackages = ["from460.updated"])
     fun `a phone updated from 4_6_0 has everything it had`() {
-        ZipInputStream(resource("phone.zip")).use { zip ->
-            generateSequence { zip.nextEntry }.filterNot { it.isDirectory }.forEach { entry ->
-                File(app.dataDir, entry.name).apply { parentFile!!.mkdirs() }.outputStream().use(zip::copyTo)
-            }
-        }
+        unpacked { _, _ -> null }
         started {
             kept()
 
@@ -135,7 +151,117 @@ class From460Test {
             files.resume()
             assertEquals("the song on its way to a friend", listOf("sent-1"), sending)
             assertEquals("the song a friend sent, saved", listOf(AUK to "Paper Lantern"), files.saved()?.map { it.friendId to it.song.title })
+            assertEquals("and stays the library's, no copy to listen to first", listOf(false), files.saved()?.map { it.listen })
+            assertEquals("Download songs friends send me was off", ReceivedSongs.ASK_FIRST, stores.settings()?.huddle?.received)
+            assertEquals("no dot on a card from before", emptyList<Received>(), history.unplayed())
             assertEquals("the song a friend asks for", listOf(KIT to "Low Water"), files.asks.value.map { it.friendId to it.song.title })
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.listens"])
+    fun `a phone of 4_6_0 that saved friends' songs at once listens first from the update on, and every song it saved stays`() {
+        val music = File(app.cacheDir, "Music")
+        unpacked { name, text ->
+            when (name) {
+                "files/datastore/settings.json" -> text.replace("\"autoDownload\":false", "\"autoDownload\":true").also { assertTrue(it != text) }
+                "files/huddle-files.json" -> text.replace("/storage/emulated/0/Music", music.path)
+                else -> null
+            }
+        }
+        val saved = File(music, "Harbour Glass/01 Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("made up") }
+        started {
+            assertEquals(ReceivedSongs.LISTEN_FIRST, stores.settings()?.huddle?.received)
+            // What the phone's own song files read, and what keeps a copy: its queues and playlists.
+            val android = PhoneFiles(app)
+            assertEquals(ReceivedSongs.LISTEN_FIRST, android.receivedSongs())
+            assertEquals(WATER, android.queues()?.current?.current?.song?.name)
+            assertEquals(listOf(WATER, LANTERN), android.playlists()?.favouriteSongs?.map { it.name })
+            val phone = SongFilesGoldenPhone(app.filesDir, GoldenServer(), HuddleFiles.of(app).state.first().friends.first())
+            var now = 1_800_000_000_000L
+            for (day in listOf(0, 8, 29, 60)) {
+                now = 1_800_000_000_000L + day * 86_400_000L
+                val friends = object : FileFriends by phone {
+                    override suspend fun serverNow(): Long = now
+                }
+                val files = SongFiles(
+                    friends, GoldenServer(), GoldenServer(), object : FilePhone by phone {
+                        override suspend fun receivedSongs(): ReceivedSongs = stores.settings()!!.huddle.received
+                    },
+                    File(app.filesDir, "received").toOkioPath(), File(app.filesDir, SongFilesGoldenPhone.BOOK).toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST), { now }, SecureRandom(), scope,
+                )
+                files.start()
+                assertFalse("day $day", files.incoming.value.values.any { it.listen })
+                assertEquals("day $day", "made up", saved.readText())
+            }
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.played"])
+    fun `a counted play marks a friend's card played, one from while Huddle did not listen and one heard now`() {
+        unpacked { _, _ -> null }
+        started(huddle = true) {
+            StatsGraph.db(app).writableDatabase.execSQL("UPDATE huddle_cards SET played = 0 WHERE id = 'm1'")
+            val now = 1_800_100_000_000L // After every play of that log.
+            val bell = CardSong("Tide Bell", "Kit Calloway", "Harbour Glass", 187_500)
+            assertTrue(history.keep(listOf(Received("m7", KIT, now, Card(CardKind.SONG, listOf(bell)), played = false)), emptyList(), playsFrom = 0))
+            assertEquals(setOf("m1", "m7"), history.unplayed()?.map { it.id }?.toSet())
+            val songs = listOf(CardSong("Paper Lantern", "Kit Calloway", "Harbour Glass", 201_000) to LANTERN, bell to BELL).map { (song, name) ->
+                Song(SongRef("/storage/emulated/0/Music/Harbour Glass/$name"), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "Music/Harbour Glass/", null, null, 1, "audio/mpeg")
+            }
+            HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(songs)))
+            HuddleGraph.huddle(app)
+            suspend fun left(ids: List<String>) = withTimeoutOrNull(10_000) { while (history.unplayed()?.map { it.id } != ids) delay(20) }.let { history.unplayed()?.map { card -> card.id } }
+            assertEquals("the play log has a counted play of m1's song since it came, none of m7's", listOf("m7"), left(listOf("m7")))
+
+            val counter = StatsGraph.counter(app)
+            val ref = songs.last().ref
+            counter.onEvent(PlayEvent.Started(1, ref, now, 187_500))
+            counter.onEvent(PlayEvent.Position(1, ref, now, 0, playing = true))
+            counter.onEvent(PlayEvent.Position(1, ref, now + 180_000, 180_000, playing = true))
+            counter.onEvent(PlayEvent.Ended(1, ref, now + 187_500, 187_500))
+            assertEquals(emptyList<String>(), left(emptyList()))
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.back"])
+    fun `the play log of 4_6_0 keeps every row through the update, 4_6_0 put back over it, and the next update`() {
+        unpacked { _, _ -> null }
+        // 4.6.0's own helper: version 12, a newer file left as it is.
+        fun <T> as460(work: (SQLiteDatabase) -> T): T = object : SQLiteOpenHelper(app, PlaysSchema.NAME, null, 12) {
+            override fun onCreate(db: SQLiteDatabase) = error("a new file")
+            override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = error("from $oldVersion")
+            override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }.apply { setWriteAheadLoggingEnabled(true) }.use { work(it.writableDatabase) }
+        fun <T> updated(work: (SQLiteDatabase) -> T): T = PlaysDb(app).use { work(it.writableDatabase) }
+
+        val columns = as460 { db -> tables(db).associateWith { rows(db, "PRAGMA table_info($it)").map { row -> row[1]!! } } }
+        assertEquals("every table 4.6.0 has", 12, columns.size)
+        fun all(db: SQLiteDatabase) = columns.mapValues { (table, names) -> rows(db, "SELECT ${names.joinToString()} FROM $table ORDER BY 1, 2") }
+        val before = as460(::all)
+        assertEquals("rows in every table", emptyList<String>(), before.filterValues { it.isEmpty() }.keys.toList())
+
+        updated { db ->
+            assertEquals(14, db.version)
+            assertEquals(before, all(db))
+            assertEquals("the cards from before are played", listOf(listOf("0")), rows(db, "SELECT count(*) FROM huddle_cards WHERE played = 0"))
+            assertEquals("no play from before is written since", listOf(listOf("0")), rows(db, PlaysSchema.WRITES))
+        }
+        val back = as460 { db ->
+            assertEquals(before, all(db))
+            // Its statements, word for word.
+            db.execSQL("INSERT INTO plays (path, started_at, heard_ms, counted) VALUES ('/storage/emulated/0/Music/New.mp3', 1800000500000, 60000, 1)")
+            db.execSQL("INSERT OR IGNORE INTO huddle_cards (id, friend, sent, at, card, opened, dismissed, delivered) SELECT 'm9', friend, sent, 1800000500000, card, 0, 0, 1 FROM huddle_cards WHERE id = 'm1'")
+            all(db)
+        }
+        assertEquals(before.getValue("plays").size + 1, back.getValue("plays").size)
+        updated { db ->
+            assertEquals(14, db.version)
+            assertEquals(back, all(db))
+            assertEquals("the play 4.6.0 wrote is numbered", listOf(listOf("1")), rows(db, PlaysSchema.WRITES))
+            assertEquals("a card it took reads played", listOf(listOf("1")), rows(db, "SELECT played FROM huddle_cards WHERE id = 'm9'"))
         }
     }
 
@@ -165,6 +291,18 @@ class From460Test {
         assertEquals("a place for songs offered, none yet", emptyList<MoodOffer>(), StatsGraph.log(app).offers())
         assertEquals("a place for Camps, none yet", CampHistory(), history.campHistorySince(0))
     }
+
+    /** 4.6.0's phone here, a file's text as [change] gives it, or as it is for null. */
+    private fun unpacked(change: (name: String, text: String) -> String?) = ZipInputStream(resource("phone.zip")).use { zip ->
+        generateSequence { zip.nextEntry }.filterNot { it.isDirectory }.forEach { entry ->
+            val bytes = zip.readBytes()
+            File(app.dataDir, entry.name).apply { parentFile!!.mkdirs() }.writeBytes(change(entry.name, bytes.decodeToString())?.encodeToByteArray() ?: bytes)
+        }
+    }
+
+    private fun rows(db: SQLiteDatabase, sql: String): List<List<String?>> = db.rawQuery(sql, null).use { rows -> buildList { while (rows.moveToNext()) add(List(rows.columnCount) { rows.getString(it) }) } }
+
+    private fun tables(db: SQLiteDatabase): List<String> = rows(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT IN ('android_metadata', 'sqlite_sequence')").map { it[0]!! }
 
     /** What an update and a backup both keep. */
     private suspend fun kept() {
@@ -233,11 +371,12 @@ class From460Test {
             "the cards sent and received", mapOf("m1" to Triple(false, AUK, listOf("Paper Lantern")), "m2" to Triple(true, KIT, listOf("Paper Lantern", "Low Water"))),
             history.cards(0, 100)?.associate { card -> card.id to Triple(card is Sent, card.friend, card.card.songs.map(CardSong::title)) },
         )
+        assertEquals("a card from before reads played", listOf(true), history.received(0, 100)?.map { it.played })
         assertEquals("what a friend played", listOf(AUK to "Low Water"), history.plays(null, 0, 100)?.map { it.friend to it.song.title })
     }
 
-    /** [work] with KJB's stores on this phone. The app's own player asks the Camp about its queue, which makes Huddle's graph: this one has no Camp. */
-    private fun started(work: suspend () -> Unit) {
+    /** [work] with KJB's stores on this phone. The app's own player asks the Camp about its queue, which makes Huddle's graph: this one has no Camp. [huddle]: [work] makes it itself. */
+    private fun started(huddle: Boolean = false, work: suspend () -> Unit) {
         val clock = System::currentTimeMillis
         val queues = queuesStore(app.dataStoreFile("queues.json"), app.filesDir, scope, clock, ::println)
         val files = QueueFiles(queues, PlaceFile(File(app.filesDir, "playback.json"), ::println), Dispatchers.IO, ::println)
@@ -249,6 +388,7 @@ class From460Test {
             Thread.sleep(5)
         }
         runBlocking { done.await() }
+        if (huddle) return
         assertNull("Huddle's graph was made", HuddleGraph::class.java.getDeclaredField("huddle").apply { isAccessible = true }.get(HuddleGraph))
         assertEquals("addresses asked for", emptyList<URI>(), asked)
     }

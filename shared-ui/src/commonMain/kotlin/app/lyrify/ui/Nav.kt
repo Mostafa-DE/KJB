@@ -374,7 +374,7 @@ enum class SettingItem(val section: SettingsSection?, val page: ((SettingItem) -
     DL_CLIPBOARD(SettingsSection.DOWNLOADS),
     DL_UPDATE(SettingsSection.DOWNLOADS),
     HUDDLE_WIFI(SettingsSection.HUDDLE),
-    HUDDLE_DOWNLOAD(SettingsSection.HUDDLE),
+    HUDDLE_RECEIVED(SettingsSection.HUDDLE),
     HUDDLE_OPEN_CAMPS(SettingsSection.HUDDLE),
     HUDDLE_ASK(SettingsSection.HUDDLE),
     BACKUP_NOW(SettingsSection.BACKUP),

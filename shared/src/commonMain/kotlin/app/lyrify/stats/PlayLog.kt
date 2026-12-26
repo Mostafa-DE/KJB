@@ -59,6 +59,15 @@ interface PlayLogStore {
     suspend fun since(from: Long): List<LoggedPlay>? = all()?.filter { it.startedAt >= from }
 
     /**
+     * The log's last write: every play written or changed takes the next one, by any writer of the file, and none goes
+     * down; null when the log cannot be read.
+     */
+    suspend fun writes(): Long?
+
+    /** [since]'s plays from [from] written after the write [after] ([writes]); null when the log cannot be read. */
+    suspend fun written(after: Long, from: Long): List<LoggedPlay>?
+
+    /**
      * A restore's [plays], each written as [put] writes it without an [OpenState], and its [interactions], all in one go
      * or none: a play of the same song and start is the same play, and an interaction of the same time and kind the same
      * one (kept as the phone has it, so words forgotten stay forgotten), so restoring a backup twice adds nothing. False
@@ -558,6 +567,8 @@ object PlaysSchema {
      * row per Camp id, which a sweep folds the Camp's raw rows into; and a Camp's host and how many in it were no friend.
      * Version 12: the time this phone was in each Camp ([CampVisit.inMs]); its own step because debug builds of 4.5 already
      * left files at version 11 without it. The Camps from before keep NULL there.
+     * Version 13: whether a card a friend sent was played ([app.lyrify.huddle.Received.played]): the cards from before read
+     * played, so only those that come from now on say "Not played yet".
      * Tables and columns only: no row is rewritten here.
      */
     val STEPS: List<List<String>> = listOf(
@@ -701,6 +712,14 @@ object PlaysSchema {
         "output = coalesce(output, excluded.output), playlist_id = coalesce(playlist_id, excluded.playlist_id), " +
         "seeks = coalesce(excluded.seeks, seeks), replay = max(coalesce(replay, 0), coalesce(excluded.replay, 0)), suggested = coalesce(suggested, excluded.suggested)"
 
+    /** The log's last write (step 14's triggers number each play written or changed), 0 before any: it never goes down, a play taken out or not. */
+    const val WRITES: String = "SELECT coalesce(max(n), 0) FROM play_writes"
+
+    /** [SINCE]'s plays written after a write ([WRITES]), new or changed in place. */
+    const val WRITTEN: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
+        "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays " +
+        "WHERE written > CAST(? AS INTEGER) AND started_at >= CAST(? AS INTEGER) ORDER BY started_at, path"
+
     /** Every play, the short ones too, the oldest first, with all it keeps (a backup; [loggedPlayOf] reads them). */
     const val ALL: String = "SELECT path, started_at, media_id, heard_ms, counted, started_by, source, shuffled, zone_offset_min, song_key, " +
         "ended_how, ended_at_ms, imported, clock_ms, output, playlist_id, seeks, replay, suggested FROM plays ORDER BY started_at, path"
@@ -768,6 +787,9 @@ object PlaysSchema {
     /** A received card opened, and put away too when asked (1); a put away one stays so. */
     const val CARD_OPENED: String = "UPDATE huddle_cards SET opened = 1, dismissed = max(dismissed, ?) WHERE id = ? AND sent = 0"
 
+    /** A received card played: a play of its song counted. */
+    const val CARD_PLAYED: String = "UPDATE huddle_cards SET played = 1 WHERE id = ? AND sent = 0"
+
     const val FORGET_FRIEND_CARDS: String = "DELETE FROM huddle_cards WHERE friend = ?"
 
     const val FORGET_FRIEND_PLAYS: String = "DELETE FROM friend_plays WHERE friend = ?"
@@ -789,6 +811,9 @@ object PlaysSchema {
 
     /** The cards friends sent, the newest first: a page. */
     const val RECEIVED: String = "$CARD_COLUMNS WHERE sent = 0 AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
+
+    /** The cards friends sent not played yet, the newest first. */
+    const val UNPLAYED: String = "$CARD_COLUMNS WHERE sent = 0 AND played = 0 AND $NOT_CAMP ORDER BY at DESC, id DESC"
 
     const val RECEIVED_FROM: String = "$CARD_COLUMNS WHERE sent = 0 AND friend = ? AND $NOT_CAMP ORDER BY at DESC, id DESC LIMIT CAST(? AS INTEGER) OFFSET CAST(? AS INTEGER)"
 
@@ -977,6 +1002,26 @@ class SqlPlayLog(private val db: Sql, private val io: CoroutineDispatcher = Disp
             buildList { db.query(PlaysSchema.SINCE, arrayOf(from.toString())) { row -> loggedPlayOf(row)?.let(::add) } }
         } catch (e: Exception) {
             log("plays: not read for suggestions (${e::class.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun writes(): Long? = withContext(io) {
+        try {
+            var last = 0L
+            db.query(PlaysSchema.WRITES, emptyArray()) { row -> last = row.number(0) ?: 0 }
+            last
+        } catch (e: Exception) {
+            log("plays: writes not read (${e::class.simpleName})")
+            null
+        }
+    }
+
+    override suspend fun written(after: Long, from: Long): List<LoggedPlay>? = withContext(io) {
+        try {
+            buildList { db.query(PlaysSchema.WRITTEN, arrayOf(after.toString(), from.toString())) { row -> loggedPlayOf(row)?.let(::add) } }
+        } catch (e: Exception) {
+            log("plays: not read for friends' cards (${e::class.simpleName})")
             null
         }
     }

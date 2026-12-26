@@ -41,12 +41,14 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleLog
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.KeepAnswer
 import app.lyrify.huddle.Match
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFilesPort
 import app.lyrify.huddle.cardMatcher
+import app.lyrify.library.Song
 import app.lyrify.settings.DockTab
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -423,6 +425,75 @@ class ReceivedCardTest {
             compose.runOnIdle { assertEquals(listOf("download ${file.fileId}", "decline ${file.fileId}"), asked) }
             // Declined, so no "no answer" toast.
             compose.runOnIdle { assertNull(toasts.current) }
+        } finally {
+            runBlocking { history.forget(wren.id) }
+        }
+    }
+
+    @Test
+    fun aFriendsSongNotPlayedYetHasADotThatTalkBackReadsTillItsPlayCounts() {
+        var card by mutableStateOf(Received("c-lantern", "f-wren", System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern)), opened = true, played = false))
+        compose.setContent { Shell { KeptPostcard(card, "Wren", friendColor("f-wren"), cardMatcher(emptyList()), tilt = 0f, onOpen = {}, onPlay = {}) } }
+        fun dots() = compose.onAllNodes(hasContentDescription("Not played yet", substring = true)).fetchSemanticsNodes().size
+        assertEquals(1, dots())
+        card = card.copy(played = true)
+        compose.waitForIdle()
+        assertEquals(0, dots())
+    }
+
+    @Test
+    fun aSongOnListenFirstSaysItsDaysAndThatItGoesAndPlayAndKeepAreItsOwn() {
+        val activity = compose.activity
+        val wren = Friend("f-wren", "Wren", "o", "i", "k", "k", "j", addedAt = 1, self = "s-wren", level = Messages.LEVEL)
+        val history = Huddle::class.java.getDeclaredField("history").apply { isAccessible = true }.get(HuddleGraph.huddle(activity)) as HuddleLog
+        runBlocking {
+            HuddleFiles.of(activity).change { HuddleState(name = "Me", self = "s-me", friends = listOf(wren)) }
+            assertTrue(history.keep(listOf(Received("c-lantern", wren.id, System.currentTimeMillis(), Card(CardKind.SONG, listOf(lantern), file = file))), playsFrom = 0))
+        }
+        val row = IncomingFile(file.fileId, wren.id, lantern, file, FileStage.SAVED, got = 5, saved = "/data/listen/${file.fileId}.mp3", listen = true)
+        val rows = MutableStateFlow(mapOf(file.fileId to row))
+        val days = mutableStateOf(7)
+        val asked = mutableListOf<String>()
+        val toasts = ToastState()
+        try {
+            compose.setContent {
+                Shell(toasts = toasts, graph = { app ->
+                    object : UiGraph by app {
+                        override val cardMatcher = MutableStateFlow<CardMatcher?>(cardMatcher(emptyList()))
+                        override val songFiles = object : SongFilesPort by app.songFiles {
+                            override val cards = rows
+                            override val incoming = rows
+                            override fun daysLeft(file: IncomingFile): Int = days.value
+                            override fun listen(file: IncomingFile): Song? = null.also { asked += "listen ${file.fileId}" }
+                            override suspend fun onDisk(path: String): Boolean = true
+                            override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = KeepAnswer.NOT_SAVED.also { asked += "keep $fileId $other" }
+                        }
+                    }
+                }) {
+                    ReceivedHost("c-lantern", onPlayer = {}, onSendBack = {}, onClose = {})
+                }
+            }
+            fun shown(words: String): Int {
+                runCatching { compose.waitUntil(5_000) { compose.onAllNodes(hasText(words)).fetchSemanticsNodes().isNotEmpty() } }
+                return compose.onAllNodes(hasText(words)).fetchSemanticsNodes().size
+            }
+            assertTrue("day 0", shown("Goes away in 7 days") > 0)
+            assertEquals("said where Keep is", 1, shown("Songs you listen to first go after 7 days. Tap Keep and it stays."))
+            compose.onNode(hasText("Play")).performClick()
+            compose.runOnIdle { assertEquals(listOf("listen ${file.fileId}"), asked) }
+            asked.clear()
+            compose.onNode(hasText("Keep")).performClick()
+            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            compose.runOnIdle {
+                assertEquals("kept at once, no question first", listOf("keep ${file.fileId} false"), asked)
+                assertEquals("a Keep that failed says so", sharedWords("lib_not_saved"), toasts.current?.toast?.text)
+            }
+            days.value = 1
+            compose.waitForIdle()
+            assertTrue("day 6", shown("Goes away in 1 day") > 0)
+            rows.value = mapOf(file.fileId to row.copy(stage = FileStage.EXPIRED, saved = null))
+            assertTrue("day 8", shown("Gone after 7 days") > 0)
+            assertEquals(0, compose.onAllNodes(hasText("Keep")).fetchSemanticsNodes().size)
         } finally {
             runBlocking { history.forget(wren.id) }
         }

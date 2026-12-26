@@ -50,6 +50,7 @@ import app.lyrify.sharedui.camp_temp_host
 import app.lyrify.sharedui.camp_wait_download
 import app.lyrify.sharedui.huddle_file_expired
 import app.lyrify.sharedui.huddle_file_failed
+import app.lyrify.sharedui.huddle_keep_ask
 import app.lyrify.sharedui.player_not_on_phone
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getPluralString
@@ -238,16 +239,16 @@ fun campSuggests(view: CampView, self: String?, social: Boolean): Boolean =
 
 /**
  * Why a Camp song has no own copy yet ([campWaitWords]): failed, expired, no room, kept temporary by the host, Save offered,
- * or still downloading; with nothing loaded ([campNoSong]) also not on this phone, its host, or not sent by the host.
+ * Keep offered (a friend's Listen first copy), or still downloading; with nothing loaded ([campNoSong]) also not on this phone, its host, or not sent by the host.
  */
-enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, DOWNLOAD, NOT_HERE, NOT_SENDING }
+enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, KEEP_ASK, DOWNLOAD, NOT_HERE, NOT_SENDING }
 
 /**
  * Why [playing] has no own copy yet (:app's campOwnSong null), for the Camp's heart and More and the cover's double tap: its
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host
- * lets members keep songs, else says the host keeps them temporary.
+ * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?".
  */
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): CampWait {
     val entry = incoming[playing.path.substringAfter("://")]
@@ -270,6 +271,7 @@ fun campWaitText(wait: CampWait, host: String = ""): String = stringResource(
         CampWait.NO_ROOM -> Res.string.camp_not_saved_room
         CampWait.TEMP_HOST -> Res.string.camp_temp_host
         CampWait.SAVE_ASK -> Res.string.camp_save_ask
+        CampWait.KEEP_ASK -> Res.string.huddle_keep_ask
         CampWait.DOWNLOAD -> Res.string.camp_wait_download
         CampWait.NOT_HERE -> Res.string.player_not_on_phone
         CampWait.NOT_SENDING -> Res.string.camp_not_sending

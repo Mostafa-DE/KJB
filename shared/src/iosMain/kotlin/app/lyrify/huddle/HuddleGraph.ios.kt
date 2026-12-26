@@ -7,12 +7,15 @@ import app.lyrify.SecureRandom
 import app.lyrify.library.COVER_PIXELS_MAX
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.IosPlaylists
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
 import app.lyrify.library.scaledIn
 import app.lyrify.phoneLog
 import app.lyrify.player.CoverFound
+import app.lyrify.player.IosPlayerGraph
+import app.lyrify.player.QueueBook
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
@@ -148,6 +151,9 @@ class IosHuddleGraph(
     /** The player's plays without a book's, in its order: the process's are [played]. */
     private val events: ReceiveChannel<PlayEvent> = Channel(),
     private val picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
+    /** The player's queues and the playlists, whose songs stay ([SongFiles.resume]); null, as given none, when they can't be read: then no song goes. */
+    queues: suspend () -> QueueBook? = { null },
+    playlists: suspend () -> PlaylistsState? = { null },
 ) {
     private val log = phoneLog
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> log("background work failed: ${e::class.simpleName}") })
@@ -218,7 +224,7 @@ class IosHuddleGraph(
 
     private val jobs = SongFileJobs(scope, network, open, log, order = { order() }, run = ::transfer)
 
-    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked)
+    private val phone = IosPhoneFiles(folder, documents, library.source, library.repository, settings, jobs, NO_NAME, unlocked, queues, playlists)
 
     /** Friends' song files, sent and received, as Android's HuddleGraph makes them; what was under way goes on. */
     val files: SongFiles = SongFiles(
@@ -239,6 +245,8 @@ class IosHuddleGraph(
             }
 
             override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = huddle.post(friendId, wake, make)
+
+            override suspend fun serverNow(): Long? = huddle.serverClock()?.serverMs?.toLong()
         },
         client,
         client,
@@ -352,7 +360,14 @@ class IosHuddleGraph(
     internal fun fileOf(path: String): Path? = (if (path.startsWith("$SONG_FILE_SCHEME://")) files.file(path) else path)?.let(phone::fileAt)
 
     /** What friends are told of the plays, on the main thread ([watch]). */
-    private val shared = SharedPlays({ path, at -> scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } } }) { path, state, positionMs, at ->
+    private val shared = SharedPlays({ path, at ->
+        scope.launch { huddle.sharedSong(path, library.repository.state, favourites)?.let { (song, favourite) -> huddle.played(song, at, favourite) } }
+        // No play is counted here yet: one long enough for friends marks a friend's card played ("Not played yet" goes).
+        scope.launch {
+            val ids = playedCards(path, huddle.unplayed().ifEmpty { return@launch }, files.incoming.value, withTimeoutOrNull(TELLING_MS) { matcher.filterNotNull().first() })
+            if (ids.isNotEmpty()) huddle.cardsPlayed(ids)
+        }
+    }) { path, state, positionMs, at ->
         // iOS may stop KJB soon after a pause in the background, before friends are told: held, and iOS asked, in the step
         // that tells the pause, its last sound out ([playing]) or not.
         val share = Share().takeIf { state != NowState.PLAYING }?.apply { take() }
@@ -728,6 +743,15 @@ class IosHuddleGraph(
             awake: (expired: () -> Unit) -> () -> Unit = ::backgroundTask,
             paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = ::pathMonitor,
             picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read,
+            queues: suspend () -> QueueBook? = {
+                withContext(Dispatchers.Main) {
+                    IosPlayerGraph.graph.core.run {
+                        ready.first { it }
+                        book.value.takeIf { stored }
+                    }
+                }
+            },
+            playlists: suspend () -> PlaylistsState? = { IosPlaylists.store().stored() },
             started: () -> Boolean = { UIApplication.sharedApplication.applicationState != UIApplicationState.UIApplicationStateBackground },
         ): IosHuddleGraph = synchronized(lock) {
             made ?: run {
@@ -752,6 +776,8 @@ class IosHuddleGraph(
                     playing = sounding,
                     events = played,
                     picture = picture,
+                    queues = queues,
+                    playlists = playlists,
                 )
             }.also { graph ->
                 made = graph

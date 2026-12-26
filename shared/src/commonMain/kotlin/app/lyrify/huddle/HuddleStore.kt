@@ -182,10 +182,19 @@ sealed interface KeptCard {
 
 /**
  * A card [friend] (their id) sent, [at] when, under its message [id]; [opened] once you played it, looked at it or put it
- * away, [dismissed] once you put it away from the start screen.
+ * away, [dismissed] once you put it away from the start screen. [played] once a play of its song counted ("Not played yet"
+ * till then): false only for a card that comes now, so every card kept before, or in a backup from before, reads played.
  */
 @Serializable
-data class Received(override val id: String, override val friend: String, override val at: Long, override val card: Card, val opened: Boolean = false, val dismissed: Boolean = false) : KeptCard
+data class Received(
+    override val id: String,
+    override val friend: String,
+    override val at: Long,
+    override val card: Card,
+    val opened: Boolean = false,
+    val dismissed: Boolean = false,
+    val played: Boolean = true,
+) : KeptCard
 
 /**
  * A card you sent [friend] (their id), [at] when, under its message [id], kept once the server took it; [delivered] false
@@ -279,6 +288,8 @@ data class HuddleState(
     @Transient val standIn: Boolean = false,
     /** Who ([Friend.self]) may not send you a friend request in a Camp any more (Stop requests), the newest last. */
     val stopped: List<String> = emptyList(),
+    /** The play log's write (its own count, not a time) up to which plays were read for the cards not played yet (Huddle.playsRead); never in a backup. */
+    val playsRead: Long? = null,
 ) {
     companion object {
         /** Listen privately until turned back on. */
@@ -828,6 +839,12 @@ interface HuddleLog {
 
     suspend fun opened(ids: List<String>): Boolean
 
+    /** The cards friends sent not played yet ([Received.played]), the newest first. */
+    suspend fun unplayed(): List<Received>?
+
+    /** The cards [ids] friends sent were played: a play of their song counted. */
+    suspend fun cardsPlayed(ids: List<String>): Boolean
+
     /**
      * Every card and play of [friend] let go, and who they were in Camps: their time in each, their name on reactions, as
      * host, in moments and dedications to them (with their notes), and in each recap ([CampRecap.without]; one that cannot
@@ -864,7 +881,7 @@ fun friendPlayArgs(play: FriendPlay): Array<Any?> =
 
 /**
  * A card as a row of [PlaysSchema.CARD] has it, read leniently: one without its id, friend or time, or whose card does not
- * read ([Messages.cardOf]), is dropped; a mark that is not a number reads as not opened, not put away, and delivered.
+ * read ([Messages.cardOf]), is dropped; a mark that is not a number reads as not opened, not put away, delivered and played.
  */
 fun keptCardOf(row: PlayRow): KeptCard? {
     val id = row.text("id")?.takeIf(String::isNotEmpty) ?: return null
@@ -874,7 +891,7 @@ fun keptCardOf(row: PlayRow): KeptCard? {
     return if ((row.number("sent") ?: 0) != 0L) {
         Sent(id, friend, at, card, delivered = row.number("delivered") != 0L)
     } else {
-        Received(id, friend, at, card, opened = (row.number("opened") ?: 0) != 0L, dismissed = (row.number("dismissed") ?: 0) != 0L)
+        Received(id, friend, at, card, opened = (row.number("opened") ?: 0) != 0L, dismissed = (row.number("dismissed") ?: 0) != 0L, played = row.number("played") != 0L)
     }
 }
 
@@ -958,6 +975,10 @@ class SqlHuddleLog(private val db: Sql, private val io: CoroutineDispatcher = Di
     override suspend fun opened(id: String, dismissed: Boolean): Boolean = write("opened") { db.execute(PlaysSchema.CARD_OPENED, arrayOf<Any?>(if (dismissed) 1L else 0L, id)) }
 
     override suspend fun opened(ids: List<String>): Boolean = write("opened") { ids.forEach { db.execute(PlaysSchema.CARD_OPENED, arrayOf<Any?>(0L, it)) } }
+
+    override suspend fun unplayed(): List<Received>? = read("cards", PlaysSchema.UNPLAYED) { keptCardOf(it) as? Received }
+
+    override suspend fun cardsPlayed(ids: List<String>): Boolean = write("played") { ids.forEach { db.execute(PlaysSchema.CARD_PLAYED, arrayOf<Any?>(it)) } }
 
     override suspend fun forget(friend: String): Boolean = write("forget") {
         db.execute(PlaysSchema.FORGET_FRIEND_CARDS, arrayOf<Any?>(friend))
