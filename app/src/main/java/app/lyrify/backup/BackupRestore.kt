@@ -239,10 +239,17 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * the rest is merged in, and on a phone with nothing yet the result is the old phone's. Every section is matched to
      * this phone before the first write. A section that fails leaves its store as it was, and the ones before it stay
      * restored. [newId] names new playlists. [huddleBack]: Huddle came back in this restore, so did its history, which
-     * `plays.db` holds with the plays. The log gets section names and counts only.
+     * `plays.db` holds with the plays. [now]: this phone's time. The log gets section names and counts only.
      */
-    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, log: (String) -> Unit = {}): RestoreResult {
-        val ready = chosen(chosen).map { it to prepare(it) }
+    suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
+        // The stamps at or after now (the backup's phone ran ahead) come in from now on, one apart and in their order, so
+        // what is played here later is the later one. On a phone with a later stamp of its own (its clock was set back)
+        // they come in just after that one instead, still later than all it has. So never 0, which reads as never played.
+        // The queues' and the books' together: an Opened file queue goes on where it or its book played last.
+        fun stamps(queues: QueueBook?, books: BookState?) = queues?.queues.orEmpty().map { it.updatedAt } + books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt }
+        val from = maxOf(now, (stamps(stores.queues(), stores.books()).maxOrNull() ?: 0) + 1)
+        val moved = stamps(contents.queues, contents.books).filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
+        val ready = chosen(chosen).map { it to prepare(it, moved) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
         val counts = LinkedHashMap<Section, Int>()
@@ -344,7 +351,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         data class Downloads(val memory: DownloadsMemory) : Prepared
     }
 
-    private fun prepare(section: Section): Prepared = when (section) {
+    /** [section] matched to this phone, each stamp in [moved] as it comes in ([apply]). */
+    private fun prepare(section: Section, moved: Map<Long, Long>): Prepared = when (section) {
         Section.PLAYLISTS -> checkNotNull(contents.playlists).let { state ->
             Prepared.Playlists(
                 state.copy(
@@ -357,7 +365,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             )
         }
         Section.QUEUES -> checkNotNull(contents.queues).let { book ->
-            val queues = book.queues.mapNotNull(::matched)
+            val queues = book.queues.mapNotNull(::matched).map { it.copy(updatedAt = moved[it.updatedAt] ?: it.updatedAt) }
             val ids = queues.map { it.id }.toSet()
             Prepared.Queues(book.copy(queues = queues, currentId = book.currentId?.takeIf { it in ids }, recent = book.recent.filter { it in ids }, saved = book.saved.filter { it in ids }, pinned = book.pinned.filter { it in ids }), contents.repeat)
         }
@@ -402,7 +410,8 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
             fun here(paths: Set<String>) = paths.mapNotNullTo(LinkedHashSet()) { found[it]?.path }
             // A folder mark names the folder below its volume, the same on this phone.
             val marks = state.marks.copy(songs = here(state.marks.songs), notSongs = here(state.marks.notSongs))
-            Prepared.Books(BookState(state.books.values.mapNotNull(::matched).associateBy { it.id }, marks))
+            val books = state.books.values.mapNotNull(::matched).map { it.copy(lastPlayedAt = it.lastPlayedAt?.let { at -> moved[at] ?: at }) }
+            Prepared.Books(BookState(books.associateBy { it.id }, marks))
         }
         Section.BOOK_PLAYS -> Prepared.Plays(here(checkNotNull(contents.bookPlays)), books = true)
         // A saved song on its file here when it is found. Else on its path there, and its sheet offers Play once a file
