@@ -53,6 +53,8 @@ jobs:
             echo "kotlin.native.disableCompilerDaemon=true"
             echo "kotlin.native.jvmArgs=-Xmx5632m -Xlog:gc,arguments:file=$RUNNER_TEMP/gc-compiler-%p.log"
           } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
+          # Only the modules asked for are configured, here and in Xcode's build: :taglib's would install the NDK.
+          echo 'org.gradle.configureondemand=true' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
