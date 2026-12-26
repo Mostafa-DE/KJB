@@ -821,7 +821,7 @@ class HuddleScreenTest {
             "_songs" to listOf("When you send a song, album or playlist, its name goes"),
             "_files" to listOf("KJB's storage keeps it for 3 days at most", "The song's synced lyrics go with it, sealed, if your friend's KJB can read them, marked if your phone knows that KJB's AI made them."),
             "_copy" to listOf("KJB asks you first", "to Send automatically in Settings"),
-            "_tells" to listOf("whether you already have the song", "KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song."),
+            "_tells" to listOf("When a friend asks for a song you don't have, or one KJB can't send, your phone tells them by itself that they can't get it from you.", "whether you already have the song", "KJB's storage, where song files wait, sees a file's size, your phone's internet address and which version of KJB you have, never the song."),
             "_plays" to listOf("each song you play"),
             "_server" to listOf("kind and size", "your phone's internet address and which version of KJB you have. It saves neither, but keeps the address in its memory until it next restarts", "The company that runs its computers may keep both in a log", "every one within 30 days"),
             "_wake" to listOf("which version of KJB you have", "which app installed it", "Google also sees its internet address"),
