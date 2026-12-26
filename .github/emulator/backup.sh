@@ -1,0 +1,150 @@
+#!/usr/bin/env bash
+# Release check 3: a backup by 4.6.0 and one by the new KJB, saved and restored by taps as a person would. 4.6.0 with its own
+# backup is the measure: each other pair must end with the same. Run by offline.sh from the new tree after update/build.sh.
+source "$(dirname "$0")/boot.sh"
+source "$(dirname "$0")/update/kjb.sh"
+
+# The page by its words (page.py): a text or a spoken label, whole, case aside; ~word for one that holds it.
+see() {
+  for _ in $(seq 10); do
+    if phone shell uiautomator dump /data/local/tmp/page.xml 2>&1 | grep 'dumped to' > /dev/null; then
+      one cat /data/local/tmp/page.xml > "$T/page.xml"
+      python3 "$here/page.py" "$T/page.xml" "$1"; return
+    fi
+    sleep 2
+  done
+  fail "the page can't be read"
+}
+lost() { words; fail "$1, the page is above"; }
+swipe() { phone shell "s=\$(wm size | tail -1 | sed 's/.*: //'); w=\${s%x*}; h=\${s#*x}; input swipe \$((w / 2)) \$((h * $1 / 100)) \$((w / 2)) \$((h * $2 / 100)) 400"; sleep 1; }
+# seek <words>: scrolled down to, then up; where it is, in $at.
+seek() {
+  local way
+  for way in "70 45" "45 70"; do
+    for _ in $(seq 25); do
+      if at=$(see "$1"); then return 0; fi
+      swipe $way
+    done
+  done
+  lost "no \"$1\""
+}
+tap() { seek "$1"; phone shell input tap $at; sleep 3; }
+# logged <seconds> <pattern>: the first line KJB logs with it since its start, in $line.
+logged() {
+  local until=$((SECONDS + $1))
+  while [ $SECONDS -lt $until ]; do
+    said > "$T/said-now.txt"
+    line=$(grep -E "$2" "$T/said-now.txt" | head -1 || true)
+    [ -z "$line" ] || { echo "$line"; return 0; }
+    sleep 3
+  done
+  lost "KJB logged no \"$2\" in $1 s"
+}
+
+# Tools, Settings, Backup: its rows shown.
+backup_rows() {
+  # What's new may lie over the first page.
+  see Tools > /dev/null || { phone shell input keyevent KEYCODE_BACK; sleep 3; }
+  tap Tools; tap Settings; seek Backup; swipe 60 40
+  # Opened once, KJB keeps it open.
+  see "Back up now" > /dev/null || tap Backup
+}
+# A bench build saves in a folder that is picked, and in this one alone: known by the first of its albums.
+pick_folder() {
+  sleep 3
+  for _ in 1 2 3; do
+    if see "~Big Shelf" > /dev/null; then break; fi
+    if see "KJB test" > /dev/null; then tap "KJB test"; else tap Music; fi
+  done
+  see "~Big Shelf" > /dev/null || lost "not in Music/KJB test"
+  tap "Use this folder"; tap Allow
+}
+# back_up <name>: saved by KJB through Android's own page, fetched as <name>.zip; its files read too.
+back_up() {
+  step "backup $1"
+  phone shell "rm -f '$card/Music/KJB test/'*.zip"
+  start; still; backup_rows
+  tap "Back up now"
+  pick_folder
+  logged 180 '(^|: )backup: (not )?saved'
+  [[ "$line" != *"not saved"* ]] || fail "KJB saved no backup"
+  phone exec-out "cat '$card/Music/KJB test/KJB backup '*.zip" > "$T/$1.zip"
+  python3 -m zipfile -t "$T/$1.zip" || fail "no whole backup saved"
+  echo "$1: $(wc -c < "$T/$1.zip") bytes"
+  leave "$1"
+}
+# Android's page opens on the files last used, or not; Downloads has it.
+pick_backup() {
+  local way
+  sleep 3
+  for way in recent downloads; do
+    [ $way = recent ] || { tap "Show roots"; tap Downloads; }
+    for _ in 1 2 3 4 5; do
+      if at=$(see "~KJB check"); then phone shell input tap $at; return 0; fi
+      sleep 2
+    done
+  done
+  lost "the backup is not on Android's page"
+}
+# restore <old|new> <made>: that version, set up and empty, restores <made>.zip; what it then holds goes to read-<made>-in-<version>.
+restore() {
+  local name="$2-in-$1"
+  step "$2 restored by the $1 version"
+  phone uninstall $app
+  fresh "$T/$1.apk" "$T/empty"
+  phone push "$T/$2.zip" "$card/Download/KJB check.zip"
+  phone shell "touch '$card/Download/KJB check.zip'; content call --uri content://media/ --method scan_file --arg '$card/Download/KJB check.zip'"
+  start; still; backup_rows
+  tap Restore
+  pick_backup
+  logged 180 'restore: (read|unreadable|file not opened)'
+  [[ "$line" == *"restore: read"* ]] || fail "the backup not read"
+  sleep 3; words
+  # The sheet's button: the last of that word.
+  tap Restore
+  logged 600 'sections restored'
+  sed -E 's/^.*(restore: )/\1/' <<< "$line" > "$T/$name.txt"
+  grep -q ' 0 failed;' "$T/$name.txt" || red+=("$name: a part failed")
+  sleep 3; words
+  leave "$name"
+  read_by "$1" "$name" "read-$name"
+}
+
+red=()
+ready
+songs
+step "filled by 4.6.0's stores, and a phone set up and nothing more"
+store_test old Fill460Test PHONE_DIR="$T/filled"
+store_test old Fill460Test EMPTY=1 PHONE_DIR="$T/empty"
+fresh "$T/old.apk" "$T/filled"
+back_up made-old
+step "the new KJB over it"
+phone install -r "$T/new.apk"
+reach
+back_up made-new
+
+measure=made-old-in-old
+restore old made-old
+restore new made-old
+restore old made-new
+restore new made-new
+in_2027
+room
+
+step "the measure is no empty phone"
+read_by old empty read-empty
+if python3 "$here/compare.py" restored "$T/read-$measure" "$T/read-empty" > "$T/empty.txt"; then fail "a phone with nothing restored passes"; fi
+grep 'READ DIFFERENTLY' "$T/empty.txt"
+for name in made-old-in-new made-new-in-old made-new-in-new; do
+  step "$name holds what $measure does"
+  cat "$T/$measure.txt" "$T/$name.txt"
+  cmp "$T/$measure.txt" "$T/$name.txt" || red+=("$name says something else")
+  python3 "$here/compare.py" restored "$T/read-$measure" "$T/read-$name" || red+=("$name")
+done
+step "not judged: what a restore by 4.6.0 leaves behind or reads anew"
+read_by old made-old read-made-old
+python3 "$here/compare.py" restored "$T/read-made-old" "$T/read-$measure" || true
+
+now_at="the comparisons"
+[ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"
+echo "CHECK 3 GREEN on Android $(one getprop ro.build.version.release)"

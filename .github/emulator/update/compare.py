@@ -5,7 +5,7 @@ compare.py same <before> <after>            every file byte for byte
 compare.py kept <old1> <old2> <new>         every value of old2 is in new; more may be in new
 compare.py once <old2> <new2>                what KJB does once per version was done by the new one
 compare.py read <old> <new>                 the two readings of Read460Test (a backup and huddle.json) hold the same
-compare.py restored <made> <restored>       as read, but for what a restore leaves as the phone has it
+compare.py restored <by 4.6.0> <by another> two restored phones: as read, but for what is the phone's own
 compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
 
 A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too; it is printed. One that is
