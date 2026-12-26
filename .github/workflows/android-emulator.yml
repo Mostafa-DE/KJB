@@ -14,11 +14,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Release check 3: backups by 4.6.0 and by the new KJB, restored by both, on made-up data. Both are built here as the
-  # minified bench build, whose Huddle server is huddle.invalid.
-  backup:
+  # What Back and a drag down do to KJB's sheets in 4.6.0 and in the new KJB, on made-up data: printed, not judged. Both are
+  # built here as the minified bench build, whose Huddle server is huddle.invalid.
+  looks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 170
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +53,6 @@ jobs:
       - name: Emulator and image
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
-      - name: The backups, offline
-        timeout-minutes: 105
-        run: .github/emulator/offline.sh .github/emulator/backup.sh
+      - name: The looks, offline
+        timeout-minutes: 75
+        run: .github/emulator/offline.sh .github/emulator/looks.sh

@@ -177,7 +177,7 @@ typed_sheet() {
   press "Search songs or artists" || true
   phone shell input text Paper; sleep 3
   echo "the keyboard: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
-  press "~More for Paper" || true
+  press "More for 01 Paper Boat 0.mp3" || true
   echo "the keyboard, the sheet open: $(one dumpsys input_method | grep -oE 'mInputShown=[a-z]+' | sort -u | tr '\n' ' ')"
   back_on "a song's sheet opened over the keyboard" "~Play next" button
 }
