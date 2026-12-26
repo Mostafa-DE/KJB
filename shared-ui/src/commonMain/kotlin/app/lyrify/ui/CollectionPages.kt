@@ -172,7 +172,8 @@ private fun HeartButton(collection: FavouriteCollection, ui: LibraryUi) {
 
 /**
  * The head of a collection page: its art (with the strong shadow), its title, maybe a link (the album's artist), and a
- * line of facts; behind it, [glow]'s cover blurred and faded into the page (the prototype's .abg), from under the top bar.
+ * line of facts; behind it, [glow]'s cover blurred and faded into the page (the prototype's .abg), from under the top bar;
+ * on Android 11, which has no blur, the page alone.
  */
 @Composable
 fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Composable () -> Unit)? = null, glow: SongArt? = null) {
@@ -182,7 +183,7 @@ fun Hero(title: String, meta: String, art: @Composable () -> Unit, link: (@Compo
         verticalArrangement = Arrangement.spacedBy(2.dp),
         modifier = Modifier.fillMaxWidth().padding(horizontal = ScreenPadding),
     ) {
-        if (glow != null) HeroGlow(glow)
+        if (glow != null && blurs) HeroGlow(glow)
         Box(Modifier.padding(bottom = 12.dp).shadow(22.dp, RoundedCornerShape(28.dp), ambientColor = chrome.shadowStrong, spotColor = chrome.shadowStrong)) { art() }
         Text(title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
         link?.invoke()

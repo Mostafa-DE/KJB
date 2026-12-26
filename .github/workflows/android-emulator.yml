@@ -18,7 +18,13 @@ jobs:
   # minified bench build, whose Huddle server is huddle.invalid.
   backup:
     runs-on: ubuntu-24.04
+<<<<<<< HEAD
     timeout-minutes: 180
+||||||| 72f66dec3
+    timeout-minutes: 150
+=======
+    timeout-minutes: 140
+>>>>>>> proof/emulator-5
     strategy:
       fail-fast: false
       matrix:
@@ -45,9 +51,8 @@ jobs:
           keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android \
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
-        timeout-minutes: 55
-        # Below Android 13 the released 4.6.0 ends as it starts: one with its manifest mended is built too.
-        run: .github/emulator/update/build.sh ${{ matrix.api < 33 && 'mended' || '' }}
+        timeout-minutes: 45
+        run: .github/emulator/update/build.sh mended
       - name: The store tests start without a network too
         timeout-minutes: 5
         run: .github/emulator/offline.sh .github/emulator/update/first.sh

@@ -7,17 +7,22 @@ compare.py once <old2> <new2>                what KJB does once per version was 
 compare.py read <old1> <old2> <new>         the readings of Read460Test (a backup and huddle.json) hold the same
 compare.py restored <by 4.6.0> <by another> two restored phones: as read, but for what is the phone's own
 compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
+compare.py over <filled> <fell> <old1> <new> every value of the filled phone is in new, installed over a 4.6.0 that crashed at
+                                            its first start (fell); old1: what a 4.6.0 that starts makes of the same phone
+compare.py planted-over <the same four>     the planted faults, for `over`
 compare.py planted-read <old1> <old2> <new> the same with readings, for `read`
 
 A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too, in `kept` and in `read`; it is
 printed. One that is missing is never excused.
 """
+import collections
 import contextlib
 import hashlib
 import io
 import json
 import os
 import pathlib
+import re
 import shutil
 import sqlite3
 import sys
@@ -118,6 +123,16 @@ def show(title, lines):
         print(f"   {line}"[:300])
 
 
+# A song's path, a place in a list, an id: what is one song's, friend's or row's own in a name.
+OWN = re.compile(r"\[.*\]#\d+|/storage/emulated/0/.*\.(?:mp3|m4b)|(?<=/)(?:[a-z]?\d+|[0-9a-f-]{16,})(?=/|$)")
+
+
+def kinds(names):
+    """Print only: all the names, by their kind, and how many of each."""
+    for kind, many in sorted(collections.Counter(OWN.sub("*", name) for name in names).items()):
+        print(f"   by kind: {kind}: {many}")
+
+
 def same(before, after):
     was, now = files(before), files(after)
     bad = [f"gone: {name}" for name in was if name not in now] + [f"new: {name}" for name in now if name not in was]
@@ -126,9 +141,31 @@ def same(before, after):
     return not bad and bool(was)
 
 
+def moved(before, after):
+    return {name for name in before if name in after and before[name] != after[name]}
+
+
 def kept(old1, old2, new):
-    first, was, now = values(old1), values(old2), values(new)
-    moving = {name for name in was if name in first and first[name] != was[name]}
+    was = values(old2)
+    return judged(was, values(new), {f"changed as {WAS} changes them when started again": moved(values(old1), was)}, list(files(old2)) + list(files(new)))
+
+
+def over(filled, fell, old1, new):
+    was = {name: value for name, value in values(filled).items() if name.startswith(("files/", "databases/", "shared_prefs/"))}
+    kept_there = values(old1)
+    show(f"gone in {WAS} too, at its first start on the same phone, not judged", [name for name in was if name not in kept_there])
+    was = {name: value for name, value in was.items() if name in kept_there}
+    excused = {
+        "written by the real 4.6.0 before it crashed": moved(was, values(fell)),
+        f"changed by {WAS} too, at its first start on the same phone": moved(was, kept_there),
+    }
+    # The note of that crash is no loss.
+    notes = [name for name in files(fell) if not name.startswith("files/crashes/")] + [name for name in files(new) if name not in files(fell)]
+    return judged(was, values(new), excused, notes)
+
+
+def judged(was, now, excused, notes):
+    """Every value of [was] is in [now]; one named in [excused] (why: names) may be another."""
     made_again = [name for name in was if name.startswith(MADE_AGAIN) and was[name] != now.get(name)]
     mine = {name: value for name, value in was.items() if not name.startswith(MADE_AGAIN)}
     lost = [name for name in mine if name not in now]
@@ -137,15 +174,18 @@ def kept(old1, old2, new):
     changed = [name for name in changed if name not in risen]
     allowed = [name for name in lost + changed if any(name.startswith(start) for start, _ in ALLOWED)]
     bad = [f"lost: {name}" for name in lost if name not in allowed]
-    bad += [f"changed: {name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name not in moving and name not in allowed]
+    bad += [f"changed: {name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name not in allowed and not any(name in names for names in excused.values())]
     bad += [f"never filled: {name}" for name in MUST if name not in was]
-    bad += [f"KJB says it lost data or crashed: {name}" for name in list(files(old2)) + list(files(new)) if any(note in name for note in LOST_NOTES)]
+    bad += [f"KJB says it lost data or crashed: {name}" for name in notes if any(note in name for note in LOST_NOTES)]
     print(f"{len(mine)} values of the user's")
     show("made again, not judged", made_again)
-    show(f"changed as {WAS} changes them when started again", [name for name in changed if name in moving])
+    for why, names in excused.items():
+        show(why, [f"{name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name in names])
     show("another because the version rose", [f"{name}: {mine[name]} -> {now[name]}" for name in risen])
     show("allowed", allowed)
-    show("only in the new version", [name for name in now if name not in was and not name.startswith(MADE_AGAIN)])
+    alone = [name for name in now if name not in was and not name.startswith(MADE_AGAIN)]
+    show("only in the new version", alone)
+    kinds(alone)
     show("LOST OR CHANGED", bad)
     return not bad
 
@@ -179,15 +219,16 @@ def same_read(was, now, moving, why, phones_own=()):
     show("another because the version rose", [f"{name}: {was[name]} -> {now[name]}" for name in risen])
     show(why, [f"{name}: {was[name]} -> {now[name]}" for name in was if name in moving and name in now and was[name] != now[name]])
     show("the phone's own, left as they are", own)
-    show("read after alone", [name for name in now if name not in was])
+    alone = [name for name in now if name not in was]
+    show("read after alone", alone)
+    kinds(alone)
     show("READ DIFFERENTLY", bad)
     return not bad and len(was) > 10_000
 
 
 def read(old1, old2, new):
-    first, was = reading(old1), reading(old2)
-    moving = {name for name in was if name in first and first[name] != was[name]}
-    return same_read(was, reading(new), moving, f"changed as {WAS} changes them when started again")
+    was = reading(old2)
+    return same_read(was, reading(new), moved(reading(old1), was), f"changed as {WAS} changes them when started again")
 
 
 def last_written(folder, found):
@@ -277,7 +318,8 @@ PLANTED_READ = {
 }
 
 
-def planted(old1, old2, new, faults=PLANTED, judge=kept, title="LOST OR CHANGED"):
+def planted(*folders, faults=PLANTED, judge=kept, title="LOST OR CHANGED"):
+    *others, new = folders
     caught = True
     for what, plant in faults.items():
         with tempfile.TemporaryDirectory() as aside:
@@ -285,7 +327,7 @@ def planted(old1, old2, new, faults=PLANTED, judge=kept, title="LOST OR CHANGED"
             shutil.copytree(new, copy)
             plant(copy)
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                missed = judge(old1, old2, copy)
+                missed = judge(*others, copy)
         print(f"{'MISSED' if missed else 'caught'}: {what}")
         if not missed:
             print("   " + next(line.strip() for line in said.getvalue().split(title)[1].splitlines()[1:]))
@@ -294,9 +336,13 @@ def planted(old1, old2, new, faults=PLANTED, judge=kept, title="LOST OR CHANGED"
 
 
 def planted_read(old1, old2, new):
-    return planted(old1, old2, new, PLANTED_READ, read, "READ DIFFERENTLY")
+    return planted(old1, old2, new, faults=PLANTED_READ, judge=read, title="READ DIFFERENTLY")
 
 
-ok = {"same": same, "kept": kept, "once": once, "read": read, "restored": restored, "planted": planted, "planted-read": planted_read}[sys.argv[1]](*sys.argv[2:])
+def planted_over(filled, fell, old1, new):
+    return planted(filled, fell, old1, new, judge=over)
+
+
+ok = {"same": same, "kept": kept, "once": once, "read": read, "restored": restored, "planted": planted, "over": over, "planted-over": planted_over, "planted-read": planted_read}[sys.argv[1]](*sys.argv[2:])
 print("OK" if ok else "RED")
 sys.exit(0 if ok else 1)

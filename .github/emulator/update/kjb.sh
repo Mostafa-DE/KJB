@@ -12,7 +12,7 @@ screen() {
   { one dumpsys power; one dumpsys window; } 2>&1 | grep -oE 'mWakefulness=[A-Za-z]+|mCurrentFocus=.*|mFocusedApp=.*' | sort -u | cut -c1-200 | sed 's/^/screen: /' || true
 }
 # However it ends early: the step, the command, and the last KJB and Android said. All of it is made up.
-stopped() {
+told() {
   local code=$?
   if [ "$code" != 0 ]; then
     [ -n "$said_why" ] || echo "RED at \"$now_at\": exit $code of $last, its own words above"
@@ -21,8 +21,10 @@ stopped() {
     phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
     echo "-- the emulator"; tail -5 "$T/emulator.log" || true
   fi
-  phone emu kill || true
 }
+stopped() { told; phone emu kill || true; }
+# KJB neither crashed nor got there in its time.
+open_end() { fail "KJB did not get there, not known whose fault: $1"; }
 now_at=start; last=; said_why=
 set -E
 trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
@@ -148,26 +150,43 @@ still() {
     mv "$T/now.txt" "$T/was.txt"; sleep 10
   done
   echo "changed last:"; sed -nE 's/^> [0-9a-f]+ +/   /p' "$T/moving.txt" | head -20
-  fail "KJB's files never still in 10 minutes"
+  open_end "its files never still in 10 minutes"
 }
 said() { phone logcat -d -v tag -s KJB:V AndroidRuntime:E | tr -d '\r'; }
 # What KJB died of, if the log just read says so: the exception's first line.
 died() { sed -nE "/Process: $app,/{n;s/^[^:]*: *//p;q}" "$T/said-now.txt"; }
-# Started, till it has listed the phone's songs: a build that lists none would keep everything and prove nothing.
-start() {
-  local why
+# opened: KJB started, or brought to the front; when, and as which process.
+opened() {
   phone logcat -c
   one am start -W -n $app/app.lyrify.ui.MainActivity | tee "$T/start.txt"
   ! grep -q '^Error' "$T/start.txt" || fail "KJB did not start"
+  opened_at=$SECONDS; process=$(one pidof $app || true)
+}
+# alive: no crash in the log, and the process it was opened as.
+alive() {
+  local why now
+  now=$(one pidof $app || true)
+  said > "$T/said-now.txt"
+  why=$(died); [ -z "$why" ] || fail "KJB crashed: $why"
+  [ -n "$process" ] && [ "$now" = "$process" ] || fail "KJB's process ended without a word (it was ${process:-none}, is now ${now:-none})"
+}
+# stays <seconds>: one and the same process for so long after it was opened.
+stays() {
+  while [ $((SECONDS - opened_at)) -lt "$1" ]; do alive; sleep 10; done
+  alive
+  echo "the same process, $process, $1 s after its start"
+}
+# Till it has listed the phone's songs: a build that lists none would keep everything and prove nothing.
+songs_listed() {
   for _ in $(seq 120); do
-    said > "$T/said-now.txt"
-    why=$(died); [ -z "$why" ] || fail "KJB crashed: $why"
+    alive
     if grep -q 'library: 7500 songs read' "$T/said-now.txt"; then grep -m1 'library: 7500' "$T/said-now.txt"; return 0; fi
     sleep 5
   done
   grep 'library:' "$T/said-now.txt" || true
-  fail "KJB did not list its 7500 songs in 10 minutes"
+  open_end "its 7500 songs not listed in 10 minutes"
 }
+start() { opened; songs_listed; }
 # leave <name>: sent to the back, closed once still; its files and log kept.
 leave() {
   screen
@@ -180,11 +199,12 @@ leave() {
   ! grep -q "Process: $app," "$T/$1.log" || fail "KJB crashed"
   copy "$1"
 }
+# page: what is on the screen, to page.xml.
+page() { phone shell uiautomator dump /data/local/tmp/page.xml 2>&1 | grep 'dumped to' > /dev/null && one cat /data/local/tmp/page.xml > "$T/page.xml"; }
 # For the reader of the log, never judged: the words on the page.
 words() {
   for _ in $(seq 5); do
-    if phone shell uiautomator dump /data/local/tmp/page.xml 2>&1 | grep 'dumped to' > /dev/null; then
-      one cat /data/local/tmp/page.xml > "$T/page.xml"
+    if page; then
       python3 "$here/page.py" "$T/page.xml" | head -40 || true
       return 0
     fi

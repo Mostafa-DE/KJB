@@ -100,7 +100,7 @@ class LockLyricsTest {
         val page = lock.substringAfter("internal fun LockPage(").substringBefore("\n}\n")
         assertEquals(2, Regex("""\.swipeToClose\(onClose\)""").findAll(page).count())
         assertEquals(1, Regex("""fun Modifier\.swipeToClose\(""").findAll(lock).count())
-        assertTrue(lock.substringAfter("private fun LockLyricsScreen(").substringBefore("\n}\n").contains("LockPage("))
+        assertTrue(lock.substringAfter("internal fun LockLyricsScreen(").substringBefore("\n}\n").contains("LockPage("))
         // Clear of the system's gesture edges at the top and the bottom, whatever the navigation mode.
         assertTrue(page.contains("WindowInsets.systemGestures.only(WindowInsetsSides.Vertical)"))
         // The controls band also clear of the side edges (Back on gesture navigation, nothing on 3 buttons), so a back
