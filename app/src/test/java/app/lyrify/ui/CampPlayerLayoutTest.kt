@@ -1,5 +1,8 @@
 package app.lyrify.ui
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationManager
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
 import android.content.ComponentName
@@ -55,6 +58,7 @@ import android.os.SystemClock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -65,10 +69,12 @@ import java.time.Duration
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import app.lyrify.huddle.Huddle
+import app.lyrify.huddle.HuddlePush
 import app.lyrify.huddle.HuddleStorage
 import app.lyrify.huddle.HuddleCrypto
 import app.lyrify.huddle.HuddleServer
 import app.lyrify.huddle.Kind
+import app.lyrify.huddle.PhoneNotices
 import app.lyrify.huddle.PostAnswer
 import app.lyrify.huddle.CampSignalType
 import app.lyrify.huddle.Timeline
@@ -5600,6 +5606,60 @@ class CampPlayerLayoutTest {
             assertNull(all(), camp.view.value.away)
             assertEquals(all(), listOf<FullScreen>(FullScreen.Player), nav.state.views)
             button(sharedWords("camp_end")).assertIsEnabled()
+        }
+    }
+
+    @Test
+    fun aFriendAskingToJoinTheAppsCampShowsItsNotificationTillKjbIsOpenedOrTheyAreAnswered() {
+        val activity = compose.activity
+        val manager = activity.getSystemService(NotificationManager::class.java)
+        val notifications = shadowOf(manager)
+        val words = sharedWords("camp_notice_knock")
+        fun asks() = notifications.allNotifications.filter { it.extras.getCharSequence(Notification.EXTRA_TEXT)?.toString() == words }
+        val part = object : CampPlayer by NotedPlayer() {
+            override suspend fun playing(): CampNow = CampNow(lantern, "h-lantern", 0, playing = true, next = emptyList(), queue = listOf(lantern to songs[0]))
+        }
+        shadowOf(activity.application).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        PhoneNotices(activity).knocked()
+        assertEquals("without the permission", 0, asks().size)
+        shadowOf(activity.application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        inACampWithKit(songsPlaying, part) { camp ->
+            fun knocks(times: Int) {
+                runBlocking { withTimeout(30.seconds) { camp.received(campKit, Message.CampSignal("m-join-$times", 0, camp.view.value.campId, CampSignalType.JOIN)) } }
+                assertEquals("Kit asks", listOf("Kit"), camp.view.value.knocks.map { it.name })
+                compose.waitUntil("Kit's ask shows, time $times", 10_000) { asks().size == 1 }
+            }
+            fun starts() = runBlocking { assertTrue("the Camp starts", withTimeout(30.seconds) { camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }) }
+            starts()
+            knocks(1)
+            val shown = asks().single()
+            assertEquals("the channel a phone may have since v4.2", "huddle_camp", shown.channelId)
+            assertEquals("its name in the phone's settings", "Camps", manager.getNotificationChannel("huddle_camp").name)
+            assertEquals(activity.getString(R.string.app_name), shown.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("gone by itself with the ask's minute", Camp.ASK_JOIN_MS, shown.timeoutAfter)
+            assertEquals("no name on it", emptyList<String>(), shown.extras.keySet().filter { "Kit" in shown.extras.get(it).toString() })
+            assertEquals("its tap", MainActivity::class.java.name, shadowOf(shown.contentIntent).savedIntent.component?.className)
+            runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
+            compose.waitUntil("Kit answered, its ask goes", 10_000) { asks().isEmpty() }
+            knocks(2)
+            runBlocking { withTimeout(30.seconds) { camp.end() } }
+            compose.waitUntil("the Camp ended, the ask goes", 10_000) { asks().isEmpty() }
+            starts()
+            knocks(3)
+            val up = manager.activeNotifications.single { it.notification.channelId == HuddlePush.CAMP.id }
+            val front = AndroidUiGraph(activity, activity.resources, toasts).huddleInFront()
+            try {
+                assertEquals("KJB opened", 0, asks().size)
+                // KJB makes its channels again with each notification, so one still deleted at the end says none was shown.
+                manager.deleteNotificationChannel(HuddlePush.CAMP.id)
+            } finally {
+                runBlocking { front.cancelAndJoin() }
+            }
+            // Put up by the test: once Kit's answer takes it away, the app has nothing older left to show.
+            manager.notify(up.id, up.notification)
+            runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
+            compose.waitUntil("Kit answered after KJB was left", 10_000) { asks().isEmpty() }
+            assertTrue("KJB left, the ask seen there isn't shown again", notifications.isChannelDeleted(HuddlePush.CAMP.id))
         }
     }
 
