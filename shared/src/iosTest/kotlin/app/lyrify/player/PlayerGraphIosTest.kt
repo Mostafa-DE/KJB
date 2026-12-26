@@ -832,9 +832,10 @@ class PlayerGraphIosTest {
         until("fading") { player.playing.value && player.engine.volume < 0.2f }
         val faded = player.engine.volume
         player.setPlayWhenReady(false)
-        pump()
-        val held = player.engine.volume
-        assertTrue(held > 0f && held <= faded, "paused at $faded, now $held")
+        assertEquals(faded, player.engine.volume, "moved by the pause")
+        // The fade steps once more, to the place paused at, which may read a sample before the one of its last step.
+        val held = sleepFadeVolume(8_100 - player.engine.positionMs)
+        until("at the paused place's volume") { player.engine.volume == held }
         pump()
         assertEquals(held, player.engine.volume)
         assertEquals(8_100L, player.transport.value.durationMs)
@@ -1753,7 +1754,14 @@ class PlayerGraphIosTest {
             player.seekTo(0)
             player.seekTo(4_000)
             val told = shownSeconds()
-            until("a little on and told so") { player.engine.positionMs > 4_300 && player.transport.value.positionMs > 4_000 }
+            val sought = player.transport.value
+            var furthest = 0L
+            // Told once more by count: the place told may read a sample before the one that had it told.
+            val on = mainUntil(each = { output.render() }) {
+                furthest = maxOf(furthest, player.engine.positionMs)
+                player.engine.positionMs > 4_300 && player.transport.value.let { now -> now != sought && now.positionMs >= 4_000 }
+            }
+            assertTrue(on, "not a little on and told so in try $it: furthest $furthest, now ${player.engine.positionMs}, sought $sought, told ${player.transport.value}, asked to play ${player.engine.playWhenReady}, running ${player.engine.running}, paused for ${player.states.pausedFor}, starts $plays")
             val said = player.transport.value
             player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("Music/gone $it.wav")))).book }
             until("told with the longer queue") { player.transport.value != said }
