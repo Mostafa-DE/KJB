@@ -4672,6 +4672,7 @@ class CampTest {
             assertEquals(CampPhase.LISTENING to false, net["kit"].view.phase to ("h-lantern" in net["kit"].view.lookedUp), way)
             net[if (way == "left") "kit" else "wren"].camp.leave()
             wait(10_000)
+            assertTrue("h-lantern" in net["kit"].view.lookedUp, "$way, the look is over")
             net["kit"].said.filterIsInstance<CampSaid.NotSending>()
         }
         assertEquals(mapOf("left" to emptyList(), "ended" to emptyList()), said)
@@ -4682,12 +4683,19 @@ class CampTest {
         val ways = mapOf<String, suspend (Net) -> Unit>(
             "another Camp" to {
                 assertTrue(it["kit"].camp.leave())
-                it["rook"].player.now = playing
+                // The first Camp's next song is looked for after its first, by then in Rook's Camp, which has no such song.
+                it["kit"].player.mine = emptyMap()
+                it["rook"].player.now = playing.copy(next = emptyList())
                 assertTrue(it["rook"].camp.start(listOf("f-kit"), CampSettings(autoSend = false)))
                 runCurrent()
                 assertTrue(it["kit"].camp.join(it["rook"].view.campId!!))
             },
+            "the same Camp again" to {
+                assertTrue(it["kit"].camp.leave())
+                assertTrue(it["kit"].camp.join(camp(it)))
+            },
             "a new host" to { assertTrue(it["wren"].camp.leave(handTo = "f-auk")) },
+            "hosted here" to { assertTrue(it["wren"].camp.leave(handTo = "f-kit")) },
             "sent by then" to { it["wren"].camp.changeRules(CampSettings()) },
         )
         val said = ways.mapValues { (way, goes) ->
@@ -4697,11 +4705,13 @@ class CampTest {
             }
             goes(net)
             wait(2_000)
-            assertEquals(CampPhase.LISTENING to emptyList(), net["kit"].view.phase to net["kit"].said.filterIsInstance<CampSaid.NotSending>(), "$way, the look still on")
+            val phase = if (way == "hosted here") CampPhase.HOSTING else CampPhase.LISTENING
+            assertEquals(Triple(phase, false, emptyList()), net["kit"].let { kit -> Triple(kit.view.phase, "h-lantern" in kit.view.lookedUp, kit.said.filterIsInstance<CampSaid.NotSending>()) }, "$way, the look still on")
             wait(10_000)
+            assertTrue("h-lantern" in net["kit"].view.lookedUp, "$way, the look is over")
             net["kit"].said.filterIsInstance<CampSaid.NotSending>().map { it.name }
         }
-        assertEquals(mapOf("another Camp" to listOf("rook"), "a new host" to listOf("auk"), "sent by then" to emptyList()), said)
+        assertEquals(mapOf("another Camp" to listOf("rook"), "the same Camp again" to listOf("wren"), "a new host" to listOf("auk"), "hosted here" to emptyList(), "sent by then" to emptyList()), said)
     }
 
     @Test
