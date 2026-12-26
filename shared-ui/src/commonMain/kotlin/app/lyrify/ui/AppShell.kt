@@ -435,7 +435,10 @@ fun SharedTransitionScope.ViewLayers(
                 val closing = rememberUpdatedState(if (growing) closeProgress(this) else null)
                 // Closed by Back's gesture, the cover above everything keeps the swipe's shrink as a drag's ([Container.drawnScale]).
                 val end = remember(this) {
-                    Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also { it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) } }
+                    Container(this@ViewLayers, this, bar = false, barTop) { closing.value?.value ?: 0f }.also {
+                        it.swipeScale = { swipe.scaleOf(BackTaking.View(view)) }
+                        it.inOverlay = { swipe.taking !is BackTaking.Pages }
+                    }
                 }
                 val container = end.takeIf { grows }
                 // The one on top is the last drawn: a view under another that is asked for again keeps its place.

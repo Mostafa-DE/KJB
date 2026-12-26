@@ -356,6 +356,13 @@ class Container(
     var swipeScale: () -> Float = { 1f }
 
     /**
+     * Whether this end is drawn above everything while the transform runs ([containerInOverlay]). The shell's views say no
+     * for the player while a back swipe has the pages: it lies under them, also when it was still on its way as the swipe began.
+     */
+    @HiddenFromObjC
+    var inOverlay: () -> Boolean = { containerInOverlay(bar) }
+
+    /**
      * The scale the layers the cover misses above everything draw the player's content at, read while drawing: its
      * frame's drag shrink ([frameScale]) and its layer's back swipe shrink ([swipeScale]). Closed by either, the cover
      * takes that shrink and lets go of it with the player, one motion ([overlayCoverScale]).
@@ -486,7 +493,7 @@ fun containerBounds(container: Container?): Modifier {
             exit = ExitTransition.None,
             boundsTransform = ContainerTransform,
             resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(ContentScale.FillWidth, Alignment.TopCenter),
-            renderInOverlayDuringTransition = containerInOverlay(container.bar),
+            renderInOverlayDuringTransition = container.inOverlay(),
             clipInOverlayDuringTransition = remember(container) { OverlayClip(CornerShape { with(density) { corner.value.toPx() } }) },
         )
     }
@@ -534,7 +541,7 @@ fun containerCover(container: Container?): Modifier {
             exit = ExitTransition.None,
             boundsTransform = ContainerTransform,
             resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            renderInOverlayDuringTransition = containerInOverlay(container.bar),
+            renderInOverlayDuringTransition = container.inOverlay(),
         )
     }
     if (container.bar) return shared
