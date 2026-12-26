@@ -26,9 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
@@ -795,11 +795,7 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
  */
 @Composable
 fun SettleReorder(items: List<QueueItem>?, reorder: Reorder) {
-    // Once for each order, as it is composed; by the next frame it is laid out.
-    DisposableEffect(reorder.order) {
-        reorder.place()
-        onDispose {}
-    }
+    if (reorder.order != null) SideEffect { reorder.place() }
     LaunchedEffect(reorder.order) {
         val shown = reorder.order
         withFrameNanos {}

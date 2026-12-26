@@ -695,6 +695,23 @@ class ReorderHandleTest {
 
     @Test(timeout = TIMEOUT_MS) fun anAutoplaySongStaysInHandWithAutoplaysCardTheFirstInSightOfAShortSheet() = cardFirst(SHORT_SHEET)
 
+    @Test(timeout = TIMEOUT_MS)
+    fun anAutoplaySongTakenPastTwoSongsInAFrameStaysInHand() {
+        autoplayQueue(Dp.Unspecified)
+        val before = uids()
+        val moved = before[20]
+        list().performScrollToIndex(21)
+        settle()
+        dragInHand("Paper Kite 1.mp3", -0.9f)
+        assertEquals(19, uids().indexOf(moved))
+        // Past the queue's own song, the card with it, and past the next of Autoplay's, the song itself the first in sight.
+        list().performScrollToIndex(21)
+        settle()
+        dragInHand("Paper Kite 1.mp3", 1.9f, atOnce = true)
+        assertEquals(21, uids().indexOf(moved))
+        assertEquals(before - moved, uids() - moved)
+    }
+
     private fun cardFirst(height: Dp) {
         val core = PlayerGraph.core(compose.activity)
         val title = "Paper Kite 1.mp3"
@@ -729,8 +746,8 @@ class ReorderHandleTest {
         assertEquals(before - moved + moved, uids())
     }
 
-    /** [title] taken [rows] rows down (up under 0) in three moves and held a moment: in each frame it is under the finger. */
-    private fun dragInHand(title: String, rows: Float) {
+    /** [title] taken [rows] rows down (up under 0) in three moves ([atOnce]: in one frame) and held a moment: in each frame it is under the finger. */
+    private fun dragInHand(title: String, rows: Float, atOnce: Boolean = false) {
         val from = handle(title).fetchSemanticsNode().boundsInRoot.center
         val top = handle(title).fetchSemanticsNode().positionInRoot.y
         val dy = with(compose.density) { QUEUE_ROW.toPx() } * rows
@@ -741,8 +758,11 @@ class ReorderHandleTest {
             slop = viewConfiguration.touchSlop * sign(rows)
         }
         val off = (1..8).map { at ->
-            step { if (at <= 3) compose.onRoot().performTouchInput { moveBy(Offset(0f, dy / 3)) } }
-            handle(title).fetchSemanticsNode().positionInRoot.y - (top + dy * minOf(at, 3) / 3 - slop)
+            step {
+                if (atOnce && at == 1) compose.onRoot().performTouchInput { repeat(3) { moveBy(Offset(0f, dy / 3), delayMillis = 0) } }
+                if (!atOnce && at <= 3) compose.onRoot().performTouchInput { moveBy(Offset(0f, dy / 3)) }
+            }
+            handle(title).fetchSemanticsNode().positionInRoot.y - (top + (if (atOnce) dy else dy * minOf(at, 3) / 3) - slop)
         }
         compose.onRoot().performTouchInput { up() }
         compose.mainClock.autoAdvance = true
@@ -892,26 +912,35 @@ class ReorderHandleTest {
     @Test(timeout = TIMEOUT_MS)
     fun aSongPassedByTheHeldOneSlidesOutOfItsWay() {
         queue(120, page = false)
-        val row = with(compose.density) { QUEUE_ROW.toPx() }
         // With the list at its start, then with the held song the first in sight.
-        for ((first, held) in listOf(0 to 3, 43 to 43)) {
-            list().performScrollToIndex(first)
-            settle()
-            val passed = "Lantern Moss ${held + 1}.mp3"
-            val was = handle(passed).fetchSemanticsNode().positionInRoot.y
-            val from = handle("Lantern Moss $held.mp3").fetchSemanticsNode().boundsInRoot.center
-            compose.mainClock.autoAdvance = false
-            compose.onRoot().performTouchInput { down(from) }
-            val seen = (1..30).map {
-                step { if (it <= 10) compose.onRoot().performTouchInput { moveBy(Offset(0f, QUEUE_ROW.toPx() / 10)) } }
-                handle(passed).fetchSemanticsNode().positionInRoot.y
-            }
-            compose.onRoot().performTouchInput { up() }
-            compose.mainClock.autoAdvance = true
-            settle()
-            assertEquals(was - row, handle(passed).fetchSemanticsNode().positionInRoot.y, 1f)
-            assertTrue("Lantern Moss $held: $seen", seen.count { it > was - row + 9 && it < was - 9 } > 3)
+        slidesOutOfItsWay("Lantern Moss 3.mp3", "Lantern Moss 4.mp3", first = 0)
+        slidesOutOfItsWay("Lantern Moss 43.mp3", "Lantern Moss 44.mp3", first = 43)
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun anAutoplaySongPassedByAnotherSlidesOutOfItsWay() {
+        autoplayQueue(Dp.Unspecified)
+        slidesOutOfItsWay("Paper Kite 5.mp3", "Paper Kite 6.mp3", first = 26)
+    }
+
+    /** With the item [first] at the list's top, [held] taken a row down: [passed] goes up into its place, seen on the way. */
+    private fun slidesOutOfItsWay(held: String, passed: String, first: Int) {
+        val row = with(compose.density) { QUEUE_ROW.toPx() }
+        list().performScrollToIndex(first)
+        settle()
+        val was = handle(passed).fetchSemanticsNode().positionInRoot.y
+        val from = handle(held).fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(from) }
+        val seen = (1..30).map {
+            step { if (it <= 10) compose.onRoot().performTouchInput { moveBy(Offset(0f, QUEUE_ROW.toPx() / 10)) } }
+            handle(passed).fetchSemanticsNode().positionInRoot.y
         }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertEquals(was - row, handle(passed).fetchSemanticsNode().positionInRoot.y, 1f)
+        assertTrue("$held: $seen", seen.count { it > was - row + 9 && it < was - 9 } > 3)
     }
 
     @Test(timeout = TIMEOUT_MS)
