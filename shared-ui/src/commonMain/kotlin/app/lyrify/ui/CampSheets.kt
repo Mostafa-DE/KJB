@@ -153,7 +153,6 @@ import app.lyrify.sharedui.camp_getting_song
 import app.lyrify.sharedui.camp_handed
 import app.lyrify.sharedui.camp_host
 import app.lyrify.sharedui.camp_in_favourites
-import app.lyrify.sharedui.camp_in_your_favourites
 import app.lyrify.sharedui.camp_invite
 import app.lyrify.sharedui.camp_invite_count
 import app.lyrify.sharedui.camp_invite_everyone
@@ -942,9 +941,9 @@ fun CampSettingsSheet(
 
 /**
  * A row of the Camp queue: its [song], who added it ([by] by name, or [you]; neither when this phone does not know), one of
- * their [favourite]s, playing [now], this library's copy ([local], for its cover and its heart), and on the host's own
- * queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is dedicated [to]
- * (4.5, design 3.2; none when not known).
+ * the adder's [favourite]s (not yours), playing [now], this library's copy ([local], for its cover and its heart), and on
+ * the host's own queue its [item] there. With no [local], why its heart waits ([wait]; none: not on this phone). Who it is
+ * dedicated [to] (4.5, design 3.2; none when not known).
  */
 @HiddenFromObjC
 data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, val local: Song?, val item: QueueItem? = null, val you: Boolean = false, val favourite: Boolean = false, val wait: CampWait? = null, val to: CampFace? = null)
@@ -952,14 +951,14 @@ data class CampQueueRow(val song: CardSong, val by: String?, val now: Boolean, v
 /**
  * [song]'s row in [view]'s Camp queue on this phone ([huddle]): who added it ([CampSong.by]) is you, a friend by the name
  * you call them, else a member by the name they gave, or its stand-in, as the Camp's faces ([campFaces]); none when not known (a KJB
- * 4.2 host's state, or one who left and is not your friend), and then no heart either. Who it is dedicated to as the
- * Camp's faces name them ([campReactor]; 4.5).
+ * 4.2 host's state, or one who left and is not your friend), and then no heart either, nor for your own (the row's own
+ * heart is yours, live). Who it is dedicated to as the Camp's faces name them ([campReactor]; 4.5).
  */
 @HiddenFromObjC
 fun campQueueRow(song: CampSong, view: CampView, huddle: HuddleState, now: Boolean, local: Song?, item: QueueItem? = null, wait: CampWait? = null): CampQueueRow {
     val you = song.by != null && song.by == huddle.self
     val by = song.by?.takeUnless { you }?.let { self -> huddle.friends.firstOrNull { it.self == self }?.shownName ?: view.state?.members?.firstOrNull { it.self == self }?.name }
-    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && (you || by != null), wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
+    return CampQueueRow(song.song, by, now, local, item, you, favourite = song.favourite && by != null, wait = wait, to = song.dedication?.let { campReactor(view, huddle, it.to) })
 }
 
 /**
@@ -1097,7 +1096,7 @@ fun CampQueueSheet(
                                             if (row.favourite) {
                                                 Icon(
                                                     painterOf(glyph(Glyph.FAVORITE_FILL)),
-                                                    if (row.you) stringResource(Res.string.camp_in_your_favourites) else stringResource(Res.string.camp_in_favourites, row.by.orEmpty()),
+                                                    stringResource(Res.string.camp_in_favourites, row.by.orEmpty()),
                                                     tint = LocalBrandColors.current.highlight,
                                                     modifier = Modifier.size(14.dp),
                                                 )
