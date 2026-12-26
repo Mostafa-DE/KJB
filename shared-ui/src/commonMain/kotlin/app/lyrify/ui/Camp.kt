@@ -257,6 +257,7 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
         entry?.stage == FileStage.EXPIRED -> CampWait.EXPIRED
         entry?.stage == FileStage.NO_ROOM -> CampWait.NO_ROOM
         entry?.temporary == true -> if (view.state?.membersKeep == false) CampWait.TEMP_HOST else CampWait.SAVE_ASK
+        entry?.listen == true -> CampWait.KEEP_ASK
         entry == null && playing.path.substringAfter("://") in streaming -> CampWait.NO_ROOM
         else -> CampWait.DOWNLOAD
     }

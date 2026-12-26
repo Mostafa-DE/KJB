@@ -320,6 +320,7 @@ internal class PhoneFiles(
     override suspend fun scan(path: String) = scan(File(path))
 
     override suspend fun letGo(path: String) {
+        withContext(Dispatchers.IO) { File(path).takeIf { it.isFile && it.length() == 0L && writes.allows(SharedWrite.RECEIVED_DELETE, it.path) }?.delete() }
     }
 
     // Unreadable (no All files access yet) is null, never empty: a friend's ask then waits for the owner (fx16).

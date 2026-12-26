@@ -82,6 +82,7 @@ import app.lyrify.books.nextChapter
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
 import app.lyrify.huddle.CampAction
+import app.lyrify.huddle.FileStage
 import app.lyrify.player.PlayerUi
 import app.lyrify.player.PlayerUiPort
 import app.lyrify.player.Repeat
@@ -621,9 +622,15 @@ fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<Play
 fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
     val toasts = LocalToasts.current
     val scope = rememberCoroutineScope()
-    val (favourite, heart) = rememberHeart(ui.item.song)
     val step = ui.queue.shuffleStep
     val graph = LocalUiGraph.current
+    // A friend's Listen first copy (`kjbfile://`) is no song of the library: the heart asks "Keep this song?" first, then
+    // loves the kept song, as the cover's double tap does.
+    val incoming by remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle()
+    val own = campOwnSong(ui.item.song, incoming)
+    val (favourite, heart) = rememberHeart(own ?: ui.item.song)
+    var keeping by remember(ui.item.song) { mutableStateOf(false) }
+    val taps = LocalDoubleTaps.current
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
@@ -646,7 +653,11 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
                 }
                 PlayerButton.CHAPTERS -> RoundButton(glyph(Glyph.FORMAT_LIST_NUMBERED), stringResource(Res.string.books_chapters), onClick = onChapters)
                 PlayerButton.QUEUE -> RoundButton(glyph(Glyph.QUEUES), stringResource(Res.string.player_queue), onClick = onQueue)
-                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) glyph(Glyph.FAVORITE_FILL) else glyph(Glyph.FAVORITE), stringResource(heartLabel(favourite)), on = favourite, bar = false, onClick = heart)
+                PlayerButton.FAVOURITE -> ToggleButton(if (favourite) glyph(Glyph.FAVORITE_FILL) else glyph(Glyph.FAVORITE), stringResource(heartLabel(favourite)), on = favourite, bar = false) {
+                    // Only while the copy is here; gone, the heart is as for any song not here.
+                    val path = incoming[ui.item.song.path.substringAfter("://")]?.takeIf { own == null && it.listen && it.stage == FileStage.SAVED }?.saved
+                    if (path == null) heart() else scope.launch { if (graph.songFiles.onDisk(path)) keeping = true else heart() }
+                }
                 PlayerButton.LIBRARY -> RoundButton(DockTab.LIBRARY.icon, stringResource(DockTab.LIBRARY.label), onClick = onLibrary)
                 PlayerButton.REPEAT -> ToggleButton(if (repeat == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT), stringResource(repeatLabel(repeat)), on = repeat != Repeat.OFF) {
                     val next = connection.cycleRepeat()
@@ -656,6 +667,7 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
             }
         }
     }
+    if (keeping) CampSaveAsk(ui.item.song, onDismiss = { keeping = false }) { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
 }
 
 /** The Shuffle button's colour when on: Smart shuffle in suggestions' teal, so it reads apart from Shuffle's coral (user 2026-11-22). */

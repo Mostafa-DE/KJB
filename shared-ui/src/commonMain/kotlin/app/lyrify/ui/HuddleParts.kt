@@ -748,7 +748,7 @@ fun KeptPostcard(kept: KeptCard, name: String, color: Color, matcher: CardMatche
         onHold = onHold,
         onPick = onPick,
         pick = pick,
-        unplayed = false,
+        unplayed = (kept as? Received)?.played == false,
     )
 }
 

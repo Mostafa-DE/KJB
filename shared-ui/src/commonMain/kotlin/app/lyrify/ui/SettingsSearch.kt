@@ -319,6 +319,7 @@ val SettingItem.words: StringResource?
         SettingItem.DL_VIDEO_FOLDER -> Res.string.set_dl_video_folder_sheet
         SettingItem.DL_COPIES -> Res.string.set_dl_copies_detail
         SettingItem.DL_CLIPBOARD -> Res.string.set_dl_clipboard_detail
+        SettingItem.HUDDLE_RECEIVED -> Res.string.set_huddle_received_sheet
         SettingItem.HUDDLE_ASK -> Res.string.set_huddle_ask_sheet
         SettingItem.IMPORT -> Res.string.import_row_detail
         SettingItem.AUTO_BACKUP -> Res.string.set_auto_backup_detail

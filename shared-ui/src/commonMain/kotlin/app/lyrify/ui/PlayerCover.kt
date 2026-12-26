@@ -313,7 +313,7 @@ fun CoverFace(
                     }
                 }
                 // This phone's own copy (a Camp song still arriving has none yet: no heart, the reason said; fx5).
-                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO), ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
+                .doubleTapFavourite((campOwnSong(ui.item.song, incoming)?.let(FavouriteTarget::Song) ?: FavouriteTarget.Unavailable(wait, if (reason == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO), ask = { saving = true }.takeIf { reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK })).takeIf { enabled }, onSecond = onFlipBack.takeIf { onFlip != null })
                 .then(if (onFlip != null) Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onFlip) else Modifier)
                 .semantics { contentDescription = label },
         ) {
