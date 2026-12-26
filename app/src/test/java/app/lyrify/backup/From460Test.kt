@@ -161,9 +161,9 @@ class From460Test {
 
         assertEquals("the songs downloaded, none on its way", listOf("d2", "d1"), stores.downloads()?.items?.map { it.key })
         // A backup leaves these out; a new phone has a place for them.
-        assertEquals("no play open", emptyList<StoredPlay>(), StatsGraph.log(app).openPlays())
-        assertEquals("no song offered", emptyList<MoodOffer>(), StatsGraph.log(app).offers())
-        assertEquals("no Camp yet", CampHistory(), history.campHistorySince(0))
+        assertEquals("a place for the play still open, none yet", emptyList<StoredPlay>(), StatsGraph.log(app).openPlays())
+        assertEquals("a place for songs offered, none yet", emptyList<MoodOffer>(), StatsGraph.log(app).offers())
+        assertEquals("a place for Camps, none yet", CampHistory(), history.campHistorySince(0))
     }
 
     /** What an update and a backup both keep. */
