@@ -747,6 +747,40 @@ class ReorderHandleTest {
     }
 
     @Test(timeout = TIMEOUT_MS)
+    fun aHeldSongWhoseListAnotherFingerScrollsUnderItStaysThereAsTheFirstOneMovesOn() {
+        queue(120, page = false)
+        val core = PlayerGraph.core(compose.activity)
+        val book = core.book.value
+        val title = "Lantern Moss 48.mp3"
+        // Else the first finger has just moved the song a place and back, between two frames.
+        for (still in listOf(true, false)) {
+            list().performScrollToIndex(43)
+            settle()
+            val root = compose.onRoot()
+            val from = handle(title).fetchSemanticsNode().boundsInRoot.center
+            fun move(rows: Float) = root.performTouchInput { moveBy(Offset(0f, QUEUE_ROW.toPx() * rows)) }
+            compose.mainClock.autoAdvance = false
+            root.performTouchInput { down(from) }
+            repeat(4) { step { move(-0.1f) } }
+            if (!still) step {
+                move(-0.2f)
+                move(0.2f)
+            }
+            step { list().performScrollToIndex(47) }
+            val tops = (0..12).map {
+                step { if (it > 0) move(-0.1f) }
+                handle(title).fetchSemanticsNode().positionInRoot.y
+            }
+            root.performTouchInput { up() }
+            compose.mainClock.autoAdvance = true
+            settle()
+            assertTrue("still $still: $tops", tops.zipWithNext().all { (one, next) -> abs(next - one) < 30 })
+            compose.runOnUiThread { core.change { book } }
+            settle()
+        }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
     fun aSongHeldAtTheQueueSheetsEdgesByATremblingFingerRidesItToItsEndAndBackToItsStart() {
         val before = queue(120, page = false).items.map { it.uid }
         holdAtEdge("Lantern Moss 2.mp3", bottom = true, ms = 24_000, tremble = 24f)

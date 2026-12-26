@@ -655,9 +655,6 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
     /** Its item in the layout an order changed under: while it is still there, the list hasn't laid the new order out. */
     private var was: Int? = null
 
-    /** The first item that order's change may have moved. */
-    private var top = 0
-
     private var places: (Queue) -> IntRange = { it.items.indices }
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
@@ -714,7 +711,6 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
             // Autoplay's card goes over the held row, or back under it, as that passes the first Autoplay song.
             val under = if (first == null || autoplay == null) null else rows.indexOfFirst { it.uid == first }.let { if (it < at) it else it - 1 }
             val card = if (under == null) 0 else (if (place > under) 1 else 0) - (if (at > under) 1 else 0)
-            top = minOf(if (was == null) item else top, item, item + place - at + card)
             was = was ?: item
             item += place - at + card
             order = rows.toMutableList().apply { add(place, removeAt(at)) }
@@ -728,13 +724,13 @@ class Reorder(private val list: LazyListState, private val pinned: Any? = null) 
      * order is composed ([SettleReorder]): the old one laid out or scrolled meanwhile puts the list by its first row again.
      */
     fun place() {
-        val laid = list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == held }
-        if (was == null || laid != null && laid.index != was) return
+        val from = was ?: return
+        if (list.layoutInfo.visibleItemsInfo.any { it.key == held && it.index != from }) return
         // The rows over the change (Autoplay's card goes with the row under it) stand: kept by them, the others slide.
         // With none in view the list is asked for the held row itself.
         val drawn = drawn
-        if (drawn == null || list.firstVisibleItemIndex < top - 1) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
-        if (item == was) was = null
+        if (drawn == null || list.firstVisibleItemIndex < minOf(from, item) - 1) list.keepPlace() else list.requestScrollToItem(item, (offset - drawn).roundToInt())
+        if (item == from) was = null
     }
 
     /**
