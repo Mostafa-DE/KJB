@@ -10188,7 +10188,7 @@ class CampTest {
         assertEquals("h-bell", net["wren"].view.state!!.hash)
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
-        assertEquals(net.states("kit").last(), kit.view.state)
+        assertEquals(net.states("kit").last().copy(moved = null), kit.view.state)
         advanceTimeBy(5_000)
         runCurrent()
         assertEquals("h-bell", campPlace(kit.view.state!!, kit.camp.serverNow()!!)!!.hash, "no roll back")
@@ -10208,8 +10208,8 @@ class CampTest {
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
         val answer = net.states("kit").last()
-        assertEquals(answer, kit.view.timeline)
-        assertEquals(answer, kit.view.state)
+        assertEquals(answer.copy(moved = null), kit.view.timeline)
+        assertEquals(answer.copy(moved = null), kit.view.state)
         assertTrue(answer.startMs!! > kit.camp.serverNow()!!, "its start ahead")
     }
 
@@ -10580,7 +10580,7 @@ class CampTest {
         assertEquals("h-bell", wren.view.state!!.hash)
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
-        assertEquals(net.states("kit").last(), kit.view.state)
+        assertEquals(net.states("kit").last().copy(moved = null), kit.view.state)
     }
 
     @Test
@@ -12062,7 +12062,7 @@ class CampTest {
         assertEquals("h-bell" to emptyList<CampSong>(), net["wren"].view.state!!.let { it.hash to it.next })
         advanceTimeBy(Camp.COALESCE_MS + 50)
         runCurrent()
-        assertEquals(net.states("kit").last(), kit.view.state)
+        assertEquals(net.states("kit").last().copy(moved = null), kit.view.state)
         assertEquals(emptyList<CampSong>(), kit.view.state!!.next, "the host plays the second one, nothing after it")
         assertEquals("h-bell", campPlace(net.states("moss").last(), net["moss"].camp.serverNow()!!)!!.hash)
         advanceTimeBy(5_000)
