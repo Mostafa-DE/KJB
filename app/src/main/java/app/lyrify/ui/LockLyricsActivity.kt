@@ -328,8 +328,9 @@ internal fun LockLyricsScreen(ledger: LedgerState, onClose: () -> Unit) {
 }
 
 /**
- * The page of the lock screen lyrics, over the cover (on Android 11 the dark ground): the [top] band (Back to the lock screen, the song), the [lyrics]
- * between, which scroll by finger as the player's do, and the [bottom] band (the progress bar, the controls, the hint).
+ * The page of the lock screen lyrics, over the cover (on Android 11 the dark ground): the [top] band (Back to the lock
+ * screen, the song), the [lyrics] between, which scroll by finger as the player's do, and the [bottom] band (the
+ * progress bar, the controls, the hint).
  * A swipe up or down of [SWIPE_CLOSE] on either band closes ([onClose]), as do the chevron, Back and unlocking; over the
  * lyrics it scrolls them. The page keeps clear of the system bars and the cutout, and at the top and the bottom of the
  * system's gesture edges too, whatever the navigation mode, so a swipe there stays the system's; the controls band
