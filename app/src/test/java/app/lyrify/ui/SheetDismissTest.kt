@@ -220,15 +220,16 @@ class SheetDismissTest {
     fun aBackSwipeLeavesASheetAtWorkAsItIs() {
         show { LyrifySheet(onDismiss = {}, dismissible = false) { Text("Wren asks to join") } }
         compose.settle()
-        fun width() = compose.onNodeWithTag(SHEET_HANDLE_TAG, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot.width
-        val whole = width()
+        // It has no handle to measure.
+        fun place() = compose.onNodeWithText("Wren asks to join").fetchSemanticsNode().boundsInRoot
+        val before = place()
         val back = (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher
         compose.runOnUiThread {
             back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
             back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 1f, BackEventCompat.EDGE_LEFT))
         }
         compose.waitForIdle()
-        assertEquals(whole, width(), 0.5f)
+        assertEquals(before, place())
     }
 
     @Test
