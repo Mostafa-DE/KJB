@@ -98,6 +98,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
 import platform.posix.chmod
+import platform.posix.usleep
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -1046,6 +1047,8 @@ class PlayerGraphIosTest {
     @Test
     fun `songs gone while they play leave the player paused at the place they went from once they are back`() {
         val player = playingPast(3_000)
+        // As on a stalled Mac: the place read counts the time since the last render.
+        usleep(100_000u)
         val left = player.engine.positionMs
         library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
         // It plays on till then, however long a slow Mac takes to tell of the songs gone.
