@@ -480,7 +480,8 @@ class SongFilesTest {
         val own = IncomingFile("file-own", null, lantern, sent.file!!.copy(fileId = "file-own"), FileStage.SAVED, at = 900, temporary = true)
         val last = card("file-last", FileStage.SAVED)
         files.putIncoming(camps + own + last)
-        withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { files.cards.first { last.fileId !in it } } }
+        // [SongFiles.cards] is empty till its first round.
+        withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { files.cards.first { other.fileId in it && last.fileId !in it } } }
         assertEquals(listOf(other, had, own).associateBy { it.fileId }, files.cards.value)
     }
 
@@ -2784,6 +2785,8 @@ class SongFilesTest {
                 assertEquals(FileStage.OTHER_COPY, files.incoming.value.getValue(camp.fileId).stage)
                 // A Camp plays it from that part.
                 assertEquals(SongRef("kjbfile://${camp.fileId}"), files.playable(camp.hash))
+                withTimeoutOrNull(5_000) { while (files.cards.value[camp.fileId]?.stage != FileStage.OTHER_COPY) delay(10) }
+                assertEquals("the card asks", FileStage.OTHER_COPY, files.cards.value[camp.fileId]?.stage)
 
                 assertTrue(files.decline(camp.fileId))
                 assertTrue("t-card" in server.files.getValue(camp.fileId).acked)
