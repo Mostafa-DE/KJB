@@ -87,8 +87,8 @@ store_test() {
   (cd "$(cat "$T/tests-$v/folder")" && env "$@" timeout 300 "$(cat "$T/tests-$v/java")" -Xmx1500m "${options[@]}" \
     -cp "$(cat "$T/tests-$v/classpath")" org.junit.runner.JUnitCore "app.lyrify.backup.$class") > "$log" 2>&1 || { grep -vE '^\s+at (org\.junit|java|jdk|org\.robolectric)' "$log" | head -40 | cut -c1-300; fail "$class of the $v version"; }
 }
-# read_by <old|new> <copy> <to>: a copy read by that version's own stores.
-read_by() { store_test "$1" Read460Test PHONE_DIR="$T/$2" READ_TO="$T/$3"; }
+# read_by <old|new> <copy> <to>: a copy read by that version's own stores; beside it the playing queue's place as it lay.
+read_by() { store_test "$1" Read460Test PHONE_DIR="$T/$2" READ_TO="$T/$3"; [ ! -e "$T/$2/files/playback.json" ] || cp "$T/$2/files/playback.json" "$T/$3/"; }
 
 # fresh <apk> <folder>: KJB installed with the files in the folder, and allowed what its first page asks for.
 fresh() {
