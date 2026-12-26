@@ -21,6 +21,8 @@ told() {
     phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
     echo "-- the emulator"; tail -5 "$T/emulator.log" || true
   fi
+  # Kept by the check of the backups alone.
+  [ ! -e "$T/hangs.txt" ] || hang_count
 }
 stopped() { told; phone emu kill || true; }
 # KJB neither crashed nor got there in its time.
@@ -120,7 +122,7 @@ read_by() { store_test "$1" Read460Test PHONE_DIR="$T/$2" READ_TO="$T/$3"; [ ! -
 # fresh <apk> <folder>: KJB installed with the files in the folder, and allowed what its first page asks for.
 fresh() {
   local owner label
-  phone install "$1"
+  phone install "$1"; basename "$1" .apk > "$T/installed.txt"
   reach
   phone shell appops set $app MANAGE_EXTERNAL_STORAGE allow
   [ "$(one getprop ro.build.version.sdk)" -lt 33 ] || phone shell pm grant $app android.permission.POST_NOTIFICATIONS

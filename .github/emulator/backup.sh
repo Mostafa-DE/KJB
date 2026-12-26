@@ -4,11 +4,54 @@
 source "$(dirname "$0")/boot.sh"
 source "$(dirname "$0")/update/kjb.sh"
 
+# System UI's windows that said it hangs, one line each: the version open, the stage, when it hung.
+: > "$T/hangs.txt"
+# A look at the page is mostly made in a shell of its own, whose end ends nothing: it writes why, and the check ends here.
+trap 'fail "$(cat "$T/red-now.txt")"' USR1
+red_now() { echo "$1" > "$T/red-now.txt"; kill -USR1 $$; }
+hangs() { grep -c "^$1|" "$T/hangs.txt" || true; }
+hang_count() {
+  echo "System UI not responding: $was $(hangs old), new version $(hangs new)$([ "$(hangs none)" = 0 ] || echo ", KJB not open $(hangs none)")"
+  sed 's/^/   /' "$T/hangs.txt"
+  [ "$(hangs new)" = 0 ] || echo "FINDING: System UI hung with the new version open"
+}
+# hang_why: what tells why, fetched and read by hung.py. KJB's start empties the log, so what Android keeps elsewhere comes too.
+hang_why() {
+  mkdir -p "$T/hung"
+  phone logcat -d -v time | tr -d '\r' > "$T/hung/log.txt" || true
+  phone logcat -b events -d -v time | tr -d '\r' > "$T/hung/events.txt" || true
+  one 'for f in $(ls -t /data/anr); do if grep -q "Cmd line: com.android.systemui" "/data/anr/$f"; then echo "$f"; cat "/data/anr/$f"; break; fi; done' > "$T/hung/trace.txt" || true
+  one dumpsys activity lastanr > "$T/hung/lastanr.txt" || true
+  one dumpsys dropbox --print system_app_anr > "$T/hung/dropbox.txt" || true
+  one dumpsys media_session > "$T/hung/media.txt" || true
+  echo "when not known" > "$T/hung/when.txt"
+  python3 "$here/hung.py" "$T/hung" $app || echo "LOOK: why it hangs can't be read"
+}
+# hung: the page just read is Android's window on an app that doesn't respond. KJB's own is red at once. System UI's, by Android's
+# focus and by its words: why, then "Wait", three times in a stage at most. 1 when it is neither.
+hung() {
+  local open=none focus at
+  focus=$(one dumpsys window | grep -oE 'mCurrentFocus=.*' | tail -1)
+  case "$focus" in
+    *"Not Responding: $app"*) red_now "KJB itself doesn't respond: $focus"; return 0 ;;
+    *"Not Responding: com.android.systemui"*) at=$(python3 "$here/page.py" "$T/page.xml" "System UI isn't responding") || return 1 ;;
+    *) return 1 ;;
+  esac
+  [ -z "$(one pidof $app)" ] || open=$(cat "$T/installed.txt")
+  echo "LOOK: System UI isn't responding, at \"$now_at\"; KJB open: ${open/old/$was}"
+  hang_why
+  echo "$open|$now_at|it hung $(cat "$T/hung/when.txt")" >> "$T/hangs.txt"
+  if [ "$(grep -cF "|$now_at|" "$T/hangs.txt")" -gt 3 ]; then red_now "System UI hangs for the 4th time in this stage"; return 0; fi
+  if at=$(python3 "$here/page.py" "$T/page.xml" Wait); then echo "LOOK: \"Wait\" tapped"; phone shell input tap $at; sleep 5; fi
+}
+
 # The page by its words (page.py): a text or a spoken label, whole, case aside; ~word for one that holds it.
 see() {
   for _ in $(seq 10); do
+    [ ! -e "$T/red-now.txt" ] || return 1
     if phone shell uiautomator dump /data/local/tmp/page.xml 2>&1 | grep 'dumped to' > /dev/null; then
       one cat /data/local/tmp/page.xml > "$T/page.xml"
+      if grep "t responding" "$T/page.xml" > /dev/null && hung >&2; then continue; fi
       python3 "$here/page.py" "$T/page.xml" "$1"; return
     fi
     sleep 2
@@ -250,18 +293,37 @@ lock_page() {
   elif grep 'Hist .*LockLyricsActivity' "$T/pages.txt" > /dev/null; then echo there; else echo gone; fi
   grep -oE '[kK]eyguardShowing=[a-z]+|^ +showing=[a-z]+|[a-z]*ResumedActivity[:=].*' "$T/pages.txt" | sed 's/^ *//' | sort -u | cut -c1-160 | sed 's/^/   /'
 }
+# locked: whether the phone is, by the pages lock_page read last.
+locked() {
+  if grep -E '(eyguardShowing|^ +showing)=true' "$T/pages.txt" > /dev/null; then echo locked
+  elif grep -E '(eyguardShowing|^ +showing)=false' "$T/pages.txt" > /dev/null; then echo unlocked
+  else echo "locked or not, Android doesn't say"; fi
+}
+# unlocked <old|new>: Android asked to take its lock screen away, till it is gone; 1, and said, when it isn't in 30 s.
+unlocked() {
+  phone shell input keyevent KEYCODE_WAKEUP
+  for _ in $(seq 10); do
+    phone shell wm dismiss-keyguard; sleep 3
+    lock_page > /dev/null
+    [ "$(locked)" != unlocked ] || return 0
+  done
+  echo "LOOK: $1 version, not reached: the phone is still locked"
+  return 1
+}
 # lock_again: the screen off and on; the page KJB then puts over the lock screen.
 lock_again() {
   phone shell input keyevent KEYCODE_SLEEP; sleep 8
   phone shell input keyevent KEYCODE_WAKEUP; sleep 5; screen
   echo "LOOK: $1 version, the phone locked and its screen on, the lyrics page: $(lock_page)"
 }
-# after_unlock <old|new> <how>
+# after_unlock <old|new> <how>: said in the same line when the phone is NOT unlocked.
 after_unlock() {
-  local s was=0
+  local s was=0 page is
   for s in 1 5 15; do
     sleep $((s - was)); was=$s
-    echo "LOOK: $1 version, unlocked by $2, $s s after, the lyrics page: $(lock_page)"
+    page=$(lock_page); is=$(locked)
+    [ "$is" = unlocked ] || is="NOT unlocked ($is)"
+    echo "LOOK: $1 version, $is by $2, $s s after, the lyrics page: $page"
   done
 }
 # lyrics_locked <old|new>: the lyrics over the lock screen, which has no code, on the filled phone with "Show when locked" on; the
@@ -280,6 +342,8 @@ f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdef
   for n in $(seq 0 2 38); do printf '[00:%02d.00]Paper boat line %d\n' "$n" "$n"; done > "$T/lines.lrc"
   sed -n '701,710s/\.mp3\t.*//p' "$IDS" > "$T/play.txt"
   while read -r song; do phone push "$T/lines.lrc" "$song.lrc" < /dev/null > /dev/null; done < "$T/play.txt"
+  # Behind the lock screen KJB would list no songs.
+  unlocked "$1" || return 0
   start
   # By the bar's button: a media key reaches nobody on a phone where nothing has played yet.
   if n=$(see "Play"); then phone shell input tap $n; fi
@@ -293,13 +357,15 @@ f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdef
   phone shell wm dismiss-keyguard
   after_unlock "$1" "Android's own word"
   phone logcat -d | grep USER_PRESENT | grep -F "$app" | tail -3 | cut -c1-400 | sed 's/^/   /' || true
+  unlocked "$1" || return 0
   lock_again "$1"
   for n in 1 2 3; do
     swipe 90 20
     echo "LOOK: $1 version, a swipe up, number $n, the lyrics page: $(lock_page)"
-    grep -E '(eyguardShowing|^ +showing)=true' "$T/pages.txt" > /dev/null || break
+    [ "$(locked)" != unlocked ] || break
   done
   after_unlock "$1" "$n swipes up"
+  unlocked "$1" || true
 }
 
 red=()
@@ -315,7 +381,7 @@ back_up made-old
 step "$was filled again, and the new KJB over it"
 phone uninstall $app
 fresh "$T/old.apk" "$T/filled"
-phone install -r "$T/new.apk"
+phone install -r "$T/new.apk"; echo new > "$T/installed.txt"
 reach
 back_up made-new
 
@@ -363,6 +429,7 @@ for version in old new; do
   lyrics_locked $version 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
 done
 
+[ "$(hangs new)" = 0 ] || red+=("FINDING: System UI hung with the new version open")
 now_at="the comparisons with $was"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"
 echo "CHECK 3 GREEN on Android $(one getprop ro.build.version.release), against $was"
