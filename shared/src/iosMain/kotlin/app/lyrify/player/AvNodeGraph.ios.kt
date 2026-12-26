@@ -43,6 +43,9 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log2
 
+/** What the graph did, in order, for the tests that ask why. Main thread only. */
+internal val whyTold = mutableListOf<String>()
+
 /**
  * [NodeGraph] over AVAudioEngine: two player nodes, each through a mixer of its own, into one mixer, then time pitch,
  * varispeed, the equalizer (flat until EqProfiles come, I3-D7), Apple's peak limiter and the output. Segments are read from
@@ -146,6 +149,7 @@ internal class AvNodeGraph(
         val told = if (engine.isInManualRenderingMode()) AVAudioPlayerNodeCompletionDataRendered else AVAudioPlayerNodeCompletionDataPlayedBack
         held.node.scheduleSegment(source.file, source.first + fromFrame, (source.frames - fromFrame).toUInt(), null, told) { _ ->
             dispatch_async(dispatch_get_main_queue()) {
+                whyTold += "done: slot $slot from $fromFrame, stopped since ${held.generation != generation}, renders ${lastRender(slot) != null}"
                 // The engine's own stop runs this too: the slot then tells no render, started again or not.
                 if (held.generation == generation && lastRender(slot) != null) done()
             }
@@ -165,7 +169,7 @@ internal class AvNodeGraph(
             val otherSource = other.source ?: return 0
             otherStart + clocksApart(held::clock, other::clock, pause) + ceil(atNodeFrame * rate / otherSource.rate).toLong()
         } else {
-            if (!rendering(lost = held.ran)) return 0
+            if (!rendering(lost = false)) return 0
             // Two IO buffers on, as a render may run meanwhile.
             (held.clock ?: return 0) + ceil(2 * AVAudioSession.sharedInstance().IOBufferDuration * rate * speed()).toLong()
         }
@@ -220,7 +224,7 @@ internal class AvNodeGraph(
 
     override val running: Boolean get() = engine.running
 
-    override fun start(): Boolean = rendering(lost = slots.any { it.ran })
+    override fun start(): Boolean = rendering(lost = false)
 
     override fun rest() = engine.pause()
 
@@ -277,6 +281,7 @@ internal class AvNodeGraph(
                 val error = alloc<ObjCObjectVar<NSError?>>()
                 engine.startAndReturnError(error.ptr).also { if (!it) NSLog("KJB: player engine not started (${error.value?.code})") }
             }
+            whyTold += "started again, node playing ${slots[0].node.playing}, rate $rate"
             if (!started) return false
             slots.forEach {
                 it.start = null

@@ -299,7 +299,10 @@ class PlayerGraphIosTest {
 
                     override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
                         graph.schedule(slot, path, fromFrame) { if (dones) done() }
-                        if (stopsScheduled) output.engine.stop()
+                        if (stopsScheduled) {
+                            whyTold += "scheduled from $fromFrame, the engine stopped"
+                            output.engine.stop()
+                        }
                         stopsScheduled = false
                     }
                 }.also { nodes = it }
@@ -1496,6 +1499,54 @@ class PlayerGraphIosTest {
         post(AVAudioEngineConfigurationChangeNotification)
         until("ready again") { output.engine.running }
         letGo(player)
+    }
+
+    /** [move] from about 500 and 4,000 ms, three times each, its schedule cut by a stop: what was heard in 2.5 s after it, and what the graph did. Fails by nothing. */
+    private fun why(path: String, past: (Long) -> Long = { it }, move: (IosPlayerGraph, Long) -> Unit) {
+        for (ms in listOf(500L, 4_000L)) for (again in 1..3) {
+            val player = playingPast(past(ms))
+            output.left.clear()
+            output.right.clear()
+            whyTold.clear()
+            move(player, ms)
+            mainUntil(60.seconds, turns = 0, each = { output.render() }) { output.left.size >= 120_000 }
+            val sounds = output.left.count { abs(it) > OfflineOutput.HEARD }
+            println("why: $path at $ms ms, $again: $sounds of ${output.left.size} samples sound, ${output.heard()}; at ${player.engine.positionMs} ms, asked to play ${player.engine.playWhenReady}, cut ${!stopsScheduled}; $whyTold")
+            stopsScheduled = false
+            camp.holds = false
+            closed()
+            FileSystem.SYSTEM.deleteRecursively(folder)
+        }
+    }
+
+    @Test
+    fun `why a seek`() = why("seek", past = { 500 }) { player, ms ->
+        stopsScheduled = true
+        player.seekTo(ms)
+        post(AVAudioEngineConfigurationChangeNotification)
+    }
+
+    @Test
+    fun `why a Play`() = why("Play") { player, _ ->
+        player.setPlayWhenReady(false)
+        whyTold += "paused at ${player.engine.positionMs}"
+        stopsScheduled = true
+        player.setPlayWhenReady(true)
+        post(AVAudioEngineConfigurationChangeNotification)
+    }
+
+    @Test
+    fun `why a held start`() = why("held start") { player, _ ->
+        camp.holds = true
+        stopsScheduled = true
+        player.states.campPlay { player.engine.campHold(true) }
+        post(AVAudioEngineConfigurationChangeNotification)
+        pump(Duration.ZERO)
+        output.render(20)
+        whyTold += "held, ${output.left.count { abs(it) > OfflineOutput.HEARD }} samples sound"
+        camp.holds = false
+        player.states.campPlay { player.engine.campHold(false) }
+        whyTold += "let go"
     }
 
     /** The held start is silent, and its song heard from its place once let go. */
