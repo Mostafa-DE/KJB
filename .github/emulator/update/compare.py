@@ -4,12 +4,13 @@
 compare.py same <before> <after>            every file byte for byte
 compare.py kept <old1> <old2> <new>         every value of old2 is in new; more may be in new
 compare.py once <old2> <new2>                what KJB does once per version was done by the new one
-compare.py read <old> <new>                 the two readings of Read460Test (a backup and huddle.json) hold the same
+compare.py read <old1> <old2> <new>         the readings of Read460Test (a backup and huddle.json) hold the same
 compare.py restored <made> <restored>       as read, but for what a restore leaves as the phone has it
 compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
+compare.py planted-read <old1> <old2> <new> the same with readings, for `read`
 
-A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too; it is printed. One that is
-missing is never excused.
+A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too, in `kept` and in `read`; it is
+printed. One that is missing is never excused.
 """
 import contextlib
 import hashlib
@@ -165,23 +166,47 @@ def reading(folder):
     return found
 
 
-def read(old, new, phones_own=()):
-    was, now = reading(old), reading(new)
+def same_read(was, now, moving, why, phones_own=()):
+    """The two readings hold the same, but for the values named in [moving], which may be others for the reason [why]."""
     bad = [f"lost: {name}" for name in was if name not in now]
     risen = [name for name in was if name in now and rose(name, was[name], now[name])]
-    bad += [f"changed: {name}: {str(was[name])[:80]} -> {str(now[name])[:80]}" for name in was if name in now and was[name] != now[name] and name not in risen]
+    bad += [f"changed: {name}: {str(was[name])[:80]} -> {str(now[name])[:80]}" for name in was if name in now and was[name] != now[name] and name not in risen and name not in moving]
     own = [line for line in bad if line.split(": ")[1].startswith("settings") and any(part in line for part in phones_own)]
     bad = [line for line in bad if line not in own]
     print(f"{len(was)} values read before")
     show("another because the version rose", [f"{name}: {was[name]} -> {now[name]}" for name in risen])
+    show(why, [f"{name}: {was[name]} -> {now[name]}" for name in was if name in moving and name in now and was[name] != now[name]])
     show("the phone's own, left as they are", own)
     show("read after alone", [name for name in now if name not in was])
     show("READ DIFFERENTLY", bad)
     return not bad and len(was) > 10_000
 
 
+def read(old1, old2, new):
+    first, was = reading(old1), reading(old2)
+    moving = {name for name in was if name in first and first[name] != was[name]}
+    return same_read(was, reading(new), moving, "changed as 4.6.0 changes them when started again")
+
+
+def last_written(folder, found):
+    """
+    The name of the playing queue's time in the reading [found], when it is the one of the phone's last write of its place
+    (playback.json, which read_by lays beside the reading). Every other queue's time comes from the backup.
+    """
+    file = pathlib.Path(folder, "playback.json")
+    place = json.loads(file.read_text()) if file.exists() else {}
+    for name, value in found.items():
+        if name.startswith("queues.json/queues/") and name.endswith("/id") and value == place.get("queueId"):
+            time = name.removesuffix("id") + "updatedAt"
+            return time if found.get(time) == place.get("at") else None
+    return None
+
+
 def restored(made, back):
-    return read(made, back, PHONES_OWN)
+    was, now = reading(made), reading(back)
+    # Each phone wrote it as it restored, or as KJB was left: excused only where both are their own phone's last write.
+    moving = {last_written(made, was)} & {last_written(back, now)} - {None}
+    return same_read(was, now, moving, "the playing queue's time, each phone's own last write", PHONES_OWN)
 
 
 def edit(path, change):
@@ -223,22 +248,53 @@ PLANTED = {
 }
 
 
-def planted(old1, old2, new):
+def edit_reading(name, change):
+    def plant(new):
+        with zipfile.ZipFile(new / "backup.zip") as backup:
+            held = {entry: backup.read(entry) for entry in backup.namelist()}
+        held[name] = json.dumps(change(json.loads(held[name])))
+        with zipfile.ZipFile(new / "backup.zip", "w") as backup:
+            for entry, text in held.items():
+                backup.writestr(entry, text)
+    return plant
+
+
+def queue_changed(playing, change):
+    """[change] made to the queue playing, or to the first of the others."""
+    def changed(book):
+        change(next(queue for queue in book["queues"] if (queue["id"] == book["current"]) == playing))
+        return book
+    return edit_reading("queues.json", changed)
+
+
+PLANTED_READ = {
+    "the time of a queue not playing another": queue_changed(False, lambda queue: queue.update(updatedAt=queue["updatedAt"] + 1)),
+    "the time of the queue playing gone": queue_changed(True, lambda queue: queue.pop("updatedAt")),
+    "the queue playing at another song": queue_changed(True, lambda queue: queue.update(index=queue["index"] + 1)),
+    "a song gone from the queue playing": queue_changed(True, lambda queue: queue["items"].pop()),
+}
+
+
+def planted(old1, old2, new, faults=PLANTED, judge=kept, title="LOST OR CHANGED"):
     caught = True
-    for what, plant in PLANTED.items():
+    for what, plant in faults.items():
         with tempfile.TemporaryDirectory() as aside:
             copy = pathlib.Path(aside, "new")
             shutil.copytree(new, copy)
             plant(copy)
             with contextlib.redirect_stdout(io.StringIO()) as said:
-                missed = kept(old1, old2, copy)
+                missed = judge(old1, old2, copy)
         print(f"{'MISSED' if missed else 'caught'}: {what}")
         if not missed:
-            print("   " + next(line.strip() for line in said.getvalue().split("LOST OR CHANGED")[1].splitlines()[1:]))
+            print("   " + next(line.strip() for line in said.getvalue().split(title)[1].splitlines()[1:]))
         caught = caught and not missed
     return caught
 
 
-ok = {"same": same, "kept": kept, "once": once, "read": read, "restored": restored, "planted": planted}[sys.argv[1]](*sys.argv[2:])
+def planted_read(old1, old2, new):
+    return planted(old1, old2, new, PLANTED_READ, read, "READ DIFFERENTLY")
+
+
+ok = {"same": same, "kept": kept, "once": once, "read": read, "restored": restored, "planted": planted, "planted-read": planted_read}[sys.argv[1]](*sys.argv[2:])
 print("OK" if ok else "RED")
 sys.exit(0 if ok else 1)

@@ -33,7 +33,8 @@ in_2027
 room
 
 step "read by each version's own stores"
-read_by old old2 read-old
+read_by old old1 read-old1
+read_by old old2 read-old2
 read_by new new2 read-new
 
 red=()
@@ -41,8 +42,9 @@ check() { step "$1"; python3 "$here/compare.py" "${@:2}" || red+=("$1"); }
 check "the update alone changes no file" same "$T/old2" "$T/placed"
 check "every value of 4.6.0's after two starts of the new one" kept "$T/old1" "$T/old2" "$T/new2"
 check "what KJB does once per version was done" once "$T/old2" "$T/new2"
-check "both read the same" read "$T/read-old" "$T/read-new"
+check "both read the same" read "$T/read-old1" "$T/read-old2" "$T/read-new"
 check "the comparison catches what is planted" planted "$T/old1" "$T/old2" "$T/new2"
+check "and what is planted in a reading" planted-read "$T/read-old1" "$T/read-old2" "$T/read-new"
 step "said by the new one and not by 4.6.0"
 sort -u "$T/old1.log" "$T/old2.log" > "$T/old.log"
 sort -u "$T/new1.log" "$T/new2.log" | comm -13 "$T/old.log" - > "$T/said.log"
