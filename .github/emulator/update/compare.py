@@ -3,6 +3,7 @@
 
 compare.py same <before> <after>            every file byte for byte
 compare.py kept <old1> <old2> <new>         every value of old2 is in new; more may be in new
+compare.py once <old2> <new2>                what KJB does once per version was done by the new one
 compare.py read <old> <new>                 the two readings of Read460Test (a backup and huddle.json) hold the same
 compare.py restored <made> <restored>       as read, but for what a restore leaves as the phone has it
 compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
@@ -29,6 +30,14 @@ SHOWN = 25
 MADE_AGAIN = ("databases/search.db", "files/for-you.json", "files/weekly-mix.json", "files/similar-artists.json", "no_backup/", "files/profileInstalled", "files/profileinstaller_")
 # A change the new version makes on purpose: (start of the value's name, why). Each is the lead's to allow.
 ALLOWED = []
+# What must become another value because the version rises, from 26 to 27: the What's new last shown. Any other pair is red.
+PER_VERSION = {"settings.json/nav/whatsNewSeen": (26, 27)}
+
+
+def rose(name, was, now):
+    return PER_VERSION.get(name.removeprefix("files/datastore/")) == (was, now)
+
+
 # What a restore leaves as the phone has it (BackupRestore.kt, overPhone).
 PHONES_OWN = ("/backup/", "/connectDevices", "/nav/setupDone", "/nav/tourSeen", "/nav/whatsNewSeen", "/nav/notificationsDenied", "/nav/notificationDenials")
 # What the filler wrote, so an empty copy never passes.
@@ -121,6 +130,8 @@ def kept(old1, old2, new):
     mine = {name: value for name, value in was.items() if not name.startswith(MADE_AGAIN)}
     lost = [name for name in mine if name not in now]
     changed = [name for name in mine if name in now and mine[name] != now[name]]
+    risen = [name for name in changed if rose(name, mine[name], now[name])]
+    changed = [name for name in changed if name not in risen]
     allowed = [name for name in lost + changed if any(name.startswith(start) for start, _ in ALLOWED)]
     bad = [f"lost: {name}" for name in lost if name not in allowed]
     bad += [f"changed: {name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name not in moving and name not in allowed]
@@ -129,10 +140,21 @@ def kept(old1, old2, new):
     print(f"{len(mine)} values of the user's")
     show("made again, not judged", made_again)
     show("changed as 4.6.0 changes them when started again", [name for name in changed if name in moving])
+    show("another because the version rose", [f"{name}: {mine[name]} -> {now[name]}" for name in risen])
     show("allowed", allowed)
     show("only in the new version", [name for name in now if name not in was and not name.startswith(MADE_AGAIN)])
     show("LOST OR CHANGED", bad)
     return not bad
+
+
+def once(old2, new2):
+    was, now = values(old2), values(new2)
+    done = True
+    for short, pair in PER_VERSION.items():
+        name = f"files/datastore/{short}"
+        print(f"{name}: {was.get(name)} -> {now.get(name)}, must be {pair[0]} -> {pair[1]}")
+        done = done and rose(name, was.get(name), now.get(name))
+    return done
 
 
 def reading(folder):
@@ -146,10 +168,12 @@ def reading(folder):
 def read(old, new, phones_own=()):
     was, now = reading(old), reading(new)
     bad = [f"lost: {name}" for name in was if name not in now]
-    bad += [f"changed: {name}: {str(was[name])[:80]} -> {str(now[name])[:80]}" for name in was if name in now and was[name] != now[name]]
+    risen = [name for name in was if name in now and rose(name, was[name], now[name])]
+    bad += [f"changed: {name}: {str(was[name])[:80]} -> {str(now[name])[:80]}" for name in was if name in now and was[name] != now[name] and name not in risen]
     own = [line for line in bad if line.split(": ")[1].startswith("settings") and any(part in line for part in phones_own)]
     bad = [line for line in bad if line not in own]
     print(f"{len(was)} values read before")
+    show("another because the version rose", [f"{name}: {was[name]} -> {now[name]}" for name in risen])
     show("the phone's own, left as they are", own)
     show("read after alone", [name for name in now if name not in was])
     show("READ DIFFERENTLY", bad)
@@ -215,6 +239,6 @@ def planted(old1, old2, new):
     return caught
 
 
-ok = {"same": same, "kept": kept, "read": read, "restored": restored, "planted": planted}[sys.argv[1]](*sys.argv[2:])
+ok = {"same": same, "kept": kept, "once": once, "read": read, "restored": restored, "planted": planted}[sys.argv[1]](*sys.argv[2:])
 print("OK" if ok else "RED")
 sys.exit(0 if ok else 1)

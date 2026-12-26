@@ -24,11 +24,13 @@ installed=$(since)
 
 step "the new KJB over it"
 phone install -r "$T/new.apk"
+reach
 [ "$(since)" = "$installed" ] || fail "installed anew, not over 4.6.0"
 copy placed
 visit new1
 visit new2
 in_2027
+room
 
 step "read by each version's own stores"
 read_by old old2 read-old
@@ -38,6 +40,7 @@ red=()
 check() { step "$1"; python3 "$here/compare.py" "${@:2}" || red+=("$1"); }
 check "the update alone changes no file" same "$T/old2" "$T/placed"
 check "every value of 4.6.0's after two starts of the new one" kept "$T/old1" "$T/old2" "$T/new2"
+check "what KJB does once per version was done" once "$T/old2" "$T/new2"
 check "both read the same" read "$T/read-old" "$T/read-new"
 check "the comparison catches what is planted" planted "$T/old1" "$T/old2" "$T/new2"
 step "said by the new one and not by 4.6.0"

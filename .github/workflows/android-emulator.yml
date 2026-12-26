@@ -18,7 +18,7 @@ jobs:
   # build, whose Huddle server is huddle.invalid.
   update:
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 140
     strategy:
       fail-fast: false
       matrix:
@@ -47,9 +47,12 @@ jobs:
       - name: Both versions, and that neither names a server
         timeout-minutes: 45
         run: .github/emulator/update/build.sh
+      - name: The store tests start without a network too
+        timeout-minutes: 5
+        run: .github/emulator/offline.sh .github/emulator/update/first.sh
       - name: Emulator and image
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
       - name: The update, offline
-        timeout-minutes: 45
+        timeout-minutes: 75
         run: .github/emulator/offline.sh .github/emulator/update.sh

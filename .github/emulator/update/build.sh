@@ -28,11 +28,6 @@ build() {
 }
 build old old -PhuddleHost=huddle.invalid -PnoLiveName
 build . new
-# Robolectric fetches its Android when a first test runs, so one of the new tree's runs here: later there is no network.
-mapfile -t options < "$RUNNER_TEMP/tests-new/options"
-(cd "$(cat "$RUNNER_TEMP/tests-new/folder")" && "$(cat "$RUNNER_TEMP/tests-new/java")" "${options[@]}" -cp "$(cat "$RUNNER_TEMP/tests-new/classpath")" \
-  org.junit.runner.JUnitCore app.lyrify.reading.ShelfStoreTest) > "$RUNNER_TEMP/first-test.txt" 2>&1 || { tail -40 "$RUNNER_TEMP/first-test.txt" | cut -c1-300; exit 1; }
-grep '^OK' "$RUNNER_TEMP/first-test.txt"
 
 echo "== the names in both versions' builds"
 aapt2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
@@ -51,5 +46,10 @@ for v in old new; do
   # And in the code itself, whatever file it came from.
   live=$(unzip -p "$RUNNER_TEMP/$v.apk" 'classes*.dex' | grep -acE 'kjb-huddle\.|huddle\.kjb\.' || true)
   [ "$live" = 0 ] || { echo "STOPPED: a live name in $v's code"; exit 1; }
-  "$aapt2" dump badging "$RUNNER_TEMP/$v.apk" | grep -E '^package|^native-code' | cut -c1-120
+  "$aapt2" dump badging "$RUNNER_TEMP/$v.apk" | grep -E '^package|^native-code' | cut -c1-120 | tee "$RUNNER_TEMP/$v.txt"
 done
+grep -q "name='app.lyrify.bench' versionCode='26' versionName='4.6.0" "$RUNNER_TEMP/old.txt" || { echo "STOPPED: old is not 4.6.0"; exit 1; }
+grep -q "name='app.lyrify.bench' versionCode='27' versionName='4.7.0" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is no higher version"; exit 1; }
+
+echo "== the store tests, with a network and without"
+"$here/first.sh"

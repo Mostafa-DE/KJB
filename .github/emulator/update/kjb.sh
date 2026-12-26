@@ -2,35 +2,50 @@
 here="$(cd "$(dirname "$0")" && pwd)/update"
 T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emulated/0
 step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
-fail() { echo "RED at \"$now_at\": $1"; exit 1; }
+fail() { said_why=1; echo "RED at \"$now_at\": $1"; exit 1; }
 one() { phone shell "$@" | tr -d '\r'; }
 # However it ends early: the step, the command, and the last KJB and Android said. All of it is made up.
 stopped() {
   local code=$?
   if [ "$code" != 0 ]; then
-    echo "-- stopped at \"$now_at\", exit $code${last:+, by: $last}"
+    [ -n "$said_why" ] || echo "RED at \"$now_at\": exit $code of $last, its own words above"
+    echo "-- KJB's and Android's last words"
     phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
     echo "-- the emulator"; tail -5 "$T/emulator.log" || true
   fi
   phone emu kill || true
 }
-now_at=start; last=
+now_at=start; last=; said_why=
 set -E
 trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
 trap stopped EXIT
 
+# reach [root]: till the phone answers as root, which is asked for each time with "root". Its side of the line is closed for
+# a moment when it starts again by itself, as just after the start. A wait for the phone alone: no check is tried twice.
+reach() {
+  local tries=1 until=$((SECONDS + 60))
+  while :; do
+    [ "${1:-}" != root ] || phone root || true
+    [ "$(one id -u 2> /dev/null || true)" != 0 ] || break
+    [ $SECONDS -lt $until ] || fail "the phone does not answer as root after 60 s and $tries tries"
+    tries=$((tries + 1)); sleep 2
+  done
+  echo "answers as root, try $tries"
+}
+room() { echo "room on the phone: $(one df -h /data | tail -1)"; }
+
 # As root, and in January 2027, as the filled phone's plays.
 ready() {
   step "root, and the date"
-  # Asked again each time: just after the start adb may close the first call.
-  for _ in $(seq 30); do phone root || true; [ "$(one id -u 2> /dev/null || true)" = 0 ] && break; sleep 2; done
-  [ "$(one id -u)" = 0 ] || fail "no root"
+  reach root
   phone logcat -G 16M
   phone shell settings put global auto_time 0
   # Google's look at an app sent by adb wants a network.
   phone shell settings put global verifier_verify_adb_installs 0
   phone shell date -u 012008002027
+  reach
   in_2027
+  room
 }
 in_2027() { [ "$(one date -u +%Y%m)" = 202701 ] || fail "the phone's date is $(one date -u)"; }
 
@@ -48,7 +63,7 @@ songs() {
   export IDS="$T/ids.tsv"
   for _ in $(seq 60); do
     listed > "$IDS"
-    [ "$(wc -l < "$IDS")" = 7500 ] && return 0
+    [ "$(wc -l < "$IDS")" != 7500 ] || { room; return 0; }
     sleep 10
   done
   fail "$(wc -l < "$IDS") songs in Android's list, not 7500"
@@ -69,6 +84,7 @@ read_by() { store_test "$1" Read460Test PHONE_DIR="$T/$2" READ_TO="$T/$3"; }
 fresh() {
   local owner label
   phone install "$1"
+  reach
   phone shell appops set $app MANAGE_EXTERNAL_STORAGE allow
   [ "$(one getprop ro.build.version.sdk)" -lt 33 ] || phone shell pm grant $app android.permission.POST_NOTIFICATIONS
   (cd "$2" && tar -cf "$T/put.tar" $(ls -d files databases shared_prefs 2> /dev/null))
@@ -90,14 +106,14 @@ copy() {
 still() {
   local calm=0
   : > "$T/was.txt"
-  for _ in $(seq 36); do
+  for _ in $(seq 60); do
     phone shell "cd $data && find files databases shared_prefs -type f -exec md5sum {} + 2> /dev/null | sort -k 2" | tr -d '\r' > "$T/now.txt"
     if cmp -s "$T/was.txt" "$T/now.txt"; then calm=$((calm + 1)); else calm=0; diff "$T/was.txt" "$T/now.txt" > "$T/moving.txt" || true; fi
     [ "$calm" -lt 3 ] || return 0
     mv "$T/now.txt" "$T/was.txt"; sleep 10
   done
   echo "changed last:"; sed -nE 's/^> [0-9a-f]+ +/   /p' "$T/moving.txt" | head -20
-  fail "KJB's files never still in 6 minutes"
+  fail "KJB's files never still in 10 minutes"
 }
 said() { phone logcat -d -v tag -s KJB:V AndroidRuntime:E | tr -d '\r'; }
 # Started, till it has listed the phone's songs: a build that lists none would keep everything and prove nothing.
@@ -105,13 +121,13 @@ start() {
   phone logcat -c
   one am start -W -n $app/app.lyrify.ui.MainActivity | tee "$T/start.txt"
   ! grep -q '^Error' "$T/start.txt" || fail "KJB did not start"
-  for _ in $(seq 60); do
+  for _ in $(seq 120); do
     said > "$T/said-now.txt"
     if grep -q 'library: 7500 songs read' "$T/said-now.txt"; then grep -m1 'library: 7500' "$T/said-now.txt"; return 0; fi
     sleep 5
   done
   grep 'library:' "$T/said-now.txt" || true
-  fail "KJB did not list its 7500 songs in 5 minutes"
+  fail "KJB did not list its 7500 songs in 10 minutes"
 }
 # leave <name>: sent to the back, closed once still; its files and log kept.
 leave() {
