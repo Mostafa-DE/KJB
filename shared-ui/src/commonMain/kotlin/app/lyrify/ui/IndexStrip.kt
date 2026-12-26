@@ -282,7 +282,7 @@ private const val LONG_SCREENS = 4L
 
 /**
  * The index of [rows] ([headed] as [listIndex] has it), worked out off the main thread again when they or [keys] change;
- * null until the first is. [rowKey]: what tells each row from the list's others, as its list's item keys do.
+ * null until the first rows' is. [rowKey]: what tells each row from the list's others, as its list's item keys do.
  */
 @Composable
 fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boolean = { false }, rowKey: (T) -> Any?, key: (T) -> IndexKey?): ListIndex? {
@@ -293,8 +293,8 @@ fun <T> rememberListIndex(rows: List<T>, vararg keys: Any?, headed: (Int) -> Boo
     // Every old row in its place by its key, as its own data may change meanwhile (a card opened, a length filled in) and a
     // playlist may hold its last song twice; the last one first, as any other change moves it.
     return remember(indexed, rows) {
-        indexed?.run {
-            if (had.isNotEmpty() && rows.size > had.size && rowKey(rows[had.lastIndex]) == rowKey(had.last()) && had.indices.all { rowKey(rows[it]) == rowKey(had[it]) }) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
+        indexed?.takeUnless { it.had.isEmpty() && rows.isNotEmpty() }?.run {
+            if (rows.size > had.size && rowKey(rows[had.lastIndex]) == rowKey(had.last()) && had.indices.all { rowKey(rows[it]) == rowKey(had[it]) }) index.withAdded((had.size until rows.size).sumOf { if (headed(it)) 2 else 1 }) else index
         }
     }
 }
