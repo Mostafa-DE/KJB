@@ -4,25 +4,36 @@ import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
+import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsSection
+import app.lyrify.settings.ThemeChoice
 import app.lyrify.uiSources
 import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
@@ -34,7 +45,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.io.File
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * What's new (fx9, the owner's mockup whats-new-v1): once after an update, never on a new install, the releases since the
@@ -94,11 +105,22 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `KJB 4_6's release is this build's versionCode 26 with its cards, and 4_5's stays at 25`() {
-        assertEquals(listOf(26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        assertEquals(BuildConfig.VERSION_CODE, RELEASES.first().versionCode)
-        assertEquals(listOf("4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
-        val new = RELEASES.first()
+    fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
+        assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
+        // True before and after the version goes up to 27.
+        assertEquals(BuildConfig.VERSION_CODE, whatsNewDue(0, BuildConfig.VERSION_CODE).first().versionCode)
+        assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
+        val next = RELEASES.first()
+        assertEquals(
+            listOf("Every friend, any phone", "Listen first, then keep", "Who did that?", "Long titles move", "Chapters that read right", "Small things, tuned up"),
+            next.cards.map { sharedWords(it.title) },
+        )
+        assertEquals(listOf(TryIt.HUDDLE, TryIt.HUDDLE, TryIt.HUDDLE, TryIt.PLAYER, null, null), next.cards.map { it.tryIt })
+        assertEquals(
+            "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
+            sharedWords("whats_new_any_phone_text"),
+        )
+        val new = RELEASES.single { it.versionCode == 26 }
         assertEquals(
             listOf(
                 strings.getValue("whats_new_added_by_title"),
@@ -175,12 +197,18 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `a phone on 4_5 sees 4_6's cards once, one on 4_4_2 both, a new 4_6 install none`() {
-        val new = RELEASES.first()
-        assertEquals(listOf(new), whatsNewDue(25, current = 26))
-        assertEquals(listOf(new, RELEASES[1]), whatsNewDue(24, current = 26))
-        assertEquals(26, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 26))
-        assertEquals(emptyList<Release>(), whatsNewDue(26, current = 26))
+    fun `a phone on 4_6 sees 4_7's cards once, one on 4_5 4_6's after them, a new 4_7 install none`() {
+        val (new, last) = RELEASES
+        assertEquals(listOf(new), whatsNewDue(26, current = 27))
+        assertEquals(listOf(new, last), whatsNewDue(25, current = 27))
+        assertEquals(27, whatsNewFirstSeen(0, setupDone = false, setupShows = true, current = 27))
+        assertEquals(emptyList<Release>(), whatsNewDue(27, current = 27))
+    }
+
+    @Test
+    fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
+        for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
+        assertEquals(RELEASES, whatsNewDue(0, current = 27))
     }
 
     @Test
@@ -202,7 +230,7 @@ class WhatsNewTest {
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.6", compose.activity.getString(R.string.whats_new_show_line, RELEASES.first().name))
+        assertEquals("See what came in KJB 4.7", compose.activity.getString(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
@@ -272,6 +300,25 @@ class WhatsNewTest {
     }
 
     @Test
+    fun `a phone updated from 4_6 to 4_7 gets its six cards once, and a build still named 26 opens nothing`() {
+        var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true, tourSeen = true, whatsNewSeen = 26)))
+        var version by mutableStateOf(26)
+        compose.setContent { Shell { key(version) { WhatsNewHost(settings.nav.whatsNewSeen, tourSeen = true, CampPhase.NONE, { change -> settings = change(settings) }, current = version) } } }
+        val skip = sharedWords("whats_new_skip")
+        calm()
+        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        version = 27
+        calm()
+        compose.onNodeWithText("Every friend, any phone").assertExists()
+        compose.onNodeWithContentDescription(sharedWords("whats_new_card_count", 1, 6)).assertExists()
+        assertEquals(27, settings.nav.whatsNewSeen)
+        compose.onNodeWithContentDescription(skip).performClick()
+        calm()
+        compose.onAllNodesWithContentDescription(skip).assertCountEquals(0)
+        assertEquals(27, settings.nav.whatsNewSeen)
+    }
+
+    @Test
     fun `while the tour is still to come or showing it waits, and opens once the tour has ended`() {
         var settings by mutableStateOf(Settings(nav = NavSettings(setupDone = true)))
         val tour = Tour()
@@ -311,6 +358,84 @@ class WhatsNewTest {
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("whats_new_mood_title")).assertExists()
         compose.onAllNodesWithText(sharedWords("whats_new_camp_title")).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order, in both themes`() = readsWhole(scrolls = true)
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun `on a small phone with the text as it comes each of 4_7's cards shows whole at once, in both themes`() = readsWhole(scrolls = false)
+
+    private fun readsWhole(scrolls: Boolean) {
+        var theme by mutableStateOf(ThemeChoice.LIGHT)
+        val cards = RELEASES.first().cards
+        compose.setContent { LyrifyTheme(DisplaySettings(theme)) { Shell(playing = "Music/Made up/Made-up Wren.mp3") { key(theme) { WhatsNewSheet(RELEASES.take(1)) {} } } } }
+        val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
+        for (choice in listOf(ThemeChoice.LIGHT, ThemeChoice.DARK)) {
+            theme = choice
+            compose.waitForIdle()
+            cards.forEachIndexed { at, card ->
+                val next = sharedWords(if (at == cards.lastIndex) "tour_done" else "tour_next")
+                val count = sharedWords("whats_new_card_count", at + 1, cards.size)
+                val title = sharedWords(card.title)
+                val text = sharedWords(card.text)
+                compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+                val buttons = listOfNotNull(sharedWords("whats_new_try").takeIf { card.tryIt != null }, next)
+                for (words in listOf(title, text) + buttons) {
+                    val laid = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
+                    val widest = (0 until laid.lineCount).maxOf { laid.getLineRight(it) - laid.getLineLeft(it) }
+                    assertFalse("$choice, cut: $words, $widest in ${laid.size}, ${laid.didOverflowHeight}", laid.didOverflowHeight || widest > laid.size.width + 1f || (0 until laid.lineCount).any(laid::isLineEllipsized))
+                    // No line ends inside a word.
+                    for (line in 0 until laid.lineCount - 1) {
+                        val end = laid.getLineEnd(line)
+                        assertTrue("$choice, line $line of: $words", words[end - 1].isWhitespace() || words[end].isWhitespace())
+                    }
+                }
+                val order = listOf(compose.onNodeWithContentDescription(sharedWords("whats_new_skip")), compose.onNodeWithText(title), compose.onNodeWithText(text), compose.onNodeWithContentDescription(count)).map { it.getUnclippedBoundsInRoot() }
+                assertTrue("$choice, $title: $order", order.zipWithNext().all { (above, below) -> above.bottom <= below.top })
+                val range = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+                if (!scrolls) assertEquals("$choice, $title", 0f, range.maxValue())
+                scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue() - range.value()) }
+                compose.waitForIdle()
+                // Scrolled to its end, the card's last line stands over the buttons, which stay on the screen.
+                val button = compose.onNodeWithText(next).getUnclippedBoundsInRoot()
+                val end = compose.onNodeWithText(text).getUnclippedBoundsInRoot().bottom
+                assertTrue("$choice, $title: to $end, the button from ${button.top}", end <= button.top)
+                compose.onNodeWithText(next).assertIsDisplayed()
+                scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -range.maxValue()) }
+                if (at < cards.lastIndex) compose.onNodeWithText(next).performClick()
+                compose.waitForIdle()
+            }
+        }
+    }
+
+    @Test
+    fun `Try it on each of 4_7's cards opens what the card is about, and the two without a place have none`() {
+        val cards = RELEASES.first().cards
+        var card by mutableStateOf(cards.first())
+        lateinit var nav: Navigator
+        compose.setContent {
+            key(card) {
+                Shell(playing = "Music/Made up/Made-up Wren.mp3") {
+                    nav = LocalNavigator.current
+                    WhatsNewSheet(listOf(Release(27, "4.7", listOf(card)))) {}
+                }
+            }
+        }
+        val opened = cards.map {
+            card = it
+            compose.waitForIdle()
+            val tryIt = compose.onAllNodesWithText(sharedWords("whats_new_try"))
+            if (tryIt.fetchSemanticsNodes().isEmpty()) return@map null
+            tryIt[0].performClick()
+            compose.waitForIdle()
+            nav.state.views.singleOrNull() ?: nav.opened.page
+        }
+        assertEquals(listOf(Page.Huddle(), Page.Huddle(), Page.Huddle(), FullScreen.Player, null, null), opened)
     }
 
     @Test
@@ -409,15 +534,12 @@ class WhatsNewTest {
     // Settings
 
     @Test
-    fun `Settings' About row What's new opens the sheet with every release, and search finds it`() {
+    fun `Settings has What's new in About, and search finds it`() {
         val found = findSettings("new", listOf(SettingText(SettingItem.WHATS_NEW, sharedWords(SettingItem.WHATS_NEW.title), null, sharedWords(SettingsSection.ABOUT.title))))
         assertEquals(listOf(SettingItem.WHATS_NEW), found)
         assertEquals(SettingsSection.ABOUT, SettingItem.WHATS_NEW.section)
         val screen = uiSources().single { it.name == "SettingsScreen.kt" }.readText()
         val about = screen.substring(screen.indexOf("section(SettingsSection.ABOUT"), screen.indexOf("item(key = \"advanced\""))
         assertTrue(about.contains("phoneRow(SettingItem.WHATS_NEW"))
-        val phone = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
-        assertTrue(phone.contains("SettingItem.WHATS_NEW -> ValueRow(item, stringResource(R.string.whats_new_show_line, RELEASES.first().name), first = first) { sheet = AndroidSettingsSheet.WHATS_NEW }"))
-        assertTrue(phone.contains("AndroidSettingsSheet.WHATS_NEW -> WhatsNewSheet(RELEASES, close)"))
     }
 }

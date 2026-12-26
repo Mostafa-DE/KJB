@@ -81,6 +81,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.BuildConfig
 import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -1290,7 +1291,7 @@ class AppShellTest {
     @Test
     fun whatsNewOpensByItselfOnTheRealShellWithThisVersionsCards() {
         showShell(Tour(ended = true), track = null)
-        val eyebrow = sharedWords("whats_new_eyebrow", RELEASES.first().name).uppercase()
+        val eyebrow = sharedWords("whats_new_eyebrow", whatsNewDue(0, BuildConfig.VERSION_CODE).first().name).uppercase()
         runCatching { compose.waitUntil(30_000) { compose.onAllNodes(hasText(eyebrow)).fetchSemanticsNodes().isNotEmpty() } }
         compose.onNodeWithText(eyebrow).assertExists()
     }
