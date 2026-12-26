@@ -17,7 +17,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.foundation.lazy.LazyListLayoutInfo
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -58,6 +58,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LocalPinnableContainer
+import androidx.compose.ui.layout.PinnableContainer
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -103,6 +105,7 @@ import app.lyrify.sharedui.lib_sort_by
 import app.lyrify.sharedui.queue_move
 import app.lyrify.sharedui.settings_not_saved
 import kotlin.experimental.ExperimentalObjCRefinement
+import kotlin.math.roundToInt
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -585,27 +588,25 @@ const val LIFT_SCALE: Float = 0.03f
 val LIFT = 8.dp
 
 /**
- * Where a row held [offset] px from its place at [index] (of [size] rows, each [row] px tall) belongs: past half a
- * neighbour it takes that neighbour's place, as often as it has passed one; the offset left is from its new place. At
- * either end it stays, the finger's offset with it. A [card] px tall between places [gap] and the next (Autoplay's) is
- * passed with the row after it, once the held row is within half a row of its new place: at half the way that place can
- * be out of the rows laid out, and the list would drop the row. A card not laid out (null) has no height known, and the
- * row stays on its side.
+ * Where a row held [offset] px from its place at [index] (of [size] rows), itself [row] px tall, belongs: it takes each
+ * place it has come within half a row of (half the other row, for a shorter one), as often as it has passed one; the
+ * offset left is from its new place, which is so never far from the row and stays among those the list lays out. [pitch]:
+ * the px from each place to the next, the height of the row passed there and of what goes with it (Autoplay's card); null
+ * where it is not known, and the row stays on its side. At either end it stays, the finger's offset with it.
  */
 @HiddenFromObjC
-fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = null, card: Float? = null): Pair<Int, Float> {
-    fun pitch(from: Int) = if (from == gap) card?.let { row + it } else row
+fun reorderStep(index: Int, size: Int, offset: Float, row: Float, pitch: (from: Int) -> Float? = { row }): Pair<Int, Float> {
     var at = index
     var left = offset
     while (at < size - 1) {
         val step = pitch(at) ?: break
-        if (left <= step - row / 2) break
+        if (left <= step - minOf(step, row) / 2) break
         at++
         left -= step
     }
     while (at > 0) {
         val step = pitch(at - 1) ?: break
-        if (left >= row / 2 - step) break
+        if (left >= minOf(step, row) / 2 - step) break
         at--
         left += step
     }
@@ -616,15 +617,16 @@ fun reorderStep(index: Int, size: Int, offset: Float, row: Float, gap: Int? = nu
  * A queue being reordered by a row's handle: while a row is [held] (by its uid) the list shows [order], in which the row
  * takes its neighbours' places as it passes them ([reorderStep]) while they slide out of its way (their placement
  * animates), within the places the queue as it is now gives it (the Camp queue's: under the song playing, even once
- * another song plays); the held row follows the [finger], [offset] px from its place, lifted, while the list scrolls under
- * it near its edges ([EdgeScroll]), passing Autoplay's card with the song under it, as the [layout] lays the card out.
+ * another song plays); the held row follows the [finger], [offset] px from its place, lifted, while its [list] scrolls
+ * under it near the edges ([EdgeScroll], the top one under the header keyed [pinned]). It passes each row by the height that
+ * one is laid out at (a suggestion's reason makes it taller), and Autoplay's card with the song under it.
  * Let go, it settles into its place and the queue as it is then moves it after the song it was let go under, so a song
  * added or taken out meanwhile (a friend's in a Camp, another row's Take out) moves no other; the order shown stays until
  * the queue's own order is the same, or a moment has passed.
  */
 @Stable
 @HiddenFromObjC
-class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyListLayoutInfo, private val pinned: Any? = null) {
+class Reorder(private val list: LazyListState, private val pinned: Any? = null) {
     var order: List<QueueItem>? by mutableStateOf(null)
         private set
 
@@ -640,6 +642,14 @@ class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyL
 
     internal val finger = FingerTravel()
 
+    /** Rows of the list wait to grow till the row is let go (a suggestion's reason, come meanwhile). */
+    internal var grows = false
+
+    /** Where the held row is drawn in the list, in px, and how far its item is from its place among the songs. */
+    private var drawn = 0f
+
+    private var heads = 0
+
     private var places: (Queue) -> IntRange = { it.items.indices }
 
     fun shown(queue: Queue): List<QueueItem> = order ?: queue.items
@@ -650,33 +660,51 @@ class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyL
         held = uid
         holding = true
         offset = 0f
-        finger.lift(layout().travel(uid, pinned))
+        grows = false
+        list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == uid }?.let { row ->
+            drawn = row.offset.toFloat()
+            heads = row.index - queue.items.indexOfFirst { it.uid == uid }
+        }
+        finger.lift(list.layoutInfo.travel(uid, pinned))
     }
 
     /** The finger moved [dy] px: the held row goes with it as far as the list keeps it laid out ([FingerTravel]). */
-    fun follow(queue: Queue, dy: Float, row: Float) = drag(queue, finger.follow(dy), row)
+    fun follow(queue: Queue, dy: Float, row: Float) {
+        val moved = finger.follow(dy)
+        drawn += moved
+        drag(queue, moved, row)
+    }
 
-    /** The held row moved [dy] px with the finger, each row [row] px tall, in [queue] as it is now. */
+    /** The held row, [row] px tall, moved [dy] px from its place, by the finger or the list under it, in [queue] as it is now. */
     fun drag(queue: Queue, dy: Float, row: Float) {
-        val list = order ?: return
-        val at = list.indexOfFirst { it.uid == held }
-        // Within the rows shown too: a song added meanwhile joins them at the next layout.
-        val within = places(queue).let { it.first..minOf(it.last, list.lastIndex) }
+        val rows = order ?: return
+        val at = rows.indexOfFirst { it.uid == held }
+        // To the last row shown: a song that has left the queue meanwhile still shows, and one added joins at the next layout.
+        val within = places(queue).let { it.first..minOf(it.last, rows.lastIndex) }
         if (at !in within) return
+        val shown = list.layoutInfo.visibleItemsInfo
+        val own = rows[at].suggested != Suggested.AUTOPLAY
+        fun passed(from: Int) = rows[(from + within.first).let { if (it < at) it else it + 1 }]
         // Autoplay's card sits over the first Autoplay song: a song of the queue's own passes it with that song. No card
         // while that song and the row before it are laid out without one; with neither laid out, its height is not known.
-        val first = list.indexOfFirst { it.uid != held && it.suggested == Suggested.AUTOPLAY }
-        val gap = if (first < 0 || list[at].suggested == Suggested.AUTOPLAY) null else if (first > at) first - 1 else first
-        val card = gap?.let {
-            layout().visibleItemsInfo.let { shown ->
-                shown.firstOrNull { it.key == "autoplay" }?.size?.toFloat()
-                    ?: shown.firstOrNull { it.key == list[first].uid }?.let { song -> 0f.takeIf { shown.any { it.index == song.index - 1 } } }
+        val first = if (own) rows.firstOrNull { it.suggested == Suggested.AUTOPLAY }?.uid else null
+        val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row) { from ->
+            val song = shown.firstOrNull { it.key == passed(from).uid }
+            val card = when {
+                passed(from).uid != first -> 0
+                else -> shown.firstOrNull { it.key == "autoplay" }?.size ?: 0.takeIf { song != null && shown.any { it.index == song.index - 1 } }
             }
+            card?.let { it + row }
         }
-        val (to, left) = reorderStep(at - within.first, within.last - within.first + 1, offset + dy, row, gap?.minus(within.first), card)
         if (to + within.first != at) {
-            keepPlace()
-            order = list.toMutableList().apply { add(to + within.first, removeAt(at)) }
+            // The first Autoplay song takes the card along past a song of the queue's own: with the card the list's first item,
+            // keeping that place would put the row where the card was, over the rows laid out.
+            if (false && list.firstVisibleItemIndex in heads + at - 1..heads + at && shown.any { it.key == "autoplay" }) {
+                list.requestScrollToItem(heads + to + within.first, (left - drawn).roundToInt())
+            } else {
+                list.keepPlace()
+            }
+            order = rows.toMutableList().apply { add(to + within.first, removeAt(at)) }
         }
         offset = left
     }
@@ -688,6 +716,8 @@ class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyL
     suspend fun drop(now: Queue, move: (Int, Int) -> Unit) {
         holding = false
         val uid = held ?: return
+        // The rows over it that grow now would push it down, out of sight from the list's foot: the list stays by it instead.
+        if (grows) list.layoutInfo.visibleItemsInfo.firstOrNull { it.key == uid }?.let { list.requestScrollToItem(it.index, -it.offset) }
         val from = now.items.indexOfFirst { it.uid == uid }
         val here = now.items.mapTo(HashSet()) { it.uid }
         val shown = order.orEmpty().filter { it.uid in here }
@@ -701,8 +731,9 @@ class Reorder(private val keepPlace: () -> Unit, private val layout: () -> LazyL
             order = null
         }
         try {
-            animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid) offset = value }
+            animate(offset, 0f, animationSpec = tween(Motion.SHORT_MS, easing = Motion.Standard)) { value, _ -> if (held == uid && !holding) offset = value }
         } finally {
+            // The same row may be in hand again.
             if (held == uid) held = null
         }
     }
@@ -749,6 +780,7 @@ fun QueueHandle(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val fingers = LocalSheetFingers.current
+    val item = LocalPinnableContainer.current
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
@@ -759,12 +791,21 @@ fun QueueHandle(
                 if (fingers != null) awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { if (it.changedToDownIgnoreConsumed()) fingers += it.id } }
             }
             .pointerInput(queue.id, uid) {
-                // The gesture also ends when the row leaves the list, so it drops only a song it lifted.
+                // The gesture also ends when the row leaves the list, so it drops only a song it lifted. The list keeps a held
+                // row, wherever another finger scrolls it, till it has landed: the hold ends as this finger lifts.
                 var lifted = false
+                var kept: PinnableContainer.PinnedHandle? = null
                 val drop = {
                     if (lifted) {
                         lifted = false
-                        scope.launch { now(latest).let { queue -> reorder.drop(queue) { from, to -> move(queue, from, to) } } }
+                        val pin = kept
+                        scope.launch {
+                            try {
+                                now(latest).let { queue -> reorder.drop(queue) { from, to -> move(queue, from, to) } }
+                            } finally {
+                                pin?.release()
+                            }
+                        }
                     }
                 }
                 detectDragGestures(
