@@ -87,6 +87,7 @@ class NotifyGoldenTest {
         Case("no object", raw("[1]")),
         Case("no JSON", raw("Harbour Lights")),
         Case("no end", ByteArray(1024) { 'a'.code.toByte() }),
+        Case("an end that is not the mark", raw("""{"v":1,"i":"m","t":1,"k":"share","c":{"k":"song","s":[{"t":"Harbour Lights","d":1}]}}""").map { if (it == 0x80.toByte()) 0x81.toByte() else it }.toByteArray()),
         Case("nothing but zeros", ByteArray(1024)),
         Case("a changed box", sent(Card(CardKind.SONG, listOf(harbour)))) { box -> box.copyOf().also { it[40] = (it[40].toInt() xor 1).toByte() } },
         Case("a box cut short", sent(Card(CardKind.SONG, listOf(harbour)))) { it.copyOf(it.size - 1) },
