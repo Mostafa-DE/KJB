@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Compares copies of KJB's own files (release check 1). Exit 1 when something of the user's is lost or changed.
+
+compare.py same <before> <after>            every file byte for byte
+compare.py kept <old1> <old2> <new>         every value of old2 is in new; more may be in new
+compare.py read <old> <new>                 the two readings of Read460Test (a backup and huddle.json) hold the same
+compare.py restored <made> <restored>       as read, but for what a restore leaves as the phone has it
+compare.py planted <old1> <old2> <new>      faults planted in copies of new, each of which `kept` must catch
+
+A value 4.6.0 itself changes when merely started again (old1 to old2) may change in new too; it is printed. One that is
+missing is never excused.
+"""
+import contextlib
+import hashlib
+import io
+import json
+import os
+import pathlib
+import shutil
+import sqlite3
+import sys
+import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+
+SHOWN = 25
+# Made again from the songs or the plays, or Android's own: they may differ and even go. Printed, never red. The
+# profile installer keeps the time KJB was last installed, which an update changes.
+MADE_AGAIN = ("databases/search.db", "files/for-you.json", "files/weekly-mix.json", "files/similar-artists.json", "no_backup/", "files/profileInstalled", "files/profileinstaller_")
+# A change the new version makes on purpose: (start of the value's name, why). Each is the lead's to allow.
+ALLOWED = []
+# What a restore leaves as the phone has it (BackupRestore.kt, overPhone).
+PHONES_OWN = ("/backup/", "/connectDevices", "/nav/setupDone", "/nav/tourSeen", "/nav/whatsNewSeen", "/nav/notificationsDenied", "/nav/notificationDenials")
+# What the filler wrote, so an empty copy never passes.
+MUST = [f"files/datastore/{name}.json" for name in ("books", "huddle", "ledger", "playlists", "queues", "settings", "song-state", "tones")] + [
+    "files/eq-profiles.json", "files/downloads.json", "files/duplicates.json", "files/covers-tags.json", "files/same-names.json", "files/search-history.json",
+    "files/playback.json", "files/huddle-photos/own.jpg", "files/huddle-photos/f1.jpg", "databases/plays.db", "databases/book-plays.db",
+]
+LOST_NOTES = ("-corrupt-", "-started-over", "-unreadable-", "files/crashes/")
+
+
+def files(root):
+    root = pathlib.Path(root)
+    return {str(f.relative_to(root)): f for f in sorted(root.rglob("*")) if f.is_file()}
+
+
+def json_values(value, name):
+    if isinstance(value, dict):
+        yield name, "{}"
+        for key, inner in value.items():
+            yield from json_values(inner, f"{name}/{key}")
+    elif isinstance(value, list):
+        yield name, "[]"
+        for at, inner in enumerate(value):
+            yield from json_values(inner, f"{name}/{at}")
+    else:
+        yield name, value
+
+
+def table_values(path, name):
+    # A copy, as reading a database with a write-ahead log changes its files.
+    with tempfile.TemporaryDirectory() as aside:
+        for end in ("", "-wal", "-journal"):
+            if os.path.exists(f"{path}{end}"):
+                shutil.copy(f"{path}{end}", f"{aside}/db{end}")
+        db = sqlite3.connect(f"{aside}/db")
+        try:
+            tables = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")]
+            for table in tables:
+                yield f"{name}:{table}", "table"
+                columns = [(row[1], row[5]) for row in db.execute(f'PRAGMA table_info("{table}")')]
+                keys = [at for at, (_, key) in enumerate(columns) if key]
+                seen = {}
+                for row in db.execute(f'SELECT * FROM "{table}"'):
+                    row = [hashlib.sha256(cell).hexdigest() if isinstance(cell, bytes) else cell for cell in row]
+                    key = repr([row[at] for at in keys] if keys else row)
+                    seen[key] = seen.get(key, 0) + 1
+                    yield f"{name}:{table}{key}#{seen[key]}", "row"
+                    for (column, _), cell in zip(columns, row):
+                        yield f"{name}:{table}{key}#{seen[key]}.{column}", cell
+        finally:
+            db.close()
+
+
+def values(root):
+    found = {}
+    for name, path in files(root).items():
+        if name.endswith(("-wal", "-shm", "-journal")):
+            continue
+        found[name] = "file"
+        if name.endswith(".json"):
+            found.update(json_values(json.loads(path.read_text()), name))
+        elif name.endswith(".db"):
+            found.update(table_values(path, name))
+        elif name.startswith("shared_prefs/") and name.endswith(".xml"):
+            for entry in ET.parse(path).getroot():
+                found[f"{name}/{entry.get('name')}"] = (entry.tag, entry.get("value"), entry.text, tuple(sorted(e.text or "" for e in entry)))
+        else:
+            found[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+    return found
+
+
+def show(title, lines):
+    print(f"{title}: {len(lines)}")
+    for line in lines[:SHOWN]:
+        print(f"   {line}"[:300])
+
+
+def same(before, after):
+    was, now = files(before), files(after)
+    bad = [f"gone: {name}" for name in was if name not in now] + [f"new: {name}" for name in now if name not in was]
+    bad += [f"changed: {name}" for name in was if name in now and was[name].read_bytes() != now[name].read_bytes()]
+    show(f"not the same after the update alone ({len(was)} files)", bad)
+    return not bad and bool(was)
+
+
+def kept(old1, old2, new):
+    first, was, now = values(old1), values(old2), values(new)
+    moving = {name for name in was if name in first and first[name] != was[name]}
+    made_again = [name for name in was if name.startswith(MADE_AGAIN) and was[name] != now.get(name)]
+    mine = {name: value for name, value in was.items() if not name.startswith(MADE_AGAIN)}
+    lost = [name for name in mine if name not in now]
+    changed = [name for name in mine if name in now and mine[name] != now[name]]
+    allowed = [name for name in lost + changed if any(name.startswith(start) for start, _ in ALLOWED)]
+    bad = [f"lost: {name}" for name in lost if name not in allowed]
+    bad += [f"changed: {name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name not in moving and name not in allowed]
+    bad += [f"never filled: {name}" for name in MUST if name not in was]
+    bad += [f"KJB says it lost data or crashed: {name}" for name in list(files(old2)) + list(files(new)) if any(note in name for note in LOST_NOTES)]
+    print(f"{len(mine)} values of the user's")
+    show("made again, not judged", made_again)
+    show("changed as 4.6.0 changes them when started again", [name for name in changed if name in moving])
+    show("allowed", allowed)
+    show("only in the new version", [name for name in now if name not in was and not name.startswith(MADE_AGAIN)])
+    show("LOST OR CHANGED", bad)
+    return not bad
+
+
+def reading(folder):
+    found = dict(json_values(json.loads(pathlib.Path(folder, "huddle.json").read_text()), "huddle"))
+    with zipfile.ZipFile(pathlib.Path(folder, "backup.zip")) as backup:
+        for name in backup.namelist():
+            found.update(json_values(json.loads(backup.read(name)), name))
+    return found
+
+
+def read(old, new, phones_own=()):
+    was, now = reading(old), reading(new)
+    bad = [f"lost: {name}" for name in was if name not in now]
+    bad += [f"changed: {name}: {str(was[name])[:80]} -> {str(now[name])[:80]}" for name in was if name in now and was[name] != now[name]]
+    own = [line for line in bad if line.split(": ")[1].startswith("settings") and any(part in line for part in phones_own)]
+    bad = [line for line in bad if line not in own]
+    print(f"{len(was)} values read before")
+    show("the phone's own, left as they are", own)
+    show("read after alone", [name for name in now if name not in was])
+    show("READ DIFFERENTLY", bad)
+    return not bad and len(was) > 10_000
+
+
+def restored(made, back):
+    return read(made, back, PHONES_OWN)
+
+
+def edit(path, change):
+    path.write_text(json.dumps(change(json.loads(path.read_text()))))
+
+
+def first_switch_turned(value):
+    """[value] with the first true or false in it the other way, and whether there was one."""
+    if isinstance(value, bool):
+        return not value, True
+    pairs = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, inner in pairs:
+        turned, found = first_switch_turned(inner)
+        if found:
+            value[key] = turned
+            return value, True
+    return value, False
+
+
+def one_row_gone(path):
+    db = sqlite3.connect(path)
+    db.execute("DELETE FROM plays WHERE (path, started_at) IN (SELECT path, started_at FROM plays LIMIT 1)")
+    db.commit()
+    db.close()
+
+
+def last_song_gone(playlists):
+    playlists["playlists"][-1]["songs"].pop()
+    return playlists
+
+
+PLANTED = {
+    "a playlist's last song gone": lambda new: edit(new / "files/datastore/playlists.json", last_song_gone),
+    "the queues gone": lambda new: (new / "files/datastore/queues.json").unlink(),
+    "a setting the other way": lambda new: edit(new / "files/datastore/settings.json", lambda settings: first_switch_turned(settings)[0]),
+    "one play gone": lambda new: one_row_gone(new / "databases/plays.db"),
+    "a friend's photo cut": lambda new: (new / "files/huddle-photos/f1.jpg").write_bytes(b""),
+    "a store started over": lambda new: (new / "files/books-started-over").touch(),
+}
+
+
+def planted(old1, old2, new):
+    caught = True
+    for what, plant in PLANTED.items():
+        with tempfile.TemporaryDirectory() as aside:
+            copy = pathlib.Path(aside, "new")
+            shutil.copytree(new, copy)
+            plant(copy)
+            with contextlib.redirect_stdout(io.StringIO()) as said:
+                missed = kept(old1, old2, copy)
+        print(f"{'MISSED' if missed else 'caught'}: {what}")
+        if not missed:
+            print("   " + next(line.strip() for line in said.getvalue().split("LOST OR CHANGED")[1].splitlines()[1:]))
+        caught = caught and not missed
+    return caught
+
+
+ok = {"same": same, "kept": kept, "read": read, "restored": restored, "planted": planted}[sys.argv[1]](*sys.argv[2:])
+print("OK" if ok else "RED")
+sys.exit(0 if ok else 1)

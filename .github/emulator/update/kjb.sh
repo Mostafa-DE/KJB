@@ -1,0 +1,138 @@
+# Sourced after boot.sh: the phone's songs, KJB filled, its files copied and read. Without the taps, which check 3 brings.
+here="$(cd "$(dirname "$0")" && pwd)/update"
+T="$RUNNER_TEMP"; app=app.lyrify.bench; data=/data/data/$app; card=/storage/emulated/0
+step() { now_at="$*"; echo "== $*  (${SECONDS} s)"; }
+fail() { echo "RED at \"$now_at\": $1"; exit 1; }
+one() { phone shell "$@" | tr -d '\r'; }
+# However it ends early: the step, the command, and the last KJB and Android said. All of it is made up.
+stopped() {
+  local code=$?
+  if [ "$code" != 0 ]; then
+    echo "-- stopped at \"$now_at\", exit $code${last:+, by: $last}"
+    phone logcat -d -v time -s KJB:V AndroidRuntime:E ActivityManager:W 2>&1 | tail -60 | cut -c1-300 || true
+    echo "-- the emulator"; tail -5 "$T/emulator.log" || true
+  fi
+  phone emu kill || true
+}
+now_at=start; last=
+set -E
+trap 'last="$BASH_COMMAND (line $LINENO)"' ERR
+trap stopped EXIT
+
+# As root, and in January 2027, as the filled phone's plays.
+ready() {
+  step "root, and the date"
+  # Asked again each time: just after the start adb may close the first call.
+  for _ in $(seq 30); do phone root || true; [ "$(one id -u 2> /dev/null || true)" = 0 ] && break; sleep 2; done
+  [ "$(one id -u)" = 0 ] || fail "no root"
+  phone logcat -G 16M
+  phone shell settings put global auto_time 0
+  # Google's look at an app sent by adb wants a network.
+  phone shell settings put global verifier_verify_adb_installs 0
+  phone shell date -u 012008002027
+  in_2027
+}
+in_2027() { [ "$(one date -u +%Y%m)" = 202701 ] || fail "the phone's date is $(one date -u)"; }
+
+listed() { one content query --uri content://media/external/audio/media --projection _id:_data | sed -nE 's/^Row: [0-9]+ _id=([0-9]+), _data=(.*)$/\2\t\1/p'; }
+songs() {
+  step "7,500 songs"
+  python3 "$here/songs.py" all "$T/songs.tar" app/src/androidTest/assets/books/lantern-both.m4b
+  phone push "$T/songs.tar" /data/local/tmp/songs.tar
+  # The card takes no owners, so tar may grumble: the files are counted instead.
+  phone shell "tar -xof /data/local/tmp/songs.tar -C $card > /data/local/tmp/tar.txt 2>&1; rm /data/local/tmp/songs.tar; head -3 /data/local/tmp/tar.txt"
+  local there; there=$(one "find '$card/Music/KJB test' '$card/Audiobooks/KJB test' -type f | wc -l")
+  [ "$there" = 7500 ] || fail "$there files on the card, not 7500"
+  rm "$T/songs.tar"
+  phone shell content call --uri content://media/ --method scan_volume --arg external_primary
+  export IDS="$T/ids.tsv"
+  for _ in $(seq 60); do
+    listed > "$IDS"
+    [ "$(wc -l < "$IDS")" = 7500 ] && return 0
+    sleep 10
+  done
+  fail "$(wc -l < "$IDS") songs in Android's list, not 7500"
+}
+
+# store_test <old|new> <class> [NAME=value ...]: a test of that version's own stores, started without Gradle.
+store_test() {
+  local v=$1 class=$2 log; shift 2
+  log="$T/$v-$class-$(date +%s).txt"
+  mapfile -t options < "$T/tests-$v/options"
+  (cd "$(cat "$T/tests-$v/folder")" && env "$@" timeout 300 "$(cat "$T/tests-$v/java")" -Xmx1500m "${options[@]}" \
+    -cp "$(cat "$T/tests-$v/classpath")" org.junit.runner.JUnitCore "app.lyrify.backup.$class") > "$log" 2>&1 || { grep -vE '^\s+at (org\.junit|java|jdk|org\.robolectric)' "$log" | head -40 | cut -c1-300; fail "$class of the $v version"; }
+}
+# read_by <old|new> <copy> <to>: a copy read by that version's own stores.
+read_by() { store_test "$1" Read460Test PHONE_DIR="$T/$2" READ_TO="$T/$3"; }
+
+# fresh <apk> <folder>: KJB installed with the files in the folder, and allowed what its first page asks for.
+fresh() {
+  local owner label
+  phone install "$1"
+  phone shell appops set $app MANAGE_EXTERNAL_STORAGE allow
+  [ "$(one getprop ro.build.version.sdk)" -lt 33 ] || phone shell pm grant $app android.permission.POST_NOTIFICATIONS
+  (cd "$2" && tar -cf "$T/put.tar" $(ls -d files databases shared_prefs 2> /dev/null))
+  phone push "$T/put.tar" /data/local/tmp/put.tar
+  owner=$(one stat -c %u $data)
+  label=$(one ls -dZ $data | cut -d' ' -f1)
+  # As KJB's own: its user, and the label its folder has, which names this one app.
+  phone shell "cd $data && tar -xof /data/local/tmp/put.tar && for d in files databases shared_prefs; do [ ! -d \$d ] || { chown -R $owner:$owner \$d && chcon -R '$label' \$d; }; done"
+  echo "KJB's files: user $owner, $label"
+  one "ls -lZ $data/files/datastore | head -3"
+}
+
+# copy <name>: KJB's files as they lie.
+copy() {
+  mkdir -p "$T/$1"
+  phone exec-out "cd $data && tar -cf - \$(ls -d files databases shared_prefs no_backup 2>/dev/null)" | tar -xf - -C "$T/$1"
+}
+# Till nothing KJB keeps has changed for 30 seconds.
+still() {
+  local calm=0
+  : > "$T/was.txt"
+  for _ in $(seq 36); do
+    phone shell "cd $data && find files databases shared_prefs -type f -exec md5sum {} + 2> /dev/null | sort -k 2" | tr -d '\r' > "$T/now.txt"
+    if cmp -s "$T/was.txt" "$T/now.txt"; then calm=$((calm + 1)); else calm=0; diff "$T/was.txt" "$T/now.txt" > "$T/moving.txt" || true; fi
+    [ "$calm" -lt 3 ] || return 0
+    mv "$T/now.txt" "$T/was.txt"; sleep 10
+  done
+  echo "changed last:"; sed -nE 's/^> [0-9a-f]+ +/   /p' "$T/moving.txt" | head -20
+  fail "KJB's files never still in 6 minutes"
+}
+said() { phone logcat -d -v tag -s KJB:V AndroidRuntime:E | tr -d '\r'; }
+# Started, till it has listed the phone's songs: a build that lists none would keep everything and prove nothing.
+start() {
+  phone logcat -c
+  one am start -W -n $app/app.lyrify.ui.MainActivity | tee "$T/start.txt"
+  ! grep -q '^Error' "$T/start.txt" || fail "KJB did not start"
+  for _ in $(seq 60); do
+    said > "$T/said-now.txt"
+    if grep -q 'library: 7500 songs read' "$T/said-now.txt"; then grep -m1 'library: 7500' "$T/said-now.txt"; return 0; fi
+    sleep 5
+  done
+  grep 'library:' "$T/said-now.txt" || true
+  fail "KJB did not list its 7500 songs in 5 minutes"
+}
+# leave <name>: sent to the back, closed once still; its files and log kept.
+leave() {
+  phone shell input keyevent KEYCODE_HOME
+  still
+  [ -n "$(one pidof $app || true)" ] || fail "KJB is gone"
+  phone shell am force-stop $app
+  said | sort -u > "$T/$1.log"
+  # Google's own apps may crash without a network.
+  ! grep -q "Process: $app," "$T/$1.log" || fail "KJB crashed"
+  copy "$1"
+}
+# For the reader of the log, never judged: the words on the page.
+words() {
+  for _ in $(seq 5); do
+    if phone shell uiautomator dump /data/local/tmp/page.xml 2>&1 | grep 'dumped to' > /dev/null; then
+      one cat /data/local/tmp/page.xml > "$T/page.xml"
+      python3 "$here/page.py" "$T/page.xml" | head -40 || true
+      return 0
+    fi
+    sleep 2
+  done
+  echo "   (the page can't be read)"
+}
