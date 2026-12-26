@@ -1500,8 +1500,11 @@ class PhoneStatesTest {
         playing()
         engine.campHold(true)
         camp.holds = true
-        configurationChanges()
-        after(PhoneStates.SETTLE_MS)
+        // However often, once each start ran a while.
+        repeat(PhoneStates.MAX_RETRIES + 2) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS + PhoneStates.PLAYED_MS)
+        }
         assertTrue(engine.campHolding && engine.running)
         assertEquals(startAt(100_000), starts.last())
         graph.calls.clear()

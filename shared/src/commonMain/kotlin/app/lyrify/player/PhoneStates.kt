@@ -359,7 +359,11 @@ class PhoneStates(
         // Only the stop of a start KJB made counts: the silence's in the background, or a player's with a song open. A hold in
         // front makes one for a held start alone ([settled]), and never counts anew.
         val soon = nowMs() - startedMs < PLAYED_MS
-        if (!holds || !front) stops = if ((holds || engine.stalled) && soon) stops + 1 else 0 else if (engine.campHolding && soon) stops++
+        stops = when {
+            holds && front -> if (engine.campHolding && soon) stops + 1 else stops
+            (holds || engine.stalled) && soon -> stops + 1
+            else -> 0
+        }
         settle(if (stops > MAX_RETRIES) 0 else MAX_RETRIES)
     }
 
