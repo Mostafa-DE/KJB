@@ -74,7 +74,7 @@ class WeeklyMixWorker(context: Context, params: WorkerParameters) : CoroutineWor
         private const val WORK: String = "weekly-mix-news"
         private const val CHANNEL: String = "weekly_mix"
 
-        /** Its notification, and its tap's request code: apart from the AI's (0), Covers & tags' (5) and Camp invites' (9). */
+        /** Its notification, and its tap's request code: apart from the AI's (0), Covers & tags' (5) and Camps' (9). */
         private const val ID: Int = 10
 
         private const val RUN_EVERY_HOURS: Long = 3

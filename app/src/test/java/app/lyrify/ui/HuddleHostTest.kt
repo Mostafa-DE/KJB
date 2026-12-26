@@ -15,6 +15,7 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -29,9 +30,11 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
@@ -44,6 +47,7 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.lifecycleScope
 import app.lyrify.BuildConfig
 import app.lyrify.Lyrify
 import app.lyrify.R
@@ -99,6 +103,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsStore
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Date
@@ -321,6 +326,71 @@ class HuddleHostTest {
         val waiting = sharedWords("huddle_file_waiting")
         waitFor(waiting)
         compose.onAllNodes(says(waiting)).onFirst().assertExists()
+    }
+
+    @Test
+    fun aFriendsSongSavedAndDeletedSinceIsNoLongerSaidToBeBeingAddedOnItsCardOrInTheirPlays() {
+        val activity = compose.activity
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // The app's own files, library and matcher, as both phones' screens have them.
+        val repository = LibraryRepository(FakeLibrarySource(SongsRead.Songs(emptyList())), flowOf(Settings()), scope)
+        val library = LibraryGraph.putRepository(repository)
+        val matcher = HuddleGraph.putMatcher(null)
+        val files = HuddleGraph.files(activity)
+        val saved = File(activity.filesDir, "Made-up Tide.mp3").apply { writeText("audio") }
+        val file = SongFile("h-tide", "mp3", "file-tide", "huddle.example", 4_000_000, 1, Long.MAX_VALUE)
+        val now = System.currentTimeMillis()
+        val log = history()
+        try {
+            inTime("the song saved") {
+                HuddleGraph.filesStart!!.join()
+                files.putIncoming(listOf(IncomingFile(file.fileId, wren.id, tideCard, file, FileStage.SAVED, saved = saved.path, at = now)))
+                HuddleFiles.of(activity).change { HuddleState(name = "Kit", friends = listOf(wren.copy(level = Messages.FILE_LEVEL))) }
+                assertTrue(log.keep(emptyList(), listOf(FriendPlay(wren.id, now - 3_600_000, tideCard)), 0))
+            }
+            lateinit var graph: UiGraph
+            lateinit var toasts: ToastState
+            compose.setContent {
+                Shell(graph = { app ->
+                    object : UiGraph by app {
+                        override val player = object : PlayerUiPort by app.player {
+                            override fun play(songs: List<SongRef>, start: Int, source: QueueSource) = Unit
+                        }
+                    }
+                }) {
+                    graph = LocalUiGraph.current
+                    toasts = LocalToasts.current
+                    Column {
+                        Box(Modifier.testTag("card")) { KeptPostcard(Received("c-tide", wren.id, now, Card(CardKind.SONG, listOf(tideCard), file = file)), "Wren", friendColor(wren.id), rememberCardMatcher(), tilt = 0f, onOpen = {}, onPlay = {}) }
+                        Box(Modifier.testTag("plays")) { HuddleHistoryPage(Page.HuddlePlays(wren.id)) }
+                    }
+                }
+            }
+            val adding = sharedWords("huddle_file_saved")
+            val card = listOf(adding, sharedWords("huddle_not_found"))
+            val plays = listOf(adding, sharedWords("huddle_get_copy", "Wren"))
+            fun drawn(place: String, words: List<String>) = words.filter { compose.onAllNodes(says(it) and hasAnyAncestor(hasTestTag(place)), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+            fun said() = drawn("card", card) to drawn("plays", plays)
+            fun says(told: Pair<List<String>, List<String>>, note: String, at: String) {
+                runCatching { pumped(10_000) { said() == told } }
+                assertEquals(at, told, said())
+                val before = toasts.current
+                val sent = listOf(ReadCard("c-tide", wren.id, opened = true, songs = listOf(song("Music/Made up/Birch Moss.mp3")), missing = listOf(tideCard)))
+                compose.runOnUiThread { playCards(graph, activity.lifecycleScope, toasts, sent, cardsSource(sent, mapOf(wren.id to "Wren"), "Huddle"), shuffle = false) }
+                runCatching { pumped(5_000) { toasts.current != null && toasts.current !== before } }
+                assertEquals("Play's note, $at", note, toasts.current?.toast?.text)
+            }
+            says(card.take(1) to plays.take(1), sharedPlural("huddle_cards_coming", 1), "saved, the library still to list it")
+            assertTrue(saved.delete())
+            repository.refresh()
+            says(card.drop(1) to plays.drop(1), sharedPlural("huddle_cards_skipped", 1, "1"), "deleted, and the library read again")
+        } finally {
+            compose.runOnUiThread { activity.setContent { } }
+            HuddleGraph.putMatcher(matcher)
+            LibraryGraph.putRepository(library)
+            inTime("the song files' clean-up") { files.putIncoming(emptyList()) }
+            scope.cancel()
+        }
     }
 
     @Test
