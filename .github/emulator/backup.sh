@@ -78,15 +78,27 @@ backup_rows() {
   # Opened once, KJB keeps it open.
   see "Back up now" > /dev/null || tap Backup
 }
-# A bench build saves in a folder that is picked, and in this one alone: known by the first of its albums.
+# pick_folder: Android's own page, from wherever it opens (its top folder, which it lets nobody use, or the folder used last) down
+# to Music/KJB test, known by the shelves in it. A tap that leaves the page as it was is given again: from the list in place of
+# the tiles where the page offers one, then as a press of 0.1 s.
 pick_folder() {
+  local turn name same=0
   sleep 3
-  for _ in 1 2 3; do
-    if see "~Big Shelf" > /dev/null; then break; fi
-    if see "KJB test" > /dev/null; then tap "KJB test"; else tap Music; fi
+  : > "$T/picker-was.txt"
+  for turn in $(seq 8); do
+    if see "~Big Shelf" > /dev/null; then tap "Use this folder"; tap Allow; return 0; fi
+    name="KJB test"; see "$name" > /dev/null || name=Music
+    seek "$name"
+    python3 "$here/page.py" "$T/page.xml" > "$T/picker.txt"
+    if cmp -s "$T/picker.txt" "$T/picker-was.txt"; then same=$((same + 1)); else same=0; fi
+    cp "$T/picker.txt" "$T/picker-was.txt"
+    echo "Android's page, turn $turn: \"$name\" at $at$([ $same = 0 ] || echo ", the page as it was, time $same")"
+    if [ $same = 1 ] && see "List view" > /dev/null; then tap "List view"; seek "$name"; fi
+    if [ $same -lt 2 ]; then phone shell input tap $at; else phone shell input swipe $at $at 100; fi
+    sleep 3
   done
-  see "~Big Shelf" > /dev/null || lost "not in Music/KJB test"
-  tap "Use this folder"; tap Allow
+  phone logcat -d -v time 2>&1 | grep -iE 'documentsui|externalstorage' | tail -20 | cut -c1-300 || true
+  lost "Android's page never came to the shelves of Music/KJB test in 8 turns"
 }
 # back_up <name>: saved by KJB through Android's own page, fetched as <name>.zip; its files read too.
 back_up() {
@@ -200,27 +212,42 @@ back_looks() {
 }
 # lock_page: whether KJB's lyrics page is among Android's open pages; the page on top and the lock screen with it.
 lock_page() {
-  one dumpsys activity activities > "$T/pages.txt"
-  if [ ! -s "$T/pages.txt" ]; then echo "not known, Android's pages can't be read"
+  { one dumpsys activity activities; one dumpsys window policy; } > "$T/pages.txt"
+  if ! grep ActivityRecord "$T/pages.txt" > /dev/null; then echo "not known, Android's pages can't be read"
   elif grep 'Hist .*LockLyricsActivity' "$T/pages.txt" > /dev/null; then echo there; else echo gone; fi
-  grep -oE '[kK]eyguardShowing=[a-z]+|[a-z]*ResumedActivity[:=].*' "$T/pages.txt" | sort -u | cut -c1-160 | sed 's/^/   /'
+  grep -oE '[kK]eyguardShowing=[a-z]+|^ +showing=[a-z]+|[a-z]*ResumedActivity[:=].*' "$T/pages.txt" | sed 's/^ *//' | sort -u | cut -c1-160 | sed 's/^/   /'
 }
-# lyrics_locked: the lyrics over the lock screen, which has no code: are they gone 5 s after unlocking? The new version, on the
-# filled phone, "Show when locked" on; the songs it plays have lyrics beside them.
+# lock_again: the screen off and on; the page KJB then puts over the lock screen.
+lock_again() {
+  phone shell input keyevent KEYCODE_SLEEP; sleep 8
+  phone shell input keyevent KEYCODE_WAKEUP; sleep 5; screen
+  echo "LOOK: $1 version, the phone locked and its screen on, the lyrics page: $(lock_page)"
+}
+# after_unlock <old|new> <how>
+after_unlock() {
+  local s was=0
+  for s in 1 5 15; do
+    sleep $((s - was)); was=$s
+    echo "LOOK: $1 version, unlocked by $2, $s s after, the lyrics page: $(lock_page)"
+  done
+}
+# lyrics_locked <old|new>: the lyrics over the lock screen, which has no code, on the filled phone with "Show when locked" on; the
+# songs it plays have lyrics beside them. Is the page gone once the phone is unlocked? First by Android's own word, with no
+# finger on the page; then by a person's swipes up, which KJB's page gets first.
 lyrics_locked() {
   local n song plays=
-  cp -r "$T/filled" "$T/locked"
+  mkdir "$T/locked-$1"
+  cp -r "$T/filled/." "$T/locked-$1"
   python3 -c 'import json, sys
-f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdefault("lyrics", {})["showWhenLocked"] = True; open(f, "w").write(json.dumps(v))' "$T/locked/files/datastore/settings.json"
+f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdefault("lyrics", {})["showWhenLocked"] = True; open(f, "w").write(json.dumps(v))' "$T/locked-$1/files/datastore/settings.json"
   phone uninstall $app
-  fresh "$T/new.apk" "$T/locked"
+  fresh "$T/$1.apk" "$T/locked-$1"
   phone shell appops set $app SYSTEM_ALERT_WINDOW allow
   phone shell locksettings set-disabled false
   for n in $(seq 0 2 38); do printf '[00:%02d.00]Paper boat line %d\n' "$n" "$n"; done > "$T/lines.lrc"
   sed -n '701,710s/\.mp3\t.*//p' "$IDS" > "$T/play.txt"
   while read -r song; do phone push "$T/lines.lrc" "$song.lrc" < /dev/null > /dev/null; done < "$T/play.txt"
-  opened
-  for n in $(seq 36); do said > "$T/said-now.txt"; ! grep 'library: 7500 songs read' "$T/said-now.txt" || break; sleep 5; done
+  start
   # By the bar's button: a media key reaches nobody on a phone where nothing has played yet.
   if n=$(see "Play"); then phone shell input tap $n; fi
   for n in $(seq 10); do
@@ -228,13 +255,18 @@ f = sys.argv[1]; v = json.load(open(f)); v["nav"]["whatsNewSeen"] = 27; v.setdef
     one dumpsys media_session | grep -A15 "package=$app" > "$T/kjb-session.txt"
     if grep -E 'state=(PLAYING\(3\)|3),' "$T/kjb-session.txt" | cut -c1-160; then plays=1; break; fi
   done
-  [ -n "$plays" ] || { echo "LOOK: the lyrics over the lock screen were not reached: no song plays"; words; return 0; }
-  phone shell input keyevent KEYCODE_SLEEP; sleep 8; screen
-  phone shell input keyevent KEYCODE_WAKEUP; sleep 5; screen
-  echo "LOOK: the phone locked and its screen on, the lyrics page: $(lock_page)"; words
-  phone shell wm dismiss-keyguard; sleep 5
-  echo "LOOK: 5 s after unlocking, the lyrics page: $(lock_page)"; screen
-  phone logcat -d | grep USER_PRESENT | tail -3 | cut -c1-400 | sed 's/^/   /'
+  [ -n "$plays" ] || { echo "LOOK: $1 version, the lyrics over the lock screen were not reached: no song plays"; words; return 0; }
+  lock_again "$1"; words
+  phone shell wm dismiss-keyguard
+  after_unlock "$1" "Android's own word"
+  phone logcat -d | grep USER_PRESENT | grep -F "$app" | tail -3 | cut -c1-400 | sed 's/^/   /' || true
+  lock_again "$1"
+  for n in 1 2 3; do
+    swipe 90 20
+    echo "LOOK: $1 version, a swipe up, number $n, the lyrics page: $(lock_page)"
+    grep -E '(eyguardShowing|^ +showing)=true' "$T/pages.txt" > /dev/null || break
+  done
+  after_unlock "$1" "$n swipes up"
 }
 
 red=()
@@ -294,7 +326,9 @@ if [ -n "$swipes" ]; then
   else phone shell cmd overlay disable com.android.internal.systemui.navbar.gestural || true; fi
 fi
 step "not judged: the lyrics over the lock screen, once it is unlocked"
-lyrics_locked 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
+for version in old new; do
+  lyrics_locked $version 2>&1 | sed 's/^RED at/LOOK: not reached, it ended at/' || true
+done
 
 now_at="the comparisons with $was"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the values are above, under each name"

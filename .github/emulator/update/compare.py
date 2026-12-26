@@ -30,7 +30,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-SHOWN = 25
+SHOWN = 60
 # Which 4.6.0 it is (kjb.sh).
 WAS = os.environ.get("WAS", "4.6.0")
 # Made again from the songs or the plays, or Android's own: they may differ and even go. Printed, never red. The
