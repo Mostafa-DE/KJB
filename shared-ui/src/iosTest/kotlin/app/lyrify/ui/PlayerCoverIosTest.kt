@@ -48,12 +48,16 @@ import app.lyrify.player.SongsTabSource
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.Settings
+import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.player_menu_album
+import app.lyrify.sharedui.player_menu_artist
 import kotlin.math.abs
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.jetbrains.compose.resources.stringResource
 
 /**
  * The player's title, its links and its glow on the iPhone (U3c). The cover's swipe reads the Camp, which the iPhone's
@@ -72,6 +76,7 @@ class PlayerCoverIosTest {
     private var still by mutableStateOf(false)
     private var chapters = 0
     private var ground = Color.Unspecified
+    private var actionWords = emptyList<String>()
 
     @BeforeTest
     fun covers() {
@@ -85,6 +90,7 @@ class PlayerCoverIosTest {
         CompositionLocalProvider(LocalNavigator provides nav) {
             LyrifyTheme {
                 ground = MaterialTheme.colorScheme.background
+                actionWords = listOf(stringResource(Res.string.player_menu_artist), stringResource(Res.string.player_menu_album))
                 Box(Modifier.fillMaxSize().background(ground)) {
                     Backdrop(song.path, null)
                     CompositionLocalProvider(LocalReducedMotion provides still) {
@@ -157,7 +163,7 @@ class PlayerCoverIosTest {
         val said = onNodeWithText("Harbour Glass · Harbour Glass").fetchSemanticsNode().config
         assertEquals(listOf("Harbour Glass · Harbour Glass"), said[SemanticsProperties.Text].map { it.text })
         val actions = said.getOrElse(SemanticsActions.CustomActions) { emptyList() }
-        assertEquals(listOf("Go to artist", "Go to album"), actions.map { it.label }, "an action for each name")
+        assertEquals(actionWords, actions.map { it.label }, "an action for each name")
         runOnIdle { actions.forEach { it.action() } }
         assertEquals(listOf(Page.Artist("Harbour Glass"), Page.Album(checkNotNull(albumKey(titled)))), nav.state.pages)
     }

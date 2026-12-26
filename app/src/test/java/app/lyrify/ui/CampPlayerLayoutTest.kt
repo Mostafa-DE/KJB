@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.icu.text.ListFormatter
 import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
 import android.content.ComponentName
 import android.os.Looper
 import android.graphics.drawable.Animatable
@@ -1178,7 +1179,7 @@ class CampPlayerLayoutTest {
     }
 
     @Test
-    fun theTitleHasTheWholeWidthAndArtistAndAlbumAreOneLineCutAtItsEnd() {
+    fun theTitleHasTheWholeWidthAndArtistAndAlbumAreOneLineCutAtItsEndWithReduceMotion() {
         val song = song("Music/Made up/long.mp3", title = "A Made-up Song Whose Title Runs On and On Past Two Lines Easily Here", artist = "The Made-up Orchestra of Very Long Names", album = "An Album")
         val book = QueueBook().play(listOf(song.ref), 0, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book
         val ui = playerUi(book, Repeat.OFF, place = null, Transport(), library = Library.of(listOf(song), Settings()), now = 0)!!
@@ -1251,10 +1252,21 @@ class CampPlayerLayoutTest {
 
     /** How far, in px, [after]'s words sit right of [before]'s: the shift that best lines up their columns' ink. */
     private fun drift(before: Bitmap, after: Bitmap): Int {
-        fun ink(frame: Bitmap) = IntArray(frame.width) { x -> (0 until frame.height).sumOf { y -> frame.getPixel(x, y).let { (it shr 16 and 0xFF) + (it shr 8 and 0xFF) + (it and 0xFF) } } }
-        val a = ink(before)
-        val b = ink(after)
+        val a = before.ink()
+        val b = after.ink()
         return (-DRIFT_REACH..DRIFT_REACH).minBy { shift -> (DRIFT_REACH until a.size - DRIFT_REACH).sumOf { x -> abs(a[x] - b[x + shift]).toLong() } }
+    }
+
+    /** Each column's light. */
+    private fun Bitmap.ink() = IntArray(width) { x -> (0 until height).sumOf { y -> getPixel(x, y).let { (it shr 16 and 0xFF) + (it shr 8 and 0xFF) + (it and 0xFF) } } }
+
+    /** Where in [frame], in px from its left, [word] is whole; null when it isn't: no place within a third of its ink. */
+    private fun placeOf(word: Bitmap, frame: Bitmap): Int? {
+        val a = word.ink()
+        val b = frame.ink()
+        val ground = Bitmap.createBitmap(frame, 0, 0, 1, 1).ink().single() * frame.height
+        fun off(at: Int) = a.indices.sumOf { x -> abs(a[x] - b[x + at]).toLong() }
+        return (0..b.size - a.size).minBy(::off).takeIf { off(it) * 3 < a.sumOf { ink -> abs(ink - ground).toLong() } }
     }
 
     @Test
@@ -1306,46 +1318,55 @@ class CampPlayerLayoutTest {
 
     @Test
     fun bothLinesMoveThirtyDpASecondAndWaitTwoSecondsAtTheEndOfEachLoop() {
-        // Short enough past the width to loop within a few dozen seconds.
-        marqueeSong = song("Music/Made up/short.mp3", title = "A Made-up Song Whose Title Runs Past", artist = MARQUEE_ARTIST, album = "An Album")
         titleLines()
-        val starts = listOf(titleFrame(), lineFrame())
-        compose.mainClock.advanceTimeBy(2_000)
-        val before = listOf(titleFrame(), lineFrame())
-        compose.mainClock.advanceTimeBy(600)
-        val after = listOf(titleFrame(), lineFrame())
-        for (i in 0..1) {
-            val which = if (i == 0) "title" else "line"
-            assertEquals("the $which moves 30 dp/s, 0.6 s of it", -30 * 0.6f * compose.density.density, drift(before[i], after[i]).toFloat(), 3f)
-            // Back at its start at the loop's end (sampled each 64 ms), then 2 s before it moves again (each 50 ms).
-            fun frame() = if (i == 0) titleFrame() else lineFrame()
-            // Out of a wait it may be in (the title's search ran the line's clock too) first. The clock moves in whole
-            // frames, so the times are its own.
-            val waiting = compose.mainClock.currentTime
-            while (starts[i].sameAs(frame())) {
-                assertTrue("the $which moves off within 60 s", compose.mainClock.currentTime - waiting < 60_000)
-                compose.mainClock.advanceTimeBy(250)
+        // Short enough past the width to loop within a few dozen seconds; an Arabic song's words go the other way.
+        for ((way, played) in listOf(
+            -1 to song("Music/Made up/short.mp3", title = "A Made-up Song Whose Title Runs Past", artist = MARQUEE_ARTIST, album = "An Album"),
+            1 to song("Music/Made up/arabic.mp3", title = ARABIC_TITLE, artist = ARABIC_ARTIST, album = "ألبوم البحر"),
+        )) {
+            marqueeSong = played
+            settle()
+            val starts = frames()
+            compose.mainClock.advanceTimeBy(2_000)
+            val before = frames()
+            compose.mainClock.advanceTimeBy(600)
+            val after = frames()
+            for (i in 0..1) {
+                val which = "${if (way > 0) "Arabic" else "English"} ${if (i == 0) "title" else "line"}"
+                assertEquals("the $which moves 30 dp/s, 0.6 s of it", way * 30 * 0.6f * compose.density.density, drift(before[i], after[i]).toFloat(), 3f)
+                // Back at its start at the loop's end (sampled each 64 ms), then 2 s before it moves again (each 50 ms).
+                fun frame() = if (i == 0) titleFrame() else lineFrame()
+                val word = Bitmap.createBitmap(starts[i], if (way > 0) starts[i].width - WORD else 0, 0, WORD, starts[i].height)
+                // Out of a wait it may be in (the title's search ran the line's clock too) first. The clock moves in whole
+                // frames, so the times are its own.
+                val waiting = compose.mainClock.currentTime
+                while (starts[i].sameAs(frame())) {
+                    assertTrue("the $which moves off within 60 s", compose.mainClock.currentTime - waiting < 60_000)
+                    compose.mainClock.advanceTimeBy(250)
+                }
+                val from = compose.mainClock.currentTime
+                var seen = from
+                var last = frame()
+                var at = placeOf(word, last)
+                while (!starts[i].sameAs(last)) {
+                    assertTrue("the $which loops within 60 s", compose.mainClock.currentTime - from < 60_000)
+                    seen = compose.mainClock.currentTime
+                    // Four frames, 5.76 px: no jump, where the loop's end becomes its start either.
+                    compose.mainClock.advanceTimeBy(64)
+                    last = frame()
+                    val now = placeOf(word, last)
+                    if (at != null && now != null) assertTrue("the $which's first word runs on without a jump, from $at to $now px at $seen", way * (now - at) in 0..8)
+                    if (starts[i].sameAs(last)) assertTrue("the $which's first word is in sight before it starts again", at != null)
+                    at = now
+                }
+                val back = compose.mainClock.currentTime
+                while (starts[i].sameAs(frame())) {
+                    assertTrue("the $which moves on within 60 s", compose.mainClock.currentTime - back < 60_000)
+                    compose.mainClock.advanceTimeBy(50)
+                }
+                val moved = compose.mainClock.currentTime
+                assertTrue("the $which waits 2 s at its loop's end: back between $seen and $back, moving by $moved", moved - back <= 2_070 && moved - seen >= 2_000)
             }
-            val from = compose.mainClock.currentTime
-            var seen = from
-            var last = frame()
-            while (!starts[i].sameAs(last)) {
-                assertTrue("the $which loops within 60 s", compose.mainClock.currentTime - from < 60_000)
-                seen = compose.mainClock.currentTime
-                // Four frames, 5.76 px: no jump, where the loop's end becomes its start either.
-                compose.mainClock.advanceTimeBy(64)
-                val next = frame()
-                val step = drift(last, next)
-                assertTrue("the $which runs on without a jump, $step px at $seen", step in -8..0)
-                last = next
-            }
-            val back = compose.mainClock.currentTime
-            while (starts[i].sameAs(frame())) {
-                assertTrue("the $which moves on within 60 s", compose.mainClock.currentTime - back < 60_000)
-                compose.mainClock.advanceTimeBy(50)
-            }
-            val moved = compose.mainClock.currentTime
-            assertTrue("the $which waits 2 s at its loop's end: back between $seen and $back, moving by $moved", moved - back <= 2_070 && moved - seen >= 2_000)
         }
     }
 
@@ -1524,9 +1545,13 @@ class CampPlayerLayoutTest {
         val stops = List(6) {
             compose.runOnIdle { focus.moveFocus(FocusDirection.Next) }
             settle()
-            compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.id }
-        }
-        assertEquals("the names a keyboard stops at, $stops", 2, stops.flatten().distinct().size)
+            compose.onAllNodes(isFocused(), useUnmergedTree = true).fetchSemanticsNodes().map { it.positionInRoot.x + it.size.width / 2f }
+        }.flatten().distinct().sorted()
+        // The first copy starts where the line's room does.
+        val laid = mutableListOf<TextLayoutResult>().also { compose.onAllNodes(hasText(meta()) and SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)[0].fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
+        val names = listOf(0 to MARQUEE_ARTIST.length, MARQUEE_ARTIST.length + 3 to meta().length).map { (from, to) -> line().left + (laid.getBoundingBox(from).left + laid.getBoundingBox(to - 1).right) / 2 }
+        assertEquals("the names a keyboard stops at, $stops", 2, stops.size)
+        assertTrue("it stops at the artist and the album of the first copy, $names: $stops", names.zip(stops).all { (name, stop) -> abs(name - stop) < 5 })
     }
 
     @Test
@@ -1710,6 +1735,12 @@ class CampPlayerLayoutTest {
         assertEquals("under the Camp's queue, both are at their start", listOf(true, true), start.sameAs(frames()))
         compose.mainClock.advanceTimeBy(5_000)
         assertEquals("under the Camp's queue, both hold still", listOf(true, true), start.sameAs(frames()))
+        compose.runOnUiThread { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        compose.mainClock.advanceTimeBy(1_000)
+        assertFalse("the Camp's queue is closed", ShadowDialog.getLatestDialog().isShowing)
+        assertEquals("after the Camp's queue, both are at their start", listOf(true, true), start.sameAs(frames()))
+        compose.mainClock.advanceTimeBy(3_000)
+        assertEquals("then both scroll again", listOf(false, false), start.sameAs(frames()))
     }
 
     /** [app] with [marqueeSong] playing, its tags as the library has them. */
@@ -6729,6 +6760,10 @@ class CampPlayerLayoutTest {
 
         /** The furthest [drift] looks, in px: 0.6 s at 30 dp a second is 54 px at xxhdpi. */
         const val DRIFT_REACH = 90
+
+        /** A line's first word or so, in px, as [placeOf] looks for it. */
+        const val WORD = 200
+
         // A Camp's id as KJB makes them, 22 base64url characters: a message that names another reads as none.
         const val CAMP_ID = "Camp-made-up-for-tests"
         val PARTS = listOf("the cover", "the title", "the progress bar", "Play", "the heart")
