@@ -4,6 +4,7 @@ import android.app.Application
 import android.media.AudioTrack
 import android.os.Looper
 import android.os.SystemClock
+import androidx.media3.common.Player
 import androidx.media3.session.MediaSession
 import androidx.test.core.app.ApplicationProvider
 import app.lyrify.huddle.Camp
@@ -31,6 +32,8 @@ import app.lyrify.library.SongsRead
 import app.lyrify.library.song
 import app.lyrify.settings.CampSettings
 import app.lyrify.settings.Settings
+import app.lyrify.stats.PlayEvent
+import app.lyrify.stats.PlayEvents
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -237,6 +240,48 @@ class PlaybackServiceCampTest {
         assertTrue("heard: ${story()}", engine.isPlaying)
     }
 
+    /** The host's Camp runs out, this player [aheadMs] of it all along, so its last song's own end comes first, or behind, so the Camp's does. */
+    private fun runsOut(aheadMs: Long) {
+        val part = (PlaybackService::class.java.getDeclaredField("parts").apply { isAccessible = true }.get(service.get()) as List<*>).filterIsInstance<CampPart>().single()
+        CampPart::class.java.getDeclaredField("lateMs").apply { isAccessible = true }.set(part, { aheadMs })
+        hosts()
+        waitUntil("the last song plays") { playing() == tin.path && engine.isPlaying }
+        waitUntil("its end, here or in the Camp") { engine.playbackState == Player.STATE_ENDED || camp.ranOutAt() }
+        assertEquals("the song's own end first: ${story()}", aheadMs > 0, engine.playbackState == Player.STATE_ENDED)
+        assertEquals("the Camp's end first: ${story()}", aheadMs < 0, camp.ranOutAt())
+        waitUntil("the Camp ran out") { camp.ranOutAt() }
+        goOn(2_000)
+        assertNull("nobody paused: ${story()}", camp.view.value.away)
+        assertFalse("silent: ${story()}", engine.isPlaying)
+    }
+
+    @Test
+    fun `a Camp that runs out after its last song ended here by itself is nobody's Pause`() = runsOut(aheadMs = 1_500)
+
+    @Test
+    fun `a Camp that runs out before its last song ended here is nobody's Pause`() = runsOut(aheadMs = -1_500)
+
+    @Test
+    fun `a Camp that ran out and goes on with the same song counts one new play of it`() {
+        hosts()
+        waitUntil("the Camp ran out") { camp.ranOutAt() }
+        goOn(3_000)
+        assertEquals("the last song ended: ${story()}", tin.path, playing())
+        val told = mutableListOf<PlayEvent>()
+        val tracker = PlaybackService::class.java.getDeclaredField("tracker").apply { isAccessible = true }.get(service.get())
+        PlayTracker::class.java.getDeclaredField("events").apply { isAccessible = true }.let { events ->
+            val counter = events.get(tracker) as PlayEvents
+            events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
+        }
+        assertTrue(asked("the Camp takes the song") { camp.add(listOf(tin.ref)) })
+        goOn(5_000)
+        assertEquals("the tin roof is heard: ${story()}", tin.path to true, playing() to engine.isPlaying)
+        val started = told.filterIsInstance<PlayEvent.Started>()
+        assertEquals("plays begun: $told", listOf(tin.path), started.map { it.song.path })
+        assertEquals("none over yet: $told", 0, told.count { it is PlayEvent.Ended })
+        assertTrue("heard as that play: $told", told.any { it is PlayEvent.Position && it.playId == started.single().playId && it.playing })
+    }
+
     /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
     private fun takenOut(songs: Int, way: String, takes: () -> Unit) {
         val what = "$way, of $songs"
@@ -279,9 +324,10 @@ class PlaybackServiceCampTest {
         source.result = SongsRead.Songs(listOf(ferry))
         source.stampNow = "v1:2"
         LibraryGraph.repository(app).refresh()
-        waitUntil("other music plays for the Camp's song") { playing() == ferry.path && engine.isPlaying }
+        waitUntil("the player has it no more") { playing() != tin.path }
         goOn(1_000)
-        assertNull("in the Camp: ${story()}", camp.view.value.away)
+        assertNull("no Pause of theirs: ${story()}", camp.view.value.away)
+        assertEquals("other music plays for the Camp's song: ${story()}", ferry.path to true, playing() to engine.isPlaying)
     }
 
     private companion object {
