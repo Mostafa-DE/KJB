@@ -104,9 +104,9 @@ class ViewLayersTest {
 
     /**
      * What one frame shows: where the [player], the covers and the [bar] with its dock are drawn (left, top, right,
-     * bottom), how much of the [page] and of the [mark] on the player's cover is seen, 0 to 255.
+     * bottom), how much of the [page], of its bar ([onBar]) and of the [mark] on the player's cover is seen, 0 to 255.
      */
-    private data class Look(val player: List<Int>?, val covers: List<Int>?, val bar: List<Int>?, val page: Int, val mark: Int)
+    private data class Look(val player: List<Int>?, val covers: List<Int>?, val bar: List<Int>?, val page: Int, val onBar: Int, val mark: Int)
 
     /** Asked of the window itself: a test's own pictures wait for idle first. */
     private fun look(): Look {
@@ -124,6 +124,7 @@ class ViewLayersTest {
             covers = where { r, g, b -> r > 24 && b * 4 < r && g * 10 in r * 4..r * 6 },
             bar = where { r, g, _ -> g > 60 && r * 3 < g },
             page = AndroidColor.blue(picture.getPixel(206, 600)),
+            onBar = AndroidColor.green(picture.getPixel(206, 795)),
             mark = AndroidColor.blue(picture.getPixel(130, 130)).coerceAtMost(AndroidColor.red(picture.getPixel(130, 130))),
         )
     }
@@ -182,11 +183,12 @@ class ViewLayersTest {
         return moves.take(moves.indexOfLast { it != moves.last() } + 1)
     }
 
-    /** The page fades off the player evenly: the player is never cut or covered, nor what lies on its cover hidden. */
+    /** The page fades off the player evenly and its bar with it: the player is never cut or covered, nor what lies on its cover hidden. */
     private fun assertFadesOffThePlayer(frames: List<Look>) {
         frames.forEachIndexed { at, it ->
             assertEquals("frame $at, the player: $it", WHOLE, it.player)
             assertNear("frame $at, what the page lets through of the mark on the cover: $it", 255 - it.page, it.mark)
+            assertNear("frame $at, the page's bar goes with it: $it", it.page, it.onBar)
         }
         frames.zipWithNext().forEachIndexed { at, (one, next) -> assertTrue("frame ${at + 1}, the page goes from ${one.page} to ${next.page}", one.page - next.page in 0..STEP) }
     }
@@ -228,9 +230,18 @@ class ViewLayersTest {
         val page = pageFromThePlayer()
         moving { halfABackSwipe() }
         val back = moving { giveUp() }
-        assertEquals("the page is whole all the way", setOf(255), back.map { it.page }.toSet())
+        assertEquals("the page and its bar are whole all the way", setOf(255 to 255), back.map { it.page to it.onBar }.toSet())
         assertEquals("once it is back, only it is drawn", setOf(page), back.dropWhile { it != page }.toSet())
         assertEquals(emptyList<FullScreen>(), nav.state.views)
+    }
+
+    @Test
+    fun givenUpOverAViewThatRoseTheBarNeverRisesAgain() {
+        show()
+        rested { nav.show(FullScreen.CampRecap("wren")) }
+        rested { nav.open(Page.CampRecaps) }
+        moving { halfABackSwipe() }
+        assertEquals("the page and its bar are whole all the way", setOf(255 to 255), moving { giveUp() }.map { it.page to it.onBar }.toSet())
     }
 
     @Test

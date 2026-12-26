@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -124,6 +125,7 @@ import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1090,6 +1092,30 @@ class AppShellTest {
             back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
         }
         compose.waitForIdle()
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageSwipedOffThePlayerOfTheRealShellRestsWhileHeldAndFadesNeverToBeDrawnAgain() {
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
+        compose.waitForIdle()
+        // It waits for the shell to rest under the finger.
+        halfABackSwipe()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val frames = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
+        }
+        assertEquals(listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
+        // How far each frame is from the player alone: less and less, and none stands still before it is there.
+        val away = frames.map { frame -> frame.zip(frames.last()).sumOf { (one, other) -> (abs(one.red - other.red) + abs(one.green - other.green) + abs(one.blue - other.blue)).toDouble() } }
+        assertTrue("the page is still drawn as it is let go of", away.first() > 0.0)
+        val wrong = away.zipWithNext().withIndex().filter { (_, two) -> two.second > two.first + away.first() / 20 || two.second == two.first && two.first > 0.0 && two.first < away.first() }.map { it.index + 1 }
+        assertEquals("frames that draw more of the page again, or stand still short of the player, of $away", emptyList<Int>(), wrong)
     }
 
     @Test
