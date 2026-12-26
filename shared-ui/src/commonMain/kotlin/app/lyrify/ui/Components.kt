@@ -553,12 +553,14 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
         // The sheet, and this content with it, follows the finger: the iPhone's tracker gets places made of its own moves ([addFinger]).
         val velocity = VelocityTracker().apply { addPointerInputChange(down) }
         var at = down.position
+        var lowest = at.y
         val slop = viewConfiguration.touchSlop
         var moved = Offset.Zero
         var taken = false
         while (true) {
             val change = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return@awaitEachGesture
             at += change.positionChangeIgnoreConsumed()
+            lowest = maxOf(lowest, at.y)
             velocity.addFinger(change, at)
             if (!change.pressed) break
             val delta = change.positionChange()
@@ -579,7 +581,9 @@ private fun Modifier.dragDownCloses(sheet: NestedScrollDispatcher, kept: Mutable
             change.consume()
         }
         if (!taken) return@awaitEachGesture
-        val fling = Velocity(0f, velocity.calculateVelocity().y)
+        val speed = velocity.calculateVelocity().y
+        // A tremble up as it lifts is no fling: Material would have the sheet back up before [RestedPull] is asked.
+        val fling = Velocity(0f, if (lowest - at.y < FINGER_TREMBLE.toPx()) speed.coerceAtLeast(0f) else speed)
         sheet.coroutineScope.launch {
             val consumed = sheet.dispatchPreFling(fling)
             sheet.dispatchPostFling(consumed, fling - consumed)
