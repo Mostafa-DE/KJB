@@ -242,13 +242,15 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
      * `plays.db` holds with the plays. [now]: this phone's time. The log gets section names and counts only.
      */
     suspend fun apply(chosen: Set<Section>, stores: BackupStores, newId: () -> String, huddleBack: Boolean = false, now: Long = System.currentTimeMillis(), log: (String) -> Unit = {}): RestoreResult {
-        // The stamps at or after now (the backup's phone ran ahead) come in from now on, one apart and in their order, so
-        // what is played here later is the later one. On a phone with a later stamp of its own (its clock was set back)
-        // they come in just after that one instead, still later than all it has. So never 0, which reads as never played.
-        // The queues' and the books' together: an Opened file queue goes on where it or its book played last.
+        // The stamps at or after `from` come in from it on, one apart and in their order, so what is played here later is the
+        // later one. It is now (the backup's phone ran ahead), or just after this phone's own latest where that is later (its
+        // clock was set back), so they are still later than all it has. Never 0, which reads as never played. The queues'
+        // and the books' together: an Opened file queue goes on where it or its book played last. The phone's own are read
+        // only with something to move: that waits for the player and keeps its place.
         fun stamps(queues: QueueBook?, books: BookState?) = queues?.queues.orEmpty().map { it.updatedAt } + books?.books.orEmpty().values.mapNotNull { it.lastPlayedAt }
-        val from = maxOf(now, (stamps(stores.queues(), stores.books()).maxOrNull() ?: 0) + 1)
-        val moved = stamps(contents.queues, contents.books).filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
+        val ahead = stamps(contents.queues.takeIf { Section.QUEUES in chosen }, contents.books.takeIf { Section.BOOKS in chosen }).filter { it >= now }
+        val from = if (ahead.isEmpty()) now else maxOf(now, (stamps(stores.queues(), stores.books()).maxOrNull() ?: 0) + 1)
+        val moved = ahead.filter { it >= from }.distinct().sorted().withIndex().associate { (i, stamp) -> stamp to from + i }
         val ready = chosen(chosen).map { it to prepare(it, moved) }
         val restored = mutableListOf<Section>()
         val failed = mutableListOf<Section>()
