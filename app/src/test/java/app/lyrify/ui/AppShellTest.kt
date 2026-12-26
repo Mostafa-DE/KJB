@@ -1802,11 +1802,11 @@ class AppShellTest {
 
     /**
      * The open sheet itself pulled [down] px, [turn] up and half of that down again, then after [pause] ms [back] up in
-     * [backs] moves, by a finger that rests for [rest] ms before the lift, with what happens while it is [held]; its content
-     * [scrolled] by so many px before. By its content, by the strip around its handle, [strip] dp below the card's top edge
+     * [backs] moves, by a finger that rests for [rest] ms before the lift, with what happens while it is [held] and [on] px
+     * more down after that; its content [scrolled] by so many px before. By its content, by the strip around its handle, [strip] dp below the card's top edge
      * and [beside] dp from its middle, or by [what] doesn't scroll: its footer, a message.
      */
-    private data class Pull(val down: Float, val turn: Float = 0f, val back: Float = 0f, val backs: Int = 5, val pause: Long = 0, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16, val strip: Float? = null, val beside: Float = 0f, val what: SemanticsMatcher? = null, val held: () -> Unit = {})
+    private data class Pull(val down: Float, val turn: Float = 0f, val back: Float = 0f, val backs: Int = 5, val pause: Long = 0, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16, val strip: Float? = null, val beside: Float = 0f, val what: SemanticsMatcher? = null, val held: () -> Unit = {}, val on: Float = 0f)
 
     /** Which of [pulls] close the open sheet, never drawn higher on its way than it was let go; one that doesn't leaves it where it was. [open] opens it again, [content] is what scrolls in it, and [ready] runs before each. */
     private fun closing(pulls: Map<String, Pull>, content: SemanticsMatcher = sheetContent, ready: () -> Unit = {}, open: () -> Unit): List<String> {
@@ -1825,9 +1825,14 @@ class AppShellTest {
             val still = pull.what?.let { compose.onNode(it).fetchSemanticsNode().boundsInRoot.center.y }
             val tops = mutableListOf<Float>()
             dragDown(closeSheet, (if (still == null) pull.scrolled else 0f) + pull.down + slop, turn = pull.turn, back = pull.back, backs = pull.backs, pause = pull.pause, rest = pull.rest, step = pull.step, held = {
-                val at = top()
+                val at = checkNotNull(top())
                 pull.held()
                 assertEquals("$what: under the finger till it lifts", at, top())
+                if (pull.on > 0f) {
+                    compose.onNode(closeSheet).performTouchInput { moveBy(Offset(0f, pull.on)) }
+                    compose.waitForIdle()
+                    assertEquals("$what: follows it on", at + pull.on, checkNotNull(top()), 1f)
+                }
             }, lifted = {
                 do {
                     top()?.let { tops += it }
@@ -2059,7 +2064,7 @@ class AppShellTest {
     @Test
     @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
     fun aPullOfAMessageThatLeavesUnderTheFingerClosesASongsInfo() = onASongsInfoWithAMessage { _, ready, open ->
-        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), held = {
+        val pull = Pull(third, scrolled = 144f, what = hasText("Kept"), on = px(40f), held = {
             compose.mainClock.advanceTimeBy(3_300)
             compose.waitForIdle()
             compose.mainClock.advanceTimeBy(200)

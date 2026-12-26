@@ -333,8 +333,8 @@ fun HelpSheet(title: String, vararg text: String, action: String? = null, onActi
 /**
  * KJB's sheet: a floating card 8 dp from the edges, 32 dp corners all round, its own handle, the scrolling [content],
  * the toast slot, and a pinned [footer] (the action row stays in view). Drag, scrim, back and the window stay
- * ModalBottomSheet's, but for Android's Back ([SheetWindowBack]) and a drag down on the content or the strip around the
- * handle ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update
+ * ModalBottomSheet's, but for Android's Back ([SheetWindowBack]) and a drag down on the content, a message, the footer or
+ * the strip around the handle ([dragDownCloses]); not [dismissible], none of them puts it away (a newer KJB's update
  * sheet, a sheet at work), only its buttons do; nor does any of them before its window has been in sight once. Out of
  * sight for a second and still asked for, it comes back. [padding] is the content's side margin; [scroll] where the
  * content starts (the run log: its end). Content that is a lazy [list] scrolls itself, in the room the card has. Inside
