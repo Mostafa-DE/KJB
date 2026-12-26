@@ -4690,7 +4690,7 @@ class Camp(
                 // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
                 if (before == null && files.playableNow(song.hash) == null) lock.withLock {
                     val now = _view.value
-                    if (now.phase in MEMBER && now.campId == v.campId && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
+                    if (now.phase in MEMBER && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
                 }
                 continue
             }

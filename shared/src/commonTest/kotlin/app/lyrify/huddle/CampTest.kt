@@ -4741,15 +4741,16 @@ class CampTest {
                 before(it)
             }
             val kit = net["kit"]
+            val told = kit.said.filterIsInstance<CampSaid.NotSending>()
             backgroundScope.launch { kit.camp.leave() }
             wait(at.second)
-            val told = kit.said.size
+            assertEquals(told, kit.said.filterIsInstance<CampSaid.NotSending>(), "$at, between the stays")
             goes(net)
             wait(4_000)
             // The look left over has ended by now; the new stay's own is still on.
             val early = "h-lantern" in kit.view.lookedUp
             wait(10_000)
-            at to (early to kit.said.drop(told).filterIsInstance<CampSaid.NotSending>().map { it.name })
+            at to (early to kit.said.filterIsInstance<CampSaid.NotSending>().drop(told.size).map { it.name })
         }
         val hosts = mapOf("another Camp" to "rook", "the same Camp again" to "wren", "another Camp from an ask" to "rook")
         assertEquals(emptyMap(), said.filter { (at, heard) -> heard != (false to List(2) { hosts.getValue(at.first) }) }, "a look over early, or not each song once")
