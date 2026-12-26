@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.LocalSaveableStateRegistry
 import androidx.compose.runtime.saveable.SaveableStateRegistry
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -45,7 +46,12 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.isSelectable
@@ -1340,6 +1346,130 @@ class AppShellTest {
         compose.runOnUiThread { checkNotNull(newestNavigator).close(FullScreen.FullLyrics) }
         compose.waitUntil("the lyrics have left", 10_000) { drawn(lyrics) == 0 }
         assertEquals("the lyrics closed", 1 to listOf(true, false), views())
+    }
+
+    private val closeSheet = hasContentDescription("Close sheet")
+
+    /** What scrolls in a song's sheet and in the player's menu, and in it the head with the song's title and a tile. */
+    private val sheetContent = hasScrollAction() and hasAnyDescendant(hasText("Add to…"))
+    private val sheetHead = hasText("Paper Lantern") and hasAnyAncestor(sheetContent)
+    private val sheetTile = hasText("Add to…") and hasAnyAncestor(sheetContent)
+    private val songsMore = hasContentDescription("More for Paper Lantern")
+    private val playersMore = hasContentDescription("More options")
+
+    private fun openASongsSheet() {
+        showShell(Tour(), track = null)
+        openTheSheet(songsMore)
+    }
+
+    private fun openThePlayersMenu() {
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        openTheSheet(playersMore)
+    }
+
+    private fun openTheSheet(more: SemanticsMatcher) {
+        compose.waitUntil("its button shows", 10_000) { said(more) }
+        compose.onNode(more).performClick()
+        compose.waitUntil("the sheet shows", 10_000) { said(sheetContent) }
+        compose.waitForIdle()
+    }
+
+    /** A finger's drag down by [px] from the middle of [from], in 500 ms, what it drags laid out after each move. */
+    private fun dragDown(from: SemanticsMatcher, px: Float) {
+        compose.mainClock.autoAdvance = false
+        try {
+            compose.onNode(from).performTouchInput { down(center) }
+            repeat(31) {
+                compose.onNode(from).performTouchInput { moveBy(Offset(0f, px / 31)) }
+                compose.waitForIdle()
+            }
+            compose.onNode(from).performTouchInput { up() }
+        } finally {
+            compose.mainClock.autoAdvance = true
+        }
+        compose.waitForIdle()
+    }
+
+    /** The open sheet closes by a drag down over half the screen, begun at [from], and what it lay over, with [under], stays. */
+    private fun closesByADrag(from: SemanticsMatcher, under: SemanticsMatcher) {
+        val before = checkNotNull(newestNavigator).state
+        dragDown(from, compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height / 2)
+        compose.waitUntil("the sheet stays", 10_000) { !said(closeSheet) }
+        assertEquals(before, checkNotNull(newestNavigator).state)
+        assertTrue(said(under))
+    }
+
+    /** The open sheet, scrolled to its end, scrolls back by a drag down over a third of that, and stays where it is. */
+    private fun scrollsBeforeItCloses() {
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).getUnclippedBoundsInRoot().top
+        val end = at().maxValue()
+        assertTrue("only $end px to scroll", end > 120)
+        compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, end) }
+        compose.waitForIdle()
+        assertEquals("at its end", end, at().value(), 1f)
+        val before = top()
+        dragDown(sheetContent, end / 3)
+        assertTrue("it did not scroll: ${at().value()} of $end", at().value() < end - 20)
+        assertTrue(said(closeSheet))
+        assertEquals(before, top())
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHandleClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(hasTestTag(SHEET_HANDLE_TAG), songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHeadClosesASongsSheet() {
+        openASongsSheet()
+        closesByADrag(sheetHead, songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromATileClosesASongsSheetAtItsTop() {
+        openASongsSheet()
+        closesByADrag(sheetTile, songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownScrollsASongsSheetThatIsScrolledDownAndClosesNothing() {
+        openASongsSheet()
+        scrollsBeforeItCloses()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHandleClosesThePlayersMenu() {
+        openThePlayersMenu()
+        closesByADrag(hasTestTag(SHEET_HANDLE_TAG), playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromItsHeadClosesThePlayersMenu() {
+        openThePlayersMenu()
+        closesByADrag(sheetHead, playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownFromATileClosesThePlayersMenuAtItsTop() {
+        openThePlayersMenu()
+        closesByADrag(sheetTile, playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w375dp-h667dp-xhdpi")
+    fun aDragDownScrollsThePlayersMenuThatIsScrolledDownAndClosesNothing() {
+        openThePlayersMenu()
+        scrollsBeforeItCloses()
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */
