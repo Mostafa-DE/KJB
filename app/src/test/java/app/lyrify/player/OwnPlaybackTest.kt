@@ -270,6 +270,33 @@ class OwnPlaybackTest {
     }
 
     @Test
+    fun `the 200 songs shown of a long queue stay while 25 are left on both sides of the one playing, else begin 50 before it`() {
+        fun begins(from: Int, playing: Int, size: Int, then: Int) = assertEquals("song $playing of $size, shown from $from", then, shownFrom(from, playing, size))
+        begins(1_000, 1_025, 7_500, then = 1_000)
+        begins(1_000, 1_024, 7_500, then = 974)
+        begins(1_000, 1_174, 7_500, then = 1_000)
+        begins(1_000, 1_175, 7_500, then = 1_125)
+        // The first songs and the last: there the queue ends, so fewer are left on that side.
+        begins(0, 0, 7_500, then = 0)
+        begins(0, 24, 7_500, then = 0)
+        begins(0, 175, 7_500, then = 125)
+        begins(7_300, 7_499, 7_500, then = 7_300)
+        begins(7_300, 7_325, 7_500, then = 7_300)
+        begins(7_300, 7_324, 7_500, then = 7_274)
+        begins(0, 7_499, 7_500, then = 7_300)
+        // A queue of 200 is shown whole; of 201 one is left out, at the end the song playing is far from.
+        listOf(0, 24, 25, 174, 175, 199).forEach { begins(0, it, 200, then = 0) }
+        begins(0, 174, 201, then = 0)
+        begins(0, 175, 201, then = 1)
+        begins(1, 200, 201, then = 1)
+        begins(1, 26, 201, then = 1)
+        begins(1, 25, 201, then = 0)
+        // The queue grew shorter than where the songs shown began.
+        begins(5_000, 100, 150, then = 0)
+        begins(5_000, 280, 300, then = 100)
+    }
+
+    @Test
     fun `a song starting by itself, a lap of Repeat one too, moves every controller's place back to where the song is`() {
         // Repeat one: the same song again, so the session's own state sees no change; the screens' progress and lyrics
         // would stay at the song's end.

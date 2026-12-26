@@ -191,7 +191,8 @@ class PlayerCore(
 
     /**
      * False while the queues could not be read, so nothing is written over them, or were read late ([readLater]) and are not
-     * in the file yet with what this run made ([keep] writes them): no place is told, and nothing they name is let go.
+     * in the file yet with what this run made ([keep] writes them): no place is written, only kept in the book
+     * ([savePlaceNow]), and nothing they name is let go.
      */
     val stored: Boolean get() = _stored.value
 

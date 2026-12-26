@@ -300,6 +300,7 @@ fun PlayerPort.toPrevious(repeat: Repeat) {
  * On Android each change to the player's songs sends the phone the queue, so songs' new details alone go at most once in
  * [DETAILS_EVERY_MS] by [clock], the rest [later], after so many ms (null: none waits any more), unless the song playing or
  * one beside it, which a Next or Previous starts, has some, or a jump comes: they go with it, as with any other change.
+ * From the last song on to the first (Repeat all, Next) is not beside: that one can start with its old details.
  * Without [later] none waits.
  */
 class QueueBridge(
@@ -328,6 +329,7 @@ class QueueBridge(
         val queue = book.current
         if (queue == null) {
             if (loadedId != null || port.loaded.isNotEmpty()) port.load(emptyList(), -1, 0)
+            loadedAfresh()
             loadedId = null
             paths = emptyMap()
             handed = emptyMap()

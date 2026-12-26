@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
 import android.os.Process
+import android.os.SystemClock
 import android.os.storage.StorageManager
 import android.provider.MediaStore
 import androidx.media3.common.MediaItem
@@ -77,8 +78,8 @@ import kotlin.random.Random
 
 /**
  * What the phone's own process is handed of a loaded queue, as songs change on the phone and as a person plays: the real
- * service, session and library reader, over a made-up MediaStore. Each hand-over of the queue carries every song of it,
- * so of one longer than 200 the phone gets the 200 round the song playing. Made-up names only.
+ * service, session and library reader, over a made-up MediaStore. Each hand-over carries every song of a queue of 200 or
+ * less, and of a longer one the 200 round the song playing. Made-up names only.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], shadows = [SongChangesTest.CountedSession::class, SongChangesTest.CountedNotifications::class])
@@ -247,6 +248,22 @@ class SongChangesTest {
         pass(500)
         assertEquals("songs left of 40", 0, core.book.value.current?.items.orEmpty().size)
         controller.release()
+    }
+
+    @Test
+    fun `a long queue played after the one before was cleared is shown round its own song, and a tap on it plays at once`() {
+        queued()
+        core.switch { it.jump(it.currentId!!, 4_999, 2) }
+        pass(100)
+        core.change { it.removeUids(it.currentId!!, it.current!!.items.map { song -> song.uid }) }
+        pass(100)
+        assertEquals("songs loaded once cleared", 0, player.mediaItemCount)
+        core.change { it.play(PHONE.keys.map(::ref), 5_049, QueueSource(SourceKind.SONGS, "songs", ""), now = 3).book }
+        pass(500)
+        val shown = onPhone()
+        tap { onSkipToQueueItem(Sent.queue[60].queueId) }
+
+        assertEquals("the songs shown, and the one a tap on the 61st plays", listOf(200, "Paper Lantern 5000", "Paper Lantern 5199", "Paper Lantern 5060"), shown + marked())
     }
 
     @Test
@@ -469,10 +486,14 @@ class SongChangesTest {
         core.switch { it.jump(it.currentId!!, 0, 2) }
         pass(500)
         val before = core.book.value.current!!.items
+        fun seen() = (0..2).map { controller.getMediaItemAt(it).mediaMetadata.title }
         controller.removeMediaItem(0)
+        assertEquals("what the controller shows till it is answered", listOf("Paper Lantern 2", "Paper Lantern 3", "Paper Lantern 4"), seen())
         controller.moveMediaItem(0, 1)
         pass(500)
         assertEquals("just after the queue moved on, the songs meant are not known", before, core.book.value.current!!.items)
+        assertEquals("the songs the controller shows then", listOf("Paper Lantern 1", "Paper Lantern 2", "Paper Lantern 3"), seen())
+        assertEquals("how many", 200, controller.mediaItemCount)
         controller.release()
     }
 
@@ -625,10 +646,27 @@ class SongChangesTest {
     @Test
     fun `Play that starts KJB's service again with the whole phone's songs, before the library is read, goes on at the song's place`() = goesOn(7_500, playFirst = true)
 
-    /** The service ends and a new one starts in the same process, the queue loaded before the tap on Play or by it ([playFirst]). */
-    private fun goesOn(queued: Int, playFirst: Boolean) {
+    @Test
+    fun `KJB's service closed at song 5,000 of the whole phone's and started again, then Play, goes on at its place`() = goesOn(7_500, playFirst = false, at = 5_000)
+
+    @Test
+    fun `Play that starts KJB's service again at song 5,000 of the whole phone's, before the library is read, goes on at its place`() = goesOn(7_500, playFirst = true, at = 5_000)
+
+    @Test
+    fun `KJB's service closed and started again while the queues' file can't be read, then Play, goes on at the song's place`() = goesOn(40, playFirst = false, unreadable = true)
+
+    @Test
+    fun `Play that starts KJB's service again while neither the queues' file nor the library is read goes on at the song's place`() = goesOn(40, playFirst = true, unreadable = true)
+
+    /**
+     * The service ends at song [at] and a new one starts in the same process, the queue loaded before the tap on Play or by
+     * it ([playFirst]); with queues.json [unreadable], the queues are in memory only.
+     */
+    private fun goesOn(queued: Int, playFirst: Boolean, at: Int = 2, unreadable: Boolean = false) {
+        // A folder where the file belongs: every read of it fails.
+        if (unreadable) assertTrue("the folder", File(app.filesDir, "datastore/queues.json").mkdirs())
         queued(queued)
-        tap { onSkipToNext() }
+        playAt(at - 1)
         tap { onSeekTo(LEFT_MS) }
         service.destroy()
         val open = MutableStateFlow(!playFirst)
@@ -651,10 +689,13 @@ class SongChangesTest {
             assertEquals("the place loaded", LEFT_MS, player.currentPosition)
             tap { onPlay() }
         }
-        waitFor("the music") { player.playWhenReady && player.mediaItemCount >= minOf(queued, 200) }
+        waitFor("the music, from the place it was left at") { player.playWhenReady && player.currentPosition > LEFT_MS }
         pass(1_000)
 
-        assertEquals("Paper Lantern 2", player.currentMediaItem?.mediaMetadata?.title)
+        assertEquals("Paper Lantern $at", player.currentMediaItem?.mediaMetadata?.title)
+        assertEquals("the song the phone marks", "Paper Lantern $at", marked())
+        assertTrue("at ${player.currentPosition}", player.currentPosition > LEFT_MS)
+        assertEquals("the queues' file read", !unreadable, core.stored)
     }
 
     @Test
@@ -663,7 +704,7 @@ class SongChangesTest {
         tap { onSkipToNext() }
         tap { onSeekTo(10_000) }
         tap { onPlay() }
-        waitFor("the music") { player.playWhenReady }
+        waitFor("the music, well past the place sought") { player.currentPosition > 12_000 }
         pass(1_000)
         val left = player.currentPosition
         service.destroy()
@@ -741,6 +782,25 @@ class SongChangesTest {
         heart = "Favourite this song"
         posts("Next", details = 2, more = 2, again = 2) { tap { onSkipToNext() } }
         posts("Pause", again = 2) { tap { onPause() } }
+    }
+
+    @Test
+    fun `a Next just before KJB posts the notification for the last time has it posted twice more too`() {
+        queued(40)
+        tap { onSkipToNext() }
+        pass(500)
+        Sent.clear()
+        waitFor("the first of the two posts after a Next") { Sent.notifications == 1 }
+        pass(REPOST_AGAIN_MS - 100)
+        // The main thread is busy as the second is due, then takes the Next first.
+        SystemClock.sleep(200)
+        player.seekToNext()
+        pass(1_000)
+        assertEquals("the song on the notification", "Paper Lantern 3", shadowOf(app.getSystemService(NotificationManager::class.java)).getNotification(PLAYER_NOTIFICATION).extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        Sent.clear()
+        pass(10_000)
+
+        assertEquals("posts once the Next is over", 2, Sent.notifications)
     }
 
     @Test
@@ -937,6 +997,21 @@ class SongChangesTest {
         assertEquals("nothing waits any more", false, waiting())
         pass(WAIT_MS)
         assertEquals("nothing more goes out", 2, Sent.queues)
+    }
+
+    @Test
+    fun `a queue cleared while a title waits leaves nothing waiting`() {
+        queued(40)
+        retag(5, "Tide Bell")
+        pass(SHOWN_WITHIN_MS)
+        retag(6, "Salt Road")
+        pass(SHOWN_WITHIN_MS)
+        assertEquals("a title waits", true, waiting())
+        core.change { it.removeUids(it.currentId!!, it.current!!.items.map { song -> song.uid }) }
+        pass(500)
+
+        assertEquals("songs loaded", 0, player.mediaItemCount)
+        assertEquals("nothing waits any more", false, waiting())
     }
 
     @Test

@@ -42,7 +42,7 @@ fun sessionView(port: PlayerPort, playing: Boolean, book: QueueBook, repeat: Rep
 /**
  * How long the session says the song [item] is: as long as the library says, whichever song plays, so a song change keeps
  * the session's timeline as it was. Media3 sends each new timeline whole to the phone's media session, and from there to
- * System UI, Bluetooth and the car: a queue of 7,000 songs once or twice per Next. Only the song [playing] that the
+ * System UI, Bluetooth and the car: every song it shows, once or twice per Next. Only the song [playing] that the
  * library has no length for is as long as it decoded ([decodedMs]; C.TIME_UNSET until known).
  */
 fun sessionLengthMs(item: MediaItem, playing: Boolean, decodedMs: Long): Long = item.mediaMetadata.durationMs ?: if (playing) decodedMs else C.TIME_UNSET
@@ -228,7 +228,7 @@ class LyrifyPlayer(
      */
     private var seeking = false
 
-    /** The timeline last handed to the session ([getState]), handed again while the songs and lengths it was made of stay. */
+    /** The timeline last handed to the session ([getState]), handed again while the songs, their lengths and the part of the queue shown stay. */
     private var kept: KeptTimeline? = null
 
     /** The queue's place of the song a controller has at [shown], in the songs last handed out; read before anything moves them. */
@@ -309,7 +309,12 @@ class LyrifyPlayer(
             .setSeekBackIncrementMs(skips.backMs)
             .setSeekForwardIncrementMs(skips.forwardMs)
             .setMaxSeekToPreviousPositionMs(MAX_SEEK_TO_PREVIOUS_MS)
-        if (items.isEmpty() || view.index < 0) return state.setPlaybackState(Player.STATE_IDLE).build()
+        if (items.isEmpty() || view.index < 0) {
+            // No songs shown, so no old places: the next queue is shown round its own song, and a tap on it counts at once.
+            kept = null
+            movedAt = null
+            return state.setPlaybackState(Player.STATE_IDLE).build()
+        }
         // The engine's songs as they were (the same list: GaplessEngine keeps it until they change) and the same lengths
         // are the timeline as it was, handed again: nothing to build, and Media3's compare ends at once. Only a song the
         // library has no length for, playing, takes the decoded one ([sessionLengthMs]).

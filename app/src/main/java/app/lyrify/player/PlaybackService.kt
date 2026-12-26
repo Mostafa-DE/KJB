@@ -339,8 +339,7 @@ class PlaybackService : MediaLibraryService() {
     /** Each update Media3 makes to the media notification; once they stop, [repost] posts it once more. */
     override fun onUpdateNotificationAsync(session: MediaSession, startInForegroundRequired: Boolean): ListenableFuture<Void> {
         val shows = session.player.run { listOf(mediaMetadata, Util.shouldShowPlayButton(this), playerError, availableCommands, session.mediaButtonPreferences) }
-        repost.posted(news = shows != shown)
-        shown = shows
+        if (repost.posted(news = shows != shown)) shown = shows
         return super.onUpdateNotificationAsync(session, notifications.foreground(startInForegroundRequired))
     }
 
@@ -715,9 +714,12 @@ class NotificationRepost(
     private var waiting: Job? = null
     private var posting = false
 
-    /** Media3 updated the notification: the wait starts, or starts again; without [news] only a wait there is. */
-    fun posted(news: Boolean = true) {
-        if (posting || !news && waiting?.isActive != true) return
+    /**
+     * Media3 updated the notification: the wait starts, or starts again; without [news] only a wait there is. False when
+     * none starts, as for a post of its own: news that came just before it is Media3's to tell yet.
+     */
+    fun posted(news: Boolean = true): Boolean {
+        if (posting || !news && waiting?.isActive != true) return false
         waiting?.cancel()
         waiting = scope.launch {
             listOf(quietMs, againMs).forEach { ms ->
@@ -730,6 +732,7 @@ class NotificationRepost(
                 }
             }
         }
+        return true
     }
 }
 
