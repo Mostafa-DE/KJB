@@ -1827,6 +1827,7 @@ class PlayerGraphIosTest {
     @Test
     fun `a longer queue tells the lock screen nothing while its count of the place is right`() {
         val player = playingPast(500)
+        val began = TimeSource.Monotonic.markNow()
         // iOS counts by the real clock, so a runner that stalls may put it off: once without is enough.
         val places = mutableListOf<Pair<Double, Double>>()
         val right = (1..5).any {
@@ -1842,8 +1843,12 @@ class PlayerGraphIosTest {
             }
             assertTrue(on, "not a little on and told so in try $it: furthest $furthest, now ${player.engine.positionMs}, sought $sought, told ${player.transport.value}, asked to play ${player.engine.playWhenReady}, running ${player.engine.running}, paused for ${player.states.pausedFor}, starts $plays")
             val said = player.transport.value
+            // Told in the same millisecond at the same place it would be no change, and the wait go on to the song's end.
+            output.render()
             player.core.change { book -> checkNotNull(book.addTo(checkNotNull(book.currentId), listOf(SongRef("Music/gone $it.wav")))).book }
-            until("told with the longer queue") { player.transport.value != said }
+            var turns = 0
+            val longer = mainUntil(each = { output.render(); turns++ }) { !player.engine.playWhenReady || player.transport.value != said }
+            assertTrue(longer && player.engine.playWhenReady, "not told with the longer queue while it played in try $it: now ${player.engine.positionMs}, asked to play ${player.engine.playWhenReady}, $turns turns after it, ${began.elapsedNow()} after the first 500 ms, said $said, told ${player.transport.value}")
             places += told to shownSeconds()
             told == shownSeconds()
         }
