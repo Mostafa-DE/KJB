@@ -487,10 +487,16 @@ class SlotCampTest {
             var waited = 0
             while (kit.graph.stopsScheduled && waited++ < 500) wait(10)
             assertTrue(kit.engine.campHolding && !kit.graph.stopsScheduled, "no song scheduled for a held start, behind the front: $behind")
+            assertEquals(false to 0, kit.engine.running to kit.graph.scheduled(0).size, "started with nothing scheduled, behind the front: $behind")
             kit.states.configurationChanged()
             wait(PhoneStates.SETTLE_MS)
+            assertEquals(true to 1, kit.engine.running to kit.graph.scheduled(0).size, "not ready for its let-go, behind the front: $behind")
             assertNull(kit.graph.earMs(), "heard before its let-go, behind the front: $behind")
-            wait(1_000)
+            kit.graph.calls.clear()
+            waited = 0
+            while (kit.engine.campHolding && waited++ < 500) wait(10)
+            assertEquals(listOf("play 0 now"), kit.graph.calls, "behind the front: $behind")
+            wait(100)
             kit.assertInStep()
             assertEquals(1, kit.graph.scheduled(0).size, "the slot that plays holds no song: silence that reads as heard, behind the front: $behind")
         }

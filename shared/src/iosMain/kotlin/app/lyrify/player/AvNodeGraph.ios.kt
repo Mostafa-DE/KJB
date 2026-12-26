@@ -88,7 +88,7 @@ internal class AvNodeGraph(
         /** The node sample its last play starts on; null while it does not play, and once the engine stopped since. */
         var start: Long? = null
 
-        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it, and only a new schedule brings that back. */
+        /** The engine ran since its segment was scheduled: stopped now, it took the segment with it, and [play] and [start] leave it stopped till that is scheduled anew. */
         var ran = false
 
         /** Its clock as it was asked to play: nothing rendered since while it tells the same. */
@@ -153,9 +153,9 @@ internal class AvNodeGraph(
     }
 
     /**
-     * An engine that does not start, or renders nothing, plays nothing: SlotEngine then stays on the song at its place,
-     * asked to play but not playing, till another Play, a seek or another song tries again. A next song waits with it, as one
-     * to start after a song that does not play has no start.
+     * An engine that does not start, renders nothing or stopped since [slot]'s schedule plays nothing: SlotEngine then stays on
+     * the song at its place, asked to play but not playing, till iOS's notice of the stop, another Play, a seek or another
+     * song tries again. A next song waits with it, as one to start after a song that does not play has no start.
      */
     override fun play(slot: Int, atNodeFrame: Long?): Long {
         val held = slots[slot]

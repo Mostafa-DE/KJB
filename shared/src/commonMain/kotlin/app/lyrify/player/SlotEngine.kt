@@ -41,8 +41,9 @@ interface NodeGraph {
     /**
      * [slot] plays from sample [atNodeFrame] of the other slot's node time ([Render.nodeFrame], at that slot's song rate),
      * mapped onto [slot]'s own: AVAudioPlayerNode.play(at:) with that AVAudioTime; null: on the first sample past its last
-     * render. Returns the sample of [slot]'s own node time its player time 0 lands on. Nothing plays, and the graph stays
-     * stopped, once the phone stopped it after [slot]'s [schedule]: that took the segment with it.
+     * render. Returns the sample of [slot]'s own node time its player time 0 lands on. With [atNodeFrame] a stopped graph plays
+     * nothing and stays stopped; with null it starts, unless the phone stopped it after [slot]'s [schedule]: that took the
+     * segment with it.
      */
     fun play(slot: Int, atNodeFrame: Long?): Long
 

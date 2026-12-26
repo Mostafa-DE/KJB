@@ -99,7 +99,7 @@ class SlotEngineTest {
 
         override fun play(slot: Int, atNodeFrame: Long?): Long {
             calls += "play $slot ${atNodeFrame?.let { "at node $it" } ?: "now"}"
-            if (!running && slot in lost) return 0
+            if (!running && (atNodeFrame != null || slot in lost)) return 0
             running = !refuses
             // As AvNodeGraph.lastRender: none till the next one runs. The one before, stamped ahead, would read as this play's.
             if (stampAheadMs > 0) renders -= slot
@@ -534,6 +534,20 @@ class SlotEngineTest {
         graph.stopItself()
         engine.tick()
         assertEquals("playing false", heard.last())
+    }
+
+    @Test
+    fun `a graph the phone stopped just as a song was scheduled starts for nothing but that song scheduled again`() {
+        engine.load(items, 0, 0)
+        engine.setPlayWhenReady(true)
+        graph.stopsScheduled = true
+        engine.seek(0, 90_000)
+        assertFalse(graph.start(), "started with nothing scheduled")
+        graph.play(1, 48_000)
+        assertFalse(engine.running, "started for a next song")
+        engine.playAgain()
+        assertTrue(engine.running)
+        assertEquals(1, graph.scheduled(0).size)
     }
 
     @Test

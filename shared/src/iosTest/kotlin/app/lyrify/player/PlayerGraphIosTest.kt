@@ -234,7 +234,7 @@ class PlayerGraphIosTest {
             stirs++
         }
 
-        override val holds = false
+        override var holds = false
         override val spareMs = PhoneStates.TASK_SPARE_MS
 
         override fun front(on: Boolean) = Unit
@@ -1478,14 +1478,35 @@ class PlayerGraphIosTest {
     @Test
     fun `an output that changes just as a held start has its song scheduled leaves the song heard once let go`() {
         val player = playingPast(500)
+        camp.holds = true
         stopsScheduled = true
         assertTrue(player.states.campPlay { player.engine.campHold(true) })
         assertFalse(stopsScheduled, "nothing scheduled")
-        val place = player.engine.positionMs
+        assertTrue(output.engine.running, "not scheduled again as the hold began")
         post(AVAudioEngineConfigurationChangeNotification)
-        pump()
+        letGo(player)
+    }
+
+    @Test
+    fun `an output that changes in front while a Camp holds a start has its song ready before the let-go`() {
+        val player = playingPast(500)
+        camp.holds = true
+        assertTrue(player.states.campPlay { player.engine.campHold(true) })
+        output.engine.stop()
+        post(AVAudioEngineConfigurationChangeNotification)
+        until("ready again") { output.engine.running }
+        letGo(player)
+    }
+
+    /** The held start is silent, and its song heard from its place once let go. */
+    private fun letGo(player: IosPlayerGraph) {
+        val place = player.engine.positionMs
+        // The main queue once, for a notice, then more than [sounding] looks at.
+        pump(Duration.ZERO)
+        output.render(20)
         assertTrue(player.engine.campHolding)
         assertFalse(sounding(), "heard before its let-go: ${output.heard()}")
+        camp.holds = false
         assertTrue(player.states.campPlay { player.engine.campHold(false) })
         heardFrom(place)
     }
@@ -1493,8 +1514,9 @@ class PlayerGraphIosTest {
     /** The song is heard on from [ms], not counted in silence. */
     private fun heardFrom(ms: Long) {
         val engine = player!!.engine
-        until("heard again") { engine.isHeard }
-        assertTrue(engine.positionMs in ms..ms + 500, "heard at ${engine.positionMs}, not from $ms")
+        var first = 0L
+        until("heard again") { engine.isHeard.also { first = engine.positionMs } }
+        assertTrue(first in ms..ms + 500, "heard at $first, not from $ms")
         until("a second on") { engine.positionMs > ms + 1_000 }
         assertTrue(sounding(), "silent at ${engine.positionMs}: ${output.heard()}")
         assertEquals(0, engine.index)
