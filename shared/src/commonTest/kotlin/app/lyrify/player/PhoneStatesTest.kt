@@ -1534,6 +1534,61 @@ class PhoneStatesTest {
     }
 
     @Test
+    fun `an engine iOS stops at once after each held start in front is started three times however long each takes`() {
+        playing()
+        assertTrue(states.campPlay { engine.campHold(true) })
+        camp.holds = true
+        forget()
+        graph.starting = { keptMs += PhoneStates.PLAYED_MS }
+        repeat(PhoneStates.MAX_RETRIES + 2) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS)
+        }
+        assertEquals(PhoneStates.MAX_RETRIES, starts.size)
+    }
+
+    @Test
+    fun `the stops of a held start in front are forgotten by the Camp's next Play once its song has played a while`() {
+        playing()
+        assertTrue(states.campPlay { engine.campHold(true) })
+        camp.holds = true
+        repeat(PhoneStates.MAX_RETRIES) {
+            configurationChanges()
+            after(PhoneStates.SETTLE_MS)
+        }
+        camp.holds = false
+        assertTrue(states.campPlay { engine.campHold(false) })
+        after(PhoneStates.PLAYED_MS)
+
+        assertTrue(states.campPlay { engine.campHold(true) })
+        camp.holds = true
+        forget()
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertEquals(1, starts.size)
+        camp.holds = false
+        assertTrue(states.campPlay { engine.campHold(false) })
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertTrue(engine.playWhenReady && engine.running)
+        assertEquals(emptyList(), logged)
+    }
+
+    @Test
+    fun `an engine iOS stops while the Camp holds a start in front with no song on is started again`() {
+        playing()
+        following = true
+        graph.formats.clear()
+        assertTrue(states.campPlay { engine.campHold(true) })
+        camp.holds = true
+        forget()
+        configurationChanges()
+        after(PhoneStates.SETTLE_MS)
+        assertTrue(engine.campHolding && engine.running)
+        assertEquals(listOf("start"), graph.calls)
+    }
+
+    @Test
     fun `an engine iOS stops just as a held start has its song scheduled has it ready at once`() {
         playing()
         graph.stopsScheduled = true
@@ -1543,11 +1598,12 @@ class PhoneStatesTest {
         graph.calls.clear()
         engine.campHold(false)
         assertEquals(listOf("play 0 now"), graph.calls)
+        assertEquals(listOf(startAt(100_000)), graph.scheduled(0))
     }
 
     @Test
     fun `an engine iOS stops just as a seek or a Play has its song scheduled plays it after the wait`() {
-        for ((does, ms) in listOf({ engine.seek(0, 50_000) } to 50_000L, { states.pause(); graph.stopsScheduled = true; states.play() } to 100_000L)) {
+        for ((does, ms) in listOf({ engine.seek(0, 50_000) } to 50_000L, { states.pause(); states.play() } to 100_000L)) {
             playing()
             graph.stopsScheduled = true
             does()

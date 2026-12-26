@@ -53,6 +53,9 @@ class SlotEngineTest {
         /** The phone starts nothing. */
         var refuses = false
 
+        /** What goes on while it starts. */
+        var starting = {}
+
         /** The phone stops it right after the next schedule. */
         var stopsScheduled = false
 
@@ -130,6 +133,7 @@ class SlotEngineTest {
         override fun start(): Boolean {
             calls += "start"
             if (!running && lost.isNotEmpty()) return false
+            starting()
             running = !refuses
             if (refuses) held.clear()
             return running
