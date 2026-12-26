@@ -3,6 +3,7 @@
         "{\"openCamps\":false,\"asks\":true,\"friends\":[{\"box\":\"in-kit\",\"key\":\"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk\",\"name\":\"Kit\",\"level\":4},{\"box\":\"in-rook\",\"key\":\"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk\",\"name\":\"Rookie\",\"level\":3}]}",
         "{\"openCamps\":true,\"asks\":false,\"friends\":[{\"box\":\"in-kit\",\"key\":\"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk\",\"name\":\"Kit\",\"level\":4},{\"box\":\"in-rook\",\"key\":\"AAcOFRwjKjE4P0ZNVFtiaXB3foWMk5qhqK-2vcTL0tk\",\"name\":\"Rookie\",\"level\":3}]}"
     ],
+    "inviteShownMs": 21600000,
     "messages": [
         {
             "what": "a song",

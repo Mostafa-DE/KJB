@@ -83,7 +83,7 @@ final class ServiceTest: XCTestCase {
             server.asked = []
             server.answer = answer
             XCTAssertEqual(shown(service(request: 2)), fixed, what)
-            XCTAssertEqual(server.asked.count, 1, what)
+            XCTAssertEqual(server.asked.count, what == "none that shows" ? 2 : 1, what)
         }
         server.stop()
         XCTAssertEqual(shown(service()), fixed, "no server")
@@ -102,6 +102,13 @@ final class ServiceTest: XCTestCase {
         XCTAssertNil(place.object(forKey: "read"))
         server.answer.after = 0
         XCTAssertEqual(shown(self.service())?.body, "Harbour Lights")
+    }
+
+    func testAMessageThatComesASecondAfterItsWakeUpIsShown() throws {
+        server.answer = .init(body: try inbox())
+        let late = try inbox((4, InboxTest.song("Harbour Lights")))
+        XCTAssertEqual(shown(service()) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.server.answer = .init(body: late) } }?.body, "Harbour Lights")
+        XCTAssertEqual(server.asked.count, 2)
     }
 
     func testWithNothingKeptByKJBTheServersOwnWordsShow() {

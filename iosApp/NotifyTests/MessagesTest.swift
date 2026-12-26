@@ -14,6 +14,7 @@ final class MessagesTest: XCTestCase {
         }
 
         let items: [String]
+        let inviteShownMs: Int64
         let messages: [Case]
     }
 
@@ -21,6 +22,7 @@ final class MessagesTest: XCTestCase {
         let golden = try JSONDecoder().decode(Golden.self, from: Data(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("messages.json")))
         let items = try golden.items.map { try JSONDecoder().decode(NotifyItem.self, from: Data($0.utf8)) }
         XCTAssertGreaterThan(golden.messages.count, 50)
+        XCTAssertEqual(Inbox.inviteShown, golden.inviteShownMs)
         for one in golden.messages {
             let friend = try XCTUnwrap(items[one.item].friends.first { $0.box == one.box })
             var said: Message.Words?
@@ -76,9 +78,11 @@ final class InboxTest: XCTestCase {
     }
 
     private let server = Mailboxes()
+    private var pauses = 0
 
-    private func newest(_ item: NotifyItem = friends("Kit", "Rook"), after read: Int64? = nil) async throws -> Inbox.Newest {
-        try await Inbox(item: item, post: server.answer).newest(after: read)
+    /// `late` comes between the wake-up's first question and its second.
+    private func newest(_ item: NotifyItem = friends("Kit", "Rook"), after read: Int64? = nil, late: @escaping () throws -> Void = {}) async throws -> Inbox.Newest {
+        try await Inbox(item: item, post: server.answer, pause: { self.pauses += 1; try late() }).newest(after: read)
     }
 
     func testTheNewestShowsWhicheverFriendSentIt() async throws {
@@ -117,6 +121,29 @@ final class InboxTest: XCTestCase {
         XCTAssertEqual(later, again)
     }
 
+    func testAMessageThatComesAfterItsWakeUpIsWaitedForOnce() async throws {
+        let first = try await newest { try self.server.post(Self.song("Harbour Lights"), from: "Kit") }
+        XCTAssertEqual(first, Inbox.Newest(words: .init(title: "Kit sent you a song", body: "Harbour Lights"), read: 1))
+        XCTAssertEqual(pauses, 1)
+
+        // Behind more than one page of what wakes no phone.
+        server.page = 2
+        for _ in 1...5 { try server.post(Self.play, from: "Kit") }
+        let second = try await newest(after: first.read) { try self.server.post(Self.song("Salt Road"), from: "Kit") }
+        XCTAssertEqual(second, Inbox.Newest(words: .init(title: "Kit sent you a song", body: "Salt Road"), read: 7))
+        XCTAssertEqual(pauses, 2)
+
+        try server.post(Self.song("Low Tide"), from: "Rook")
+        let third = try await newest(after: second.read)
+        XCTAssertEqual(third.words?.body, "Low Tide")
+        XCTAssertEqual(pauses, 2, "one that is there is shown at once")
+
+        server.held = []
+        let none = try await newest()
+        XCTAssertNil(none.words)
+        XCTAssertEqual(pauses, 3)
+    }
+
     func testACampThatIsOverOrOldIsNotShown() async throws {
         try server.post(Self.camp("invite"), from: "Kit")
         var newest = try await newest()
@@ -127,6 +154,10 @@ final class InboxTest: XCTestCase {
         try server.post(Self.camp("end"), from: "Kit")
         newest = try await self.newest()
         XCTAssertNil(newest.words)
+        try server.post(Self.song("Low Tide"), from: "Rook")
+        try server.post(Self.camp("invite"), from: "Kit")
+        newest = try await self.newest()
+        XCTAssertEqual(newest.words?.body, "Low Tide", "the next newest in its place")
 
         server.held = []
         try server.post(Self.camp("invite"), from: "Kit", ago: 6 * 60 * 60 * 1000 + 1)
@@ -161,7 +192,7 @@ final class InboxTest: XCTestCase {
     func testMoreFriendsThanOneCallTakesAreAskedInSeveral() async throws {
         let friends = (1...65).map { NotifyItem.Friend(box: "in-\($0)", key: "", name: "\($0)", level: 6) }
         _ = try await newest(NotifyItem(openCamps: false, asks: true, friends: friends))
-        XCTAssertEqual(server.asked.map { ($0["mailboxes"] as? [Any])?.count }, [64, 1])
+        XCTAssertEqual(server.asked.map { ($0["mailboxes"] as? [Any])?.count }, [64, 1, 64, 1], "asked, and once more as nothing came")
     }
 
     func testAServerThatAlwaysHasMoreIsLeft() async throws {

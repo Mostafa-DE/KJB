@@ -108,6 +108,7 @@ class NotifyGoldenTest {
         val now = JsonObject(
             mapOf(
                 "items" to JsonArray(listOf(false, true).map { JsonPrimitive(notifyItem(HuddleState(friends = listOf(kit, rook)), it.settings())) }),
+                "inviteShownMs" to JsonPrimitive(INVITE_SHOWN_MS),
                 "messages" to JsonArray(
                     cases.map { case ->
                         val box = boxes[case.what]?.said("data")?.takeIf { case.holds(it) } ?: HuddleCrypto.encode(HuddleCrypto.seal(KEY, case.plain, case.friend.inBox.encodeToByteArray(), SecureRandom()).let { case.spoil?.invoke(it) ?: it })

@@ -15,17 +15,26 @@ struct Inbox {
     let item: NotifyItem
     /// POSTs a body to messages/inbox and gives the answer's.
     let post: (Data) async throws -> Data
+    /// Before the inbox is asked once more, as a wake-up may be here before its message can be read.
+    var pause: () async throws -> Void = { try await Task.sleep(nanoseconds: 2_000_000_000) }
+
+    /// INVITE_SHOWN_MS (PushNotice.kt), which MessagesTest holds it to.
+    static let inviteShown: Int64 = 6 * 60 * 60 * 1000
 
     /// The newest message that shows a notification among those that came after `read`. With none come since that wakes a phone, as when
     /// the last wake-up already showed the one this is for: the newest there is, which this one then shows again.
     func newest(after read: Int64?) async throws -> Newest {
         var came = try await waiting(after: read)
+        if !came.contains(where: \.wakes) {
+            try await pause()
+            came = try await waiting(after: read)
+        }
         if read != nil, !came.contains(where: \.wakes) { came = try await waiting(after: nil) }
         let ended = Set(came.compactMap { one -> String? in if case .end(let camp) = one.message { camp } else { nil } })
         let shown = came.sorted { $0.place > $1.place }.lazy.compactMap { one -> Message.Words? in
             guard case .notice(let words, let camp) = one.message else { return nil }
-            // As long as Android shows an invite (HuddlePush.kt), and not once its Camp is over.
-            if let camp, ended.contains(camp) || one.age > 6 * 60 * 60 * 1000 { return nil }
+            // As long as Android shows an invite, and not once its Camp is over.
+            if let camp, ended.contains(camp) || one.age > Inbox.inviteShown { return nil }
             return words
         }
         return Newest(words: shown.first, read: came.map(\.place).max() ?? read ?? 0)
