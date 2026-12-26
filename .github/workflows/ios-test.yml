@@ -1,6 +1,5 @@
-# KJB's iPhone tests (lyrify-bench handoff/ios/design.md 10.1, test job): no secrets, no environment, and no
-# pull_request, pull_request_target or workflow_run trigger, so a fork's code never runs here. :shared's and
-# :shared-ui's simulator tests (I-gate a), then the app's launch test (T-I1-1).
+# A probe, never merged: ios.yml's build job up to its archive checks, word for word with ios/notify-ios-yml.patch, without the
+# archive's packing and upload. No secret, no environment, no sign job.
 name: iOS tests
 
 on:
@@ -21,9 +20,12 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 120
     env:
-      # As ios.yml's build job; bump both together.
+      # XcodeGen's release archive and its SHA-256, from the 2.49.0 release (2026-11-25), checked 2026-12-07. The test
+      # job (ios-test.yml) holds the same two; bump both together.
       XCODEGEN_URL: https://github.com/yonaskolb/XcodeGen/releases/download/2.49.0/xcodegen.zip
       XCODEGEN_SHA256: ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53
+      # CFBundleVersion is the run number plus this, so it always grows.
+      BUILD_OFFSET: '100'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,95 +41,144 @@ jobs:
           echo "$home/bin" >> "$GITHUB_PATH"
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
-          # Off: it saved 770 MB for each branch, which only a second push to that branch could read, out of the
-          # repository's 10 GB that the Android gate's caches need.
+          # No cache in build: a clean runner and a cold build (design.md 10.3).
           cache-disabled: true
       - name: Gradle heap (design.md 10.3)
-        # The value the i0 spike's jobs ran green with on this runner, set here so the repo's gradle.properties never
-        # changes CI; the build job's memory log (A-45) decides whether it can go lower.
+        # The release link needs nearly 6 GB, so Kotlin/Native's compiler runs in a process of its own and has them alone;
+        # Gradle's own used 0.7 GB at most (run 51765495460). The runner has 7 GB and swaps past that. Set here so the repo's
+        # gradle.properties never changes CI.
         run: |
           mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}"
-          echo 'org.gradle.jvmargs=-Xmx4g -Dfile.encoding=UTF-8' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-          # Only the modules asked for are configured, here and in Xcode's build: :taglib's would install the NDK.
-          echo 'org.gradle.configureondemand=true' >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.konan
-          key: konan-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('gradle/libs.versions.toml') }}
+          {
+            echo "org.gradle.jvmargs=-Xmx1g -Dfile.encoding=UTF-8"
+            echo "kotlin.native.disableCompilerDaemon=true"
+            echo "kotlin.native.jvmArgs=-Xmx6g -Xlog:gc:file=$RUNNER_TEMP/gc-%p.log"
+          } >> "${GRADLE_USER_HOME:-$HOME/.gradle}/gradle.properties"
       - name: Xcode 26.6
         run: |
           sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
           xcodebuild -version
-      - name: Simulator
-        run: |
-          # An iPhone 17 on the iOS 26.5 runtime: Kotlin's default simulator name may not exist on this image.
-          udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for r,l in d.items() if r.endswith("iOS-26-5") for x in l if x["name"]=="iPhone 17"))')
-          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
-      - name: Simulator tests
-        # Downloads as android-gate.yml's: 5 tries each, 2 s backoff doubling.
-        run: >-
-          ./gradlew --continue
-          -Dorg.gradle.internal.repository.max.tentatives=5 -Dorg.gradle.internal.repository.initial.backoff=2000
-          :shared:iosSimulatorArm64Test --device "$SIMULATOR" :shared-ui:iosSimulatorArm64Test --device "$SIMULATOR"
-      - name: Simulator test cases
-        # Each Kotlin test by name, result and time, from the XML of every part (shared/build.gradle.kts splits :shared's
-        # tests), then the check that the parts together ran each test of the binary once, and that each passed: a
-        # skipped one did not run.
-        if: ${{ !cancelled() }}
-        run: |
-          python3 -I - <<'PY'
-          import glob, os, subprocess, sys, xml.etree.ElementTree as ET
-          bad = []
-          for module in ("shared", "shared-ui"):
-              ran = []
-              for file in sorted(glob.glob(f"{module}/build/test-results/iosSimulatorArm64*Test/*.xml")):
-                  for case in ET.parse(file).getroot().iter("testcase"):
-                      result = "FAILED" if case.find("failure") is not None or case.find("error") is not None else "skipped" if case.find("skipped") is not None else "passed"
-                      run, name = case.get("classname").split(".", 1)
-                      print(f"{result}  {case.get('classname')} > {case.get('name')}  {case.get('time')} s")
-                      ran.append(f"{name}.{case.get('name').removesuffix('[iosSimulatorArm64]')}")
-                      if result != "passed":
-                          bad.append(f"{module}: {result}: {ran[-1]}")
-              binary = f"{module}/build/bin/iosSimulatorArm64/debugTest/test.kexe"
-              if not os.path.exists(binary):
-                  bad.append(f"{module}: no test binary")
-                  continue
-              listed, suite = [], ""
-              for line in subprocess.run(["xcrun", "simctl", "spawn", "--standalone", os.environ["SIMULATOR"], os.path.abspath(binary), "--", "--ktest_list_tests"], check=True, capture_output=True, text=True).stdout.splitlines():
-                  if line.startswith("  "):
-                      listed.append(suite + line[2:])
-                  else:
-                      suite = line
-              print(f"{module}: {len(ran)} tests ran, the binary has {len(listed)}")
-              if not listed or sorted(ran) != sorted(listed):
-                  bad.append(f"{module}: not run: {sorted(set(listed) - set(ran))[:20]}, not in the binary: {sorted(set(ran) - set(listed))[:20]}, {len(ran) - len(set(ran))} ran twice")
-          if bad:
-              sys.exit("\n".join(bad))
-          PY
-      - name: Launch test (T-I1-1)
+      - name: XcodeGen, checked against its SHA-256
         run: |
           curl -fsSL -o "$RUNNER_TEMP/xcodegen.zip" "$XCODEGEN_URL"
           echo "$XCODEGEN_SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
           unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP/xcodegen"
-          "$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)" generate --spec iosApp/project.yml
+          xcodegen=$(find "$RUNNER_TEMP/xcodegen" -type f -name xcodegen -perm -u+x | head -1)
+          "$xcodegen" --version
+          "$xcodegen" generate --spec iosApp/project.yml
+          # The generator must leave the committed entitlements as they are.
+          git diff --exit-code iosApp/KJB.entitlements iosApp/KJBNotify.entitlements
+      - name: Version, build day and Info.plist values
+        env:
+          # The answer the friend gave once in App Store Connect (Q9): true or false. Unset, the key is left out and the
+          # sign job refuses to upload. The code only if that answer needs one (F-X1).
+          NONEXEMPT_ENCRYPTION: ${{ vars.IOS_NONEXEMPT_ENCRYPTION }}
+          EXPORT_COMPLIANCE_CODE: ${{ vars.IOS_EXPORT_COMPLIANCE_CODE }}
+        run: |
+          # The Android build's version name (design.md 8.1), so both builds of one commit carry one name.
+          version=$(sed -n 's/^ *versionName = "\(.*\)"$/\1/p' app/build.gradle.kts)
+          test -n "$version"
+          echo "KJB_VERSION=$version" >> "$GITHUB_ENV"
+          echo "KJB_BUILD_DAY=$(date -u +%F)" >> "$GITHUB_ENV"
+          if [ -n "$NONEXEMPT_ENCRYPTION" ]; then
+            /usr/libexec/PlistBuddy -c "Add :ITSAppUsesNonExemptEncryption bool $NONEXEMPT_ENCRYPTION" iosApp/Info.plist
+          fi
+          if [ -n "$EXPORT_COMPLIANCE_CODE" ]; then
+            /usr/libexec/PlistBuddy -c "Add :ITSEncryptionExportComplianceCode string $EXPORT_COMPLIANCE_CODE" iosApp/Info.plist
+          fi
+      - name: Swift packages
+        env:
+          SIGNING: ${{ vars.IOS_SIGNING }}
+        run: |
           project=iosApp/KJB.xcodeproj
-          pinned=()
+          resolved=$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
           if [ -f iosApp/Package.resolved ]; then
-            # As ios.yml's build job (A-48): the package versions the archive uses.
-            resolved=$project/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+            # A-48: only the versions the committed file pins.
             mkdir -p "$(dirname "$resolved")"
             cp iosApp/Package.resolved "$resolved"
-            pinned=(-onlyUsePackageVersionsFromResolvedFile)
+            xcodebuild -resolvePackageDependencies -project "$project" -scheme KJB \
+              -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -onlyUsePackageVersionsFromResolvedFile
+          else
+            if [ "$SIGNING" = on ]; then
+              echo "::error::Signing is on but iosApp/Package.resolved is not committed (A-48)"
+              exit 1
+            fi
+            # Until it is committed: resolve, and print the file to commit as iosApp/Package.resolved.
+            xcodebuild -resolvePackageDependencies -project "$project" -scheme KJB -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm"
+            { echo '### Commit this as iosApp/Package.resolved'; echo '```json'; cat "$resolved"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
-          xcodebuild test -project "$project" -scheme KJB -destination "id=$SIMULATOR" "${pinned[@]}" \
-            -retry-tests-on-failure -test-iterations 2 \
-            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -skipPackagePluginValidation -skipMacroValidation \
-            -resultBundlePath "$RUNNER_TEMP/LaunchTest.xcresult" \
-            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
-      - name: Launch test screenshots
+      - name: Archive, ad-hoc signed with the entitlements file
+        run: |
+          # A-45: free memory and swap while Gradle, the Kotlin/Native link and Xcode run.
+          ( while sleep 15; do echo "$(memory_pressure -Q | tail -1) $(sysctl -n vm.swapusage)"; done ) > "$RUNNER_TEMP/memory.log" 2>&1 &
+          sampler=$!
+          /usr/bin/time -l xcodebuild archive \
+            -project iosApp/KJB.xcodeproj -scheme KJB -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/KJB.xcarchive" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/spm" -disableAutomaticPackageResolution \
+            -skipPackagePluginValidation -skipMacroValidation \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            DEVELOPMENT_TEAM= PROVISIONING_PROFILE_SPECIFIER= \
+            CURRENT_PROJECT_VERSION=$((GITHUB_RUN_NUMBER + BUILD_OFFSET)) MARKETING_VERSION="$KJB_VERSION" \
+            KJB_BUILD_DAY="$KJB_BUILD_DAY"
+          kill "$sampler"
+          df -h "$RUNNER_TEMP"
+      - name: What the release link needed (A-45)
+        # Also after a failed archive. Read before each landing.
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: launch-test-xcresult
-          path: ${{ runner.temp }}/LaunchTest.xcresult
-          retention-days: 14
+        run: |
+          python3 -I - <<'PY'
+          import glob, os, re
+          def read(name):
+              return "".join(open(path).read() for path in glob.glob(f"{os.environ['RUNNER_TEMP']}/{name}"))
+          def newest(path):
+              return max((os.path.getmtime(file) for file in glob.glob(path, recursive=True) if os.path.isfile(file)), default=None)
+          pauses = [(int(held), float(ms), kind) for kind, held, ms in
+                    re.findall(r"Pause (\w+).*?\d+M->(\d+)M\(\d+M\) ([\d.]+)ms", read("gc-*.log"))]
+          # What a full collection leaves is what is really held; without one, the fullest after any is an upper bound.
+          held = max([pause for pause in pauses if pause[2] == "Full"] or pauses, default=(0, 0, "no"))
+          compiled = newest("shared-ui/build/classes/kotlin/iosArm64/main/klib/**")
+          linked = newest("shared-ui/build/bin/iosArm64/releaseFramework/Shared.framework/Shared")
+          memory = read("memory.log")
+          free = min(map(int, re.findall(r"(\d+)%", memory)), default=-1)
+          swap = max(map(float, re.findall(r"used = ([\d.]+)M", memory)), default=-1)
+          print(f"release link: {f'{linked - compiled:.0f} s' if linked and compiled else 'unfinished'}, "
+                f"heap held {held[0]} MB after a {held[2]} pause, {sum(pause[1] for pause in pauses) / 1000:.0f} s of pauses, "
+                f"lowest free memory {free}%, most swap {swap:.0f} MB")
+          print("::group::Collections", read("gc-*.log"), "::endgroup::", sep="\n")
+          PY
+      - name: Entitlements and Info.plist in the archive (A-56, F-A3, T-I1-3)
+        # A hard stop on purpose: a missing entitlement here is A-56's answer, and the sign job never gets this archive.
+        # If A-56 fails, the A-57 fallback changes this step with the archive step.
+        run: |
+          app="$RUNNER_TEMP/KJB.xcarchive/Products/Applications/KJB.app"
+          codesign --display --entitlements - --xml "$app" > "$RUNNER_TEMP/entitlements.plist"
+          plutil -p "$RUNNER_TEMP/entitlements.plist"
+          test "$(plutil -extract aps-environment raw "$RUNNER_TEMP/entitlements.plist")" = production
+          test "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.associated-domains' "$RUNNER_TEMP/entitlements.plist" | grep -c applinks:)" = 2
+          test "$(plutil -extract get-task-allow raw "$RUNNER_TEMP/entitlements.plist" 2>/dev/null || echo absent)" != true
+          echo "archive entitlements: pass"
+          # T-I1-3: the built app carries the build day (F-18's banner reads it) and the Android build's version name.
+          test "$(plutil -extract KJBBuildDay raw "$app/Info.plist")" = "$KJB_BUILD_DAY"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$KJB_VERSION"
+          # The asset catalog's icon, which App Store Connect requires (ITMS-90713 family).
+          test "$(plutil -extract CFBundleIcons.CFBundlePrimaryIcon.CFBundleIconName raw "$app/Info.plist")" = AppIcon
+          echo "archive Info.plist: pass ($KJB_VERSION, $KJB_BUILD_DAY, AppIcon)"
+          # App Store Connect asks for both texts and for KJB's own privacy manifest (ITMS-90683, ITMS-91053).
+          for text in NSCameraUsageDescription NSMicrophoneUsageDescription; do
+            echo "$text"
+            words=$(plutil -extract "$text" raw "$app/Info.plist")
+            test -n "$words"
+          done
+          plutil -lint "$app/PrivacyInfo.xcprivacy"
+          echo "archive privacy: pass (manifest, camera, microphone)"
+          # The notification extension: KJB's keychain group, whose prefix the sign job puts in, and KJB's own versions and server.
+          notify="$app/PlugIns/KJBNotify.appex"
+          codesign --display --entitlements - --xml "$notify" > "$RUNNER_TEMP/notify.plist"
+          case "$(plutil -extract keychain-access-groups.0 raw "$RUNNER_TEMP/notify.plist")" in *app.lyrify.kjb) ;; *) exit 1 ;; esac
+          for key in CFBundleShortVersionString CFBundleVersion KJBHuddleHost; do
+            echo "$key"
+            test "$(plutil -extract "$key" raw "$notify/Info.plist")" = "$(plutil -extract "$key" raw "$app/Info.plist")"
+          done
+          plutil -lint "$notify/PrivacyInfo.xcprivacy"
+          echo "archive extension: pass"
