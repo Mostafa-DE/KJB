@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """
-An open sheet, for the reader of the log. dp are the phone's own units, under the top of the screen.
-sheet.py lies <uiautomator dump> <dpi>: where the sheet and its handle lie, and whether its content is scrolled.
-sheet.py spot <uiautomator dump> <dpi> <handle|header|content>: where a finger lands on that part, "x y", and what is there.
-sheet.py shots <picture before> <picture after> ...: how much of each is as before, by its rows (screencap without -p).
+An open menu, for the reader of the log.
+sheet.py place <uiautomator dump> <dpi>: "handle content tile" in px from the top of the screen: the middle of its handle, where its
+content begins, and its first tile, - when that is out of sight; exit 1 when nothing on the page scrolls.
+sheet.py same <picture before> <picture after>: how much is as before, in % of its rows (screencap without -p).
+sheet.py touches <logcat -v time> <app>: which touches Android handed to the app's window, by its own log of them.
 """
 import pathlib
 import re
@@ -18,35 +19,35 @@ def rows(file):
     return [data[begin + row * width * 4:begin + (row + 1) * width * 4] for row in range(height)]
 
 
-if sys.argv[1] == "shots":
-    before = rows(sys.argv[2])
-    for number, file in enumerate(sys.argv[3:], 1):
-        same = [was == now for was, now in zip(before, rows(file))]
-        print(f"   picture {number}: {100 * sum(same) // len(same)} % of its rows are as before the drag")
-    sys.exit()
-
-dpi = int(sys.argv[3])
-nodes = [(node, node.get("text") or node.get("content-desc") or "", tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))) for node in ET.parse(sys.argv[2]).iter("node")]
-right, bottom = max(box[2] for *_, box in nodes), max(box[3] for *_, box in nodes)
-scrolling = [box for node, _, box in nodes if node.get("scrollable") == "true"]
-if not scrolling:
-    sys.exit("   no part of the sheet scrolls, so its handle and top aren't known")
-left, top, _, end = max(scrolling, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]))
+def place(file, dpi):
+    nodes = [(node, node.get("text") or node.get("content-desc") or "", tuple(map(int, re.findall(r"-?\d+", node.get("bounds"))))) for node in ET.parse(file).iter("node")]
+    scrolling = [box for node, _, box in nodes if node.get("scrollable") == "true"]
+    if not scrolling:
+        sys.exit(1)
+    left, top, _, end = max(scrolling, key=lambda box: (box[2] - box[0]) * (box[3] - box[1]))
+    tile = next((box[1] for _, words, box in nodes if words.startswith("Add to") and top < box[1] < end and box[0] >= left), "-")
+    # The handle, 4 dp high with 9 dp over and under it, ends where the scrolling part begins: the same in both versions.
+    print(top - round(11 * dpi / 160), top, tile)
 
 
-def dp(px):
-    return round(px * 160 / dpi)
+def touches(file, app):
+    log = re.findall(r"channel '([^']*)'.*publishMotionEvent: .*?\baction=(\w+).*?\beventTime=(\d+)", pathlib.Path(file).read_text(errors="replace"))
+    if not log:
+        return "Android's log names no touch at all"
+    mine = [(action, int(at) / 1e6) for window, action, at in log if app in window]
+    if not mine:
+        return "none reached KJB, only " + ", ".join(sorted({window for window, *_ in log}))[:200]
+    times = [at for _, at in mine]
+    count = [f"{sum(action == one for action, _ in mine)} {one}" for one in dict.fromkeys(action for action, _ in mine)]
+    longest = max((after - before for before, after in zip(times, times[1:])), default=0)
+    last = times[-1] - times[-2] if len(times) > 1 else 0
+    return f"KJB got {', '.join(count)} in {times[-1] - times[0]:.0f} ms, the longest wait between two {longest:.0f} ms, before the last {last:.0f} ms"
 
 
-# The handle, 4 dp high with 9 dp over and under it, ends where the scrolling part begins: the same in both versions.
-card = top - round(22 * dpi / 160)
-if sys.argv[1] == "lies":
-    inside = [(words, box) for _, words, box in nodes if words and top <= box[1] < end and box[0] >= left]
-    first = min(inside, key=lambda one: one[1][1], default=("none", (0, top)))
-    tile = next((box for words, box in inside if words.startswith("Add to")), None)
-    print(f"   the sheet from {card} px ({dp(card)} dp), its handle to {top}, its content {top} to {end}, the screen {right} x {bottom};"
-          f" its first words \"{first[0]}\" {dp(first[1][1] - top)} dp down, its first tile {f'{dp(tile[1] - top)} dp down' if tile else 'out of sight'}")
+if sys.argv[1] == "place":
+    place(sys.argv[2], int(sys.argv[3]))
+elif sys.argv[1] == "same":
+    same = [was == now for was, now in zip(rows(sys.argv[2]), rows(sys.argv[3]))]
+    print(100 * sum(same) // len(same))
 else:
-    y = {"handle": top - round(11 * dpi / 160), "header": top + round(38 * dpi / 160), "content": bottom * 40 // 100}[sys.argv[4]]
-    there = [words for _, words, box in nodes if words and box[1] <= y < box[3] and box[3] - box[1] < bottom // 2]
-    print(right // 2, y, bottom * 90 // 100, "; ".join(there) or "no words")
+    print(touches(*sys.argv[2:]))

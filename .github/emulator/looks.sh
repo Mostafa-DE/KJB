@@ -1,84 +1,148 @@
 #!/usr/bin/env bash
-# What Back and a drag down do to KJB's sheets, in 4.6.0 and in the new KJB: printed for the reader, nothing is judged. Red only
-# if the looks could not be made. Run by offline.sh from the new tree after update/build.sh.
-# The check of the backups brings the taps and the looks on Back: its functions, down to where the check itself begins.
+# Two questions on KJB's menus, in the new KJB and in 4.6.0: how often a quick swipe down closes one, and what a slow drag does to
+# one scrolled equally far. Printed for the reader, nothing is judged. Red only if the looks could not be made. Run by offline.sh
+# from the new tree after update/build.sh.
+# The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
-# lies <words>: where the sheet with these words lies now; if it is gone, what the page says, and 1.
-lies() {
-  if see "$1" > /dev/null; then python3 "$here/sheet.py" lies "$T/page.xml" "$dpi" 2>&1 || true
-  else echo "   the sheet is gone; the page: $(python3 "$here/page.py" "$T/page.xml" | sed -n 1,12p | tr -s ' \n' ' ' | cut -c1-300)"; return 1; fi
+# The finger of run 51990647636: from 40 to 90 % of the phone's height, in the middle, between two tiles.
+x=540 from=960 to=2160 shots=/data/local/tmp
+
+# on <words>: as see, on the page last looked at.
+on() { python3 "$here/page.py" "$T/page.xml" "$1"; }
+# menu <song|player>: the words that tell it is open, the page under it and its words, what opens it there.
+menu() {
+  if [ "$1" = song ]; then words="~Play next" under="~Search in this list" opener="~More for" page=(-a app.lyrify.action.FAVOURITES)
+  else words="~Repeat a part" under="Close the player" opener="More options" page=(--es app.lyrify.destination player); fi
 }
-# moves <finger|swipe<ms>> <x> <from> <to>: what the phone is told. finger: down, 20 moves and up, each sent for itself. swipe:
-# Android's own, which waits for KJB at each step and sends no more moves once its time is over.
-moves() {
-  local n line
-  if [ "$1" != finger ]; then echo "input swipe $2 $3 $2 $4 ${1#swipe}"; return 0; fi
-  line="input motionevent DOWN $2 $3"
-  for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $2 $(($3 + ($4 - $3) * n / 20))"; done
-  echo "$line; input motionevent UP $2 $4"
+# look_at: a new look at the open menu, its place in $place, as sheet.py says it; 1 when it is not open.
+look_at() { place=; see "$words" > /dev/null && place=$(python3 "$here/sheet.py" place "$T/page.xml" "$dpi"); }
+# at_rest: the same place in two looks, one after the other.
+at_rest() {
+  local was=none _
+  for _ in 1 2 3 4 5 6; do
+    if look_at && [ "$place" = "$was" ]; then return 0; fi
+    was=${place:-none}
+  done
+  return 1
 }
-# drag <song|player> <handle|header|content|scrolled> <finger|swipe<ms>> [back]: on a sheet just opened, or 4 s after a Back.
-# Scrolled: its content is pushed up first, and the finger lands on it as on "content".
-drag() {
-  local words shots=/data/local/tmp part=$2 x from to there n
-  echo "-- $1's sheet, a drag down from its ${2/scrolled/scrolled content} by $3${4:+, 4 s after a Back}"
-  phone logcat -c
-  if [ "$1" = song ]; then words="~Play next"; go -a app.lyrify.action.FAVOURITES; press "~More for" || true
-  else words="~Repeat a part"; go --es app.lyrify.destination player; press "More options" || true; fi
-  if ! await "$words"; then echo "LOOK: not reached"; words; return 0; fi
-  if [ -n "${4:-}" ]; then
-    phone shell input keyevent KEYCODE_BACK; sleep 4
-    if ! see "$words" > /dev/null; then echo "LOOK: Back closed it, no drag"; return 0; fi
+# opened: the menu opened anew from its page, at rest and not scrolled.
+opened() {
+  place=
+  if ! on "$under" > /dev/null; then go "${page[@]}"; await "$under" || return 1; fi
+  at=$(on "$opener") || return 1
+  phone shell input tap $at; sleep 1
+  at_rest && [ "${place##* }" != - ]
+}
+# scrolled <px>: the content pushed up by so much, 5 px more or less, and at rest; how far it is, by its first tile, in $far.
+scrolled() {
+  local content top was way slip=21 _
+  read -r _ content top <<< "$place"
+  far=0
+  for _ in 1 2 3 4 5 6 7 8; do
+    was=$far way=$(($1 - far))
+    if [ ${way#-} -le 5 ]; then
+      at_rest || return 1
+    else
+      # Slowly, so that it doesn't run on. The first 8 dp of a finger's way scroll nothing; after that, what the last one lost.
+      if [ $way -gt 0 ]; then way=$((way + slip)); else way=$((way - slip)); fi
+      phone shell input swipe $x 1440 $x $((1440 - way)) 1500; sleep 1
+      look_at || return 1
+    fi
+    if [ "${place##* }" = - ]; then far="over $((top - content))"; return 1; fi
+    far=$((top - ${place##* }))
+    if [ ${way#-} -le 5 ]; then [ $far != $was ] || return 0; continue; fi
+    slip=$((way > 0 ? way - far + was : far - was - way))
+    [ $slip -ge 21 ] || slip=21
+  done
+  return 1
+}
+# pull <swipe|slow|finger>: down the screen on the open menu. swipe: Android's own, 400 ms. slow: down, 20 moves and up, each sent
+# for itself. finger: finger.py's, 400 ms. A picture before and one right after; what Android handed to KJB in $touched.
+pull() {
+  local n line ms=
+  phone logcat -c || true
+  if [ "$1" = finger ]; then
+    python3 "$here/finger.py" play $x $from $to 400 1080 2400 ${screen#* } | phone shell "screencap $shots/0.raw; cat > ${screen%% *}; screencap $shots/1.raw"
+  else
+    line="input swipe $x $from $x $to 400"
+    if [ "$1" = slow ]; then
+      line="input motionevent DOWN $x $from"
+      for n in $(seq 20); do line+="; sleep 0.025; input motionevent MOVE $x $((from + (to - from) * n / 20))"; done
+      line+="; input motionevent UP $x $to"
+    fi
+    # The phone's shell counts in 32 bits: the difference is taken here.
+    ms=$(one "screencap $shots/0.raw; a=\$(date +%s%N); $line; b=\$(date +%s%N); screencap $shots/1.raw; echo \$b - \$a" | tail -1)
+    if [[ "$ms" =~ ^[0-9]+\ -\ [0-9]+$ ]]; then ms=$(((ms) / 1000000)); else ms=; fi
   fi
-  if [ "$2" = scrolled ]; then
-    part=content
-    x=$(one wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
-    phone shell "$(moves finger $((${x%x*} / 2)) $((${x#*x} * 70 / 100)) $((${x#*x} * 35 / 100)))"; sleep 2
-  fi
-  # Twice, a second apart: whether it has come to rest.
-  lies "$words" || true; sleep 1; lies "$words" || true
-  if ! python3 "$here/sheet.py" spot "$T/page.xml" "$dpi" $part > "$T/spot.txt" 2>&1; then cat "$T/spot.txt"; echo "LOOK: not dragged"; return 0; fi
-  read -r x from to there < "$T/spot.txt"
-  echo "   the finger from $x $from to $x $to; it lands on the height of: $there"
-  phone shell "screencap $shots/0.raw; echo down \$(date +%T.%N); $(moves "$3" $x $from $to); echo up \$(date +%T.%N)
-    for n in 1 2 3 4; do echo picture \$n \$(date +%T.%N); screencap $shots/\$n.raw; done" | tr -d '\r' | sed -E 's/(\.[0-9]{3})[0-9]*$/\1/; s/^/   /'
-  lies "$words" || true; sleep 3
-  if lies "$words"; then n="still there"; else n=gone; fi
-  for x in 0 1 2 3 4; do phone exec-out "cat $shots/$x.raw" > "$T/$x.raw"; done
-  python3 "$here/sheet.py" shots "$T"/{0,1,2,3,4}.raw || true
-  phone logcat -d -v time --pid="$(one pidof $app || true)" > "$T/drag.log" || true
-  grep -E 'Skipped [0-9]+ frames|Davey!' "$T/drag.log" | tail -8 | cut -c1-160 | sed 's/^/   /' || echo "   no skipped frames in KJB's log since the sheet was asked for"
-  echo "LOOK: $1's sheet, from its ${2/scrolled/scrolled content} by $3${4:+, after a Back}: $n"
-  # The next one on a KJB at rest, not one just started.
-  if [ "$n" != gone ]; then phone shell am force-stop $app; start > /dev/null; sleep 10; fi
+  become
+  phone logcat -d -v time -s InputTransport:D > "$T/touches.txt" || true
+  touched=$(python3 "$here/sheet.py" touches "$T/touches.txt" $app)
+  for n in 0 1; do phone exec-out "cat $shots/$n.raw" > "$T/$n.raw"; done
+  told="picture 1 is $(python3 "$here/sheet.py" same "$T/0.raw" "$T/1.raw") % as before;${ms:+ $ms ms by the clock of the phone;} $touched"
 }
-# looks <old|new>: a song's sheet first; the player's and the last ones are left out after 25 minutes.
+# become: what the menu has become, in $now. Still there only in two looks, 2 s apart.
+become() {
+  if look_at && { sleep 2; look_at; }; then now="still there"
+  elif on "$under" > /dev/null; then now=gone
+  else now="another page"; fi
+}
+# shut: an open menu put away for the next one, by its handle, or with KJB itself.
+shut() {
+  [ -z "$place" ] || phone shell input swipe $x ${place%% *} $x $to 1500
+  if see "$words" > /dev/null; then
+    phone shell am force-stop $app; start > /dev/null; sleep 10
+    go "${page[@]}"; see "$under" > /dev/null || true
+  fi
+}
+# look <old|new> <song|player> <swipe|slow|finger> <n>: one pull on a menu just opened, in one line; its result goes to the count.
+look() {
+  local result told= rest want=40
+  # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
+  [ "$2" = player ] || want=200
+  if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
+  elif ! opened; then result="NOT DONE, the menu is not open and at rest"; told="the page: $(python3 "$here/page.py" "$T/page.xml" | tr -s ' \n' ' ' | cut -c1-200)"
+  else
+    rest=$place
+    if [ "$3" = slow ] && ! scrolled $want; then result="NOT EQUAL, not dragged"; told="scrolled $far px, not $want"
+    else
+      pull "$3"
+      result=$now
+      # Without a word of its touches a finger may never have arrived.
+      if [ "$now" != gone ] && [[ "$touched" = none* || ( "$3" = finger && "$touched" != "KJB got"* ) ]]; then
+        result="NOT DONE, no touch reached KJB"
+        [ "$3" != finger ] || screen=
+      fi
+      told="its first tile lay at ${rest##* } px; $told"
+      if [ "$3" = slow ]; then
+        told="scrolled $far px, then dragged $((to - from)) px; $told"
+        [ "$now" != "still there" ] || told+="; its first tile is at ${place##* } px now"
+      fi
+    fi
+  fi
+  echo "LOOK: $1, $2's menu, $3 $4: $result; $told"
+  echo "$1, $2's menu, $3: $result" >> "$T/results.txt"
+  if on "$words" > /dev/null; then shut; fi
+}
+# looks <old|new>: what is left after 20 minutes is named and left out.
 looks() {
-  local look sheet back= from=$SECONDS
-  [ "$1" = old ] || back=back
+  local kind sheet n ends=$((SECONDS + 1200)) from_s=$SECONDS
   phone uninstall $app
   fresh "$T/$1.apk" "$T/filled"
   start
-  if await "Skip What's new" || await "Skip What's new"; then
-    back_on "What's new" "Skip What's new" button
-    # Closed by the look, as it stayed there: it comes once more.
-    if [ -z "$(one pidof $app || true)" ]; then start; await "Skip What's new" || await "Skip What's new" || true; fi
-    if at=$(see "Skip What's new"); then phone shell input tap $at; sleep 3; fi
-  else
-    echo "LOOK: What's new did not come in 2 minutes"
-  fi
-  for sheet in song player; do
-    for look in "content finger" "content swipe400" "content swipe1500" "handle finger" "header finger" "scrolled finger" \
-      ${back:+"content swipe400 back" "content finger back"}; do
-      if [ $((SECONDS - from)) -lt 1500 ]; then drag $sheet $look; else echo "LOOK: left out for the time: $sheet $look"; fi
+  if await "Skip What's new" || await "Skip What's new"; then phone shell input tap $at; sleep 3
+  else echo "What's new did not come in 2 minutes"; fi
+  for kind in swipe slow finger; do
+    for sheet in player song; do
+      menu $sheet
+      go "${page[@]}"; see "$under" > /dev/null || true
+      for n in 1 2 3 4 5 6 7 8; do
+        if [ $kind = finger ] && [ -z "$screen" ]; then echo "LEFT OUT: the finger with even moves: no touch screen named, or none of its touches reached KJB"; break 2; fi
+        if [ $kind != slow ] || [ $n -le 4 ]; then look "$1" $sheet $kind $n; fi
+      done
     done
-    if [ $sheet = song ]; then song_sheet button; typed_sheet; else player_sheet button; fi
   done
-  for look in "song_sheet swipe" "player_sheet swipe"; do
-    if [ $((SECONDS - from)) -lt 1500 ]; then $look; else echo "LOOK: left out for the time: $look"; fi
-  done
-  echo "these looks took $((SECONDS - from)) s"
+  echo "these looks took $((SECONDS - from_s)) s"
   touch "$T/looked-$1"
 }
 
@@ -87,13 +151,21 @@ songs
 step "filled by 4.6.0's stores"
 store_test old Fill460Test PHONE_DIR="$T/filled"
 dpi=$(one wm density | grep -oE '[0-9]+' | tail -1)
-phone shell settings put secure show_ime_with_hard_keyboard 1 || true
+size=$(one wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
+[ "$size" = 1080x2400 ] || fail "the screen is $size, not 1080x2400"
 phone shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural || true
+# Android then logs each touch it hands to a window (InputTransport.cpp, at once on an emulator's build).
+phone shell setprop log.tag.InputTransportPublisher DEBUG
+one getevent -lp > "$T/devices.txt" || true
+screen=$(python3 "$here/finger.py" find "$T/devices.txt") || screen=
 sleep 5
-echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode)"
+echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode); the touch screen: ${screen:-none}"
+: > "$T/results.txt"
 for version in new old; do
-  step "Back and a drag down in the $version version, not judged"
+  step "quick swipes and slow drags in the $version version, not judged"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
+step "how often, not judged"
+sort "$T/results.txt" | uniq -c
 [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || fail "the looks ended early, for the reason above"
 echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
