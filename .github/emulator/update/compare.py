@@ -153,7 +153,9 @@ def kept(old1, old2, new):
 def over(filled, fell, old1, new):
     was = {name: value for name, value in values(filled).items() if name.startswith(("files/", "databases/", "shared_prefs/"))}
     kept_there = values(old1)
-    show(f"gone in {WAS} too, at its first start on the same phone, not judged", [name for name in was if name not in kept_there])
+    gone = [name for name in was if name not in kept_there]
+    show(f"gone in {WAS} too, at its first start on the same phone, not judged", gone)
+    kinds(gone)
     was = {name: value for name, value in was.items() if name in kept_there}
     excused = {
         "written by the real 4.6.0 before it crashed": moved(was, values(fell)),
@@ -180,7 +182,9 @@ def judged(was, now, excused, notes):
     print(f"{len(mine)} values of the user's")
     show("made again, not judged", made_again)
     for why, names in excused.items():
-        show(why, [f"{name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in changed if name in names])
+        let_through = [name for name in changed if name in names]
+        show(why, [f"{name}: {str(mine[name])[:80]} -> {str(now[name])[:80]}" for name in let_through])
+        kinds(let_through)
     show("another because the version rose", [f"{name}: {mine[name]} -> {now[name]}" for name in risen])
     show("allowed", allowed)
     alone = [name for name in now if name not in was and not name.startswith(MADE_AGAIN)]
