@@ -751,6 +751,8 @@ class SongChangesTest {
      */
     private fun taps(queued: Int, late: String? = null) {
         queued(queued)
+        // A test plays as fast as it loads, now and then to the song's end: it starts again, and no next song counts here.
+        core.setRepeat(Repeat.ONE)
         reachable()
         val connecting = MediaController.Builder(app, SessionToken(app, ComponentName(app, PlaybackService::class.java))).buildAsync()
         waitFor("the controller") { connecting.isDone }
@@ -763,7 +765,7 @@ class SongChangesTest {
             }
         })
         fun posts(what: String, details: Int = 0, more: Int = 0, again: Int = 0, act: () -> Unit) {
-            // Far from the song's end (200 s): a test plays all it has buffered at once (65.6 s), and the next song's details would count here.
+            // The music goes on from here: it stands still in a test once all it had buffered is played.
             if (player.playWhenReady) tap { onSeekTo(10_000) }
             Sent.clear()
             changes = 0
