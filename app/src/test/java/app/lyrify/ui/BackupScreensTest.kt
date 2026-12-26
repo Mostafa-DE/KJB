@@ -3,6 +3,8 @@ package app.lyrify.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
@@ -42,25 +44,7 @@ class BackupScreensTest {
     fun `Start fresh asks first, Cancel keeps every note, and Start fresh in the dialog clears them`() {
         val files = folder.newFolder("files")
         val note = StartedOver(files, "plays.db").apply { mark() }
-        compose.setContent {
-            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
-            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
-                LyrifyTheme {
-                    AndroidSettingsScreen(
-                        settings = Settings(),
-                        onChange = {},
-                        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
-                        ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
-                        aiActions = AiActions({}, {}, {}, {}, { "" }),
-                        backup = BackupActions({}, {}, {}, {}, lost = true, startFresh = { StartedOver.all(files).forEach { it.clear() } }),
-                        versionName = "4.4",
-                        onOpen = {},
-                        section = SettingsSection.BACKUP,
-                        onBack = {},
-                    )
-                }
-            }
-        }
+        show(lost = true) { StartedOver.all(files).forEach { it.clear() } }
         val activity = compose.activity
         val fresh = activity.getString(R.string.backup_start_fresh)
         val asked = activity.getString(R.string.backup_fresh_title)
@@ -82,6 +66,15 @@ class BackupScreensTest {
         compose.waitForIdle()
         assertFalse(note.pending)
     }
+
+    @Test
+    fun `Settings, Backup says under Back up now that past Camps aren't in the backup`() {
+        show(lost = false)
+        val line = compose.onNodeWithText("Your past Camps stay on this phone. They aren't in the backup.").assertIsDisplayed().getUnclippedBoundsInRoot()
+        assertTrue(line.top >= compose.onNodeWithText("Back up now").getUnclippedBoundsInRoot().bottom)
+        assertTrue(line.bottom <= compose.onNodeWithText("Restore").getUnclippedBoundsInRoot().top)
+    }
+
     @Test
     fun `Settings, Backup has Back up now, Restore and Automatic backup, each wired to its action`() {
         val settings = File("src/main/java/app/lyrify/ui/AndroidSettings.kt").readText()
@@ -206,6 +199,29 @@ class BackupScreensTest {
         assertEquals("1 song not found on your phone", plural("restore_not_found")["one"]?.format("1"))
         assertEquals("2 tones not restored: their files or their songs aren't on your phone.", plural("restore_tones_missing")["other"]?.replace("\\'", "'")?.format("2"))
         assertEquals("Start when connected: pick Harbour Buds again in Settings. Android links each device to one phone.", strings()["restore_pick_again"]?.format("Harbour Buds"))
+    }
+
+    /** Settings, opened at Backup. */
+    private fun show(lost: Boolean, startFresh: () -> Unit = {}) {
+        compose.setContent {
+            val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
+            CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) {
+                LyrifyTheme {
+                    AndroidSettingsScreen(
+                        settings = Settings(),
+                        onChange = {},
+                        grants = Grants(Access(notifications = true, allFiles = true), unrestricted = true, {}, {}, {}),
+                        ai = AiState(null, newEnough = true, models = null, enabled = false, progress = null, hold = null, pluggedIn = true, unrestricted = true, stopping = false),
+                        aiActions = AiActions({}, {}, {}, {}, { "" }),
+                        backup = BackupActions({}, {}, {}, {}, lost = lost, startFresh = startFresh),
+                        versionName = "4.4",
+                        onOpen = {},
+                        section = SettingsSection.BACKUP,
+                        onBack = {},
+                    )
+                }
+            }
+        }
     }
 
     private fun plural(name: String): Map<String, String> {
