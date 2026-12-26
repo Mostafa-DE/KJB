@@ -1,0 +1,115 @@
+# Sourced by update.sh on Android 11 and 12 alone, where the released 4.6.0 ends as it starts: what a friend there meets.
+# Each part is a process of its own, so that a red in one still lets the others be seen.
+fault="java.lang.RuntimeException: Permission $app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is required by your application to receive broadcasts, please add it to your manifest"
+
+# part <name> <function>
+part() {
+  local code=0
+  step "$1"
+  (trap told EXIT; "$2") &
+  wait $! || code=$?
+  [ $code = 0 ] || red+=("$1")
+}
+# ended: KJB is closed, and Android's own "keeps stopping" page with it, which would lie over the next one.
+ended() { phone shell am force-stop $app; phone shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null; }
+none_there() { ended; phone uninstall $app > /dev/null 2>&1 || true; }
+# dies <seconds>: waits so long since the start for a crash; its first line in $why, or nothing.
+dies() {
+  why=
+  while [ -z "$why" ] && [ $((SECONDS - opened_at)) -lt "$1" ]; do sleep 2; said > "$T/said-now.txt"; why=$(died); done
+}
+# press <page> <button>: the button once it is there, or KJB's death in $why.
+press() {
+  local at until=$((SECONDS + 60))
+  [ -z "$why" ] || return 0
+  on=$1
+  while [ $SECONDS -lt $until ]; do
+    said > "$T/said-now.txt"; why=$(died)
+    [ -z "$why" ] || return 0
+    if page && at=$(python3 "$here/page.py" "$T/page.xml" "$2"); then phone shell input tap $at; echo "\"$1\": $2"; sleep 3; return 0; fi
+    sleep 2
+  done
+  words; fail "no \"$2\" on \"$1\", the page is above"
+}
+# set_up: through the first set-up by its buttons. The songs are allowed as Android's own switch does it, KJB in the back.
+set_up() {
+  phone shell input keyevent KEYCODE_HOME; sleep 2
+  phone shell appops set $app MANAGE_EXTERNAL_STORAGE allow
+  opened
+  press "the first page" "Get started"
+  press "Find your music" "Continue"
+  press "Other music apps" "Not now"
+  press "You're ready" "Skip tour"
+}
+
+real_with_data() {
+  local why
+  none_there
+  fresh "$T/real.apk" "$T/filled"
+  opened
+  dies 60
+  echo "the real 4.6.0, set up and with data: ${why:-no crash in 60 s}, $((SECONDS - opened_at)) s after its start"
+  [ "$why" = "$fault" ] || fail "the real 4.6.0 did not crash with the permission's words"
+  screen
+  ended
+  copy fell
+}
+new_over_it() {
+  local installed
+  [ -d "$T/fell" ] || fail "the real 4.6.0 didn't leave its files"
+  installed=$(since)
+  [ -n "$installed" ] || fail "no install time"
+  phone install -r "$T/new.apk"
+  reach
+  [ "$(since)" = "$installed" ] || fail "installed anew, not over the real 4.6.0"
+  start; stays 180
+  still; words
+  leave new-over
+}
+# A finding for the reader, whatever it is: only a walk that can't be made is red.
+real_from_nothing() {
+  local why on="the first page"
+  none_there
+  phone install "$T/real.apk"
+  reach
+  opened
+  dies 60
+  [ -n "$why" ] || set_up
+  if [ -z "$why" ]; then on="the shell, the set-up ended"; dies $((SECONDS - opened_at + 60)); fi
+  words
+  if [ -n "$why" ]; then
+    echo "FINDING: the real 4.6.0, new on the phone, crashed at \"$on\", $((SECONDS - opened_at)) s after it was opened last: $why"
+  else
+    echo "FINDING: the real 4.6.0, new on the phone, did not crash, through the set-up and 60 s in the shell"
+  fi
+}
+new_with_data() {
+  none_there
+  fresh "$T/new.apk" "$T/filled"
+  start; stays 180
+  words
+}
+new_from_nothing() {
+  local why= on
+  none_there
+  phone install "$T/new.apk"
+  reach
+  opened; stays 180
+  words
+  set_up
+  [ -z "$why" ] || fail "KJB crashed at \"$on\": $why"
+  songs_listed; stays 60
+  one cat $data/files/datastore/settings.json > "$T/settings-now.json"
+  grep -qE '"setupDone": ?true' "$T/settings-now.json" || fail "the set-up is not done"
+  words
+  phone shell am force-stop $app
+  start; stays 60
+  words
+}
+
+part "the real 4.6.0, set up and with data, crashes as it starts" real_with_data
+part "the new KJB installed over the crashed real 4.6.0" new_over_it
+part "the real 4.6.0, new on the phone" real_from_nothing
+part "the new KJB, set up and with data" new_with_data
+part "the new KJB, new on the phone" new_from_nothing
+none_there

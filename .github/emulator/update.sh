@@ -8,20 +8,11 @@ songs
 step "filled by 4.6.0's stores"
 store_test old Fill460Test PHONE_DIR="$T/filled"
 
+red=()
+since() { one dumpsys package $app | sed -n 's/.*firstInstallTime=//p' | sort -u; }
 if [ "$(one getprop ro.build.version.sdk)" -lt 33 ]; then
-  step "the real 4.6.0, as it was released, crashes as it starts"
   [ -e "$T/real.apk" ] || fail "no 4.6.0 with its manifest mended was built"
-  fresh "$T/real.apk" "$T/filled"
-  phone logcat -c
-  one am start -W -n $app/app.lyrify.ui.MainActivity
-  why=; until=$((SECONDS + 60))
-  while [ -z "$why" ] && [ $SECONDS -lt $until ]; do sleep 2; said > "$T/said-now.txt"; why=$(died); done
-  echo "the real 4.6.0: ${why:-no crash in 60 s}"
-  [ "$why" = "java.lang.RuntimeException: Permission $app.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION is required by your application to receive broadcasts, please add it to your manifest" ] \
-    || fail "the fault isn't there any more"
-  # Its data goes with it, and its error window.
-  phone uninstall $app
-  screen
+  source "$here/before13.sh"
 fi
 step "$was, filled"
 fresh "$T/old.apk" "$T/filled"
@@ -35,7 +26,6 @@ visit() {
 }
 visit old1
 visit old2
-since() { one dumpsys package $app | sed -n 's/.*firstInstallTime=//p' | sort -u; }
 installed=$(since)
 [ -n "$installed" ] || fail "no install time"
 
@@ -54,7 +44,6 @@ read_by old old1 read-old1
 read_by old old2 read-old2
 read_by new new2 read-new
 
-red=()
 check() { step "$1"; python3 "$here/compare.py" "${@:2}" || red+=("$1"); }
 check "the update alone changes no file" same "$T/old2" "$T/placed"
 check "every value of $was, after two starts of the new one" kept "$T/old1" "$T/old2" "$T/new2"
@@ -62,6 +51,11 @@ check "what KJB does once per version was done" once "$T/old2" "$T/new2"
 check "both read the same" read "$T/read-old1" "$T/read-old2" "$T/read-new"
 check "the comparison catches what is planted" planted "$T/old1" "$T/old2" "$T/new2"
 check "and what is planted in a reading" planted-read "$T/read-old1" "$T/read-old2" "$T/read-new"
+if [ -d "$T/new-over" ]; then
+  over=("$T/filled" "$T/fell" "$T/old1" "$T/new-over")
+  check "nothing lost by the new KJB over the crashed real 4.6.0" over "${over[@]}"
+  check "and what is planted there" planted-over "${over[@]}"
+fi
 step "said by the new one and not by $was"
 sort -u "$T/old1.log" "$T/old2.log" > "$T/old.log"
 sort -u "$T/new1.log" "$T/new2.log" | comm -13 "$T/old.log" - > "$T/said.log"

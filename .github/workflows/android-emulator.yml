@@ -18,7 +18,7 @@ jobs:
   # build, whose Huddle server is huddle.invalid.
   update:
     runs-on: ubuntu-24.04
-    timeout-minutes: 150
+    timeout-minutes: 175
     strategy:
       fail-fast: false
       matrix:
@@ -46,8 +46,7 @@ jobs:
             -keyalg RSA -keysize 2048 -validity 10950 -dname 'CN=Android Debug,O=Android,C=US'
       - name: Both versions, and that neither names a server
         timeout-minutes: 55
-        # Below Android 13 the released 4.6.0 ends as it starts: one with its manifest mended is built too.
-        run: .github/emulator/update/build.sh ${{ matrix.api < 33 && 'mended' || '' }}
+        run: .github/emulator/update/build.sh mended
       - name: The store tests start without a network too
         timeout-minutes: 5
         run: .github/emulator/offline.sh .github/emulator/update/first.sh
@@ -55,5 +54,5 @@ jobs:
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
       - name: The update, offline
-        timeout-minutes: 75
+        timeout-minutes: 100
         run: .github/emulator/offline.sh .github/emulator/update.sh

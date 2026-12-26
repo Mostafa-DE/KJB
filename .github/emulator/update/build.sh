@@ -67,13 +67,16 @@ grep -q "name='app.lyrify.bench' versionCode='26' versionName='4.6.0" "$RUNNER_T
 grep -q "name='app.lyrify.bench' versionCode='27' versionName='4.7.0" "$RUNNER_TEMP/new.txt" || { echo "STOPPED: new is no higher version"; exit 1; }
 
 if [ "${1:-}" = mended ]; then
-  # Both entries, the permission and KJB's asking for it, are in the mended one alone.
-  for v in real old; do
+  # Both entries, the permission and KJB's asking for it, are in the mended one and in the new one, and not in the real one.
+  for v in $versions; do
     "$aapt2" dump permissions "$RUNNER_TEMP/$v.apk" | grep 'DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION' | tee "$RUNNER_TEMP/$v-entries.txt" || true
     echo "$v: $(wc -l < "$RUNNER_TEMP/$v-entries.txt") entries"
   done
   cmp <(sed -n 1p "$RUNNER_TEMP/real.txt") <(sed -n 1p "$RUNNER_TEMP/old.txt") || { echo "STOPPED: not the same 4.6.0"; exit 1; }
-  [ ! -s "$RUNNER_TEMP/real-entries.txt" ] && [ "$(wc -l < "$RUNNER_TEMP/old-entries.txt")" = 2 ] || { echo "STOPPED: not the two entries"; exit 1; }
+  [ ! -s "$RUNNER_TEMP/real-entries.txt" ] || { echo "STOPPED: the real 4.6.0 has the entries"; exit 1; }
+  for v in old new; do
+    [ "$(cut -d: -f1 "$RUNNER_TEMP/$v-entries.txt" | sort | xargs)" = "permission uses-permission" ] || { echo "STOPPED: not the two entries in $v"; exit 1; }
+  done
 fi
 
 echo "== the store tests, with a network and without"
