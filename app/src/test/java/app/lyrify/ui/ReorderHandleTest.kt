@@ -763,8 +763,8 @@ class ReorderHandleTest {
             root.performTouchInput { down(from) }
             repeat(4) { step { move(-0.1f) } }
             if (!still) step {
-                move(-0.2f)
-                move(0.2f)
+                move(-0.3f)
+                move(0.3f)
             }
             step { list().performScrollToIndex(47) }
             val tops = (0..12).map {
@@ -778,6 +778,45 @@ class ReorderHandleTest {
             compose.runOnUiThread { core.change { book } }
             settle()
         }
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun aFingerMovingASongAnotherOneHasScrolledOutOfSightLeavesTheListWhereItIs() {
+        val before = queue(120, page = false).items.map { it.uid }
+        fun stands() = list().fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        val from = handle("Lantern Moss 8.mp3").fetchSemanticsNode().boundsInRoot.center
+        compose.onRoot().performTouchInput { down(from) }
+        repeat(25) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) } }
+        list().performScrollToIndex(90)
+        val stood = stands()
+        repeat(10) { compose.onRoot().performTouchInput { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) } }
+        settle()
+        assertEquals(stood, stands())
+        compose.onRoot().performTouchInput { up() }
+        settle()
+        assertEquals(before.toMutableList().apply { add(4, removeAt(7)) }, uids())
+    }
+
+    @Test(timeout = TIMEOUT_MS)
+    fun anAutoplaySongGoesUnderTheFingerPastTheSongOverAutoplaysCard() {
+        autoplayQueue()
+        // The queue's last own song is the first in sight, some of it hidden; Autoplay's card, of another height, is under it.
+        scrollTo("Lantern Moss 20.mp3")
+        list().performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 60f) }
+        settle()
+        val title = "Paper Kite 1.mp3"
+        val from = handle(title).fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        compose.onRoot().performTouchInput { down(from) }
+        val tops = (0..10).map {
+            step { if (it > 0) compose.onRoot().performTouchInput { moveBy(Offset(0f, -QUEUE_ROW.toPx() / 10)) } }
+            handle(title).fetchSemanticsNode().positionInRoot.y
+        }
+        compose.onRoot().performTouchInput { up() }
+        compose.mainClock.autoAdvance = true
+        settle()
+        assertTrue("$tops", tops.zipWithNext().all { (one, next) -> abs(next - one) < 30 })
+        assertEquals(19, uids().indexOf(21L))
     }
 
     @Test(timeout = TIMEOUT_MS)
