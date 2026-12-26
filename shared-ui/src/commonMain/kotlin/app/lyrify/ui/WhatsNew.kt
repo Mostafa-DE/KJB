@@ -145,7 +145,8 @@ import org.jetbrains.compose.resources.stringResource
 
 // What's new (KJB 4.2, lane fx9; the owner's mockup whats-new-v1): once after an update, a sheet of cards about what
 // came in the releases since the one last seen, newest first, each with Try it where there is a place to try it. Settings
-// > About opens it again with the cards of every release so far. A release adds its entry to [RELEASES]; nothing else changes.
+// > About opens it again with the cards of every release up to this build's. A release adds its entry to [RELEASES], and
+// its cards show once the build has its versionCode.
 
 /**
  * Where a card's Try it goes: the Huddle page (a Camp starts there), there at your photo and name ([PHOTO], av1), the

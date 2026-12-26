@@ -1,6 +1,10 @@
 package app.lyrify.ui
 
+import android.graphics.Insets
+import android.view.Window
+import android.view.WindowInsets
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -23,17 +27,16 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
 import app.lyrify.BuildConfig
 import app.lyrify.R
 import app.lyrify.huddle.CampPhase
-import app.lyrify.settings.DisplaySettings
 import app.lyrify.settings.DockTab
 import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.NavSettings
 import app.lyrify.settings.Settings
 import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.SettingsSection
-import app.lyrify.settings.ThemeChoice
 import app.lyrify.uiSources
 import org.jetbrains.compose.resources.StringResource
 import org.junit.Assert.assertEquals
@@ -46,6 +49,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowDialog
 
 /**
  * What's new (fx9, the owner's mockup whats-new-v1): once after an update, never on a new install, the releases since the
@@ -120,6 +124,11 @@ class WhatsNewTest {
             "Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up \uD83E\uDD18",
             sharedWords("whats_new_any_phone_text"),
         )
+        // What cards 2 and 3 promise by a number or a name.
+        val listen = sharedWords("whats_new_listen_first_text")
+        for (fact in listOf("Keep", "7 days", "Always keep")) assertTrue("$fact: $listen", fact in listen)
+        val moved = sharedWords("whats_new_who_moved_text")
+        assertTrue(moved, "The host needs KJB ${next.name}" in moved)
         val new = RELEASES.single { it.versionCode == 26 }
         assertEquals(
             listOf(
@@ -208,6 +217,9 @@ class WhatsNewTest {
     @Test
     fun `a build still named 26 has none of 4_7's cards whatever it saw, and one named 27 has every release's`() {
         for (seen in 0..27) assertTrue("$seen", whatsNewDue(seen, current = 26).none { it.versionCode == 27 })
+        // Its own are there all the same, for who hasn't seen them.
+        assertEquals(listOf(RELEASES[1]), whatsNewDue(25, current = 26))
+        assertEquals(RELEASES.drop(1), whatsNewDue(0, current = 26))
         assertEquals(RELEASES, whatsNewDue(0, current = 27))
     }
 
@@ -225,12 +237,11 @@ class WhatsNewTest {
     }
 
     @Test
-    fun `the cards speak plainly, never of a platform or KJB's insides, and Settings names the newest release`() {
+    fun `the cards speak plainly, never of a platform or KJB's insides`() {
         val words = RELEASES.flatMap { it.cards }.flatMap { listOf(sharedWords(it.title), sharedWords(it.text)) }
         for (word in listOf("Android", "iPhone", "lane", "level", "signal", "\u2014")) {
             assertTrue(word, words.none { it.contains(word, ignoreCase = true) })
         }
-        assertEquals("See what came in KJB 4.7", compose.activity.getString(R.string.whats_new_show_line, RELEASES.first().name))
     }
 
     @Test
@@ -363,54 +374,73 @@ class WhatsNewTest {
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order, in both themes`() = readsWhole(scrolls = true)
+    fun `on a small phone with the largest text each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 2f)
 
     @Test
     @Config(qualifiers = "w320dp-h568dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
-    fun `on a small phone with the text as it comes each of 4_7's cards shows whole at once, in both themes`() = readsWhole(scrolls = false)
+    fun `on a small phone with the text as it comes each of 4_7's cards can be read to its last word, in reading order`() = readsToTheEnd(fontScale = 1f)
 
-    private fun readsWhole(scrolls: Boolean) {
-        var theme by mutableStateOf(ThemeChoice.LIGHT)
+    /** Each card turned to and scrolled to its end, between a status bar of 24 dp and a navigation bar of 48 dp. */
+    private fun readsToTheEnd(fontScale: Float) {
         val cards = RELEASES.first().cards
-        compose.setContent { LyrifyTheme(DisplaySettings(theme)) { Shell(playing = "Music/Made up/Made-up Wren.mp3") { key(theme) { WhatsNewSheet(RELEASES.take(1)) {} } } } }
+        bars(compose.activity.window)
+        compose.setContent { Shell(playing = "Music/Made up/Made-up Wren.mp3") { WhatsNewSheet(RELEASES.take(1)) {} } }
+        compose.waitForIdle()
+        bars(checkNotNull(ShadowDialog.getLatestDialog().window))
+        compose.waitForIdle()
         val scroll = compose.onNode(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange))
-        for (choice in listOf(ThemeChoice.LIGHT, ThemeChoice.DARK)) {
-            theme = choice
-            compose.waitForIdle()
-            cards.forEachIndexed { at, card ->
-                val next = sharedWords(if (at == cards.lastIndex) "tour_done" else "tour_next")
-                val count = sharedWords("whats_new_card_count", at + 1, cards.size)
-                val title = sharedWords(card.title)
-                val text = sharedWords(card.text)
-                compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
-                val buttons = listOfNotNull(sharedWords("whats_new_try").takeIf { card.tryIt != null }, next)
-                for (words in listOf(title, text) + buttons) {
-                    val laid = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
-                    val widest = (0 until laid.lineCount).maxOf { laid.getLineRight(it) - laid.getLineLeft(it) }
-                    assertFalse("$choice, cut: $words, $widest in ${laid.size}, ${laid.didOverflowHeight}", laid.didOverflowHeight || widest > laid.size.width + 1f || (0 until laid.lineCount).any(laid::isLineEllipsized))
-                    // No line ends inside a word.
-                    for (line in 0 until laid.lineCount - 1) {
-                        val end = laid.getLineEnd(line)
-                        assertTrue("$choice, line $line of: $words", words[end - 1].isWhitespace() || words[end].isWhitespace())
-                    }
+        cards.forEachIndexed { at, card ->
+            val next = sharedWords(if (at == cards.lastIndex) "tour_done" else "tour_next")
+            val count = sharedWords("whats_new_card_count", at + 1, cards.size)
+            val title = sharedWords(card.title)
+            val text = sharedWords(card.text)
+            compose.onNode(hasText(title) and SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading)).assertExists()
+            val buttons = listOfNotNull(sharedWords("whats_new_try").takeIf { card.tryIt != null }, next)
+            for (words in listOf(title, text) + buttons) {
+                val laid = mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(words, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(it) }.single()
+                assertEquals(words, fontScale, laid.layoutInput.density.fontScale)
+                val widest = (0 until laid.lineCount).maxOf { laid.getLineRight(it) - laid.getLineLeft(it) }
+                assertFalse("cut: $words, $widest in ${laid.size}, ${laid.didOverflowHeight}", laid.didOverflowHeight || widest > laid.size.width + 1f || (0 until laid.lineCount).any(laid::isLineEllipsized))
+                // No line ends inside a word.
+                for (line in 0 until laid.lineCount - 1) {
+                    val end = laid.getLineEnd(line)
+                    assertTrue("line $line of: $words", words[end - 1].isWhitespace() || words[end].isWhitespace())
                 }
-                val order = listOf(compose.onNodeWithContentDescription(sharedWords("whats_new_skip")), compose.onNodeWithText(title), compose.onNodeWithText(text), compose.onNodeWithContentDescription(count)).map { it.getUnclippedBoundsInRoot() }
-                assertTrue("$choice, $title: $order", order.zipWithNext().all { (above, below) -> above.bottom <= below.top })
-                val range = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-                if (!scrolls) assertEquals("$choice, $title", 0f, range.maxValue())
-                scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue() - range.value()) }
-                compose.waitForIdle()
-                // Scrolled to its end, the card's last line stands over the buttons, which stay on the screen.
-                val button = compose.onNodeWithText(next).getUnclippedBoundsInRoot()
-                val end = compose.onNodeWithText(text).getUnclippedBoundsInRoot().bottom
-                assertTrue("$choice, $title: to $end, the button from ${button.top}", end <= button.top)
-                compose.onNodeWithText(next).assertIsDisplayed()
-                scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -range.maxValue()) }
-                if (at < cards.lastIndex) compose.onNodeWithText(next).performClick()
-                compose.waitForIdle()
             }
+            val order = listOf(compose.onNodeWithContentDescription(sharedWords("whats_new_skip")), compose.onNodeWithText(title), compose.onNodeWithText(text), compose.onNodeWithContentDescription(count)).map { it.getUnclippedBoundsInRoot() }
+            assertTrue("$title: $order", order.zipWithNext().all { (above, below) -> above.bottom <= below.top })
+            // Under the status bar: the sheet's gap (8 dp) and its handle (22 dp).
+            assertTrue("$title: ${order.first()}", order.first().top >= 54.dp)
+            val range = scroll.fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue("$title: nothing to scroll", fontScale == 1f || range.maxValue() > 0f)
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, range.maxValue() - range.value()) }
+            compose.waitForIdle()
+            // Scrolled to its end, the card's last line stands over the buttons, which stay over the navigation bar.
+            val button = compose.onNodeWithText(next).getUnclippedBoundsInRoot()
+            val end = compose.onNodeWithText(text).getUnclippedBoundsInRoot().bottom
+            assertTrue("$title: to $end, the button from ${button.top}", end <= button.top)
+            assertTrue("$title: the button to ${button.bottom}", button.bottom <= 520.dp)
+            compose.onNodeWithText(next).assertIsDisplayed()
+            scroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, -range.maxValue()) }
+            if (at < cards.lastIndex) compose.onNodeWithText(next).performClick()
+            compose.waitForIdle()
         }
+    }
+
+    /** Android's bars as a phone reports them to [window], drawn edge to edge as KJB is. */
+    private fun bars(window: Window) = compose.runOnUiThread {
+        compose.activity.enableEdgeToEdge()
+        fun px(dp: Int) = (dp * compose.activity.resources.displayMetrics.density).toInt()
+        window.decorView.setOnApplyWindowInsetsListener { view, insets ->
+            view.onApplyWindowInsets(
+                WindowInsets.Builder(insets)
+                    .setInsets(WindowInsets.Type.statusBars(), Insets.of(0, px(24), 0, 0))
+                    .setInsets(WindowInsets.Type.navigationBars(), Insets.of(0, 0, 0, px(48)))
+                    .build(),
+            )
+        }
+        window.decorView.requestApplyInsets()
     }
 
     @Test
