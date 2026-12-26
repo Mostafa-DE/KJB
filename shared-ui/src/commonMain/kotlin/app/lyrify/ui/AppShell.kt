@@ -230,8 +230,10 @@ fun PagesBack(nav: Navigator, pages: SeekableTransitionState<PageLayer>, swipe: 
 }
 
 /**
- * Whether the pages, with their bar and dock, take touches in [state]: not once a back swipe has let go of them over a
- * view, for as long as they fade. A tap on them then does nothing, on the view under them neither.
+ * Whether the pages, with their bar and dock, take touches in [state]: while a back swipe has them over a view, only as
+ * long as the page it took is the one [state] is on. So not as they fade once let go of, nor under the finger once
+ * another page was opened. A tap on them then does nothing, for the view under them neither; beside the shrunk page that
+ * view is seen, and a tap there is its own.
  */
 @HiddenFromObjC
 fun BackSwipe.pagesTakeTouches(state: NavState): Boolean = taking.let { it !is BackTaking.Pages || it.page == pageLayerOf(state) }
@@ -544,8 +546,9 @@ private fun backFromPages(nav: Navigator, pages: SeekableTransitionState<PageLay
                     launch { swipe.finish(taking) }
                     if (!intoViews) pages.animateTo(layers.current)
                 }
-                // Over a view the page stays what it is till it has faded: the one it goes back to is never seen there.
-                if (intoViews) pages.snapTo(layers.current)
+                // Over a view the page stays what it is till it has faded, then the app's own is put there: [dest], or
+                // whatever another finger or a notification opened meanwhile, also when Back came from it to this page again.
+                if (intoViews) pages.snapTo(pageLayerOf(nav.state))
             } finally {
                 swipe.clear(taking)
             }
