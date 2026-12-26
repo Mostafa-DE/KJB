@@ -28,7 +28,7 @@ import kotlinx.coroutines.withContext
  * One book as `books.json` keeps it. [title], [author] and [parts] (the part paths) are as the book last had them, for a
  * backup and for a book whose files moved. The place is part [place] at its position, the part known by its path
  * ([partPath]) first. [speed] is the book's own (null: 1×, a new book never takes the music's speed). [chapters] are a
- * single file's as read, kept while [chaptersStamp] (its size and change time) holds, and [chaptersLeftOut] how many more
+ * single file's as read, kept while [chaptersStamp] (the reader's version, its size and change time) holds, and [chaptersLeftOut] how many more
  * it has past [BookState.MAX_CHAPTERS].
  */
 data class BookEntry(
@@ -57,7 +57,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     fun entryOf(book: Book): BookEntry? {
         val entry = newestOf(keysOf(book.id, book.parts.map { it.path })) ?: return null
         val own = book.kind != BookKind.SINGLE || entry.parts == book.parts.map { it.path }
-        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null)
+        return if (own) entry else entry.copy(chapters = null, chaptersStamp = null, chaptersLeftOut = 0)
     }
 
     private fun newestOf(keys: List<String>): BookEntry? = keys.mapNotNull(books::get).maxByOrNull { it.lastPlayedAt ?: Long.MIN_VALUE }
@@ -122,9 +122,12 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
     fun withSpeed(book: Book, speed: Speed): BookState = change(book) { it.copy(speed = speed.normalised()) }
 
-    /** The chapters read from the single file at [path] while it is [stamp] ([chaptersStamp]). */
+    /**
+     * The chapters read from [book]'s single file while it is [stamp] ([chaptersStamp]): those past [MAX_CHAPTERS] only
+     * counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none.
+     */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
-        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp) }
+        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -193,6 +196,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                     lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
                     chapters = now.chapters ?: was.chapters,
                     chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
+                    chaptersLeftOut = (if (now.chapters != null) now else was).chaptersLeftOut,
                 ))
             },
         ),
@@ -202,6 +206,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
     companion object {
         const val MAX_BOOKS: Int = 200
         const val MAX_CHAPTERS: Int = 2_000
+
+        /** Chapters past [MAX_CHAPTERS] a book may say it leaves out: a count past this comes from a broken table, not a book. */
+        const val MAX_CHAPTERS_LEFT_OUT: Int = 100_000
+
         const val MAX_PARTS: Int = 500
         const val MAX_TITLE: Int = 200
 
