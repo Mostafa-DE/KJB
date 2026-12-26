@@ -51,6 +51,7 @@ import okio.IOException
 import okio.Path
 import okio.Source
 import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
+import platform.AVFAudio.AVAudioSession
 import platform.AVFAudio.AVAudioSessionInterruptionNotification
 import platform.AVFAudio.AVAudioSessionInterruptionOptionKey
 import platform.AVFAudio.AVAudioSessionInterruptionOptionShouldResume
@@ -68,6 +69,7 @@ import platform.AVFAudio.AVAudioSessionRouteChangeReasonNoSuitableRouteForCatego
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOldDeviceUnavailable
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonOverride
 import platform.AVFAudio.AVAudioSessionRouteChangeReasonUnknown
+import platform.AVFAudio.IOBufferDuration
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -98,6 +100,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
 import platform.posix.chmod
+import platform.posix.usleep
 import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
@@ -1046,7 +1049,11 @@ class PlayerGraphIosTest {
     @Test
     fun `songs gone while they play leave the player paused at the place they went from once they are back`() {
         val player = playingPast(3_000)
+        // As on a stalled Mac: the place read counts the time since the last render.
+        usleep(100_000u)
         val left = player.engine.positionMs
+        // That time is an IO buffer at most, and the renders here are shorter than one: the pause may read a place before it.
+        val earliest = left - (AVAudioSession.sharedInstance().IOBufferDuration * 1_000).toLong()
         library.value = LibraryState.Ready(Library.of(emptyList(), Settings()))
         // It plays on till then, however long a slow Mac takes to tell of the songs gone.
         var last = left
@@ -1054,10 +1061,11 @@ class PlayerGraphIosTest {
             if (player.engine.loaded.isNotEmpty()) last = player.engine.positionMs
             player.engine.loaded.isEmpty()
         }
-        until("the place in the queue") { player.core.book.value.current!!.positionMs >= left }
+        val kept = { player.core.book.value.current!!.positionMs }
+        assertTrue(mainUntil(each = { output.render() }) { kept() >= earliest }, "not the place in the queue: from $left, $earliest at the earliest, last at $last, kept ${kept()}")
         library.value = LibraryState.Ready(Library.of(songs, Settings()))
         until("loaded again") { player.engine.loaded.size == 1 }
-        assertTrue(player.engine.positionMs in left..last + 500, "from $left, last at $last, to ${player.engine.positionMs}")
+        assertTrue(player.engine.positionMs in earliest..last + 500, "from $left, $earliest at the earliest, last at $last, to ${player.engine.positionMs}")
         assertFalse(player.engine.playWhenReady)
     }
 
