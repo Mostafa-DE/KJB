@@ -231,8 +231,8 @@ class BookChaptersTest {
             most = maxOf(most, ++together)
             delay(1_000)
             together--
-            // Every fifth can't be read, and lets the next go all the same.
-            if (++reads % 5 == 0) null else ReadChapters(listOf(Chapter(0, 12_000, "Chapter One")))
+            // The first four can't be read, and let the next go all the same.
+            if (++reads <= 4) null else ReadChapters(listOf(Chapter(0, 12_000, "Chapter One")))
         }
         val shelf = booksOf(List(20) { song("Audiobooks/Lantern Keeper $it.m4b", title = "Lantern Keeper $it") }, BookMarks())
         shelf.forEach(chapters::ensure)
