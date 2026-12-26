@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -41,8 +42,8 @@ import kotlin.test.assertEquals
 
 /**
  * A queue's names, place, buttons and dialogs, and the Queues page on the iPhone: its list, Clear all, a row's Delete
- * and Pin, Select, and what each says. The Queue sheet and a queue's own page are asked on Android only, with the
- * iPhone's switches (QueueUndoTest).
+ * and Pin, Select, and what each says; the Queue sheet's list under a song held at its edges. The rest of the Queue sheet
+ * and a queue's own page are asked on Android only, with the iPhone's switches (QueueUndoTest).
  */
 @OptIn(ExperimentalTestApi::class)
 class QueueScreensIosTest {
@@ -246,6 +247,32 @@ class QueueScreensIosTest {
         says("1 queue deleted")
         assertEquals("delete all [q3]", asked.last())
         undoIt()
+    }
+
+    @Test
+    fun aSongHeldAtTheQueueSheetsEdgesRidesItToItsEndAndBackToItsStart() = runComposeUiTest {
+        coverPort = IosCovers
+        val long = MutableStateFlow(QueueBook(listOf(queue("q1", SourceKind.ALBUM, 120)), "q1"))
+        val graph = object : UiGraph by offline {
+            override val player = object : PlayerUiPort by this@QueueScreensIosTest.player {
+                override val book = long
+                override fun move(queueId: String, from: Int, to: Int): Boolean {
+                    long.value = long.value.move(queueId, from, to)
+                    return true
+                }
+            }
+        }
+        show { CompositionLocalProvider(LocalUiGraph provides graph) { QueueSheet(onClose = {}) } }
+        fun hold(end: Float) {
+            val handle = onNodeWithContentDescription("Move Tide Bell 2.mp3")
+            val way = end - handle.fetchSemanticsNode().boundsInRoot.center.y
+            pullBy(handle, { center }, List(20) { way / 20 }) { mainClock.advanceTimeBy(3_000) }
+        }
+        val others = (0L until 120L) - 2L
+        hold(onRoot().fetchSemanticsNode().size.height - 3f)
+        assertEquals(others + 2L, long.value.current?.items?.map { it.uid })
+        hold(3f)
+        assertEquals(listOf(2L) + others, long.value.current?.items?.map { it.uid })
     }
 
     @Test
