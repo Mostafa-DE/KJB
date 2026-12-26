@@ -127,7 +127,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * counted, with the [leftOut] its reader never read; a count past [MAX_CHAPTERS_LEFT_OUT] none.
      */
     fun withChapters(book: Book, stamp: String, chapters: List<Chapter>, leftOut: Int = 0): BookState =
-        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = (leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0)).takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0) }
+        change(book) { it.copy(chapters = capped(chapters), chaptersStamp = stamp, chaptersLeftOut = cappedLeftOut(leftOut + (chapters.size - MAX_CHAPTERS).coerceAtLeast(0))) }
 
     /** "Mark as book" ([on]) or "Not a book" on the songs at [paths]: their own marks. */
     fun markSongs(paths: Collection<String>, on: Boolean): BookState = copy(
@@ -222,6 +222,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
 
         /** In time order ([chapterAt] searches them so), at most [MAX_CHAPTERS], each title at most [MAX_TITLE] long. */
         fun capped(chapters: List<Chapter>): List<Chapter> = chapters.sortedBy { it.startMs }.take(MAX_CHAPTERS).map { it.copy(title = it.title?.take(MAX_TITLE)) }
+
+        /** How many chapters a book left out, as it is kept: past [MAX_CHAPTERS_LEFT_OUT] none. */
+        fun cappedLeftOut(count: Int): Int = count.takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0
     }
 }
 

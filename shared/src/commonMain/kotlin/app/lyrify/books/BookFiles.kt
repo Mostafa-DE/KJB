@@ -127,7 +127,7 @@ object BooksJson {
             finished = stored[FINISHED_KEY]?.number()?.booleanOrNull ?: false,
             chapters = chapters?.let(BookState::capped),
             chaptersStamp = stored[CHAPTERS_STAMP_KEY]?.text(),
-            chaptersLeftOut = stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull?.coerceAtLeast(0) ?: 0,
+            chaptersLeftOut = BookState.cappedLeftOut(stored[CHAPTERS_LEFT_OUT_KEY]?.number()?.intOrNull ?: 0),
         )
     }
 
