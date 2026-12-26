@@ -342,6 +342,13 @@ fun MainTopBar(tab: DockTab, under: Boolean, backdrop: GlassBackdrop?, actions: 
     }
 }
 
+/** What the main pages' header has given up at its end so its title fits whole, each step after the one before. */
+@HiddenFromObjC
+enum class GiveWay { NOTHING, INSIGHTS_WORD, HUDDLE_WORD, INSIGHTS }
+
+@HiddenFromObjC
+fun headerGiveWay(maxWidth: Int, title: Int, buttons: Int, insights: Int, insightsGlyph: Int, huddle: Int, huddleGlyph: Int): GiveWay = GiveWay.NOTHING
+
 /**
  * Whether the main pages' header shows Huddle with its word, from what is measured, never from the font scale alone:
  * only while the [title] whole (the logo, its gap and the words), the page's own [buttons] and Huddle with its word
