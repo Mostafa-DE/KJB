@@ -1,5 +1,6 @@
 package app.lyrify.ui
 
+import android.app.Application
 import android.app.KeyguardManager
 import android.content.ComponentName
 import android.content.Context
@@ -77,6 +78,7 @@ import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
+import androidx.test.core.app.ApplicationProvider
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.data.LedgerEntry
@@ -156,7 +158,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowKeyguardManager
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -219,6 +224,7 @@ class PlayerViewTest {
         load()
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
         val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).setup()
+        assertFalse("closed as it opened over the locked phone", lock.get().isFinishing)
         lockScreensSongShows()
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_ON))
         shadowOf(Looper.getMainLooper()).idle()
@@ -234,6 +240,21 @@ class PlayerViewTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue("still there once the phone is unlocked", lock.get().isFinishing)
         lock.pause().stop().destroy()
+    }
+
+    @Test
+    @Config(sdk = [30, 36], shadows = [UnlockedOnceAsked::class])
+    fun theLockScreensLyricsCloseWhenThePhoneIsUnlockedWhileTheyOpen() {
+        val app = compose.activity.application
+        grantAsAtInstall(app)
+        load()
+        val keyguard = app.getSystemService(KeyguardManager::class.java)
+        shadowOf(keyguard).setKeyguardLocked(true)
+        val lock = Robolectric.buildActivity(LockLyricsActivity::class.java).create()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertFalse("the phone was never unlocked", keyguard.isKeyguardLocked)
+        assertTrue("still there though the phone was unlocked as it opened", lock.get().isFinishing)
+        lock.destroy()
     }
 
     @Test
@@ -1502,5 +1523,17 @@ class PlayerViewTest {
         const val WALL_CLOCK_MS = 1_000_000_000_000L
         // A ring's share as drawn: its rounded ends, and up to half a second behind.
         const val RING_OFF = 0.045f
+    }
+}
+
+/** A phone unlocked right after it was asked and said that it is locked: Android's word of it reaches only who listens by then. */
+@Implements(KeyguardManager::class)
+class UnlockedOnceAsked : ShadowKeyguardManager() {
+    @Implementation
+    public override fun isKeyguardLocked(): Boolean = super.isKeyguardLocked().also { locked ->
+        if (locked) {
+            setKeyguardLocked(false)
+            ApplicationProvider.getApplicationContext<Application>().sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
+        }
     }
 }
