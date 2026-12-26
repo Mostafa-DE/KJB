@@ -538,8 +538,8 @@ data class CampNote(val words: String, val face: CampFace?, val ms: Long, val an
 
 /**
  * What [moment] says as a bubble ([CampNote]) on the phone of [self] (4.5, design 2.6, 5.2 and 10), each person found by
- * their self ([faceOf]); your own moments, and one that names no one, are You's. A join offers Say hi in a Camp with its
- * [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
+ * their self ([faceOf]); your own moments are You's. One that names no one is from a member the host lists so: a phrase
+ * says its words with no face, the rest nothing. A join offers Say hi in a Camp with its [social] side, where its cue goes; a dedication to you offers ❤️ Thanks and shows [DEDICATION_YOURS_MS], another
  * [DEDICATION_MS], the rest [NOTE_MS]. TalkBack hears joins, goodbyes, dedications and the new host, never phrases,
  * celebrations, drinks or lost connections. A phrase is in the reader's words ([cueWords], [clean]). None for the closing
  * line ([CampRainHost]), this phone's own new mic (the Camp says so, [CampHost]), a code no phone knows, or someone this
@@ -561,9 +561,10 @@ suspend fun campNote(moment: CampMoment, self: String?, clean: Boolean, social: 
         is CampMoment.Said -> moment.self
         is CampMoment.Closed -> return null
     }
-    val you = who == null || who == self
-    val face = (who ?: self)?.let(faceOf)
-    val name = if (you) getString(Res.string.camp_you) else face?.name ?: return null
+    // Both null: this phone's own, made before it knew who it is.
+    val you = who == self
+    val face = who?.let(faceOf)
+    val name = if (you) getString(Res.string.camp_you) else face?.name ?: if (who == null && moment is CampMoment.Said) "" else return null
     return when (moment) {
         is CampMoment.Joined -> CampNote(getString(Res.string.camp_joined, name), face, NOTE_MS, announce = true, reply = "hello".takeIf { social })
         is CampMoment.Left -> CampNote(

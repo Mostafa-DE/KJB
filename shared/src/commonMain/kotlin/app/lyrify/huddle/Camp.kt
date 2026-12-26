@@ -2041,11 +2041,11 @@ class Camp(
     }
 
     /**
-     * A member's addition the host waits for ([adds]): its [song] and who added it ([name]), when its ADD came ([at], ms),
-     * the one before it in that ADD it waits for ([after]), and the host's [copy] when it had one. Each its own, never
-     * equal to another (the same song may be added twice).
+     * A member's addition the host waits for ([adds]): its [song] and who added it ([friendId], [name]), when its ADD came
+     * ([at], ms), the one before it in that ADD it waits for ([after]), and the host's [copy] when it had one. Each its
+     * own, never equal to another (the same song may be added twice).
      */
-    private class Addition(val song: CampSong, val name: String, val at: Long, val after: Addition?, val copy: SongRef?)
+    private class Addition(val song: CampSong, val friendId: String, val name: String, val at: Long, val after: Addition?, val copy: SongRef?)
 
     /** A member's ADD that came while this host's library was not read yet ([unreadAdds]): who sent it, its songs, their name. */
     private class UnreadAdd(val friend: Friend, val songs: List<CampSong>, val name: String)
@@ -3702,15 +3702,15 @@ class Camp(
             val here = listOfNotNull(state.hash?.let { it to state.dedication }) + state.next.map { it.hash to it.dedication }
             // A dedication its host added plain (design 2.3) shows as the song by this member, or as another's dedication of it
             // that the add moved, in its next songs, or as the song by this member playing once newly placed (a Camp that ran
-            // out plays it at once, a new entry even of the song it ended on). Not on a new host's first state, from before the
-            // dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
+            // out plays it at once, a new entry even of the song it ended on), by no one from a host that lists this member so. Not on a new host's first
+            // state, from before the dedication went to it, nor a song playing or queued before, maybe an earlier add of theirs.
             val old = v.real ?: v.state
             val newlyPlaying = state.hash?.takeIf { hash ->
                 old?.next.orEmpty().none { it.hash == hash } && (old?.hash != hash || state.c != null && old?.c != null && old.c != state.c)
             }
             fun placed(song: CampSong) = here.any { (hash, dedication) -> hash == song.hash && (song.dedication == null || song.dedication == dedication) } ||
                 v.hostId == friend.id && own != null &&
-                (state.next.any { it.hash == song.hash && (it.by == own || it.dedication != null) } || newlyPlaying == song.hash && state.by == own)
+                (state.next.any { it.hash == song.hash && (it.by == null || it.by == own || it.dedication != null) } || newlyPlaying == song.hash && (state.by == null || state.by == own))
             unplaced.removeAll { placed(it.first) }
             letGo.removeAll(::placed)
             if (v.hostId != friend.id) {
@@ -3760,7 +3760,7 @@ class Camp(
         resolve()
     }
 
-    /** A member's reactions to this phone's Camp: they float here, named by who the list says sent them, and go on with the next states. */
+    /** A member's reactions and cues to this phone's Camp: they show here, named by who the list says sent them, and go on with the next states. */
     private suspend fun reacted(friend: Friend, react: Message.CampReact) {
         val host = link.huddle().self
         val (floats, cues) = lock.withLock {
@@ -3768,7 +3768,8 @@ class Camp(
             if (v.phase != CampPhase.HOSTING || react.campId != v.campId) return
             val member = memberOf(friend, host) ?: return
             val floats = arrived(react.reactions.map { it.copy(self = member.self) }, own = null)
-            val cues = arrivedCues(react.cues.map { it.copy(self = member.self) }, own = null)
+            // Of one listed as no one, none: a KJB on 4.6.0 reads a cue that names no one as its own.
+            val cues = member.self?.let { self -> arrivedCues(react.cues.map { it.copy(self = self) }, own = null) }.orEmpty()
             ride(floats, cues)
             floats to cues.map { momentOf(v, it, serverNow()) }
         }
@@ -4549,7 +4550,7 @@ class Camp(
         val player = player
         val found = songs.map { song -> player?.copy(song.song, song.hash) }
         val copies = songs.indices.map { at -> found[at]?.same ?: files.playableNow(songs[at].hash) }
-        val waiting = songs.indices.fold(emptyList<Addition>()) { made, at -> made + Addition(songs[at], name, now, made.lastOrNull(), copies[at]) }
+        val waiting = songs.indices.fold(emptyList<Addition>()) { made, at -> made + Addition(songs[at], friend.id, name, now, made.lastOrNull(), copies[at]) }
         // This host's library not read yet (cs2 item 2): no answer, found or not, so no NEED for a song it may have. The ADD
         // waits whole, after any held before it, and goes in once the library is read, looked at again each second
         // ([tick]), as [resolve] does. A held one ([held], the first of them) stays first till it goes in, so one that comes
@@ -4601,7 +4602,7 @@ class Camp(
         }
         // A run of one member's songs at a time, so two members' stay in the order they came.
         ready.fold(emptyList<List<Pair<Addition, SongRef>>>()) { runs, next ->
-            if (runs.isNotEmpty() && runs.last().last().first.song.by == next.first.song.by) runs.dropLast(1) + listOf(runs.last() + next) else runs + listOf(listOf(next))
+            if (runs.lastOrNull()?.last()?.first?.friendId == next.first.friendId) runs.dropLast(1) + listOf(runs.last() + next) else runs + listOf(listOf(next))
         }.forEach { run -> place(run.map { (waiting, copy) -> waiting.song to copy }, run.first().first.name) }
     }
 
@@ -4776,10 +4777,10 @@ class Camp(
             if (v.phase !in MEMBER) return
             // One listed lost stays quiet here till heard, so no Found comes of the hand-over itself (design 2.6).
             joined = base.members.filter { it.self != huddle.self }.mapNotNull { member ->
-                huddle.friends.firstOrNull { it.self != null && it.self == member.self }?.let {
+                huddle.friends.firstOrNull { it.id != v.hostId && it.self != null && it.self == member.self }?.let {
                     Joined(it.id, it.toldName, member.self, member.state, heardAt = if (member.lost) LONG_AGO else null, controls = member.controls, drink = member.drink, meets = it.level >= Messages.MEET_LEVEL)
                 }
-                // A host on 4.6.0 can list two members by one self.
+                // A host on 4.6.0 can list two members by one self, or one by its own.
             }.distinctBy { it.friendId }
             invited = joined.mapTo(HashSet()) { it.friendId } + listOfNotNull(v.hostId)
             if (base.join != CampJoin.INVITE) opened = huddle.friends.filter { it.level >= Messages.CAMP_LEVEL && it.id !in invited }.mapTo(HashSet()) { it.id }
