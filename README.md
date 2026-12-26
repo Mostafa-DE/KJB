@@ -87,9 +87,9 @@ in an app store.
   look like two spellings of one. Every edit is listed in History with Undo.
 - Duplicates: finds songs stored twice. You pick which copies go to your phone's trash.
 - Tones: makes a ringtone, alarm or notification sound from part of a song.
-- Playlists to and from `.m3u` files, and backup and restore of everything KJB keeps: playlists, queues, favourites,
-  plays, bookmarks, equalizer profiles, lyrics choices, settings, the Downloads list and Huddle (your friends and your
-  history with them; a backup passphrase, in Huddle's menu, locks them).
+- Playlists to and from `.m3u` files, and backup and restore of everything KJB keeps except past Camps: playlists,
+  queues, favourites, plays, bookmarks, equalizer profiles, lyrics choices, settings, the Downloads list and Huddle
+  (your friends and your history with them; a backup passphrase, in Huddle's menu, locks them).
 - Import from other apps (Settings > Backup > Import from app): m3u, m3u8, pls and XSPF playlists, playlists other
   apps saved on your phone, Musicolet backups (playlists, favourites, play counts and queues), and Samsung Music
   playlists and favourites. It only adds to what you have, and one Undo takes it back.
@@ -187,9 +187,9 @@ gets covers from the Cover Art Archive and archive.org.
 - Crash reports stay on your phone: the last 10, without song names, paths or lyrics. Nothing is sent unless you share
   one.
 - No account, no ads, no analytics. ONNX Runtime's telemetry is switched off.
-- Backups hold no songs, no `.lrc` files, no Bluetooth addresses and no sound analysis (after a restore it runs again,
-  once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their keys as they
-  are, so anyone with the file can read them.
+- Backups hold no songs, no `.lrc` files, no past Camps, no Bluetooth addresses and no sound analysis (after a restore
+  it runs again, once, while the phone charges). Without a backup passphrase they hold your Huddle friends and their
+  keys as they are, so anyone with the file can read them.
 - The app's log (logcat) holds counts, status codes and error types only: never titles, artists, paths, web addresses
   or lyrics. See "Logs".
 

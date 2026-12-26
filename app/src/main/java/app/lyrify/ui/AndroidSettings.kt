@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -151,6 +152,12 @@ fun AndroidSettingsScreen(
                             )
                         }
                         ActionRow(SettingItem.BACKUP_NOW, first = !backup.lost, onClick = backup.backUpNow)
+                        Text(
+                            stringResource(R.string.backup_camps_line),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        )
                         ActionRow(SettingItem.RESTORE, onClick = backup.restore)
                         ValueRow(SettingItem.IMPORT, stringResource(R.string.import_row_detail), onClick = backup.importFromApp)
                         SwitchRow(SettingItem.AUTO_BACKUP, stringResource(R.string.set_auto_backup_detail), settings.backup.automatic, onSwitch = backup.setAutomatic)
