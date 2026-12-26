@@ -224,7 +224,7 @@ fun SongRow(
  * it plays, and a suggestion's [reason].
  */
 @HiddenFromObjC
-fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null): String =
+fun songRowWords(title: String, artist: String, lyrics: String?, note: String?, line: String?, playing: String?, reason: String? = null, length: String? = null, favourite: String? = null): String =
     listOfNotNull(title, artist, lyrics, note, length, line, playing, reason).joinToString(", ")
 
 /**

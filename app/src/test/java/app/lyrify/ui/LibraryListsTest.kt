@@ -401,6 +401,16 @@ class LibraryListsTest {
         assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null))
     }
 
+    @Test
+    fun `TalkBack hears Favourite after the lyrics for a favourite song's row, and nothing for another`() {
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
+        assertEquals("Paper Lantern, Tin Roof, Favourite", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = "Favourite"))
+        assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = null))
+    }
+
     // A song row's length at its end (LN1)
 
     // The length itself and its words: shared-ui's FormatsTest (songLengthsReadAsTheRowsDo, U2c).
@@ -421,7 +431,7 @@ class LibraryListsTest {
         // No Compose renderer on the JVM: the format and the words are the tests above.
         val row = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/LibraryParts.kt").readText().substringAfter("fun SongRow(").substringBefore("\n}\n")
         // The length and its words as every row shows them (SongLength, lengthWords: LN2).
-        assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null })"))
+        assertTrue(row.contains("null, reason, lengthWords(song.durationMs).ifEmpty { null }, "))
         // The artist, the note and the lyrics icon share, in a row of their own, what the length leaves; the artist is cut
         // first, a note never.
         val shrinking = row.substringAfter("Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {").substringBefore("\n                    }\n")
