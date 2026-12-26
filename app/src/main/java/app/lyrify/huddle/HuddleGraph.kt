@@ -58,7 +58,7 @@ object HuddleGraph {
     private var camp: Camp? = null
     private var files: SongFiles? = null
 
-    /** What saves cut short left cleared or moved back, then [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
+    /** What saves cut short left cleared or moved back, then [SongFiles.start] of [files], then the library's scans of those moved back, once as they are made: a test that writes their book waits for it. */
     @Volatile
     internal var filesStart: Job? = null
         private set

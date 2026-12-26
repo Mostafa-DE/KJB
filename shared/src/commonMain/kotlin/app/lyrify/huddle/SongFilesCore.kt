@@ -80,7 +80,8 @@ interface FilePhone {
     /**
      * [part] copied into the kjb folder as "<Artist> - <Title>.<ext>": its path; null when not saved.
      * [chosen] hears that path before anything goes there (c5): false, not written down, saves nothing. [at], a path
-     * written down so by a run stopped part way, is taken again while it holds no song: never a second copy, nor an empty one.
+     * written down so by a run stopped part way, is taken again while it holds no song and, on Android, no hidden copy of it is
+     * there: never a second copy, nor an empty one.
      * [moved] hears that path as soon as the copy is there, before the scan (u6): false, not written down, takes it back.
      */
     suspend fun save(part: Path, song: CardSong, ext: String, at: String? = null, chosen: suspend (String) -> Boolean = { true }, moved: suspend (String) -> Boolean = { true }): String?

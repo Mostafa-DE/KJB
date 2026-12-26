@@ -7252,6 +7252,24 @@ class SongFilesTest {
         assertFalse(scrap.exists())
     }
 
+    @Test
+    fun `a save chooses its name only once it has the lock, so it never goes over a song that came to that name meanwhile`() = runBlocking {
+        val (one, two) = listOf(113, 114).map { seed -> File(folder.root, "F$seed.mp3").apply { writeBytes(Random(seed).nextBytes(100_000)) } }
+        val phone = savingPhone()
+        var second: Deferred<String?>? = null
+        val first = withTimeout(10_000) {
+            phone.save(one.toOkioPath(), lantern, "mp3", chosen = { path ->
+                // The same name written down for it before, nothing there yet. Run here, on this thread, till it waits for the lock.
+                second = async(Dispatchers.IO, CoroutineStart.UNDISPATCHED) { phone.save(two.toOkioPath(), lantern, "mp3", at = path) }
+                second!!.isActive
+            })
+        }
+        val other = withTimeout(10_000) { second!!.await() }
+        assertEquals(listOf("Kit Calloway - Paper Lantern.mp3", "Kit Calloway - Paper Lantern (2).mp3"), listOf(first, other).map { File(it!!).name })
+        assertArrayEquals(one.readBytes(), File(first!!).readBytes())
+        assertArrayEquals(two.readBytes(), File(other!!).readBytes())
+    }
+
     /**
      * A song saved, its last move undone by a flat battery, and another of the same artist and title saved by a job as KJB
      * starts, before the clearing: both are there. With [stopped] a save of the other failed before, its name written down.
@@ -7309,7 +7327,7 @@ class SongFilesTest {
 
         val (fenced, itsRow) = left(File(folder.root, "${SharedWrites.TEST_FOLDER}Music/kjb"))
         assertEquals(emptyList<File>(), savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(itsRow))
-        assertFalse("a write this build may not make", fenced.exists())
+        assertEquals("a write this build may not make", listOf(".Quiet Pier.mp3.received.part"), fenced.parentFile!!.list().orEmpty().toList())
 
         val (song, row) = left(File(folder.root, "Music/kjb"))
         // The folder takes no change: the move throws.
