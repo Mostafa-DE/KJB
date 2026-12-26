@@ -4431,15 +4431,15 @@ class CampPlayerLayoutTest {
         val auk = Friend("f-auk", "Auk", "o-auk", "i-auk", "ok", "ik", "j-auk", addedAt = 1, self = "s-auk", level = Messages.SOCIAL_LEVEL)
         fun cues(self: String?, vararg codes: String) = codes.mapIndexed { at, code -> CampCue("$self-$code", code, camp.serverNow()!! - 100 + at, self) }
         headerReading(flowOf(HuddleState(name = "Wren", self = "s-wren", friends = listOf(kit, auk)))) { notes ->
-            fun heard(what: String, vararg expected: Pair<String, String?>) {
-                compose.waitUntil(5_000) { notes.lastOrNull()?.words == sharedWords("camp_cue_solo") }
-                assertEquals(what, expected.toList(), notes.map { it.words to it.face?.name })
-                notes.clear()
+            // What the header says up to Auk's phrase, the last of each phone's.
+            fun heard(from: Int): List<Pair<String, String?>> {
+                compose.waitUntil(5_000) { notes.drop(from).lastOrNull()?.words == sharedWords("camp_cue_solo") }
+                return notes.drop(from).map { it.words to it.face?.name }
             }
             // Wren in Kit's Camp, whose host is on 4.6.0 and passes on what names no one.
             camp(member)
             runBlocking { camp.received(kit, state.copy(seq = 2, cues = cues(null, "drink", "back", "cheers", "thanks", "riff") + cues("s-auk", "solo").map { it.copy(at = it.at + 50) })) }
-            heard("a member's phone", sharedWords("camp_cue_riff") to null, sharedWords("camp_cue_solo") to "Auk")
+            val asMember = heard(0)
             // Wren hosts Auk and Kit, whose KJB says it is Wren.
             camp(hosting)
             Camp::class.java.getDeclaredField("invited").apply { isAccessible = true }.set(camp, setOf("f-kit", "f-auk"))
@@ -4448,7 +4448,8 @@ class CampPlayerLayoutTest {
                 camp.received(kit.copy(self = "s-wren"), Message.CampReact("r-kit", 0, campId, emptyList(), cues("kit", "drink", "back", "cheers", "thanks", "riff")))
                 camp.received(auk, Message.CampReact("r-auk", 0, campId, emptyList(), cues("auk", "solo")))
             }
-            heard("the host's phone", sharedWords("camp_cue_solo") to "Auk")
+            val auks = sharedWords("camp_cue_solo") to "Auk"
+            assertEquals("a member's phone, the host's", listOf(sharedWords("camp_cue_riff") to null, auks) to listOf(auks), asMember to heard(asMember.size))
         }
     }
 
