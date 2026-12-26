@@ -1496,7 +1496,20 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a member's player goes on with the Camp's song while Save keeps it and once they left and reads the copy kept from then on`() = runBlocking {
+    fun `a member's player goes on with the Camp's song while Save keeps it and once they left and reads the copy kept from then on`() = savedInTheCamp()
+
+    @Test
+    fun `planted red 1 the same song loaded again at Save at its own place`() = savedInTheCamp { player -> player.engine.seek(player.engine.index, player.engine.positionMs) }
+
+    @Test
+    fun `planted red 2 the kept copy put on at Save at the song's place`() = savedInTheCamp { player ->
+        player.core.campWrite(Move.PICK) { book -> book.playAlong(SongRef("kjb-docs:/Rook - Paper Lantern.mp3"), player.engine.positionMs, checkNotNull(book.current).source, player.core.now()) }
+    }
+
+    @Test
+    fun `planted red 3 the test stands still and the place is as old as its last turn`() = savedInTheCamp(live = false)
+
+    private fun savedInTheCamp(live: Boolean = true, atSave: (IosPlayerGraph) -> Unit = {}) = runBlocking {
         val rook = kit.copy(level = Messages.LEVEL)
         befriend(friends = listOf(rook))
         val bytes = audio(300_000)
@@ -1523,17 +1536,17 @@ class HuddleGraphIosTest {
             object : NodeGraph by nodes {
                 override val nowNs: Long
                     get() {
-                        goesOn()
+                        if (live) goesOn()
                         return nodes.nowNs
                     }
 
                 override fun lastRender(slot: Int): Render? {
-                    goesOn()
+                    if (live) goesOn()
                     return nodes.lastRender(slot)
                 }
 
                 override fun stop(slot: Int) {
-                    goesOn()
+                    if (live) goesOn()
                     nodes.earMs()?.let { place -> stops += Clock.System.now().toEpochMilliseconds() to place }
                     nodes.stop(slot)
                 }
@@ -1585,6 +1598,7 @@ class HuddleGraphIosTest {
         assertEquals(KeepAnswer.SAVED, saving.await())
         assertTrue(mainUntil(20.seconds, each = ::plays) { (library.repository.state.value as? LibraryState.Ready)?.library?.songs?.size == 1 }, "the library lists it")
         // Several of the follower's looks, two of them late: a Mac may stand still.
+        atSave(player)
         val saved = TimeSource.Monotonic.markNow()
         var stalls = 0
         assertFalse(
