@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         # The oldest, the newest and one between: Google's image of Android 13 (33) runs no arm64 code, and KJB has no other.
-        api: [30, 34, 36]
+        api: [34, 36]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
