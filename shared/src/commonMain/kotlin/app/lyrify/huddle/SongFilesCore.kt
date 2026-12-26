@@ -529,6 +529,9 @@ class SongFiles(
     /** The PUT links `files/create` gave, for the first upload run in this process. */
     private val links = ConcurrentMap<String, List<String>>()
 
+    /** The songs the book has as saved; null while it cannot be read. Asked before [start], for what a save cut short left. */
+    suspend fun saved(): List<IncomingFile>? = book()?.incoming?.filter { it.stage == FileStage.SAVED }
+
     /**
      * Reads the book, ends what expired, deletes parts left over, and starts again the uploads and downloads under way:
      * once, as KJB starts (HuddleGraph).
@@ -1102,7 +1105,7 @@ class SongFiles(
 
     /**
      * The download of [fileId] (its background job): the records not here, then the hash, the save and the ack. Retry
-     * when the network did not answer; failed for good when it expired, was tampered with, or is not the song its card says.
+     * when the network did not answer or the disk refused; failed for good when it expired, was tampered with, or is not the song its card says.
      */
     suspend fun receive(fileId: String, turn: FileTurn?, progress: suspend (got: Int, records: Int) -> Unit = { _, _ -> }): FileStep {
         // A book that cannot be read now: tried again, never failed for good (Grok review).
@@ -1191,7 +1194,8 @@ class SongFiles(
                 }
             }
         } catch (e: IOException) {
-            // A disk full meanwhile: the next run asks for room first, and says so when there is none.
+            // A disk full meanwhile: the next run asks for room first, and says so when there is none. Any other error of the
+            // disk is tried again too, till the file expires.
             log("song file: its run stopped (${e::class.simpleName})")
             FileStep.RETRY
         } finally {

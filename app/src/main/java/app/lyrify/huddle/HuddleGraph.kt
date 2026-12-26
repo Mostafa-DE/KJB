@@ -58,7 +58,7 @@ object HuddleGraph {
     private var camp: Camp? = null
     private var files: SongFiles? = null
 
-    /** [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
+    /** What saves cut short left cleared, then [SongFiles.start] of [files], once as they are made: a test that writes their book waits for it. */
     @Volatile
     internal var filesStart: Job? = null
         private set
@@ -114,7 +114,7 @@ object HuddleGraph {
             files = songs
             made.plug(songs)
             filesStart = scope.launch {
-                phone.clearCutShort()
+                phone.clearCutShort(songs.saved())
                 songs.start()
             }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.

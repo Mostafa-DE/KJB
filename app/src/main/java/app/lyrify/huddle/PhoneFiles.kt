@@ -162,13 +162,12 @@ internal class PhoneFiles(
     private val volume: () -> File = Environment::getExternalStorageDirectory,
     private val writes: SharedWrites = Lyrify.writes,
     private val canWrite: () -> Boolean = Environment::isExternalStorageManager,
-    private val syncDir: (File) -> Unit = { folder ->
-        try {
-            fsyncDirectory(folder)
-        } catch (e: IOException) {
-            // The song is saved all the same.
-            Log.w(LOG_TAG, "song file: its folder not synced (${e.javaClass.simpleName})")
+    private val syncDir: (File) -> Unit = ::fsyncDirectory,
+    private val scan: suspend (File) -> Unit = { song ->
+        withTimeoutOrNull(SCAN_TIMEOUT_MS) {
+            suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(song.path), arrayOf(DownloadFolders.mime(song.extension))) { _, _ -> done.resume(Unit) } }
         }
+        LibraryGraph.repository(context).refresh()
     },
 ) : FilePhone {
     private val hasher = ContentHasher()
@@ -195,7 +194,7 @@ internal class PhoneFiles(
         try {
             Files.deleteIfExists(hidden.toPath())
             // On storage before the server and the part let it go.
-            durableCopy(part.toFile(), hidden, syncDir)
+            durableCopy(part.toFile(), hidden, ::sync)
             // The name is taken by creating it, so nothing is ever replaced.
             if (again == null || !target.exists()) Files.createFile(target.toPath())
             try {
@@ -205,7 +204,7 @@ internal class PhoneFiles(
                 if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
                 throw e
             }
-            syncDir(folder)
+            sync(folder)
         } catch (e: IOException) {
             Log.w(LOG_TAG, "song file: not saved (${e.javaClass.simpleName})")
             if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
@@ -218,18 +217,46 @@ internal class PhoneFiles(
             if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()
             return@withContext null
         }
-        withTimeoutOrNull(SCAN_TIMEOUT_MS) {
-            suspendCancellableCoroutine { done -> MediaScannerConnection.scanFile(context, arrayOf(target.path), arrayOf(DownloadFolders.mime(ext))) { _, _ -> done.resume(Unit) } }
-        }
-        LibraryGraph.repository(context).refresh()
+        scan(target)
         target.path
     }
 
-    /** The hidden copies left in the kjb folder by saves cut short by KJB's end: deleted as KJB starts. */
-    suspend fun clearCutShort(): Unit = withContext(Dispatchers.IO) {
-        saving.withLock {
-            kjbFolder().listFiles { _, name -> name.startsWith(".") && name.endsWith(HIDDEN) }.orEmpty().forEach { if (writes.allows(SharedWrite.RECEIVED_DELETE, it.path)) it.delete() }
+    /** Refused on some storage: the song is saved all the same, and [clearCutShort] makes good a move a flat battery undid. */
+    private fun sync(folder: File) = try {
+        syncDir(folder)
+    } catch (e: IOException) {
+        Log.w(LOG_TAG, "song file: its folder not synced (${e.javaClass.simpleName})")
+    }
+
+    /**
+     * The hidden copies left in the kjb folder by saves cut short, as KJB starts. One whose song the book has as [saved]
+     * under its name, with nothing there, is that song, its last move undone by a flat battery: moved again. The others
+     * are deleted; none while the book cannot be read ([saved] null).
+     */
+    suspend fun clearCutShort(saved: List<IncomingFile>?) {
+        if (saved == null) return
+        val back = saving.withLock {
+            withContext(Dispatchers.IO) {
+                kjbFolder().listFiles { _, name -> name.startsWith(".") && name.endsWith(HIDDEN) }.orEmpty().mapNotNull { hidden ->
+                    val song = File(hidden.parentFile, hidden.name.removePrefix(".").removeSuffix(HIDDEN))
+                    val rows = saved.filter { it.saved == song.path && it.file.size == hidden.length() && song.length() == 0L }
+                    if (rows.isEmpty()) {
+                        if (writes.allows(SharedWrite.RECEIVED_DELETE, hidden.path)) hidden.delete()
+                        return@mapNotNull null
+                    }
+                    // Not that song after all, or not read or moved now: left for the next start.
+                    if (rows.none { hash(hidden.path, it.file.size) == it.file.hash } || !writes.allows(SharedWrite.RECEIVED_SAVE, song.path)) return@mapNotNull null
+                    try {
+                        Files.move(hidden.toPath(), song.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                        song.also { sync(hidden.parentFile!!) }
+                    } catch (e: IOException) {
+                        Log.w(LOG_TAG, "song file: not moved back (${e.javaClass.simpleName})")
+                        null
+                    }
+                }
+            }
         }
+        back.forEach { scan(it) }
     }
 
     // A build that changes only its test folder keeps the same folders inside it, as Downloads does.

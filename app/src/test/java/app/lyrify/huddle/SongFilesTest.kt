@@ -22,6 +22,8 @@ import app.lyrify.ui.picture
 import app.lyrify.ui.readLrc
 import app.lyrify.ui.shown
 import app.lyrify.ui.songLyrics
+import jdk.jfr.Recording
+import jdk.jfr.consumer.RecordingFile
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -266,6 +268,30 @@ class SongFilesTest {
         assertArrayEquals(bytes, File(again.incoming.value.getValue(fileId).saved!!).readBytes())
     }
 
+
+    @Test
+    fun `a download the disk stops part way keeps the records it has, and goes on from them`() = runTest {
+        val bytes = Random(120).nextBytes(3 * Messages.FILE_PART_BYTES.toInt() - 1_000)
+        val server = FakeFiles { 1_000L }
+        val (fileId, card) = sent(server, bytes, backgroundScope)
+        val receiver = Side("receiver", server, listOf(juniper))
+        val first = receiver.files(backgroundScope)
+        first.received(juniper, Message.Share("m1", 2_000, card))
+        server.getsLeft = 2
+        assertEquals(FileStep.RETRY, first.receive(fileId))
+        server.getsLeft = Int.MAX_VALUE
+        // The disk takes no more of it: each write to the part throws, as on a full one.
+        val part = File(receiver.dir, "$fileId.${card.file!!.ext}")
+        assertTrue(part.setWritable(false) && !part.canWrite())
+        assertEquals("the job is tried again", FileStep.RETRY, runCatching { receiver.files(backgroundScope).receive(fileId) }.getOrElse { it })
+        assertTrue(part.setWritable(true))
+        server.gets.clear()
+
+        val again = receiver.files(backgroundScope)
+        assertEquals(FileStep.DONE, again.receive(fileId))
+        assertEquals("only the third part's records", setOf(2), server.gets.map { it.part }.toSet())
+        assertArrayEquals(bytes, File(again.incoming.value.getValue(fileId).saved!!).readBytes())
+    }
 
     @Test
     fun `a download stopped half way needs room only for the records it lacks`() = runTest {
@@ -7057,17 +7083,22 @@ class SongFilesTest {
     }
 
     @Test
-    fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() {
+    fun `a save whose last move fails lets go of the name it took, so no empty song stays in the kjb folder`() = runBlocking {
         // Finding 11: the save takes its name by creating the file, then moves the copy over it; a move that failed left a
-        // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder. PhoneFiles needs the phone's storage, so its text is read.
-        val save = File("src/main/java/app/lyrify/huddle/PhoneFiles.kt").readText().substringAfter("override suspend fun save(").substringBefore("\n    override fun stored(")
-        assertTrue(save.substringAfter("Files.createFile(target.toPath())").substringBefore("return@withContext null").contains("if (writes.allows(SharedWrite.RECEIVED_DELETE, target.path)) target.delete()"))
+        // 0-byte "<Artist> - <Title>.<ext>" in the kjb folder.
+        val part = File(folder.root, "F1.mp3").apply { writeBytes(Random(102).nextBytes(300_000)) }
+        var taken = ""
+        // Its hidden copy gone right before the move.
+        val phone = savingPhone { synced -> synced.listFiles().orEmpty().forEach { assertTrue(it.delete()) } }
+        assertNull(withTimeout(10_000) { phone.save(part.toOkioPath(), lantern, "mp3", chosen = { path -> true.also { taken = path } }) })
+        assertEquals(File(folder.root, "Music/kjb/Kit Calloway - Paper Lantern.mp3").path, taken)
+        assertEquals(emptyList<String>(), File(folder.root, "Music/kjb").list().orEmpty().toList())
     }
 
     // KJB or the battery going during a save. Made-up names only.
 
-    /** The phone's own save into the kjb folder of a volume in [folder], [syncDir] in place of the storage's. */
-    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir)
+    /** The phone's own save into the kjb folder of a volume in [folder], [syncDir] in place of the storage's, [scan] of the library's. */
+    private fun savingPhone(writes: SharedWrites = SharedWrites.ANYWHERE, scan: (File) -> Unit = {}, syncDir: (File) -> Unit = {}) = PhoneFiles(object : ContextWrapper(null) {}, volume = folder::getRoot, writes = writes, canWrite = { true }, syncDir = syncDir, scan = { scan(it) })
 
     /** KJB's process gone in the middle of a save: nothing after it runs. */
     private class Killed : Error("killed")
@@ -7090,6 +7121,79 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a received song's own bytes are told to stay on the storage, not only its folder`() = runBlocking {
+        val part = File(folder.root, "F1.mp3").apply { writeBytes(Random(106).nextBytes(300_000)) }
+        val seen = File(folder.root, "seen.jfr")
+        // The JVM's own record of each fsync of a file.
+        Recording().use { jvm ->
+            jvm.enable("jdk.FileForce").withThreshold(java.time.Duration.ZERO)
+            jvm.start()
+            assertNotNull(withTimeout(10_000) { savingPhone().save(part.toOkioPath(), lantern, "mp3") })
+            jvm.stop()
+            jvm.dump(seen.toPath())
+        }
+        assertEquals(listOf(File(folder.root, "Music/kjb/.Kit Calloway - Paper Lantern.mp3.received.part").path), RecordingFile.readAllEvents(seen.toPath()).filter { it.eventType.name == "jdk.FileForce" }.map { it.getString("path") }.filter { "/kjb/" in it })
+    }
+
+    @Test
+    fun `a saved song whose last move a flat battery undid is there again as KJB starts, on storage that refuses the folder's sync`() = runTest {
+        val server = FakeFiles { 1_000L }
+        val refusing = savingPhone { throw IOException("refused") }
+        val receiver = Side("receiver", server, listOf(juniper), FakePhone().apply { real = refusing })
+        val files = receiver.files(backgroundScope)
+        val songs = listOf(107, 108).associate { seed ->
+            val bytes = Random(seed).nextBytes(200_000)
+            val (fileId, card) = sent(server, bytes, backgroundScope, FakePhone().apply { real = refusing })
+            files.received(juniper, Message.Share("m$seed", 2_000, card))
+            assertEquals("saved all the same", FileStep.DONE, files.receive(fileId))
+            assertTrue("the server let it go", fileId !in server.files)
+            files.incoming.value.getValue(fileId).saved!! to bytes
+        }
+        assertEquals("their parts are gone", emptyList<String>(), receiver.dir.list().orEmpty().toList())
+        // The battery dies before the moves are on the storage; of the second its name taken is.
+        val (first, second) = songs.keys.map(::File)
+        for (song in listOf(first, second)) assertTrue(song.renameTo(File(song.parentFile, ".${song.name}.received.part")))
+        assertTrue(second.createNewFile())
+
+        // As HuddleGraph starts them.
+        val scanned = CopyOnWriteArrayList<String>()
+        val again = receiver.files(backgroundScope)
+        savingPhone(scan = { scanned += it.path }) { throw IOException("refused") }.clearCutShort(again.saved())
+        again.start()
+        assertEquals(songs.keys.map { File(it).name }.sorted(), first.parentFile!!.list().orEmpty().sorted())
+        songs.forEach { (path, bytes) -> assertArrayEquals(bytes, File(path).readBytes()) }
+        assertEquals("the library hears of them", songs.keys.sorted(), scanned.sorted())
+    }
+
+    @Test
+    fun `a hidden copy goes over no song there, never as another song, and stays while the book cannot be read`() = runBlocking {
+        val bytes = Random(109).nextBytes(100_000)
+        val kjb = File(folder.root, "Music/kjb").apply { mkdirs() }
+        val song = File(kjb, "Quiet Pier.mp3")
+        val hidden = File(kjb, ".Quiet Pier.mp3.received.part").apply { writeBytes(bytes) }
+        val phone = savingPhone()
+        val file = SongFile(phone.hash(hidden.path, 100_000)!!, "mp3", "F1", host, 100_000, parts = 1, expiresAt = Long.MAX_VALUE)
+        val row = IncomingFile("F1", juniper.id, lantern, file, FileStage.SAVED, saved = song.path)
+
+        phone.clearCutShort(null)
+        assertTrue("the book not read", hidden.isFile)
+
+        phone.clearCutShort(listOf(row.copy(file = file.copy(hash = "another"))))
+        assertFalse("not the song the book has", song.exists())
+
+        song.writeText("mine")
+        phone.clearCutShort(listOf(row))
+        assertEquals("mine", song.readText())
+        assertFalse("nothing needs it", hidden.exists())
+
+        // Cut short, under the name of a song deleted since.
+        assertTrue(song.delete())
+        hidden.writeBytes(bytes.copyOf(60_000))
+        phone.clearCutShort(listOf(row))
+        assertEquals(emptyList<String>(), kjb.list().orEmpty().toList())
+    }
+
+    @Test
     fun `what a save cut short left in the kjb folder goes as KJB starts, and nothing else there does`() = runBlocking {
         val part = File(folder.root, "F1.mp3").apply { writeBytes(Random(104).nextBytes(300_000)) }
         val kjb = File(folder.root, "Music/kjb")
@@ -7108,32 +7212,33 @@ class SongFilesTest {
         // A download's and a cut's own copies on their way, one that is not hidden, and a song.
         val others = listOf(".Tide Bell.mp3.part", ".Tide Bell (cut).m4a.part", "Harbour.received.part", "Quiet Pier.mp3").onEach { File(kjb, it).writeText("x") }
 
-        savingPhone().clearCutShort()
+        savingPhone().clearCutShort(emptyList())
         assertEquals(others.sorted(), kjb.list().orEmpty().sorted())
 
         // A build that changes only its test folder deletes none outside it.
         val fenced = File(folder.root, "${SharedWrites.TEST_FOLDER}Music/kjb/${left.single()}").apply { parentFile!!.mkdirs() }.apply { writeText("x") }
-        savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort()
-        assertTrue(fenced.isFile)
+        savingPhone(SharedWrites(testFolderOnly = true)).clearCutShort(emptyList())
+        assertTrue("in the test folder alone", fenced.isFile)
         // In the app, before the song files start.
-        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().substringAfter("filesStart = scope.launch {").substringBefore("}").let { it.contains("phone.clearCutShort()") && it.substringAfter("phone.clearCutShort()").contains("songs.start()") })
+        assertTrue(File("src/main/java/app/lyrify/huddle/HuddleGraph.kt").readText().substringAfter("filesStart = scope.launch {").substringBefore("}").let { it.contains("phone.clearCutShort(songs.saved())") && it.substringAfter("phone.clearCutShort(songs.saved())").contains("songs.start()") })
     }
 
     @Test
     fun `a save under way as KJB starts keeps its hidden copy`() = runBlocking {
         val part = File(folder.root, "F1.mp3").apply { writeBytes(Random(105).nextBytes(300_000)) }
-        var cleared: Unit? = Unit
+        var clearing: Job? = null
         lateinit var phone: PhoneFiles
         phone = savingPhone { synced ->
-            if (synced.list().orEmpty().any { it.startsWith(".") }) {
-                cleared = runBlocking { withTimeoutOrNull(500) { phone.clearCutShort() } }
+            if (clearing == null) {
+                // Run here till it first waits: at the save's lock, or, let past it, for its work on another thread, a child of its own.
+                val job = launch(start = CoroutineStart.UNDISPATCHED) { phone.clearCutShort(emptyList()) }.also { clearing = it }
+                assertTrue("the clearing waits for the save", job.isActive && job.children.none())
                 assertEquals("the save's copy", 1, synced.list().orEmpty().size)
             }
         }
-        var there = 0L
-        withTimeout(10_000) { phone.save(part.toOkioPath(), lantern, "mp3", moved = { false.also { _ -> there = File(folder.root, "Music/kjb/Kit Calloway - Paper Lantern.mp3").length() } }) }
-        assertNull("the clearing waits for the save", cleared)
-        assertEquals(300_000L, there)
+        val saved = withTimeout(10_000) { phone.save(part.toOkioPath(), lantern, "mp3") }
+        withTimeout(10_000) { clearing!!.join() }
+        assertEquals(300_000L, File(saved!!).length())
     }
 
     // A song this phone has already (u6). Made-up names only.
@@ -9345,8 +9450,8 @@ class SongFilesTest {
         assertEquals(other.songs.single(), (receiver.friends.posts.last().third as Message.CampSignal).song)
     }
 
-    private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope): Pair<String, Card> {
-        val sender = Side("sender-${server.files.size}", server, listOf(wren))
+    private suspend fun sent(server: FakeFiles, bytes: ByteArray, scope: CoroutineScope, phone: FakePhone = FakePhone()): Pair<String, Card> {
+        val sender = Side("sender-${server.files.size}", server, listOf(wren), phone)
         val files = sender.files(scope)
         assertEquals(SendAnswer.SENT, files.send(sender.song(bytes), listOf(wren.id)))
         val fileId = server.files.keys.last()
@@ -9497,6 +9602,9 @@ class SongFilesTest {
     private class FakePhone : FilePhone {
         var savedIn: File? = null
 
+        /** The phone's own hash and save in place of these ([savingPhone]). */
+        var real: FilePhone? = null
+
         /** Whether a file is there ([isFile]): a look held, or its file gone under it (c5). */
         @Volatile var onDisk: (File) -> Boolean = File::isFile
         var wrongHash = false
@@ -9566,10 +9674,11 @@ class SongFilesTest {
         /** [bytes]' audio: a made-up tag block ("TAG|...|") before it left out, as KJB's hash leaves out tags. */
         private fun audioOf(bytes: ByteArray): ByteArray = if (bytes.size > 4 && String(bytes, 0, 4) == "TAG|") bytes.copyOfRange((4 until bytes.size).first { bytes[it] == '|'.code.toByte() } + 1, bytes.size) else bytes
 
-        override suspend fun hash(path: String, size: Long): String? = if (hashFails.also { hashes++ }) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
+        override suspend fun hash(path: String, size: Long): String? = if (real != null) real!!.hash(path, size) else if (hashFails.also { hashes++ }) null else if (wrongHash) "test:other" else File(path).takeIf { it.length() == size }?.readBytes()?.let { hashOf(audioOf(it)) }
 
         override suspend fun save(part: Path, song: CardSong, ext: String, at: String?, chosen: suspend (String) -> Boolean, moved: suspend (String) -> Boolean): String? {
             if (saveFails || !access) return null
+            real?.let { return it.save(part, song, ext, at, chosen, moved) }
             val folder = savedIn!!.apply { mkdirs() }
             // As PhoneFiles does: a path written down holding no song taken again, else the first free name, taken by creating it.
             val to = at?.let(::File)?.takeIf { it.parentFile == folder && it.length() == 0L } ?: DownloadFolders.free(folder, "${song.artist} - ${song.title}.$ext")
