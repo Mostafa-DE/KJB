@@ -74,7 +74,7 @@
     <!-- Leaving and ending. -->
     <string name="camp_left">You left the Camp. The song plays on, just for you.</string>
     <!-- Notifications (lane A5, KJB 4.2): what friends send while KJB is not in front; huddle/HuddlePush.kt. -->
-    <string name="huddle_camp_channel">Camp invites</string>
+    <string name="huddle_camp_channel">Camps</string>
     <string name="huddle_songs_channel">Songs from friends</string>
     <!-- "Auk started a Camp. Join?" -->
     <string name="huddle_camp_started">%1$s started a Camp. Join?</string>

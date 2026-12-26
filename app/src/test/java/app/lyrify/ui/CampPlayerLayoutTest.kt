@@ -5618,22 +5618,25 @@ class CampPlayerLayoutTest {
                 assertEquals("Kit asks", listOf("Kit"), camp.view.value.knocks.map { it.name })
                 compose.waitUntil("Kit's ask shows, time $times", 10_000) { asks().size == 1 }
             }
-            runBlocking { assertTrue("the Camp starts", withTimeout(30.seconds) { camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }) }
+            fun starts() = runBlocking { assertTrue("the Camp starts", withTimeout(30.seconds) { camp.start(emptyList(), CampSettings(join = CampJoin.ASK)) }) }
+            starts()
             knocks(1)
             val shown = asks().single()
             assertEquals(HuddlePush.CAMP.id, shown.channelId)
+            assertEquals(activity.getString(R.string.app_name), shown.extras.getString(Notification.EXTRA_TITLE))
+            assertEquals("gone by itself with the ask's minute", Camp.ASK_JOIN_MS, shown.timeoutAfter)
             assertEquals("no name on it", emptyList<String>(), shown.extras.keySet().filter { "Kit" in shown.extras.get(it).toString() })
             assertEquals("its tap", MainActivity::class.java.name, shadowOf(shown.contentIntent).savedIntent.component?.className)
+            runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
+            compose.waitUntil("Kit answered, its ask goes", 10_000) { asks().isEmpty() }
+            knocks(2)
+            runBlocking { withTimeout(30.seconds) { camp.end() } }
+            compose.waitUntil("the Camp ended, the ask goes", 10_000) { asks().isEmpty() }
+            starts()
+            knocks(3)
             val front = AndroidUiGraph(activity, activity.resources, toasts).huddleInFront()
             assertEquals("KJB opened", 0, asks().size)
             runBlocking { front.cancelAndJoin() }
-            for (times in 2..3) {
-                runBlocking { withTimeout(30.seconds) { camp.letIn(campKit.id, yes = false) } }
-                compose.waitUntil("Kit answered, its ask goes", 10_000) { asks().isEmpty() }
-                knocks(times)
-            }
-            runBlocking { withTimeout(30.seconds) { camp.end() } }
-            compose.waitUntil("the Camp ended, the ask goes", 10_000) { asks().isEmpty() }
         }
     }
 

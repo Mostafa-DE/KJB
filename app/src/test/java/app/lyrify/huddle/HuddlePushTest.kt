@@ -3,6 +3,7 @@ package app.lyrify.huddle
 import android.app.NotificationManager
 import app.lyrify.ui.picture
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
@@ -10,6 +11,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,7 +41,7 @@ class HuddlePushTest {
 
     /**
      * Firebase as a phone sees it: one address until it is deleted, then a new one. [slow]: an address takes a moment to
-     * come back once made, as Google's does; [failDeletes]: that many deletes fail first (no network); [offline]: no
+     * come back once made, as Google's does; [stuck]: a minute, cancelled or not; [failDeletes]: that many deletes fail first (no network); [offline]: no
      * address comes back; [asked]: how many times one was asked for; [onNew]: Firebase's onNewToken, called a second
      * after a new address is made, as Firebase calls it once a deleted one is made again.
      */
@@ -49,6 +51,7 @@ class HuddlePushTest {
         var asked = 0
         var current: String? = null
         var slow = false
+        var stuck = false
         var failDeletes = 0
         var offline = false
         var onNew: (String) -> Unit = {}
@@ -60,6 +63,7 @@ class HuddlePushTest {
             if (offline) return null
             val token = current ?: address(++made).also { current = it }.also(onNew)
             if (slow) delay(10)
+            if (stuck) withContext(NonCancellable) { delay(60_000) }
             return token
         }
 
@@ -270,6 +274,30 @@ class HuddlePushTest {
         told("KJB left with both asks seen")
         asks("Kit", "Rook", "Auk")
         told("Auk asks", "knocked")
+    }
+
+    @Test
+    fun `KJB leaves the front at once, also while its check of the address waits on, so an ask and a card show`() = runTest {
+        val wren = phone("Wren")
+        val juniper = phone("Juniper")
+        val (juniperOnWren, wrenOnJuniper) = friends(wren, juniper)
+        val camp = MutableStateFlow(CampView(CampPhase.HOSTING, campId))
+        backgroundScope.launch { wren.push.knocks(camp) }
+        wren.tokens.stuck = true
+        val front = wren.push.inFront()
+        runCurrent()
+        assertEquals("the check waits", 1, wren.tokens.asked)
+        wren.shown.knocks.clear()
+        front.cancel()
+        camp.value = camp.value.copy(knocks = listOf(CampKnock("f-kit", "Kit")))
+        runCurrent()
+        assertEquals(listOf("knocked"), wren.shown.knocks)
+        val id = juniper.huddle.send(wrenOnJuniper.id, song)
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        wren.huddle.sync()
+        assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
+        advanceTimeBy(60_000)
+        assertNull("the check ended with it", wren.state.now.push)
     }
 
     @Test

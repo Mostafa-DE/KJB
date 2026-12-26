@@ -33,10 +33,10 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.SerializationException
@@ -98,16 +98,20 @@ class HuddlePush(
 
     /**
      * KJB is in front from this call until the job is cancelled (from the call, as the sync started with it may read
-     * before the job runs): friends' cards and invites show in KJB, without a notification. Each time it comes to the
-     * front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
+     * before the job runs; to the cancel, as the check may wait on past it for a network that does not answer): friends'
+     * cards, invites and asks to join your Camp show in KJB, without a notification, and one of an ask goes. Each time it
+     * comes to the front the wake-up address is checked again, so one Firebase changed while KJB was away is told.
      */
     fun inFront(): Job {
         fronts.incrementAndGet()
         notices.knockOver()
-        return scope.launch {
-            address.check()
-            awaitCancellation()
-        }.also { it.invokeOnCompletion { fronts.decrementAndGet() } }
+        val check = scope.launch { address.check() }
+        return Job(scope.coroutineContext.job).also {
+            it.invokeOnCompletion {
+                fronts.decrementAndGet()
+                check.cancel()
+            }
+        }
     }
 
     /**
@@ -352,12 +356,15 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
             KNOCK,
             Notification.Builder(context, HuddlePush.CAMP.id)
                 .setSmallIcon(R.drawable.ic_stat_kjb)
+                .setContentTitle(context.getString(R.string.app_name))
                 .setContentText(words)
                 .setStyle(Notification.BigTextStyle().bigText(words))
                 .setCategory(Notification.CATEGORY_SOCIAL)
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
                 .setContentIntent(asItOpens())
                 .setAutoCancel(true)
+                // Android takes it away even with KJB ended or the phone asleep, where the Camp cannot.
+                .setTimeoutAfter(Camp.ASK_JOIN_MS)
                 .build(),
         )
     }
