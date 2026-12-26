@@ -255,12 +255,15 @@ class LibrarySmoothnessTest {
     fun aFavouriteSongsRowDrawsTheCoralHeartAndSaysFavouriteAndAnotherSongsRowNeither() {
         val ui = LibraryUi(LibraryState.Ready(Library.of(songs, Settings())), Settings(), PlaylistsState(favouriteSongs = listOf(songs[0].ref)), ledgerState = mutableStateOf(LedgerState()))
         var theme by mutableStateOf(ThemeChoice.LIGHT)
+        var picked by mutableStateOf(false)
         var heart = Color.Unspecified
+        var pickedHeart = Color.Unspecified
         compose.setContent {
             Shell(remember { mutableStateOf(LedgerState()) }) {
                 LyrifyTheme(DisplaySettings(theme)) {
                     heart = LocalBrandColors.current.highlight
-                    Column(Modifier.width(300.dp)) { songs.take(2).forEach { SongRow(it, ui, selecting = false, selected = false, onTap = {}, onLongPress = null, onMore = {}) } }
+                    pickedHeart = LocalBrandColors.current.onHighlightContainer
+                    Column(Modifier.width(300.dp)) { songs.take(2).forEach { SongRow(it, ui, selecting = picked, selected = picked, onTap = {}, onLongPress = null, onMore = {}) } }
                 }
             }
         }
@@ -275,6 +278,14 @@ class LibrarySmoothnessTest {
             val image = compose.onRoot().captureToImage().asAndroidBitmap()
             assertTrue("the heart drawn, $choice", coralPixels(image, row("Kit made-up song 1").getBoundsInRoot(), heart).isNotEmpty())
             assertEquals("no heart drawn, $choice", 0, coralPixels(image, row("Kit made-up song 2").getBoundsInRoot(), heart).size)
+            // Picked, the row's fill is coral too, so its heart takes that fill's own ink.
+            compose.runOnUiThread { picked = true }
+            compose.waitForIdle()
+            val pickedImage = compose.onRoot().captureToImage().asAndroidBitmap()
+            assertEquals("no coral heart on the picked row, $choice", 0, coralPixels(pickedImage, row("Kit made-up song 1").getBoundsInRoot(), heart).size)
+            assertTrue("the picked row's heart, $choice", coralPixels(pickedImage, row("Kit made-up song 1").getBoundsInRoot(), pickedHeart).isNotEmpty())
+            assertEquals("no heart on the other picked row, $choice", 0, coralPixels(pickedImage, row("Kit made-up song 2").getBoundsInRoot(), pickedHeart).size)
+            compose.runOnUiThread { picked = false }
         }
     }
 

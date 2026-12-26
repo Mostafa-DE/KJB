@@ -407,6 +407,10 @@ class LibraryListsTest {
             "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 5 minutes 7 seconds",
             songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = null, line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
         )
+        assertEquals(
+            "Paper Lantern, Tin Roof, Synced lyrics, Favourite, 3 days ago, 5 minutes 7 seconds",
+            songRowWords("Paper Lantern", "Tin Roof", "Synced lyrics", note = "3 days ago", line = null, playing = null, length = "5 minutes 7 seconds", favourite = "Favourite"),
+        )
         assertEquals("Paper Lantern, Tin Roof, Favourite", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = "Favourite"))
         assertEquals("Paper Lantern, Tin Roof", songRowWords("Paper Lantern", "Tin Roof", null, note = null, line = null, playing = null, favourite = null))
     }
