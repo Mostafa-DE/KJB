@@ -171,6 +171,12 @@ data class Release(val versionCode: Int, val name: String, val cards: List<Whats
  */
 @HiddenFromObjC
 val RELEASES: List<Release> = listOf(
+    // For the emulator's update check alone, never released: with a card of its own, what KJB does once per version runs.
+    Release(
+        27,
+        "4.7",
+        listOf(WhatsNewCard(Res.string.whats_new_one_row_title, Res.string.whats_new_one_row_text, glyph(Glyph.MUSIC_NOTE), listOf(StoryTeal[0], StoryTeal[2]), TryIt.PLAYER)),
+    ),
     Release(
         26,
         "4.6",
