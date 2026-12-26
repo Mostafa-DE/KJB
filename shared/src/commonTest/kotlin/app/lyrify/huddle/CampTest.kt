@@ -4715,6 +4715,43 @@ class CampTest {
     }
 
     @Test
+    fun `each song missing is said once in a new stay by its own look whatever a look left from the stay before does`() = runTest {
+        val rooks: suspend (Net) -> Unit = {
+            it["rook"].player.now = playing
+            assertTrue(it["rook"].camp.start(listOf("f-kit"), CampSettings(autoSend = false)))
+            runCurrent()
+            assertTrue(it["kit"].camp.join(it["rook"].view.campId!!))
+        }
+        val slowLook: (Net) -> Unit = { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
+        val ways = mapOf<String, Triple<Boolean, (Net) -> Unit, suspend (Net) -> Unit>>(
+            "another Camp" to Triple(false, slowLook, rooks),
+            "the same Camp again" to Triple(false, slowLook) { assertTrue(it["kit"].camp.join(camp(it))) },
+            // The first Camp's look is past its first song, its ask for it on the way, as Rook's looks for that song.
+            "another Camp from an ask" to Triple(true, { it["kit"].link.slowTo["f-wren"] = 5_000 }) {
+                slowLook(it)
+                rooks(it)
+            },
+        )
+        val said = ways.mapValues { (_, way) ->
+            val (sends, before, goes) = way
+            val net = camped(settings = CampSettings(autoSend = sends), members = listOf("kit")) {
+                it["kit"].player.mine = emptyMap()
+                before(it)
+            }
+            val kit = net["kit"]
+            backgroundScope.launch { kit.camp.leave() }
+            runCurrent()
+            goes(net)
+            wait(4_000)
+            // The look left over has ended by now; the new stay's own is still on.
+            val early = "h-lantern" in kit.view.lookedUp
+            wait(10_000)
+            early to kit.said.filterIsInstance<CampSaid.NotSending>().map { it.name }
+        }
+        assertEquals(mapOf("another Camp" to (false to listOf("rook", "rook")), "the same Camp again" to (false to listOf("wren", "wren")), "another Camp from an ask" to (false to listOf("rook", "rook"))), said)
+    }
+
+    @Test
     fun `a host that sends no songs is named once for a song though its state comes again and a new host goes on with it`() = runTest {
         val net = camped(settings = CampSettings(autoSend = false), members = listOf("auk", "kit")) { it["auk"].player.mine = it["wren"].player.mine }
         val kit = net["kit"]
