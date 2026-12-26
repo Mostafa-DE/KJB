@@ -79,6 +79,7 @@ import app.lyrify.books.bookNowAt
 import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.nextChapter
+import app.lyrify.books.noChapters
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
 import app.lyrify.huddle.CampAction
@@ -91,6 +92,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.book_next_chapter
+import app.lyrify.sharedui.book_no_chapters
 import app.lyrify.sharedui.book_previous_chapter
 import app.lyrify.sharedui.books_chapters
 import app.lyrify.sharedui.player_back_seconds
@@ -629,7 +631,7 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
     val repeat = ui.repeat
     val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
+        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEachIndexed { at, button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.
@@ -652,7 +654,15 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
                     val next = connection.cycleRepeat()
                     scope.launch { toasts.show(Toast(getString(repeatLabel(next)), if (next == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT))) }
                 }
-                PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
+                // Where Chapters would be: a book whose chapters could not be read, or a long file without any, says so,
+                // in its place and on a tap, never as a message by itself.
+                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, graph.books.state.collectAsStateWithLifecycle().value, graph.chaptersFailed.collectAsStateWithLifecycle().value)) {
+                    RoundButton(glyph(Glyph.FORMAT_LIST_NUMBERED), stringResource(Res.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = DISABLED_ALPHA)) {
+                        scope.launch { toasts.show(Toast(getString(Res.string.book_no_chapters), glyph(Glyph.FORMAT_LIST_NUMBERED))) }
+                    }
+                } else {
+                    Spacer(Modifier.size(TOUCH))
+                }
             }
         }
     }

@@ -83,6 +83,7 @@ import app.lyrify.player.sleepFor
 import app.lyrify.player.sleepLeftMs
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.book_chapters_left_out
 import app.lyrify.sharedui.book_heard
 import app.lyrify.sharedui.bookmark_add_note
 import app.lyrify.sharedui.bookmark_added
@@ -567,13 +568,14 @@ private fun SpeedSheet(extras: PlayerExtrasUi, ui: PlayerUi) {
 
 /**
  * "Chapters", from the player: a row per chapter with its number, title and start, a check on those heard, the one
- * playing highlighted and in view. A tap plays it.
+ * playing highlighted and in view. A tap plays it. Past the cap, the last row says how many more there are.
  */
 @Composable
 fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
     val graph = LocalUiGraph.current
     val connection = remember(graph) { graph.player }
     val now = rememberBookNow(ui) ?: return onDismiss()
+    val leftOut = remember(graph) { graph.books }.state.collectAsStateWithLifecycle().value.entryOf(now.book)?.chaptersLeftOut ?: 0
     val scroll = rememberScrollState()
     val row = with(LocalDensity.current) { CHAPTER_ROW.toPx() }
     // The chapter playing in view when the sheet opens.
@@ -608,6 +610,9 @@ fun ChapterSheet(ui: PlayerUi, onDismiss: () -> Unit) {
                     Box(Modifier.size(18.dp))
                 }
             }
+        }
+        if (leftOut > 0) {
+            Text(pluralStringResource(Res.plurals.book_chapters_left_out, leftOut, plainNumber(leftOut.toLong())), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 12.dp))
         }
     }
 }
