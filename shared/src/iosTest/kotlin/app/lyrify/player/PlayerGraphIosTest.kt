@@ -98,6 +98,7 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
 import platform.posix.QOS_CLASS_UTILITY
 import platform.posix.chmod
+import kotlin.math.abs
 import kotlin.random.Random
 import kotlin.test.AfterTest
 import kotlin.test.Test
@@ -200,6 +201,9 @@ class PlayerGraphIosTest {
     /** Whether the graph starts for a Play. */
     private var starts = true
 
+    /** iOS stops the engine once the next song is scheduled, before it is asked to play. */
+    private var stopsScheduled = false
+
     private fun file(path: String): Path? = path.substringAfterLast('/').let { if (it.startsWith("long")) longSong(folder / "songs", it) else if (it == "gone.wav") null else if (it.endsWith(".m4b")) m4b(it) else if (it == "kelp.mp3") tagged.takeUnless { away } else fixture(it) }
 
     /** The song with a cover has no file yet. */
@@ -293,7 +297,11 @@ class PlayerGraphIosTest {
 
                     override fun lastRender(slot: Int): Render? = graph.lastRender(slot).also { looks += TimeSource.Monotonic.markNow() }
 
-                    override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) = graph.schedule(slot, path, fromFrame) { if (dones) done() }
+                    override fun schedule(slot: Int, path: String, fromFrame: Long, done: () -> Unit) {
+                        graph.schedule(slot, path, fromFrame) { if (dones) done() }
+                        if (stopsScheduled) output.engine.stop()
+                        stopsScheduled = false
+                    }
                 }.also { nodes = it }
             },
             newPhone = { told ->
@@ -1444,6 +1452,17 @@ class PlayerGraphIosTest {
         until("rebuilt") { output !== old }
         assertEquals(false, player.engine.playWhenReady)
         assertTrue(player.engine.positionMs > 1_000, "at ${player.engine.positionMs}")
+    }
+
+    @Test
+    fun `an output that changes just as a seek has its song scheduled leaves the song heard from there`() {
+        val player = playingPast(500)
+        stopsScheduled = true
+        player.seekTo(4_000)
+        post(AVAudioEngineConfigurationChangeNotification)
+        until("a second on") { player.engine.positionMs > 5_000 }
+        assertTrue(output.left.takeLast(4_800).any { abs(it) > OfflineOutput.HEARD }, "silent at ${player.engine.positionMs}: ${output.heard()}")
+        assertEquals(0, player.engine.index)
     }
 
     @Test
