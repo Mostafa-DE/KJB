@@ -296,8 +296,19 @@ class HuddlePushTest {
         advanceTimeBy(Huddle.UNDO_MS + 1)
         wren.huddle.sync()
         assertEquals(listOf(PushNotice.CardSent(juniperOnWren.id, "Juniper", checkNotNull(id), song)), wren.shown.notices)
-        advanceTimeBy(60_000)
-        assertNull("the check ended with it", wren.state.now.push)
+    }
+
+    @Test
+    fun `the check of the address ends as KJB leaves the front, so an address that comes after is not told by it`() = runTest {
+        val wren = phone("Wren")
+        friends(wren, phone("Juniper"))
+        wren.tokens.slow = true
+        val front = wren.push.inFront()
+        runCurrent()
+        assertEquals("the check waits", 1, wren.tokens.asked)
+        front.cancel()
+        advanceTimeBy(1_000)
+        assertNull(wren.state.now.push)
     }
 
     @Test
