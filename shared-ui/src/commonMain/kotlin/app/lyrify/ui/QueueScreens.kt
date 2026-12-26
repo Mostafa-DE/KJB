@@ -393,7 +393,7 @@ fun OneQueuePage(id: String) {
         // A long queue has the handle (item 146) below the pinned buttons, its bubble counting songs: Autoplay's card
         // among them is not one.
         val shownSongs = reorder.shown(queue)
-        EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }) { dy, row, _ -> reorder.drag(queue, dy, row) }
+        EdgeScroll(list, reorder.finger, { reorder.held.takeIf { reorder.holding } }, { reorder.offset }, pinned = "buttons") { dy, row, _ -> reorder.drag(queue, dy, row) }
         val cut = if (playing && graph.features.suggestions) autoplayCut(queue, shownSongs) else null
         IndexedList(rememberListIndex(shownSongs, cut, headed = { it == cut }) { null }, list, PaddingValues(top = padding.calculateTopPadding() + with(LocalDensity.current) { buttonsHeight.toDp() }, bottom = padding.calculateBottomPadding()), after = if (cut == shownSongs.size) 1 else 0) {
             LazyColumn(Modifier.padding(top = padding.calculateTopPadding()), state = list, contentPadding = PaddingValues(bottom = padding.calculateBottomPadding() + 16.dp)) {
@@ -827,7 +827,7 @@ private fun QueueSongRow(
     val found = song?.takeIf { item.suggested != null && graph.features.suggestions }?.let { graph.rememberReason(it, before) }
     // A row keeps its height while a song is held: grown as its reason comes, it would move the held one off the finger.
     var kept by remember { mutableStateOf(found) }
-    kept = found
+    if (!reorder.holding) kept = found
     val reason = kept
     SideEffect { if (found != reason) reorder.grows = true }
     val mark = if (item.suggested != null) stringResource(Res.string.suggest_mark) else null

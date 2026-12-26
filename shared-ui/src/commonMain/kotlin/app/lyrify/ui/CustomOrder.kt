@@ -745,7 +745,7 @@ internal fun EdgeScroll(state: LazyListState, finger: FingerTravel, held: () -> 
         // headed for, or at the list's end that way.
         fun step(info: LazyListLayoutInfo, row: LazyListItemInfo, most: Float): Float {
             val dy = edgeStep(info, row, shift(), edge, most, pinned)
-            return if (dy < 0f && finger.up >= slop && state.canScrollBackward || dy > 0f && state.canScrollForward) dy else 0f
+            return if (dy < 0f && finger.up >= slop && state.canScrollBackward || dy > 0f && finger.down >= slop && state.canScrollForward) dy else 0f
         }
         fun row(info: LazyListLayoutInfo) = info.visibleItemsInfo.firstOrNull { it.key == key }
         while (true) {
@@ -832,7 +832,6 @@ fun DragHandle(reorder: SongReorder, songs: List<Song>, place: Int, key: Any, ro
                 detectDragGestures(
                     onDragStart = {
                         lifted = true
-                        kept = item?.pin()
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         reorder.start(list, at, key)
                     },
