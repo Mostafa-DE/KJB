@@ -4293,6 +4293,21 @@ class CampPlayerLayoutTest {
     }
 
     @Test
+    fun aJoinLetGoOpensNoRecapOfAnEarlierStay() {
+        val activity = compose.activity
+        val now = System.currentTimeMillis()
+        assertTrue(runBlocking { HuddleGraph.campLog(activity).keepCamp(CampVisit(campId, now - 600_000, hosted = false, endedAt = null, lastSeen = now)) })
+        val nav = Navigator(NavState.start(DockTab.LIBRARY))
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.setContent { Shell(1f) { CompositionLocalProvider(LocalNavigator provides nav) { CampHost() } } }
+        camp(member.copy(phase = CampPhase.JOINING, state = null))
+        camp(member.copy(phase = CampPhase.LEFT, state = null))
+        compose.waitForIdle()
+        Thread.sleep(3_500)
+        compose.runOnIdle { assertEquals(listOf<FullScreen>(FullScreen.Player), nav.state.views) }
+    }
+
+    @Test
     fun aCampEndedOrLeftInThePlayerOpensItsRecapOverIt() {
         // 4.5 (design 3.8): every phone gets its own recap as the Camp ends for it, the host's and one who left too.
         val activity = compose.activity
@@ -5170,9 +5185,10 @@ class CampPlayerLayoutTest {
      * that opened, once Kit's first state is heard: Kit sends songs or not ([sends]), [control]s them or lets everyone, and
      * the song is not here, nor any other to play for it. A turn of the follower goes with `follows`. With [slides] the
      * player is still drawn once closed, as while it slides away; with [told] the app says what the Camp tells it, with no
-     * recap kept. [kit] is Kit as a friend; [joining] looks at the player before Kit's first state.
+     * recap kept. [kit] is Kit as a friend; [joining] looks at the player before Kit's first state, and with [heard] false
+     * none comes: [test] goes on while this phone joins.
      */
-    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, joining: () -> Unit = {}, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
+    private fun joinedWithNothingLoaded(sends: Boolean, control: CampControl = CampControl.HOST, slides: Boolean = false, told: Boolean = false, kit: Friend = campKit, joining: () -> Unit = {}, heard: Boolean = true, test: (camp: Camp, nav: Navigator, follows: () -> Unit) -> Unit) {
         val nav = Navigator(NavState.start(DockTab.LIBRARY))
         val part = object : CampPlayer by NotedPlayer() {
             // The library is read, and has neither the song nor another version of it.
@@ -5230,6 +5246,7 @@ class CampPlayerLayoutTest {
             // does it later, and the test could go on before the screen draws it.
             compose.waitUntil("the server's clock is settled", 10_000) { clock(camp).settled }
             joining()
+            if (!heard) return@inACampWithKit test(camp, nav) { follows(camp, turns) }
             val kits = state.copy(
                 campId = CAMP_ID, serverMs = camp.serverNow()!!, autoSend = sends, control = control,
                 members = state.members + CampMember("Wren", CampMemberState.LISTENING, "s-wren"), next = listOf(CampSong(bell, "h-bell")),
@@ -5555,6 +5572,15 @@ class CampPlayerLayoutTest {
     fun theHostsEndWithNothingLoadedNamesNoSongAndClosesThePlayer() = joinedWithNothingLoaded(sends = false, told = true) { camp, nav, _ ->
         val now = checkNotNull(camp.view.value.state)
         runBlocking { camp.received(campKit, now.copy(id = "s-end", seq = now.seq + 1, ended = true)) }
+        assertEquals(CampPhase.ENDED, camp.view.value.phase)
+        says(sharedWords("camp_ended_recap"))
+        closes(nav, "Kit ended the Camp, the player")
+    }
+
+    @Test
+    fun aCampThatEndsWhileThisPhoneJoinsSaysSoAsThePlayerCloses() = joinedWithNothingLoaded(sends = false, told = true, heard = false) { camp, nav, _ ->
+        assertEquals(CampPhase.JOINING, camp.view.value.phase)
+        runBlocking { camp.received(campKit, state.copy(id = "s-end", campId = CAMP_ID, serverMs = camp.serverNow()!!, ended = true)) }
         assertEquals(CampPhase.ENDED, camp.view.value.phase)
         says(sharedWords("camp_ended_recap"))
         closes(nav, "Kit ended the Camp, the player")
