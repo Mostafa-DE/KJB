@@ -186,7 +186,7 @@ class PlayerViewTest {
     }
 
     @Test
-    @Config(sdk = [31, 35])
+    @Config(sdk = [31, 32, 35])
     fun fromAndroid12TheBackdropsAreTheCoverBlurred() {
         assertEquals(listOf(1, 1, 1), backdropsAsked())
     }
@@ -201,7 +201,7 @@ class PlayerViewTest {
         shadowOf(app.getSystemService(KeyguardManager::class.java)).setKeyguardLocked(true)
         val lock = Robolectric.buildActivity(LockLyricsActivity::class.java)
         assertNull("KJB closed as they opened", runCatching { lock.setup() }.exceptionOrNull())
-        compose.onNodeWithText(TITLE).assertIsDisplayed()
+        lockScreensSongShows()
         app.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
         shadowOf(Looper.getMainLooper()).idle()
         assertTrue(lock.get().isFinishing)
@@ -1428,8 +1428,15 @@ class PlayerViewTest {
         }
         return listOf("player", "lyrics", "lock").map { screen ->
             at = screen
-            count().also { if (screen == "lock") compose.onNodeWithText(TITLE).assertIsDisplayed() }
+            if (screen == "lock") lockScreensSongShows()
+            count()
         }
+    }
+
+    /** The lock screen's page draws its song once it has the player's state, a little after it opens. */
+    private fun lockScreensSongShows() {
+        compose.waitUntil("the lock screen's song", 10_000) { compose.onAllNodesWithText(TITLE).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText(TITLE).assertIsDisplayed()
     }
 
     /** [songs] in the player, from the first: the queues are read off the main thread, and handed back through the main looper. */

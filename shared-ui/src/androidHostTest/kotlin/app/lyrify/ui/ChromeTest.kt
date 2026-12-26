@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.SnapSpec
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.size
@@ -757,10 +758,13 @@ class ChromeTest {
         val song = Song(SongRef("/music/Wren.mp3", 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 200_000, null, null, null, null, "Music/", 7, 7, 4_000_000, "audio/mpeg")
         try {
             var friend by mutableStateOf(false)
-            compose.setContent { if (friend) Box(Modifier.size(80.dp).testTag("card")) { FriendGlow(song, Color(0xFF884422), 22.dp) } else Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
+            compose.setContent { if (friend) Box(Modifier.size(80.dp).testTag("card")) { FriendGlow(song, Color(0xFF884422), 22.dp) } else Box(Modifier.background(Color(0xFF204060)).testTag("page")) { Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) } }
             compose.waitForIdle()
             assertEquals("a collection's head", emptyList<Any>(), covers.drawn)
             compose.onNodeWithText("Night Ferry").assertIsDisplayed()
+            // Down the head's side, clear of its words.
+            val page = compose.onNodeWithTag("page").captureToImage().toPixelMap()
+            assertEquals("the page behind the head", setOf(Color(0xFF204060)), (0 until page.height).map { page[1, it] }.toSet())
             friend = true
             compose.waitForIdle()
             assertEquals("a friend's card", emptyList<Any>(), covers.drawn)

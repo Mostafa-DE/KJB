@@ -67,6 +67,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import app.lyrify.LOG_TAG
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.SHARED_SOURCE_ROOTS
@@ -172,6 +173,7 @@ import org.robolectric.annotation.Implements
 import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowDialog
 import org.robolectric.shadows.ShadowEnvironment
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.shadows.ShadowNetwork
 import org.robolectric.shadows.ShadowNetworkCapabilities
 import org.robolectric.util.ReflectionHelpers
@@ -870,8 +872,11 @@ class AppShellTest {
         assertEquals("refused again", 0 to 0, RefusesNetworkCallback.refusals to RefusesNetworkCallback.taken.size)
         main.idleFor(Duration.ofMinutes(1))
         assertEquals("taken", 1, RefusesNetworkCallback.taken.size)
-        main.idleFor(Duration.ofMinutes(5))
-        val heard = RefusesNetworkCallback.taken.single()
+        assertEquals(
+            "the log's lines: one refusal, not one each minute, and that it was taken",
+            listOf("huddle: the phone refused the network callback, asked again each minute", "huddle: the phone took the network callback"),
+            ShadowLog.getLogsForTag(LOG_TAG).map { it.msg }.filter { "network callback" in it },
+        )
         val socket = Huddle::class.java.getDeclaredField("socket").apply { isAccessible = true }.get(HuddleGraph.huddle(compose.activity)) as HuddleSocket
         var left = false
         socket.open()
@@ -885,33 +890,48 @@ class AppShellTest {
                 }
             },
         )
+        // The phone tells every callback it holds, so one it was never given hears nothing.
+        val phone = Shadows.shadowOf(compose.activity.getSystemService(ConnectivityManager::class.java))
         val network = ShadowNetwork.newInstance(1)
         try {
-            heard.onAvailable(network)
+            phone.networkCallbacks.forEach { it.onAvailable(network) }
             assertTrue("the socket moves to the new network", left)
-            heard.onCapabilitiesChanged(network, ShadowNetworkCapabilities.newInstance().also { Shadows.shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) })
+            val wifi = ShadowNetworkCapabilities.newInstance().also { Shadows.shadowOf(it).addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+            phone.networkCallbacks.forEach { it.onCapabilitiesChanged(network, wifi) }
             assertTrue("Wi-Fi", HuddleGraph.unmetered.value)
         } finally {
             socket.close()
-            heard.onLost(network)
         }
     }
 
-    /** [block] with Huddle's graph made anew as MainActivity makes it, on a phone that refuses its network callback the first [times]. */
+    /**
+     * [block] with Huddle's graph made anew as MainActivity makes it, on a phone that refuses its network callback the first
+     * [times]. Then the phone takes it, so no retry is left waiting for a later test, and the graph is put back.
+     */
     private fun withRefusedNetworkCallback(times: Int, block: () -> Unit) {
         RefusesNetworkCallback.refusals = times
         RefusesNetworkCallback.taken.clear()
-        val made = listOf("huddle", "camp", "files", "filesStart", "push", "campLog").map { HuddleGraph::class.java.getDeclaredField(it).apply { isAccessible = true } }
+        val made = listOf("huddle", "camp", "files", "filesStart", "push", "matcher", "photos", "campLog").map { HuddleGraph::class.java.getDeclaredField(it).apply { isAccessible = true } }
         val before = made.map { it.get(HuddleGraph) }
+        val unmetered = HuddleGraph.unmetered.value
+        val app = compose.activity.application
+        val main = Shadows.shadowOf(Looper.getMainLooper())
         made.forEach { it.set(HuddleGraph, null) }
         try {
-            val app = compose.activity.application
             runBlocking { Lyrify.background.launch { HuddleGraph.huddle(app) }.join() }
             assertEquals("refused as KJB opened", times - 1, RefusesNetworkCallback.refusals)
             block()
         } finally {
+            RefusesNetworkCallback.refusals = 0
+            main.idleFor(Duration.ofMinutes(1))
+            // One more refusal is ready for whoever still asks.
+            RefusesNetworkCallback.refusals = 1
+            main.idleFor(Duration.ofMinutes(1))
+            RefusesNetworkCallback.taken.forEach(app.getSystemService(ConnectivityManager::class.java)::unregisterNetworkCallback)
             made.zip(before).forEach { (field, value) -> field.set(HuddleGraph, value) }
+            HuddleGraph.unmetered.value = unmetered
         }
+        assertEquals("taken once, and no retry left", 1 to 1, RefusesNetworkCallback.taken.size to RefusesNetworkCallback.refusals)
     }
 
     @Test
