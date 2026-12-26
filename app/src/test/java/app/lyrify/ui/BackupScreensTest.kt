@@ -68,11 +68,17 @@ class BackupScreensTest {
     }
 
     @Test
-    fun `Settings, Backup says under Back up now that past Camps aren't in the backup`() {
-        show(lost = false)
-        val line = compose.onNodeWithText("Your past Camps stay on this phone. They aren't in the backup.").assertIsDisplayed().getUnclippedBoundsInRoot()
+    fun `Settings, Backup says under Back up now that past Camps aren't in the backup`() = assertCampsLine(lost = false)
+
+    @Test
+    fun `it says so too while a store's data could not be read`() = assertCampsLine(lost = true)
+
+    private fun assertCampsLine(lost: Boolean) {
+        show(lost)
+        val line = compose.onNodeWithText("Backups don't include your past Camps.").assertIsDisplayed().getUnclippedBoundsInRoot()
         assertTrue(line.top >= compose.onNodeWithText("Back up now").getUnclippedBoundsInRoot().bottom)
-        assertTrue(line.bottom <= compose.onNodeWithText("Restore").getUnclippedBoundsInRoot().top)
+        // The row, after the notice's own Restore.
+        assertTrue(line.bottom <= compose.onAllNodesWithText("Restore").onLast().getUnclippedBoundsInRoot().top)
     }
 
     @Test
