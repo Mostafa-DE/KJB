@@ -63,14 +63,36 @@ ready() {
 in_2027() { [ "$(one date -u +%Y%m)" = 202701 ] || fail "the phone's date is $(one date -u)"; }
 
 listed() { one content query --uri content://media/external/audio/media --projection _id:_data | sed -nE 's/^Row: [0-9]+ _id=([0-9]+), _data=(.*)$/\2\t\1/p'; }
+# steady: till the card answers and Android's storage service has been one process for 20 s. After the date's jump it may crash.
+steady() {
+  local now was=unknown from=$SECONDS since=$SECONDS
+  while [ $((SECONDS - from)) -lt 180 ]; do
+    now=$(one "timeout 10 ls $card/ > /dev/null 2>&1 && ps -A -o PID,NAME | grep 'providers.media.module\$' | sort | xargs" || true)
+    if [ "$now" != "$was" ]; then was=$now; since=$SECONDS; echo "the card: ${now:-no answer, or no storage service}"; fi
+    if [ -n "$now" ] && [ $((SECONDS - since)) -ge 20 ]; then echo "steady after $((SECONDS - from)) s"; return 0; fi
+    sleep 2
+  done
+  fail "Android's storage service is not steady in 180 s: Android's fault, KJB is not on the phone yet"
+}
 songs() {
   step "7,500 songs"
   python3 "$here/songs.py" all "$T/songs.tar" app/src/androidTest/assets/books/lantern-both.m4b
   phone push "$T/songs.tar" /data/local/tmp/songs.tar
-  # The card takes no owners, so tar may grumble: the files are counted instead.
-  phone shell "tar -xof /data/local/tmp/songs.tar -C $card > /data/local/tmp/tar.txt 2>&1; rm /data/local/tmp/songs.tar; head -3 /data/local/tmp/tar.txt"
-  local there; there=$(one "find '$card/Music/KJB test' '$card/Audiobooks/KJB test' -type f | wc -l")
-  [ "$there" = 7500 ] || fail "$there files on the card, not 7500"
+  # The card takes no owners, so tar may grumble: the files are counted instead. If Android's storage service dies under
+  # it, before KJB is on the phone at all, the songs are written once more, and only once.
+  local there try
+  for try in 1 2; do
+    steady
+    there=$(one "tar -xof /data/local/tmp/songs.tar -C $card > /data/local/tmp/tar.txt 2>&1; find '$card/Music/KJB test' '$card/Audiobooks/KJB test' -type f 2>> /data/local/tmp/tar.txt | wc -l")
+    one cat /data/local/tmp/tar.txt > "$T/tar.txt"
+    head -3 "$T/tar.txt"
+    [ "$there" != 7500 ] || break
+    grep 'Transport endpoint is not connected' "$T/tar.txt" > /dev/null || fail "$there files on the card, not 7500"
+    echo "Android's storage service crashed while the songs were written, $there files there, time $try:"
+    phone logcat -d -v time -s AndroidRuntime:E ActivityManager:W libc:F DEBUG:F 2>&1 | grep -F providers.media | tail -5 | cut -c1-300 || true
+    [ $try = 1 ] || fail "Android's storage service crashed twice while the songs were written: Android's fault, KJB is not on the phone yet"
+  done
+  phone shell rm /data/local/tmp/songs.tar
   rm "$T/songs.tar"
   phone shell content call --uri content://media/ --method scan_volume --arg external_primary
   export IDS="$T/ids.tsv"

@@ -22,8 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Android 11, 12, 14 and 16: Google's image of Android 13 (33) runs no arm64 code, and KJB has no other.
-        api: [30, 31, 34, 36]
+        # Android 11 and 12, where the released 4.6.0 ends as it starts. The others have a run of their own.
+        api: [30, 31]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
