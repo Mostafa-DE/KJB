@@ -42,7 +42,7 @@ installed=$(since)
 step "the new KJB over $was"
 phone install -r "$T/new.apk"
 reach
-[ "$(since)" = "$installed" ] || fail "installed anew, not over 4.6.0"
+[ "$(since)" = "$installed" ] || fail "installed anew, not over $was"
 copy placed
 visit new1
 visit new2
