@@ -168,7 +168,7 @@ class DownloadsBackupTest {
         val older = contents(zip(snapshot.copy(downloads = null)))
 
         assertNull(older.downloads)
-        runBlocking { RestorePlan(older, newLibrary).apply(Section.entries.toSet(), phone, newId) }
+        runBlocking { RestorePlan(older, newLibrary).apply(Section.entries.toSet(), phone, newId, now = BackupFixtures.RESTORED_AT) }
         assertEquals(before, phone.downloads)
     }
 }
