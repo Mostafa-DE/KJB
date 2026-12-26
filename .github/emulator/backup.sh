@@ -78,27 +78,55 @@ backup_rows() {
   # Opened once, KJB keeps it open.
   see "Back up now" > /dev/null || tap Backup
 }
+# finger <x> <y>: a short touch told by the phone's own touch screen. Android 11's `input tap` doesn't say that it is a finger, and
+# the rows of Android's own page open for none else.
+finger() {
+  local file largest
+  phone shell getevent -lp > "$T/devices.txt"
+  read -r file largest <<< "$(python3 "$here/finger.py" find "$T/devices.txt")"
+  if [ -n "$file" ]; then python3 "$here/finger.py" play $1 $2 $2 80 10 1080 2400 $largest | phone shell "cat > $file"
+  else echo "no touch screen named: a press of 0.1 s"; phone shell input swipe $1 $2 $1 $2 100; fi
+}
+# clear_row <words>: the list of Android's own page moved, slowly and by a little, till the row with those words lies whole between
+# the top bar and the one of "Use this folder"; where it is, in $at.
+clear_row() {
+  local x y lies
+  for _ in 1 2 3 4 5; do
+    seek "$1"
+    read -r x y lies <<< "$(python3 "$here/page.py" "$T/page.xml" "$1" "Use this folder")"
+    at="$x $y"
+    case "$lies" in
+      low) phone shell input swipe 540 1440 540 1080 1000 ;;
+      high) phone shell input swipe 540 1080 540 1440 1000 ;;
+      *) return 0 ;;
+    esac
+    echo "\"$1\" at $at lies too $lies, behind a bar: the list moved"; sleep 2
+  done
+  lost "\"$1\" stays behind a bar"
+}
 # pick_folder: Android's own page, from wherever it opens (its top folder, which it lets nobody use, or the folder used last) down
-# to Music/KJB test, known by the shelves in it. A tap that leaves the page as it was is given again: from the list in place of
-# the tiles where the page offers one, then as a press of 0.1 s.
+# to Music/KJB test, known by the shelves in it. A touch that leaves the page as it was is never given again, the next way is
+# taken: 1 a tap, 2 a finger, 3 and 4 the same from the list in place of the tiles.
 pick_folder() {
-  local turn name same=0
+  local turn name way=1
   sleep 3
   : > "$T/picker-was.txt"
   for turn in $(seq 8); do
     if see "~Big Shelf" > /dev/null; then tap "Use this folder"; tap Allow; return 0; fi
-    name="KJB test"; see "$name" > /dev/null || name=Music
-    seek "$name"
     python3 "$here/page.py" "$T/page.xml" > "$T/picker.txt"
-    if cmp -s "$T/picker.txt" "$T/picker-was.txt"; then same=$((same + 1)); else same=0; fi
-    cp "$T/picker.txt" "$T/picker-was.txt"
-    echo "Android's page, turn $turn: \"$name\" at $at$([ $same = 0 ] || echo ", the page as it was, time $same")"
-    if [ $same = 1 ] && see "List view" > /dev/null; then tap "List view"; seek "$name"; fi
-    if [ $same -lt 2 ]; then phone shell input tap $at; else phone shell input swipe $at $at 100; fi
+    if cmp -s "$T/picker.txt" "$T/picker-was.txt"; then way=$((way + 1)); fi
+    [ $way -le 4 ] || break
+    name="KJB test"; see "$name" > /dev/null || name=Music
+    if [ $way = 3 ] && see "List view" > /dev/null; then tap "List view"; fi
+    clear_row "$name"
+    python3 "$here/page.py" "$T/page.xml" > "$T/picker-was.txt"
+    echo "Android's page, turn $turn: \"$name\" at $at, way $way"
+    case $way in 1 | 3) phone shell input tap $at ;; *) finger $at ;; esac
     sleep 3
   done
-  phone logcat -d -v time 2>&1 | grep -iE 'documentsui|externalstorage' | tail -20 | cut -c1-300 || true
-  lost "Android's page never came to the shelves of Music/KJB test in 8 turns"
+  phone logcat -d -v time 2>&1 | grep -iE 'documentsui|externalstorage' | grep -v AccessibilityNodeInfoDumper | tail -20 | cut -c1-300 || true
+  tr '>' '\n' < "$T/page.xml" | sed -nE 's/.* text="([^"]+)".* bounds="([^"]+)".*/   \2 \1/p'
+  lost "Android's page never came to the shelves of Music/KJB test"
 }
 # back_up <name>: saved by KJB through Android's own page, fetched as <name>.zip; its files read too.
 back_up() {
@@ -121,7 +149,12 @@ pick_backup() {
   for way in recent downloads; do
     [ $way = recent ] || { tap "Show roots"; tap Downloads; }
     for _ in 1 2 3 4 5; do
-      if at=$(see "~KJB check"); then phone shell input tap $at; return 0; fi
+      if at=$(see "~KJB check"); then
+        phone shell input tap $at; sleep 4
+        # Still Android's page: the tap opened nothing.
+        if at=$(see "~KJB check") && one dumpsys window | grep 'mCurrentFocus=.*documentsui' > /dev/null; then echo "a tap did not open the backup, a finger then"; finger $at; fi
+        return 0
+      fi
       sleep 2
     done
   done
