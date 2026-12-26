@@ -36,12 +36,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
 import androidx.compose.ui.test.doubleClick
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
@@ -124,6 +126,7 @@ import app.lyrify.stats.InsightsPage
 import app.lyrify.stats.fakeInsightsPage
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import kotlin.math.abs
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -1049,11 +1052,18 @@ class AppShellTest {
                     override val ui = MutableStateFlow(loaded())
 
                     override suspend fun awaitNothingLoaded() = awaitCancellation()
+
+                    override fun playPause() {
+                        playPauses++
+                    }
                 }
             }
         })
         compose.waitUntil("the shell shows", 10_000) { said(hasContentDescription("Library") and isSelectable()) }
     }
+
+    /** How often [showShellPlaying]'s player was asked to play or pause. */
+    private var playPauses = 0
 
     private fun loaded(): PlayerUi? {
         val lantern = song("Music/Paper Lantern.mp3", title = "Paper Lantern", artist = "Wren")
@@ -1090,6 +1100,113 @@ class AppShellTest {
             back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
         }
         compose.waitForIdle()
+    }
+
+    /** Opens the artist's page; frame by frame, till it lists its songs: they may be put in order off the main thread. */
+    private fun openTheArtist() {
+        compose.runOnUiThread { checkNotNull(newestNavigator).open(Page.Artist("Wren")) }
+        compose.waitUntil("the artist's page lists its songs", 10_000) {
+            compose.mainClock.advanceTimeByFrame()
+            said(hasText(sharedWords("suggest_more_like")))
+        }
+    }
+
+    private fun picture(): List<Color> = compose.onRoot().captureToImage().toPixelMap().let { frame -> List(60 * 120) { frame[(it % 60) * (frame.width - 1) / 59, (it / 60) * (frame.height - 1) / 119] } }
+
+    /** How far this picture is from [other], all colours of its points together. */
+    private fun List<Color>.awayFrom(other: List<Color>): Double = zip(other).sumOf { (one, two) -> (abs(one.red - two.red) + abs(one.green - two.green) + abs(one.blue - two.blue)).toDouble() }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageOfTheRealShellSwipedRightAfterItWasOpenedIsNeverCoveredByThePlayer() {
+        showShellPlaying()
+        val nav = checkNotNull(newestNavigator)
+        val back = compose.activity.onBackPressedDispatcher
+        compose.runOnUiThread { nav.show(FullScreen.Player) }
+        compose.waitForIdle()
+        val player = picture()
+        openTheArtist()
+        compose.waitForIdle()
+        val page = picture()
+        assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
+        val held = picture()
+        compose.runOnUiThread { back.dispatchOnBackCancelled() }
+        compose.waitForIdle()
+        compose.runOnUiThread { back.onBackPressed() }
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        openTheArtist()
+        val opening = List(20) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(page)
+        }
+        compose.runOnUiThread {
+            back.dispatchOnBackStarted(BackEventCompat(0f, 900f, 0f, BackEventCompat.EDGE_LEFT))
+            back.dispatchOnBackProgressed(BackEventCompat(300f, 900f, 0.5f, BackEventCompat.EDGE_LEFT))
+        }
+        val away = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            picture().awayFrom(held)
+        }
+        val whole = player.awayFrom(held)
+        assertTrue("the page is whole as the swipe begins, of $opening", opening.last() < whole / 20)
+        assertEquals("frames that show the player over the page, of $away, the player alone at $whole", emptyList<Double>(), away.filter { it > whole / 5 })
+        assertTrue("the last frame is the held page, of $away", away.last() < whole / 100)
+    }
+
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test
+    fun aPageSwipedOffThePlayerOfTheRealShellRestsWhileHeldAndFadesNeverToBeDrawnAgain() {
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        val player = picture()
+        openTheArtist()
+        compose.waitForIdle()
+        assertNull("held, it comes to rest", runCatching { halfABackSwipe() }.exceptionOrNull())
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        val frames = List(45) {
+            compose.mainClock.advanceTimeByFrame()
+            picture()
+        }
+        assertEquals(listOf(FullScreen.Player), checkNotNull(newestNavigator).state.views)
+        // How far each frame is from the player alone, as it was before the page.
+        val away = frames.map { it.awayFrom(player) }
+        assertTrue("the last frame is the player alone, of $away", away.last() < away.first() / 20)
+        assertEquals("frames that draw more of the page again, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it] - away[it - 1] > away.first() / 20 })
+        assertEquals("frames that cut the page, of $away", emptyList<Int>(), away.indices.drop(1).filter { away[it - 1] - away[it] > away.first() / 5 })
+    }
+
+    @Test
+    fun aPageOfTheRealShellLetGoOfOverThePlayerTakesNoTapAndSaysNothing() {
+        val back = hasContentDescription(sharedWords("check_back"))
+        val close = hasContentDescription("Close the player")
+        showShellPlaying()
+        compose.runOnUiThread { checkNotNull(newestNavigator).show(FullScreen.Player) }
+        compose.waitForIdle()
+        val play = compose.onNode(hasContentDescription("Play")).fetchSemanticsNode().boundsInRoot.center
+        openTheArtist()
+        compose.waitForIdle()
+        val arrow = compose.onNode(back).fetchSemanticsNode().boundsInRoot.center
+        val tab = compose.onNode(hasContentDescription("Library") and isSelectable()).fetchSemanticsNode().boundsInRoot.center
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        repeat(2) { compose.mainClock.advanceTimeByFrame() }
+        assertEquals("the page still fades: it and the player are drawn", listOf(1, 1), listOf(drawn(back), drawn(close)))
+        assertEquals("the player is said, the page is not", listOf(false, true), listOf(said(back), said(close)))
+        for ((what, at) in listOf("place over the player's Play" to play, "Back" to arrow, "dock" to tab)) {
+            compose.onRoot().performTouchInput { click(at) }
+            compose.mainClock.advanceTimeByFrame()
+            assertEquals("a tap on the page's $what: the views, and what the player was asked", listOf(FullScreen.Player) to 0, checkNotNull(newestNavigator).state.views to playPauses)
+        }
+        assertEquals("the page still fades after the taps", 1, drawn(back))
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals("the page is gone", listOf(0, 1), listOf(drawn(back), drawn(close)))
+        compose.onRoot().performTouchInput { click(play) }
+        compose.waitForIdle()
+        assertEquals("with the page gone a tap there is the player's", 1, playPauses)
     }
 
     @Test

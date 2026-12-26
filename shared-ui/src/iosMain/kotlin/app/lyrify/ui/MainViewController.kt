@@ -210,7 +210,8 @@ private fun IosShell(settings: Settings) {
                     Modifier
                         .fillMaxSize()
                         .zIndex(if (overViews) 2f else 0f)
-                        .backPeek(swipe) { swipe.taking is BackTaking.Pages }
+                        .backPeek(swipe) { overViews }
+                        .inertUnless { swipe.pagesTakeTouches(nav.state) }
                         .then(if (nav.state.views.isEmpty()) Modifier else Modifier.clearAndSetSemantics {}),
                 ) {
                     CompositionLocalProvider(LocalShellChrome provides ShellChrome(bottom), LocalLayerPlace provides if (nav.state.views.isEmpty()) LayerPlace.TOP else LayerPlace.COVERED) {
@@ -269,6 +270,7 @@ private fun IosShell(settings: Settings) {
                         barTop = barTop,
                         slot = slot,
                         still = chromeStill,
+                        previewed = overViews,
                         hidden = hides && hide.hidden,
                         selection = nav.selectionBar,
                         bar = {
