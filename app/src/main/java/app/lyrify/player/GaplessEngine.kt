@@ -173,7 +173,7 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             }
 
             override fun onPositionDiscontinuity(oldPosition: Player.PositionInfo, newPosition: Player.PositionInfo, reason: Int) {
-                if (reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
+                if (heldMs == null && reason == Player.DISCONTINUITY_REASON_SEEK && oldPosition.mediaItemIndex == newPosition.mediaItemIndex) {
                     listeners.forEach { it.onSeeked(oldPosition.positionMs, newPosition.positionMs) }
                 }
             }
@@ -210,9 +210,12 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
     private var heldItems: List<MediaItem>? = null
     private var heldUids: List<Long>? = null
 
+    /** Where the song playing is while its moved file is put in its place ([apply]): ExoPlayer tells its start at 0:00, and goes back there after. */
+    private var heldMs: Long? = null
+
     override val loaded: List<Long> get() = heldUids ?: items.map { it.mediaId.toLongOrNull() ?: -1 }.also { heldUids = it }
     override val index: Int get() = if (player.mediaItemCount == 0) -1 else player.currentMediaItemIndex
-    override val positionMs: Long get() = player.currentPosition
+    override val positionMs: Long get() = heldMs ?: player.currentPosition
     override val items: List<MediaItem> get() = heldItems ?: (0 until player.mediaItemCount).map(player::getMediaItemAt).also { heldItems = it }
     override val playWhenReady: Boolean get() = player.playWhenReady
     override val playbackState: Int get() = player.playbackState
@@ -247,10 +250,10 @@ class GaplessEngine(context: Context, settings: () -> Settings, levels: SongLeve
             is Edit.Move -> player.moveMediaItem(edit.from, edit.to)
             is Edit.Replace -> {
                 // The song playing goes on from where it was, read from its new path.
-                val current = edit.at == player.currentMediaItemIndex
-                val position = player.currentPosition
+                heldMs = player.currentPosition.takeIf { edit.at == player.currentMediaItemIndex }
                 player.replaceMediaItem(edit.at, itemOf(edit.item))
-                if (current) player.seekTo(edit.at, position)
+                heldMs?.let { player.seekTo(edit.at, it) }
+                heldMs = null
             }
             // The same files with new details (a cover Covers & tags changed): ExoPlayer takes them in place, as their
             // uris are the same (canUpdateMediaItem), so the song playing goes on undisturbed.
