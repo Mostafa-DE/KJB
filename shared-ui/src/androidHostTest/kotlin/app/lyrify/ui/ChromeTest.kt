@@ -11,8 +11,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -731,6 +733,26 @@ class ChromeTest {
             compose.setContent { Box { FriendGlow(song, Color(0xFF884422), 22.dp) } }
             compose.waitForIdle()
             assertEquals(SongArt("/music/Wren.mp3", null, 2) to CoverAt.BACKDROP, covers.drawn.lastOrNull())
+        } finally {
+            appCovers = old
+        }
+    }
+
+    @Test
+    @Config(sdk = [30])
+    fun `on Android 11, which has no blur, no cover is blown up behind a collection's head or a friend's card`() {
+        val old = appCovers
+        val covers = FakeCovers()
+        appCovers = covers
+        val song = Song(SongRef("/music/Wren.mp3", 7), "Paper Lantern", "Kit Calloway", "Harbour Glass", null, 200_000, null, null, null, null, "Music/", 7, 7, 4_000_000, "audio/mpeg")
+        try {
+            var friend by mutableStateOf(false)
+            compose.setContent { if (friend) Box { FriendGlow(song, Color(0xFF884422), 22.dp) } else Hero("Night Ferry", "2 songs", art = {}, glow = SongArt("/music/Wren.mp3", 7)) }
+            compose.waitForIdle()
+            assertEquals("a collection's head", emptyList<Any>(), covers.drawn)
+            friend = true
+            compose.waitForIdle()
+            assertEquals("a friend's card", emptyList<Any>(), covers.drawn)
         } finally {
             appCovers = old
         }
