@@ -66,8 +66,6 @@ import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.time.Duration
-import kotlin.math.absoluteValue
-import kotlin.math.sign
 import kotlin.math.sin
 
 /**
@@ -193,11 +191,17 @@ class PlaybackServiceCampTest {
         core.change { it.play(songs.map(Song::ref), at, QueueSource(SourceKind.SONGS, "songs", ""), now = 1).book }
     }
 
-    /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the last of them now. */
-    private fun listensOn(id: String, vararg songs: Song) {
+    /** In Kit's Camp [id], whose song is not on this phone: [songs], this phone's own, play on, the last of them now; [left] from a Camp of its own. */
+    private fun listensOn(id: String, vararg songs: Song, left: Boolean = false) {
         plays(*songs, at = songs.lastIndex)
         engine.setPlayWhenReady(true)
         waitUntil("the own songs play") { engine.loaded.size == songs.size && playing() == songs.last().path && engine.isPlaying }
+        if (left) {
+            allClockReads()
+            hosts()
+            asked("the Camp before is over") { camp.leave() }
+            waitUntil("the Camp before lets the player go") { !CampPart.following.value }
+        }
         allClockReads()
         val lantern = CardSong("Paper Lantern", "Kit Calloway", null, 201_000)
         val at = System.currentTimeMillis()
@@ -209,6 +213,7 @@ class PlaybackServiceCampTest {
         assertNull("in the Camp: ${story()}", camp.view.value.away)
         assertEquals("their own song plays on: ${story()}", songs.last().path to true, playing() to engine.isPlaying)
         assertEquals("no song but their own", songs.map { it.path }, core.book.value.current!!.items.map { it.song.path })
+        assertEquals("the queue of the Camp before", left, core.book.value.current!!.source.kind == SourceKind.CAMP)
     }
 
     private fun hosts() {
@@ -249,10 +254,10 @@ class PlaybackServiceCampTest {
     }
 
     /**
-     * The host's Camp runs out, this player put [aheadMs] of it by hand, so its last song's own end comes first, or behind, so
-     * the Camp's does. The host then adds that song again: the plays begun by it.
+     * The host's Camp runs out, its last song's own end here first ([ownFirst]) or the Camp's: the other side stands still
+     * till then. The host then adds that song again: the plays begun by it.
      */
-    private fun runsOut(aheadMs: Long): List<PlayEvent.Started> {
+    private fun runsOut(ownFirst: Boolean): List<PlayEvent.Started> {
         val part = (PlaybackService::class.java.getDeclaredField("parts").apply { isAccessible = true }.get(service.get()) as List<*>).filterIsInstance<CampPart>().single()
         val lateMs = CampPart::class.java.getDeclaredField("lateMs").apply { isAccessible = true }
         val real = lateMs.get(part)
@@ -265,24 +270,28 @@ class PlaybackServiceCampTest {
             events.set(tracker, PlayEvents { told += it; counter.onEvent(it) })
         }
         hosts()
-        waitUntil("set-up: the last song plays, here and in the Camp") { playing() == tin.path && engine.isPlaying && (place() ?: 0) >= 5_000 }
+        waitUntil("set-up: the last song plays, here and in the Camp") { playing() == tin.path && engine.isPlaying && (place() ?: 0) >= 1_000 }
         // Wherever the player is, the follower takes it for the right place: it leaves it there.
         lateMs.set(part, { ahead() ?: 0L })
-        val moves = engine.campMoves
-        engine.campMoves = null
-        engine.seek(engine.index, place()!! + aheadMs)
-        engine.campMoves = moves
-        waitUntil("set-up: the song plays $aheadMs ms from the Camp's place") { engine.isPlaying && ahead()?.let { it * aheadMs.sign > aheadMs.absoluteValue / 2 } == true }
-        waitUntil("its end, here or in the Camp") { engine.playbackState == Player.STATE_ENDED || camp.ranOutAt() }
-        assertEquals("set-up: the song's own end first: ${story()}", aheadMs > 0, engine.playbackState == Player.STATE_ENDED)
-        assertEquals("set-up: the Camp's end first: ${story()}", aheadMs < 0, camp.ranOutAt())
+        val bootMs = Camp::class.java.getDeclaredField("bootMs").apply { isAccessible = true }
+        val clock = bootMs.get(camp)
+        val letGo = {
+            bootMs.set(camp, clock)
+            PacedAudioTrack.held = false
+        }
+        putBack += letGo
+        val stands = SystemClock.elapsedRealtime()
+        if (ownFirst) bootMs.set(camp, { stands }) else PacedAudioTrack.held = true
+        waitUntil("set-up: the end that is let come") { if (ownFirst) engine.playbackState == Player.STATE_ENDED else camp.ranOutAt() }
+        assertEquals("set-up: one end alone: ${story()}", ownFirst to !ownFirst, (engine.playbackState == Player.STATE_ENDED) to camp.ranOutAt())
+        letGo()
         waitUntil("the Camp ran out") { camp.ranOutAt() }
         lateMs.set(part, real)
         goOn(2_000)
         assertNull("nobody paused: ${story()}", camp.view.value.away)
         assertFalse("silent: ${story()}", engine.isPlaying)
         val play = told.filterIsInstance<PlayEvent.Started>().last { it.song.path == tin.path }
-        assertEquals("its play is over: $told", aheadMs > 0, told.any { it is PlayEvent.Ended && it.playId == play.playId })
+        assertEquals("its play is over: $told", ownFirst, told.any { it is PlayEvent.Ended && it.playId == play.playId })
         told.clear()
         assertTrue(asked("the Camp takes the song") { camp.add(listOf(tin.ref)) })
         goOn(5_000)
@@ -295,18 +304,18 @@ class PlaybackServiceCampTest {
 
     @Test
     fun `a Camp's last song that ended here is one new play when its host adds it again`() {
-        assertEquals(listOf(tin.path), runsOut(aheadMs = 3_000).map { it.song.path })
+        assertEquals(listOf(tin.path), runsOut(ownFirst = true).map { it.song.path })
     }
 
     @Test
     fun `a Camp's last song cut before its end is the same play when its host adds it again`() {
-        assertEquals(emptyList<PlayEvent>(), runsOut(aheadMs = -3_000))
+        assertEquals(emptyList<PlayEvent>(), runsOut(ownFirst = false))
     }
 
     /** The person [takes] the song playing, the last of their own [songs], out: silent here and paused, till their Play. */
-    private fun takenOut(songs: Int, way: String, takes: () -> Unit) {
+    private fun takenOut(songs: Int, way: String, left: Boolean = false, takes: () -> Unit) {
         val what = "$way, of $songs"
-        listensOn("camp-$way-$songs", *listOf(ferry, tin).takeLast(songs).toTypedArray())
+        listensOn("camp-$way-$songs", *listOf(ferry, tin).takeLast(songs).toTypedArray(), left = left)
         takes()
         // In the same call: the follower has its turn only after it, and would put other music on.
         assertFalse("$what, stopped before the follower's turn: ${story()}", engine.playWhenReady)
@@ -327,6 +336,11 @@ class PlaybackServiceCampTest {
             takenOut(songs, "trashed") { core.trashed(setOf(tin.path)) }
             takenOut(songs, "by a controller") { (session.get(service.get()) as MediaSession).player.run { removeMediaItem(currentMediaItemIndex) } }
         }
+    }
+
+    @Test
+    fun `the person's only song left from a Camp before and taken out in another stops this phone till their Play`() {
+        takenOut(1, "removed", left = true) { core.book.value.current!!.let { queue -> PlayerGraph.connection(app).remove(queue.id, queue.current!!.uid) } }
     }
 
     @Test
@@ -367,10 +381,17 @@ class PacedAudioTrack : ShadowAudioTrack() {
     @Implementation
     override fun native_write_native_bytes(audioData: ByteBuffer, positionInBytes: Int, sizeInBytes: Int, audioFormat: Int, isBlocking: Boolean): Int {
         val now = SystemClock.elapsedRealtime()
+        if (held) tookAt = now
         // A pause gives no time back.
         val room = (now - tookAt).coerceAtMost(100).toInt() * 44_100 / 1_000 * 2
         if (room == 0) return 0
         tookAt = now
         return super.native_write_native_bytes(audioData, positionInBytes, minOf(sizeInBytes, room), audioFormat, isBlocking)
+    }
+
+    companion object {
+        /** No track takes a byte: the song playing stands where it is. */
+        @Volatile
+        var held = false
     }
 }
