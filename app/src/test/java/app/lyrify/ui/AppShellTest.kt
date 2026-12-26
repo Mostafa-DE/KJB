@@ -18,6 +18,7 @@ import android.os.Build
 import android.os.Looper
 import android.provider.Settings as PhoneSettings
 import android.view.ContextThemeWrapper
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
 import androidx.activity.BackEventCompat
@@ -1671,16 +1672,22 @@ class AppShellTest {
         compose.waitForIdle()
     }
 
-    /** A finger's drag down by [px] from [at] on [from], in [moves] 16 ms apart, what it drags laid out after each. */
-    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, at: TouchInjectionScope.() -> Offset = { center }) {
+    /**
+     * A finger's drag down by [px] from [at] on [from], in [moves] [step] ms apart, what it drags laid out after each; then
+     * [back] px up again, and the lift after [rest] ms.
+     */
+    private fun dragDown(from: SemanticsMatcher, px: Float, moves: Int = 31, back: Float = 0f, rest: Long = 0, step: Long = 16, at: TouchInjectionScope.() -> Offset = { center }) {
         compose.mainClock.autoAdvance = false
         try {
             compose.onNode(from).performTouchInput { down(at()) }
-            repeat(moves) {
-                compose.onNode(from).performTouchInput { moveBy(Offset(0f, px / moves)) }
+            (List(moves) { px / moves } + if (back > 0f) List(5) { -back / 5 } else emptyList()).forEach { way ->
+                compose.onNode(from).performTouchInput { moveBy(Offset(0f, way), step) }
                 compose.waitForIdle()
             }
-            compose.onNode(from).performTouchInput { up() }
+            compose.onNode(from).performTouchInput {
+                advanceEventTime(rest)
+                up()
+            }
         } finally {
             compose.mainClock.autoAdvance = true
         }
@@ -1782,6 +1789,109 @@ class AppShellTest {
         // Its card's top edge is 9 dp over its handle.
         val handle = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNode().boundsInRoot.top
         closesByADrag(closeSheet, songsMore) { Offset(centerX, (handle - 9.dp.toPx()) / 2) }
+    }
+
+    /** The open sheet itself pulled [down] px, then [back] up, by a finger that rests for [rest] ms before the lift; its content [scrolled] by so many px before. */
+    private class Pull(val down: Float, val back: Float = 0f, val rest: Long = 300, val scrolled: Float = 0f, val step: Long = 16)
+
+    /** Which of [pulls] close the open sheet; one that doesn't leaves it where it was. [more] opens it again. */
+    private fun closing(more: SemanticsMatcher, pulls: Map<String, Pull>): List<String> {
+        val slop = ViewConfiguration.get(compose.activity).scaledTouchSlop
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).fetchSemanticsNode().positionInRoot.y
+        return pulls.filter { (what, pull) ->
+            if (!said(closeSheet)) openTheSheet(more)
+            fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+            compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, pull.scrolled - at()) }
+            compose.waitForIdle()
+            assertEquals("$what: scrolled", pull.scrolled, at(), 1f)
+            val rest = top()
+            dragDown(closeSheet, pull.scrolled + pull.down + slop, back = pull.back, rest = pull.rest, step = pull.step) { Offset(centerX, height * 0.4f) }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.waitForIdle()
+            val open = said(closeSheet)
+            if (open) assertEquals("$what: back in its place", rest, top(), 1f)
+            !open
+        }.keys.toList()
+    }
+
+    /** [px] of this screen for [dp]. */
+    private fun px(dp: Float) = with(compose.density) { dp.dp.toPx() }
+
+    /** About a third of the sheet, well short of half. */
+    private val third get() = compose.onNode(closeSheet).fetchSemanticsNode().boundsInRoot.height * 0.3f
+
+    private fun closesByPullsThatRest(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "a third, still for 41 ms" to Pull(third, rest = 41),
+            "a third, still for 300 ms" to Pull(third),
+            "a third left of a slow finger that scrolled first" to Pull(third, scrolled = 144f, rest = 150, step = 150),
+            "57 dp" to Pull(px(57f)),
+            "a third, a tremble of 1.9 dp up" to Pull(third, back = px(1.9f)),
+        )
+        assertEquals(pulls.keys.toList(), closing(more, pulls))
+    }
+
+    private fun staysByPullsThatDoNotCount(more: SemanticsMatcher) {
+        val pulls = mapOf(
+            "55 dp" to Pull(px(55f)),
+            "a third, 20 px up, lifted at once" to Pull(third, back = 20f, rest = 0),
+            "a third, 20 px up, still" to Pull(third, back = 20f),
+            "a third, 2.1 dp up, still" to Pull(third, back = px(2.1f)),
+            "a third, all of it up again, still" to Pull(third, back = third),
+        )
+        assertEquals(emptyList<String>(), closing(more, pulls))
+    }
+
+    /** The content of the open sheet, scrolled down, flung to its top by a quick short finger: the sheet stays where it is. */
+    private fun staysByAFlingToItsTop() {
+        fun at() = compose.onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange].value()
+        fun top() = compose.onNode(hasTestTag(SHEET_HANDLE_TAG)).getUnclippedBoundsInRoot().top
+        val before = top()
+        compose.onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 144f) }
+        compose.waitForIdle()
+        assertEquals("scrolled", 144f, at(), 1f)
+        dragDown(sheetContent, ViewConfiguration.get(compose.activity).scaledTouchSlop + 60f, moves = 3)
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.waitForIdle()
+        assertEquals("flung to its top", 0f, at())
+        assertTrue(said(closeSheet))
+        assertEquals(before, top())
+    }
+
+    // Large text on a short screen, so both sheets have enough to scroll.
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesASongsSheetFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        closesByPullsThatRest(songsMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aPullThatRestsBeforeTheLiftClosesThePlayersMenuFrom56Dp() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        closesByPullsThatRest(playersMore)
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun aSongsSheetPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openASongsSheet()
+        staysByPullsThatDoNotCount(songsMore)
+        staysByAFlingToItsTop()
+    }
+
+    @Test
+    @Config(sdk = [34, 36], qualifiers = "w411dp-h800dp-420dpi")
+    fun thePlayersMenuPulledLessThan56DpOrMovedUpAgainGoesBack() {
+        RuntimeEnvironment.setFontScale(2f)
+        openThePlayersMenu()
+        staysByPullsThatDoNotCount(playersMore)
+        staysByAFlingToItsTop()
     }
 
     /** Once the message [text] is drawn: whether it is said, in the window that shows [what]. */

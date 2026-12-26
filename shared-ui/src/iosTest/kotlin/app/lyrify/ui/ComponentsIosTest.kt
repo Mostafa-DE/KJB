@@ -103,10 +103,21 @@ class ComponentsIosTest {
         Triple("a flick that starts gently", GENTLE_FLICK, true),
         Triple("a slow pull of 50 dp", List(50) { 1 }, false),
         Triple("160 dp down, flicked up at the end", List(20) { 8 } + List(4) { -12 }, false),
+        // The iPhone's tracker gives a small move back a speed of 0.
+        Triple("160 dp down, 10 dp up at the end", List(20) { 8 } + List(5) { -2 }, false),
     )
 
-    /** A sheet pulled by its [grip] closes at those of [pulls] that should close it, and at no other. */
-    private fun ComposeUiTest.closesByThePulls(grip: () -> SemanticsNodeInteraction, from: TouchInjectionScope.() -> Offset) {
+    // In dp, each still for 100 ms before the lift.
+    private val rests = listOf(
+        Triple("190 dp", List(24) { 8 }, true),
+        Triple("80 dp, over 56 past the slop", List(10) { 8 }, true),
+        Triple("50 dp", List(10) { 5 }, false),
+        Triple("160 dp down, a tremble of 1 dp up", List(20) { 8 } + -1, true),
+        Triple("160 dp down, 3 dp up", List(20) { 8 } + List(3) { -1 }, false),
+    )
+
+    /** A sheet pulled by its [grip] and [held] closes at those of [pulls] that should close it, and at no other. */
+    private fun ComposeUiTest.closesByThePulls(grip: () -> SemanticsNodeInteraction, pulls: List<Triple<String, List<Int>, Boolean>> = this@ComponentsIosTest.pulls, held: () -> Unit = {}, from: TouchInjectionScope.() -> Offset) {
         var open by mutableStateOf(true)
         setContent {
             CompositionLocalProvider(LocalToasts provides rememberToastState(null)) {
@@ -118,7 +129,7 @@ class ComponentsIosTest {
         val closed = pulls.associate { (pull, moves) ->
             open = true
             waitForIdle()
-            pullBy(grip(), from, moves.map { it * density.density })
+            pullBy(grip(), from, moves.map { it * density.density }, held = held)
             pull to !open
         }
         assertEquals(pulls.associate { (pull, _, closes) -> pull to closes }, closed)
@@ -217,6 +228,16 @@ class ComponentsIosTest {
     }
 
     @Test
+    fun `a sheet pulled by its content and held still goes by its 56 dp and the finger's last way`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithText("Notes") }, rests, { mainClock.advanceTimeBy(100) }) { topCenter + Offset(0f, 20.dp.toPx()) }
+    }
+
+    @Test
+    fun `a sheet pulled by its handle and held still goes by them too`() = runComposeUiTest {
+        closesByThePulls({ onNodeWithTag(SHEET_HANDLE_TAG) }, rests, { mainClock.advanceTimeBy(100) }) { center }
+    }
+
+    @Test
     fun `a sheet at work pulled by its strip follows the finger and goes back up unanswered`() = runComposeUiTest {
         var away = 0
         var busy by mutableStateOf(true)
@@ -239,16 +260,12 @@ class ComponentsIosTest {
         }
         assertEquals(closing.associate { (pull) -> pull to listOf(true, true, true) }, seen, "followed the finger, back up, unanswered")
 
-        // The work ends under a finger that then holds still: short of half and with no speed, it goes back up as any sheet
-        // does, and the next pull puts it away.
-        val pull = closing.first().second.map { it * density.density }
-        pullBy(notes, strip, pull) {
+        // The work ends under a finger that then holds still: that pull puts it away, as any sheet.
+        pullBy(notes, strip, closing.first().second.map { it * density.density }) {
             busy = false
             waitForIdle()
             mainClock.advanceTimeBy(100)
         }
-        assertEquals(true to 0, (top() - rest < 1.dp) to away)
-        pullBy(notes, strip, pull)
         assertEquals(1, away)
     }
 
@@ -322,15 +339,15 @@ internal val sheetContent = hasScrollAction() and hasAnyDescendant(hasText("Add 
 internal fun sheetHead(title: String) = hasText(title) and hasAnyAncestor(sheetContent)
 internal val sheetTile = hasText("Add to…") and hasAnyAncestor(sheetContent)
 
-/** A finger's drag down by [px] from the middle of [from], in 500 ms. */
+/** A finger's drag down by [px] from the middle of [from], in 500 ms, still for [rest] ms before the lift. */
 @OptIn(ExperimentalTestApi::class)
-private fun ComposeUiTest.dragDown(from: SemanticsMatcher, px: Float) = pullBy(onNode(from), { center }, List(31) { px / 31 })
+private fun ComposeUiTest.dragDown(from: SemanticsMatcher, px: Float, rest: Long = 0) = pullBy(onNode(from), { center }, List(31) { px / 31 }) { mainClock.advanceTimeBy(rest) }
 
-/** The open sheet closes by a drag down over half the screen, begun at [from]. */
+/** The open sheet closes by a drag down over [part] of the screen, begun at [from], the finger still for [rest] ms before the lift. */
 @OptIn(ExperimentalTestApi::class)
-internal fun ComposeUiTest.closesByADrag(from: SemanticsMatcher) {
+internal fun ComposeUiTest.closesByADrag(from: SemanticsMatcher, part: Float = 0.5f, rest: Long = 0) {
     val scrim = hasContentDescription("Close sheet")
-    dragDown(from, onNode(scrim).fetchSemanticsNode().boundsInRoot.height / 2)
+    dragDown(from, onNode(scrim).fetchSemanticsNode().boundsInRoot.height * part, rest)
     waitUntil("the sheet stays", 10_000) { onAllNodes(scrim).fetchSemanticsNodes().isEmpty() }
 }
 

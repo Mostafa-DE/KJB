@@ -16,6 +16,7 @@ import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -24,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -41,6 +43,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
@@ -442,6 +445,29 @@ class SheetDismissTest {
             assertEquals("$row: asks answered and in sight, put away", 1 to false, away to compose.sheetShows(words))
             compose.sheetTimeToComeBack()
         }
+    }
+
+    @Test
+    fun aSheetAtWorkPulledDownByAFingerThatRestsGoesBackUpUnanswered() {
+        var away = 0
+        val words = "Wren asks to join"
+        show { LyrifySheet(onDismiss = { away++ }, dismissible = false) { Text(words, Modifier.height(400.dp)) } }
+        compose.settle()
+        val sheet = compose.onNodeWithText(words)
+        val rest = place().top
+        sheet.performTouchInput { down(center) }
+        repeat(20) {
+            sheet.performTouchInput { moveBy(Offset(0f, 8.dp.toPx())) }
+            compose.waitForIdle()
+        }
+        val pulled = place().top - rest
+        assertTrue("pulled $pulled px only", pulled > with(compose.density) { 100.dp.toPx() })
+        sheet.performTouchInput {
+            advanceEventTime(300)
+            up()
+        }
+        compose.settle()
+        assertEquals(Triple(0, true, rest), Triple(away, compose.sheetShows(words), place().top))
     }
 
     @Test

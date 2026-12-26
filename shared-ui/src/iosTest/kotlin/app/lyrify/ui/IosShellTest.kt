@@ -603,10 +603,10 @@ class IosShellTest {
     }
 
     /** A song's sheet closes by a drag down begun at [from], and no page moves. */
-    private fun ComposeUiTest.aDragClosesASongsSheet(from: SemanticsMatcher) {
+    private fun ComposeUiTest.aDragClosesASongsSheet(from: SemanticsMatcher, part: Float = 0.5f, rest: Long = 0) {
         openASongsSheet()
         val before = checkNotNull(newestNavigator).state
-        closesByADrag(from)
+        closesByADrag(from, part, rest)
         assertEquals(before, checkNotNull(newestNavigator).state)
         onNode(songsMore).assertExists()
     }
@@ -616,6 +616,12 @@ class IosShellTest {
 
     @Test
     fun aDragDownFromItsHeadClosesASongsSheet() = onASmallPhone { aDragClosesASongsSheet(sheetHead("Made-up Tide")) }
+
+    @Test
+    fun aPullOfItsHandleThatRestsBeforeTheLiftClosesASongsSheet() = onASmallPhone { aDragClosesASongsSheet(hasTestTag(SHEET_HANDLE_TAG), part = 0.3f, rest = 300) }
+
+    @Test
+    fun aPullOfItsHeadThatRestsBeforeTheLiftClosesASongsSheet() = onASmallPhone { aDragClosesASongsSheet(sheetHead("Made-up Tide"), part = 0.3f, rest = 300) }
 
     @Test
     fun aDragDownFromATileClosesASongsSheetAtItsTop() = onASmallPhone { aDragClosesASongsSheet(sheetTile) }
