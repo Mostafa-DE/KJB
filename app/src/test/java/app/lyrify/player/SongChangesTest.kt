@@ -774,7 +774,8 @@ class SongChangesTest {
         (702L..711L).forEach { retag(it, "Tide Bell $it") }
         val left = end - SystemClock.elapsedRealtime()
         assertTrue("the queue came too late: the last song was tagged ${-left} ms after the half minute", left >= 0)
-        pass(left)
+        // In small steps, so that the player's own thread keeps up: Media3 gives up a song that stands still for 10 s.
+        while (SystemClock.elapsedRealtime() < end) pass(100)
 
         assertEquals("playing", play, player.isPlaying)
         assertEquals("the song", "Paper Lantern 701", marked())
