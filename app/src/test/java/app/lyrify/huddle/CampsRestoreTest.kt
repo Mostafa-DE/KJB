@@ -35,6 +35,7 @@ import java.lang.reflect.Proxy
 import java.security.SecureRandom
 import java.time.Instant
 import kotlin.random.Random
+import kotlin.time.Duration.Companion.seconds
 
 /** Past Camps in Huddle's part of a backup, brought back by [Huddle.restore] into plays.db on Android's SQLite. Made-up names only. */
 @RunWith(RobolectricTestRunner::class)
@@ -272,7 +273,6 @@ class CampsRestoreTest {
             "friend's id" to base.copy(friends = mapOf(long to 1)),
             "sent emoji" to base.copy(sent = mapOf(long to 1)),
             "received emoji" to base.copy(received = mapOf(long to 1)),
-            "loved hash" to base.copy(loved = mapOf(long to 1)),
             "song's hash" to base.copy(songs = listOf(song.copy(hash = long))),
             "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = long)))),
             "song's artist" to base.copy(songs = listOf(song.copy(song = lantern.copy(artist = long)))),
@@ -285,7 +285,7 @@ class CampsRestoreTest {
             "goodbye" to base.copy(goodbyes = listOf(RecapGoodbye("f-auk", long))),
             "new host" to base.copy(newHost = long),
             "closing line" to base.copy(closing = long),
-            "bytes" to base.copy(songs = List(CampRecap.LIST_MAX) { song.copy(song = CardSong("é".repeat(200), "é".repeat(200), "é".repeat(200), 1)) }),
+            "bytes with no song" to base.copy(sent = (1..CampRecap.LIST_MAX).associate { "$it ".padEnd(Messages.TEXT_MAX, '\u0001') to 1 }),
         )
         for ((what, camp) in past) {
             val phone = Phone()
@@ -294,8 +294,52 @@ class CampsRestoreTest {
         }
     }
 
-    @Test
-    fun `a Camp comes back however the clock was set during it`() = runTest {
+    /** [camp] with its first [songs] songs, and of the loved ones those among them. */
+    private fun cut(camp: CampRecap, songs: Int): CampRecap =
+        camp.songs.take(songs).let { kept -> camp.copy(songs = kept, loved = camp.loved.filterKeys { hash -> kept.any { it.hash == hash } }) }
+
+    /** [camp] with [letters] more bytes in its goodbyes, up to 2,000. */
+    private fun padded(camp: CampRecap, letters: Int): CampRecap =
+        camp.copy(goodbyes = List(10) { RecapGoodbye("f-auk", "x".repeat((letters - it * Messages.TEXT_MAX).coerceIn(0, Messages.TEXT_MAX))) })
+
+    @Test(timeout = 120_000)
+    fun `Camps of 1,000 songs with long names in letters of two bytes come back with as many of their first songs as fit, and the most loved of those`() = runBlocking {
+        val long = "ش".repeat(Messages.TEXT_MAX)
+        val songs = List(CampRecap.LIST_MAX) { RecapSong("h-$it", CardSong(long, long, long, 200_000), T0 + it * 200_000L, 200_000) }
+        val camps = List(40) { recap(it).copy(songs = songs, loved = mapOf("h-999" to 9, "h-0" to 2, "h-1" to 5)) }
+        val phone = Phone()
+        assertEquals(1, phone.restore(part(camps.map(::camp))))
+        val back = phone.camps()
+        assertEquals(HuddleBackup.CAMPS_BYTES / CampRecap.BYTES_MAX, back.size)
+        val fit = back.last().songs.size
+        assertTrue("$fit", fit in 1 until CampRecap.LIST_MAX)
+        assertTrue(bytes(cut(camps.last(), fit)) <= CampRecap.BYTES_MAX && bytes(cut(camps.last(), fit + 1)) > CampRecap.BYTES_MAX)
+        assertEquals(mapOf("h-0" to 2, "h-1" to 5), back.last().loved)
+        assertEquals(camps.takeLast(back.size).map { cut(it, fit) }, back)
+    }
+
+    @Test(timeout = 120_000)
+    fun `a Camp's songs fill what it may hold to the byte, and it's left out only when it doesn't fit without them`() = runBlocking {
+        suspend fun back(camp: CampRecap) = Phone().let { phone -> phone.restore(part(listOf(camp(camp)))).let { phone.camps() } }
+        val name = "é語\"\n🤘 ".padEnd(Messages.TEXT_MAX, 'ش')
+        // Every third song is one played before, some of them loved.
+        val songs = List(CampRecap.LIST_MAX) { RecapSong("h \"é\" ${it - it % 3}", CardSong(name, name, name.takeIf { _ -> it % 2 == 0 }, 200_000), T0 + it, 200_000) }
+        val many = padded(recap(3).copy(songs = songs, loved = songs.filterIndexed { i, _ -> i % 5 == 0 }.associate { it.hash to 12 }), 0)
+        val fit = (1..songs.size).first { bytes(cut(many, it)) > CampRecap.BYTES_MAX } - 1
+        val room = CampRecap.BYTES_MAX - bytes(cut(many, fit))
+        assertEquals(CampRecap.BYTES_MAX, bytes(cut(padded(many, room), fit)))
+        assertEquals(listOf(cut(padded(many, room), fit)), back(padded(many, room)))
+        assertEquals(listOf(cut(padded(many, room + 1), fit - 1)), back(padded(many, room + 1)))
+
+        fun reactions(n: Int) = padded(many.copy(sent = (100 until 100 + n).associate { "$it ".padEnd(Messages.TEXT_MAX, '\u0001') to 1 }), 0)
+        val most = reactions((1..900).last { bytes(cut(reactions(it), 0)) <= CampRecap.BYTES_MAX })
+        val left = CampRecap.BYTES_MAX - bytes(cut(most, 0))
+        assertEquals(listOf(cut(padded(most, left), 0)), back(padded(most, left)))
+        assertEquals(emptyList<CampRecap>(), back(padded(most, left + 1)))
+    }
+
+    @Test(timeout = 120_000)
+    fun `a Camp comes back however the clock was set during it`() = runTest(timeout = 120.seconds) {
         for ((what, set) in mapOf("not at all" to 0L, "back a day" to -24 * HOUR, "on two years" to 2 * CampRecap.MS_MAX)) {
             val own = Phone()
             var ahead = 0L
@@ -331,6 +375,8 @@ class CampsRestoreTest {
         val ms = CampRecap.MS_MAX
         val last = CampRecap.TIME_MAX
         fun songs(n: Int) = (1..n).map { song.copy(at = song.at + it) }
+        fun other(n: Int) = songs(n).mapIndexed { i, it -> it.copy(hash = "h-${i + 1}") }
+        val two = listOf(song, song.copy(hash = "h-bell"))
         fun dedications(n: Int) = (1..n).map { dedication.copy(note = "$it") }
         fun goodbyes(n: Int) = (1..n).map { RecapGoodbye("f-$it", "rock") }
         val past = mapOf(
@@ -354,8 +400,9 @@ class CampsRestoreTest {
             "received" to (base.copy(received = mapOf("🔥" to 7, "🤘" to Int.MAX_VALUE, "🥁" to 5)) to base.copy(received = mapOf("🔥" to 7, "🤘" to count - 7, "🥁" to 0))),
             "received emojis" to (base.copy(received = many.associate { "$it" to 1 }) to base.copy(received = (1..list).associate { "$it" to 1 })),
             "loved below 0" to (base.copy(loved = mapOf("h-lantern" to -1)) to base.copy(loved = mapOf("h-lantern" to 0))),
-            "loved" to (base.copy(loved = mapOf("h-lantern" to count + 1, "h-bell" to 5)) to base.copy(loved = mapOf("h-lantern" to count, "h-bell" to 5))),
-            "loved songs" to (base.copy(loved = many.associate { "$it" to 1 }) to base.copy(loved = (1..list).associate { "$it" to 1 })),
+            "loved" to (base.copy(loved = mapOf("h-lantern" to count + 1, "h-bell" to 5), songs = two) to base.copy(loved = mapOf("h-lantern" to count, "h-bell" to 5), songs = two)),
+            "loved songs it doesn't have" to (base.copy(loved = many.associate { "$it".padStart(Messages.TEXT_MAX + 1) to 9 } + base.loved) to base),
+            "loved songs past those kept" to (base.copy(loved = mapOf("h-${list + 1}" to 9, "h-1" to 2), songs = other(list + 1)) to base.copy(loved = mapOf("h-1" to 2), songs = other(list))),
             "song's length below 0" to (base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = -1)))) to base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = 0))))),
             "song's length" to (base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = ms + 1)))) to base.copy(songs = listOf(song.copy(song = lantern.copy(durationMs = ms))))),
             "song's time below 0" to (base.copy(songs = listOf(song.copy(at = -1))) to base.copy(songs = listOf(song.copy(at = 0)))),
@@ -386,7 +433,7 @@ class CampsRestoreTest {
         val dedication = base.dedications.single()
         val texts = mapOf(
             "id" to base.copy(campId = HALF), "host" to base.copy(host = HALF), "friend's id" to base.copy(friends = mapOf(HALF to 1)),
-            "sent emoji" to base.copy(sent = mapOf(HALF to 1)), "received emoji" to base.copy(received = mapOf(HALF to 1)), "loved hash" to base.copy(loved = mapOf(HALF to 1)),
+            "sent emoji" to base.copy(sent = mapOf(HALF to 1)), "received emoji" to base.copy(received = mapOf(HALF to 1)),
             "song's hash" to base.copy(songs = listOf(song.copy(hash = HALF))), "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = HALF)))),
             "song's artist" to base.copy(songs = listOf(song.copy(song = lantern.copy(artist = HALF)))), "song's album" to base.copy(songs = listOf(song.copy(song = lantern.copy(album = HALF)))),
             "dedication from" to base.copy(dedications = listOf(dedication.copy(from = HALF))), "dedication to" to base.copy(dedications = listOf(dedication.copy(to = HALF))),
@@ -404,6 +451,9 @@ class CampsRestoreTest {
             assertEquals(what, 1, phone.restore(part(listOf(camp(camp).replace(HALF, "a\\ud83e\\udd18")))))
             assertEquals(what, listOf(json.decodeFromString(CampRecap.serializer(), json.encodeToString(CampRecap.serializer(), camp).replace(HALF, "a🤘"))), phone.camps())
         }
+        val phone = Phone()
+        assertEquals(1, phone.restore(part(listOf(camp(base.copy(loved = base.loved + (HALF to 9))).replace(HALF, "\\ud83e")))))
+        assertEquals("loved, no song of the Camp", listOf(base), phone.camps())
     }
 
     @Test

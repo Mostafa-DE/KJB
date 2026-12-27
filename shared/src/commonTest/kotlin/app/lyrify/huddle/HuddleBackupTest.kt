@@ -14,6 +14,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.measureTimedValue
 
 /**
  * The backup's Huddle section as KJB writes it before its gzip moves to Okio (T-A6-4): sections today's writer made,
@@ -95,8 +97,8 @@ class HuddleBackupTest {
     /** [NewestCamps] given [camps], each with its size, and the most it held at any time. */
     private fun newestOf(camps: List<Pair<CampRecap, Int>>): Pair<NewestCamps, Int> {
         val newest = NewestCamps()
-        val most = camps.maxOf { (camp, bytes) -> newest.add(camp, bytes).let { newest.held.size } }
-        newest.cut()
+        val (most, took) = measureTimedValue { camps.maxOf { (camp, bytes) -> newest.add(camp, bytes).let { newest.held.size } }.also { newest.cut() } }
+        assertTrue(took < 60.seconds, "$took")
         return newest to most
     }
 
@@ -141,6 +143,21 @@ class HuddleBackupTest {
             assertEquals(first, any.held)
             assertEquals(mixed.size - first.size, any.leftOut)
         }
+    }
+
+    @Test
+    fun `a Camp left out is counted once however often it comes again and one that comes back never`() {
+        val all = (1..12_000).map { camp(it) to 80 }
+        val (newest, _) = newestOf(all + List(50) { all.last() } + List(50) { camp(1).copy(startedAt = 5) to 80 })
+        assertEquals(all.take(HuddleBackup.CAMPS_MAX), newest.held)
+        assertEquals(7_000, newest.leftOut)
+    }
+
+    @Test
+    fun `the ids of only 10000 Camps left out are held and past them one that comes again is counted again`() {
+        val all = (1..20_000).map { camp(it) to 80 }
+        assertEquals(15_000, newestOf(all).first.leftOut)
+        assertEquals(20_000, newestOf(all + all).first.leftOut)
     }
 
     @Test

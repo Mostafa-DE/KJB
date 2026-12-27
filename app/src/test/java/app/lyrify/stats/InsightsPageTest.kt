@@ -1011,7 +1011,7 @@ class InsightsPageTest {
     fun `Camps at every limit of a backup add up, as many as one brings, with the songs they have room for`() {
         val nobodys = CardSong("Nobody Has This", null, null, CampRecap.MS_MAX)
         val full = fullCamp("c-full").copy(host = null, closing = null, friends = mapOf(wren.id to CampRecap.MS_MAX), sent = mapOf("\uD83D\uDD25" to CampRecap.COUNT_MAX), songs = List(20) { RecapSong("h", nobodys, CampRecap.TIME_MAX, CampRecap.MS_MAX) }, dedications = emptyList(), goodbyes = emptyList(), loved = emptyMap())
-        assertTrue(HuddleBackup.CAMPS_MAX * Json { encodeDefaults = true }.encodeToString(CampRecap.serializer(), full).length <= HuddleBackup.CAMPS_BYTES)
+        assertTrue(HuddleBackup.CAMPS_MAX * Json { encodeDefaults = true }.encodeToString(CampRecap.serializer(), full).encodeToByteArray().size <= HuddleBackup.CAMPS_BYTES)
         val sources = PageSources(friends = listOf(wren), camps = CampHistory(recaps = (1..HuddleBackup.CAMPS_MAX).map { full.copy(campId = "c-$it") }))
 
         val card = shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = sources).cards.camp)

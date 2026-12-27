@@ -5,6 +5,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollAction
@@ -15,6 +17,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import app.lyrify.huddle.CampRecap
 import app.lyrify.data.LedgerState
 import app.lyrify.huddle.CampLog
@@ -22,6 +26,7 @@ import app.lyrify.huddle.CampVisit
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.KeptCampSong
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
@@ -51,6 +56,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /**
  * The Camp recap screen (KJB 4.5, the owner's approved mockup): its title by who hosted, a section only when the Camp
@@ -175,6 +181,36 @@ class CampRecapTest {
         compose.onAllNodesWithText("Wren to You").assertCountEquals(CampRecap.LIST_MAX)
         compose.onNodeWithText("100,000 grand entrances", substring = true).assertExists()
         compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
+    }
+
+    @Test
+    fun aCampOfDedicationsWithNothingButLineBreaksOpensItsRecap() {
+        val title = CardSong("\n".repeat(Messages.TEXT_MAX), null, null, 1)
+        val recap = quiet.copy(
+            songs = listOf(RecapSong("h", title, T0, 1)),
+            dedications = List(CampRecap.LIST_MAX) { RecapDedication(HuddlePhotos.OWN, HuddlePhotos.OWN, "h", "\n".repeat(Messages.CAMP_NOTE_MAX)) },
+        )
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(3.5f, fontScale = 1.3f)) {
+                LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = {}) }
+            }
+        }
+        compose.onAllNodesWithText("You to You").assertCountEquals(CampRecap.LIST_MAX)
+        compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 2f)
+    fun noNoteKjbWritesIsCutInARecapOnASmallPhoneWithTheLargestText() {
+        // As wide as letters get, in words of every length: each length wastes another part of a line.
+        val notes = listOf("W", "語", "🤘").flatMap { letter -> (1..20).map { n -> (letter.repeat(n) + " ").repeat(60).take(Messages.CAMP_NOTE_MAX / letter.length * letter.length).trim() } }.distinct()
+        val recap = quiet.copy(dedications = notes.map { RecapDedication(wren.id, HuddlePhotos.OWN, "h-lantern", it) })
+        compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
+        val cut = notes.filter { note ->
+            mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(note, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single().hasVisualOverflow
+        }
+        assertEquals(emptyList<String>(), cut)
     }
 
     @Test
@@ -374,7 +410,9 @@ class CampRecapTest {
 
     private companion object {
         const val T0 = 1_764_000_000_000L
-        val LAST_DAY = Instant.ofEpochMilli(CampRecap.TIME_MAX).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate()
+
+        /** The last day a Camp from a backup can say: [CampRecap.TIME_MAX], written out. */
+        val LAST_DAY = Instant.ofEpochMilli(253_402_214_399_999).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate()
         const val HOUR = 3_600_000L
         const val LOCK = "Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone."
     }
