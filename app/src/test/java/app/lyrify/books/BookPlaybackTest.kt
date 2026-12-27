@@ -1304,6 +1304,8 @@ class BookPlaybackTest {
     fun `a finished book a restart brought back near its start plays on as its place is read`() = runTest {
         val run = Late(this, keptAt(1, 300_000).finished(book, now = 2), queues = bookQueue().place(0, 2_000))
         run.driver.playingChanged(false)
+        // So the read comes before the first save of its place.
+        advanceTimeBy(8_000)
         run.page.play()
         run.hear(5)
         run.readAt()
