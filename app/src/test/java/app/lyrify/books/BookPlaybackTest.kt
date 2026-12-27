@@ -378,7 +378,7 @@ class BookPlaybackTest {
      * [BookDriver] on the real queues ([PlayerCore], [QueueBridge]) and a made-up player, wired as BookPart and
      * PlaybackService wire them. `books.json` holds [kept], and cannot be read while it [fails].
      */
-    private inner class Late(private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook(), var known: Library? = library, var fails: Boolean = true) : ExtrasPort {
+    private inner class Late(private val test: TestScope, var kept: BookState, firstReadMs: Long = 0, queues: QueueBook = QueueBook(), var known: Library? = library, var fails: Boolean = true, before: (BookStore) -> Unit = {}) : ExtrasPort {
         val saves = mutableListOf<BookState>()
         private var storedQueues = queues
         private var storedPlace: PlaybackPlace? = null
@@ -444,6 +444,8 @@ class BookPlaybackTest {
             val bridge = QueueBridge(this)
             core.follow { loaded.getOrNull(index)?.let { PlayerAt(it, positionMs) } }
             test.backgroundScope.launch { core.book.collect { queues -> bridge.sync(queues, { (known ?: library).resolver.find(it) }) } }
+            test.runCurrent()
+            before(store)
             test.backgroundScope.launch { driver.run() }
             test.runCurrent()
         }
@@ -509,8 +511,11 @@ class BookPlaybackTest {
 
         val finished: Boolean get() = store.state.value.entryOf(book)?.finished == true
 
+        /** The player takes a queue just chosen only after Play, as it may. */
+        var takesLate = false
+
         private fun sound() {
-            test.runCurrent()
+            if (!takesLate) test.runCurrent()
             if (!sounds) driver.playingChanged(true)
             sounds = true
         }
@@ -1361,6 +1366,7 @@ class BookPlaybackTest {
                 run.hear(5)
                 if (finished) run.store.markFinished(book) else run.store.startOver(book)
                 runCurrent()
+                run.takesLate = true
                 if (card) run.goOn() else run.page.resume(queue)
                 runCurrent()
                 run.hear(5)
@@ -1385,8 +1391,11 @@ class BookPlaybackTest {
                 run.hear(5)
                 if (mark == true) run.store.markFinished(book) else if (mark == false) run.store.startOver(book)
                 runCurrent()
+                val jumps = run.core.book.value.jumps
                 run.queueEnds(startFirst)
                 val what = "start first: $startFirst, finished: $mark"
+                // Told started before the end, the first part follows the mark, and the end goes to the kept place again.
+                assertEquals("$what: jumps", if (startFirst && mark != null) 2 else 1, run.core.book.value.jumps - jumps)
                 val place = if (mark == null) BookPlace(1, 308_000) else BookPlace()
                 assertEquals(what, place, run.at)
                 assertFalse(what, run.playing)
@@ -1403,6 +1412,41 @@ class BookPlaybackTest {
                 assertFalse(what, run.finished)
             }
         }
+    }
+
+    @Test
+    fun `the book's own last part finishes it also after a song, picked by hand or played on for a moment`() = runTest {
+        val run = Late(this, keptAt(1, 300_000), fails = false)
+        run.goOn()
+        run.hear(8)
+        run.addSong()
+        run.byItself(2)
+        run.hear(5)
+        run.chapter(2)
+        run.hear(5)
+        run.queueEnds(startFirst = false)
+        assertTrue(run.finished)
+
+        val brief = Late(this, keptAt(2, 599_500), fails = false)
+        brief.goOn()
+        brief.playLastSong()
+        brief.hear(5)
+        brief.queueEnds(startFirst = false)
+        assertFalse(brief.finished)
+        brief.goOn()
+        brief.queueEnds(startFirst = false)
+        assertTrue(brief.finished)
+    }
+
+    @Test
+    fun `a book marked before the player started plays on into its next part`() = runTest {
+        val run = Late(this, keptAt(1, 300_000), queues = bookQueue(1).place(1, 590_000), fails = false, before = { it.markFinished(book) })
+        run.page.play()
+        run.hear(9)
+        run.byItself(2)
+        run.hear(5)
+        assertEquals(BookPlace(2, 5_000), run.at)
+        assertTrue(run.playing)
     }
 
     @Test

@@ -358,7 +358,7 @@ class BookDriver(
         val leftMs = lastMs
         val now = playing()
         val mark = now?.let { store.takeMark(it.book) }
-        songLast = now == null || songLast && !natural
+        if (now == null) songLast = true
         returning = returning && left == null && now != null
         current = now
         lastMs = port.positionMs
@@ -376,7 +376,10 @@ class BookDriver(
     }
 
     fun playingChanged(playing: Boolean) {
-        if (playing) returning = false
+        if (playing) {
+            returning = false
+            if (playing() != null) songLast = false
+        }
         look()
         sounding.value = playing
         if (!playing) keep()
@@ -384,14 +387,11 @@ class BookDriver(
 
     /** The player went to [toMs] inside the part playing (a chapter, 30 s, a mark followed): kept at once, so nothing after it loses it. */
     fun seeked(toMs: Long) {
-        if (playing() == null) return
-        songLast = false
-        returning = false
-        port.loaded.getOrNull(port.index)?.let { savePlace(it, port.positionMs) }
         val now = seen() ?: return
         current = now
         if (abs(toMs - lastMs) > OWN_SEEK_MS) store.chose(now.book)
         lastMs = toMs
+        port.loaded.getOrNull(port.index)?.let { savePlace(it, port.positionMs) }
         keep(now.book, BookPlace(now.partIndex, toMs))
     }
 
