@@ -1998,10 +1998,10 @@ class Camp(
     private var gone = emptyList<CampGone>()
 
     /**
-     * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, with its tap as it was folded, which its states carry
-     * for [REACT_RIDE_MS], one held for its song's file once that song starts; and another phone's move waiting to show
-     * ([heardMove]) with its timer. On purpose, the host's own queue's player, a Remove of the song playing and a car's or
-     * voice's Play now name no one.
+     * Who moved (a Next, a Previous, a seek or a pick): the host's last move named by its mover, with its tap as it was
+     * folded, which its states carry for [REACT_RIDE_MS], one held for its song's file once that song starts; and another
+     * phone's move waiting to show ([heardMove]) with its timer. On purpose, the host's own queue's player, a Remove of the
+     * song playing and a car's or voice's Play now name no one.
      */
     private var lastMove: Pair<CampMove, Timeline.Record>? = null
     private var showing: Pair<CampMove, Job>? = null
