@@ -284,20 +284,22 @@ typed_sheet() {
   if [[ "$up" = *=true* ]]; then up=twice; else up=button; fi
   back_on "a song's sheet opened over the keyboard" "~Play next" $up
 }
-# back_looks <old|new> <with swipes, or nothing>: for the reader here, judged by looks.sh. The last looks are left out after 15 minutes.
+# back_looks <old|new> <swipes|buttons|nothing>: Back on What's new, as named, and on the sheets, by the button and with swipes by
+# both; for the reader here, judged by looks.sh. The last looks are left out after 15 minutes.
 back_looks() {
-  local look from=$SECONDS
+  local look more=() from=$SECONDS
+  [ "$2" != swipes ] || more=("song_sheet swipe" "player_sheet swipe")
   phone uninstall $app
   fresh "$T/$1.apk" "$T/filled"
   start
   if await "Skip What's new" || await "Skip What's new"; then
-    if [ -n "$2" ]; then back_on "What's new" "Skip What's new" swipe; fi
+    if [ -n "$2" ]; then back_on "What's new" "Skip What's new" "${2%s}"; fi
     if at=$(see "Skip What's new"); then phone shell input tap $at; sleep 3; fi
   else
     back_red "What's new: not reached, it did not come in 2 minutes"
   fi
   song_sheet button; player_sheet button
-  for look in typed_sheet ${2:+"song_sheet swipe" "player_sheet swipe"}; do
+  for look in typed_sheet "${more[@]}"; do
     if [ $((SECONDS - from)) -lt 900 ]; then $look; else back_red "left out for the time: $look"; fi
   done
   echo "these looks took $((SECONDS - from)) s"
@@ -439,7 +441,7 @@ step "not judged: Back on the sheets"
 swipes=; bar=
 phone shell settings put secure show_ime_with_hard_keyboard 1 || true
 if [ "$(one getprop ro.build.version.sdk)" -ge 33 ]; then
-  swipes=1
+  swipes=swipes
   bar=$(one cmd overlay list | sed -nE 's/^\[x\] (com\.android\.internal\.systemui\.navbar\.[a-z_]+)$/\1/p' | head -1) || true
   phone shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural || true
   sleep 5

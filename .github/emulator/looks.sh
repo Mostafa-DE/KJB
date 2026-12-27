@@ -4,7 +4,8 @@
 # they gone once the phone is unlocked, by Android's own word and by a fingerprint? And whether Back closes a sheet. 4.6.0 is
 # printed beside. Judged in the new KJB: every quick swipe closes its menu, Back closes every sheet, the page is gone after each
 # unlock; what was not reached is red too, not green. Red as well if KJB stopped responding, or Android's System UI did: with the
-# new KJB open or none, or four times in a step. Run by offline.sh from the new tree after update/build.sh.
+# new KJB open or none, or four times in a step. On Android 16 the unlocks alone: run 52026715886 saw its menus and its Back.
+# Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
@@ -162,23 +163,45 @@ looks() {
 }
 # print_count <count|accept>: Android's own number for this phone's one user: its fingerprints, or how often it took one.
 print_count() { one dumpsys fingerprint > "$T/prints.txt"; sed -nE "s/.*\"prints\":\[\{\"id\":0,[^}]*\"$1\":([0-9]+).*/\1/p" "$T/prints.txt" | sed -n 1p; }
-# enrol: a PIN, and one fingerprint through Android's own pages, each known by its name; 1 when Android doesn't count that one.
-# The finger is the emulator's own (developer.android.com, emulator console).
+# enrol: a PIN, and one fingerprint through Android's own pages; 1 when Android doesn't count that one. The finger on the sensor is
+# the emulator's own (developer.android.com, emulator console). Android 16 has the introduction and the sensor's pages in one
+# activity, so there the buttons tell: "I agree", which is "More" till the page is scrolled to its end, and "Next" on Android 11.
+# With none of them it is the sensor's turn. A touch that leaves the page as it was is never given again, the next way is taken:
+# 1 a tap, 2 a finger, 3 the page scrolled by hand.
 enrol() {
-  local turn page
+  local turn name button way=1
+  : > "$T/enrol-was.txt"
   phone shell locksettings set-disabled false
   phone shell locksettings set-pin $pin
   phone shell am start -a android.settings.FINGERPRINT_ENROLL
   for turn in $(seq 20); do
     sleep 3
     if [ "$(print_count count)" = 1 ]; then echo "enrolled in $((turn - 1)) turns"; phone shell input keyevent KEYCODE_HOME; return 0; fi
-    page=$(one dumpsys window | sed -nE 's/^ *mCurrentFocus=.* ([^ ]+)\}$/\1/p' | tail -1)
-    echo "enrolling, turn $turn: $page"
-    case "$page" in
-      *ConfirmLock*) phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER ;;
-      *EnrollIntroduction*) if at=$(see "I agree") || at=$(see More); then phone shell input tap $at; else words; fi ;;
-      *FindSensor* | *EnrollEnrolling*) phone emu finger touch 1; sleep 1; phone emu finger remove ;;
-      *) words ;;
+    name=$(one dumpsys window | sed -nE 's/^ *mCurrentFocus=.* ([^ ]+)\}$/\1/p' | tail -1)
+    echo "enrolling, turn $turn: $name"
+    at=
+    case "$name" in
+      *ConfirmLock*) phone shell input text $pin; phone shell input keyevent KEYCODE_ENTER; continue ;;
+      *EnrollIntroduction* | *FingerprintEnrollmentActivity*)
+        # The sensor's pages move all the time, so that they may not be readable.
+        if page; then
+          for button in "I agree" Next More; do if at=$(on "$button"); then break; fi; done
+          [ -n "$at" ] || python3 "$here/page.py" "$T/page.xml"
+        fi ;;
+      *FindSensor* | *EnrollEnrolling*) ;;
+      # Also where System UI's window lies over it, which `see` counts.
+      *) button=$(see Wait) || true; words; continue ;;
+    esac
+    if [ -z "$at" ]; then phone emu finger touch 1; sleep 1; phone emu finger remove; continue; fi
+    grep -oE '(text|bounds)="[^"]*"' "$T/page.xml" > "$T/enrol-now.txt"
+    if cmp -s "$T/enrol-now.txt" "$T/enrol-was.txt"; then way=$((way + 1)); else way=1; fi
+    mv "$T/enrol-now.txt" "$T/enrol-was.txt"
+    echo "   \"$button\" at $at, way $way"
+    case $way in
+      1) phone shell input tap $at ;;
+      2) finger $at ;;
+      3) swipe 70 30 ;;
+      *) echo "LOOK: \"$button\" leads on by no tap, no finger and no scroll"; return 1 ;;
     esac
   done
   return 1
@@ -230,43 +253,51 @@ store_test old Fill460Test PHONE_DIR="$T/filled"
 dpi=$(one wm density | grep -oE '[0-9]+' | tail -1)
 size=$(one wm size | grep -oE '[0-9]+x[0-9]+' | tail -1)
 [ "$size" = 1080x2400 ] || fail "the screen is $size, not 1080x2400"
+sdk=$(one getprop ro.build.version.sdk)
+# The two versions whose menus and Back are looked at; none on Android 16.
+versions="new old"; [ "$sdk" != 36 ] || versions=
 phone shell cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.gestural || true
 # Android then logs each touch it hands to a window (InputTransport.cpp, at once on an emulator's build).
 phone shell setprop log.tag.InputTransportPublisher DEBUG
 one getevent -lp > "$T/devices.txt" || true
 screen=$(python3 "$here/finger.py" find "$T/devices.txt") || screen=
 sleep 5
-echo "$dpi dpi; the way Back is asked for, 2 for gestures: $(one settings get secure navigation_mode); the touch screen: ${screen:-none}"
+bar=$(one settings get secure navigation_mode)
+if [ "$bar" = 2 ]; then back=swipes; else back=buttons; fi
+echo "$dpi dpi; the way Back is asked for, 2 for gestures: $bar, so by $back; the touch screen: ${screen:-none}; the old version is $was"
 red=()
 : > "$T/results.txt"; : > "$T/back-red.txt"; : > "$T/unlocks.txt"
-for version in new old; do
+[ -n "$versions" ] || echo "LOOK: the menus and Back are not looked at on this Android, only the unlocks"
+for version in $versions; do
   step "held, quick and slow pulls in the $version version, not judged"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
 step "how often, not judged"
 sort "$T/results.txt" | uniq -c
 python3 "$here/sheet.py" both "$T/results.txt"
-for sheet in player song; do
+for sheet in ${versions:+player song}; do
   gone=$(grep -cx "new, $sheet's menu, swipe: gone" "$T/results.txt" || true)
-  [ "$gone" = 8 ] || red+=("a quick swipe closed the $sheet's menu $gone of 8 times in the new version")
+  missed=$(grep -c "^new, $sheet's menu, swipe: NOT " "$T/results.txt" || true)
+  [ "$gone" = 8 ] || red+=("a quick swipe closed the $sheet's menu $gone of 8 times in the new version, $missed not reached")
 done
 phone shell settings put secure show_ime_with_hard_keyboard 1 || true
-for version in old new; do
+for version in ${versions:+old new}; do
   step "Back on the sheets, the $version version"
-  back_looks $version swipes 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+  back_looks $version $back 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
-[ -e "$T/backed-new" ] || echo "the looks at the new version ended early" >> "$T/back-red.txt"
+[ -z "$versions" ] || [ -e "$T/backed-new" ] || echo "the looks at the new version ended early" >> "$T/back-red.txt"
 [ ! -s "$T/back-red.txt" ] || red+=("Back in the new version: $(paste -sd, "$T/back-red.txt")")
 for version in old new; do
   step "the lyrics over the lock screen, the $version version"
   lyrics_locked $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
 step "the lyrics over the lock screen, unlocked by a fingerprint"
-pin=1234
+pin=1234; missed=
 if enrol; then
   for version in old new; do finger_looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true; done
 else
-  echo "LOOK: the fingerprint: not reached, Android's own pages did not come to an enrolled finger"; screen
+  missed=": the fingerprint was not reached, Android's own pages did not come to an enrolled finger"
+  echo "LOOK$missed"; screen
 fi
 # Android drops the fingerprints with the PIN.
 phone shell locksettings clear --old $pin || true
@@ -276,10 +307,10 @@ echo "the PIN and the finger taken away; fingerprints left: $(print_count count 
 step "the unlocks of the new version"
 cat "$T/unlocks.txt"
 gone=$(grep -cE "^(Android's own word|a fingerprint, time [123]): unlocked, the lyrics page gone$" "$T/unlocks.txt" || true)
-[ "$gone" = 4 ] || red+=("the lyrics page was seen gone after $gone of 4 unlocks of the new version")
-[ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || red+=("the looks at the menus ended early, for the reason above")
+[ "$gone" = 4 ] || red+=("the lyrics page was seen gone after $gone of 4 unlocks of the new version$missed")
+[ -z "$versions" ] || { [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ]; } || red+=("the looks at the menus ended early, for the reason above")
 [ "$(hangs none)" = 0 ] || red+=("OPEN: System UI hung with KJB not open")
 [ "$(hangs new)" = 0 ] || red+=("FINDING: System UI hung with the new version open")
 now_at="what is judged"
 [ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the lines are above"
-echo "LOOKED at both versions on Android $(one getprop ro.build.version.release)"
+echo "LOOKED at ${versions:+the menus, Back by $back and }the unlocks of both versions on Android $(one getprop ro.build.version.release)"
