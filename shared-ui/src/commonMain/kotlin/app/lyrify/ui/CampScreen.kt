@@ -687,11 +687,12 @@ fun campAsks(view: CampView, source: QueueSource): Boolean = campPlayer(view) &&
 /**
  * The song a Camp's heart and Add to act on (fx5): this phone's own copy of what plays here ([playing]). A song file
  * still arriving plays from `kjbfile://<fileId>` and has none till its download is saved ([incoming], by file id); then
- * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed.
+ * the saved copy, even while the player still reads the arriving file. Null till then: the two wait, greyed. A Listen
+ * first copy has none till Keep.
  */
 @HiddenFromObjC
 fun campOwnSong(playing: SongRef, incoming: Map<String, IncomingFile>): SongRef? = if (playing.path.startsWith("$SONG_FILE_SCHEME://")) {
-    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary }?.saved?.let(::SongRef)
+    incoming[playing.path.substringAfter("://")]?.takeIf { it.stage == FileStage.SAVED && !it.temporary && !it.listen }?.saved?.let(::SongRef)
 } else {
     playing
 }
@@ -1037,7 +1038,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         ) {
             when {
                 own != null -> heart()
-                reason == CampWait.SAVE_ASK -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
+                reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK -> saving = { saved -> taps?.favourite(FavouriteTarget.Song(saved)) }
                 else -> waiting()
             }
         }
@@ -1053,7 +1054,7 @@ fun CampRow(view: CampView, ui: PlayerUi?, onQueue: () -> Unit, onLibrary: () ->
         RoundButton(glyph(Glyph.MORE_HORIZ), wait.takeIf { own == null } ?: stringResource(Res.string.player_more), tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (own != null || ui == null) 1f else 0.38f), enabled = ui != null) {
             when {
                 own != null -> onMore(own)
-                reason == CampWait.SAVE_ASK -> saving = onMore
+                reason == CampWait.SAVE_ASK || reason == CampWait.KEEP_ASK -> saving = onMore
                 else -> waiting()
             }
         }

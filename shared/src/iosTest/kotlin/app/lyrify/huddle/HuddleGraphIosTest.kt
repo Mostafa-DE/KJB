@@ -14,6 +14,7 @@ import app.lyrify.library.AvTagReader
 import app.lyrify.library.IosLibraryGraph
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongPicture
 import app.lyrify.library.SongRef
@@ -28,6 +29,7 @@ import app.lyrify.player.NodeGraph
 import app.lyrify.player.OfflineOutput
 import app.lyrify.player.Phone
 import app.lyrify.player.PhoneStates
+import app.lyrify.player.QueueBook
 import app.lyrify.player.QueueSource
 import app.lyrify.player.Render
 import app.lyrify.player.SlotEngineTest
@@ -43,6 +45,7 @@ import app.lyrify.settings.HuddleSettings
 import app.lyrify.settings.IosSettings
 import app.lyrify.settings.LibrarySettings
 import app.lyrify.settings.PlaybackSettings
+import app.lyrify.settings.ReceivedSongs
 import app.lyrify.settings.Settings
 import app.lyrify.sinceBootNanos
 import app.lyrify.stats.DriverSql
@@ -66,6 +69,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -97,6 +101,8 @@ import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSystemFileNumber
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSRunLoop
@@ -299,9 +305,12 @@ class HuddleGraphIosTest {
         settings: Settings = Settings(),
     ) = IosHuddleGraph(home, home / "Documents", library, flowOf(settings), flowOf(emptyList()), host, "kjb.test", "4.6.0", http, sockets, unlocked = unlocked, playing = IosHuddleGraph.sounding).also { graphs += it }
 
-    /** The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read) = IosHuddleGraph.graph(
-        { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings()) }, { flowOf(favourites) },
+    /**
+     * The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. A
+     * friend's song is saved at once unless [received] says so; the player's [queues] and the playlists have none.
+     */
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read, received: ReceivedSongs = ReceivedSongs.ALWAYS_KEEP, queues: Flow<QueueBook?> = flowOf(QueueBook())) = IosHuddleGraph.graph(
+        { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings(huddle = HuddleSettings(received = received))) }, { flowOf(favourites) },
         sockets = { sockets },
         awake = { expired ->
             calls.update { it + "asked" }
@@ -310,6 +319,8 @@ class HuddleGraphIosTest {
         },
         paths = paths,
         picture = picture,
+        queues = queues,
+        playlists = flowOf(PlaylistsState()),
     ) {
         startedAsked++
         started
@@ -865,13 +876,33 @@ class HuddleGraphIosTest {
         befriend()
         val marked = MutableStateFlow<Set<String>>(emptySet())
         val library = library()
-        val made = graph(http = friendsSong(audio(300_000)), library = library, unlocked = UnlockedFiles { file -> marked.update { it + file.name } })
+        val made = graph(http = friendsSong(audio(300_000)), library = library, unlocked = UnlockedFiles { file -> marked.update { it + file.name } }, settings = Settings(huddle = HuddleSettings(received = ReceivedSongs.ALWAYS_KEEP)))
         made.network.value = FileNetwork.WIFI
         made.front.value = true
         made.huddle.sync()
 
         assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
         assertEquals(setOf("huddle-files.json.new", "$FILE.mp3", "$FILE.mp3.got", ".Rook - Paper Lantern.mp3.part"), marked.value)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a Listen first copy is read while the phone is locked and so is the song in Documents once kept`() = runBlocking {
+        befriend()
+        // By iOS's own number of each file, which it keeps where it is moved: its mark goes with it.
+        fun number(file: Path) = (NSFileManager.defaultManager.attributesOfItemAtPath(file.toString(), null)?.get(NSFileSystemFileNumber) as? NSNumber)?.unsignedLongLongValue
+        val marked = MutableStateFlow<Map<String, ULong?>>(emptyMap())
+        val made = graph(http = friendsSong(audio(300_000)), unlocked = UnlockedFiles { file -> marked.update { it + (file.name to number(file)) } }, settings = Settings(huddle = HuddleSettings(received = ReceivedSongs.LISTEN_FIRST)))
+        made.network.value = FileNetwork.WIFI
+        made.front.value = true
+        made.huddle.sync()
+
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertEquals(setOf("huddle-files.json.new", "$FILE.mp3", "$FILE.mp3.got"), marked.value.keys)
+        assertEquals(assertNotNull(number(folder / "huddle" / "listen" / "$FILE.mp3")), marked.value["$FILE.mp3"], "the copy that landed")
+
+        assertEquals(KeepAnswer.SAVED, made.files.keep(FILE, other = false))
+        assertEquals(assertNotNull(number(folder / "Documents" / "Rook - Paper Lantern.mp3")), marked.value[".Rook - Paper Lantern.mp3.part"], "the song kept")
     }
 
     @Test
@@ -888,6 +919,60 @@ class HuddleGraphIosTest {
         assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
         assertTrue(mainUntil { FileSystem.SYSTEM.list(folder / "huddle" / "received").isEmpty() }, "its part goes")
         assertEquals(listOf("Rook - Paper Lantern.mp3"), FileSystem.SYSTEM.list(folder / "Documents").map { it.name })
+    }
+
+    @Test
+    fun `on Listen first a friend's song plays from its card and is in Documents and the library only once kept`() = runBlocking {
+        befriend()
+        val bytes = audio(300_000)
+        val library = library()
+        val made = launch(started = true, http = friendsSong(bytes), library = library, received = ReceivedSongs.LISTEN_FIRST)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        val copy = folder / "huddle" / "listen" / "$FILE.mp3"
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(copy) { readByteArray() })
+        assertEquals(emptyList(), FileSystem.SYSTEM.list(folder / "Documents"))
+        assertEquals("kjbfile://$FILE", assertNotNull(made.files.listen(made.files.incoming.value.getValue(FILE))).path)
+        assertEquals(copy, made.fileOf("kjbfile://$FILE"), "the player reads it")
+
+        assertEquals(KeepAnswer.SAVED, made.files.keep(FILE, other = false))
+        assertTrue(mainUntil(20.seconds) { (library.repository.state.value as? LibraryState.Ready)?.library?.songs?.isNotEmpty() == true }, "${made.files.incoming.value}")
+        assertEquals("kjb-docs:/Rook - Paper Lantern.mp3", song(library).path)
+        assertContentEquals(bytes, FileSystem.SYSTEM.read(folder / "Documents" / "Rook - Paper Lantern.mp3") { readByteArray() })
+        assertFalse(FileSystem.SYSTEM.exists(copy))
+    }
+
+    @Test
+    fun `a Listen first copy past its 7 days stays while the player's queues can't be read and goes once they can`() = runBlocking {
+        befriend()
+        val book = MutableStateFlow<QueueBook?>(null)
+        val made = launch(started = true, http = friendsSong(audio(300_000)), received = ReceivedSongs.LISTEN_FIRST, queues = book)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        val row = made.files.incoming.value.getValue(FILE)
+        assertTrue(row.landed > 0, "counted by the server's clock")
+        val copy = folder / "huddle" / "listen" / "$FILE.mp3"
+        made.files.putIncoming(listOf(row.copy(landed = row.landed - 8 * 24 * 60 * 60_000L)))
+
+        made.files.resume()
+        assertTrue(FileSystem.SYSTEM.exists(copy))
+        book.value = QueueBook()
+        made.files.resume()
+        assertFalse(FileSystem.SYSTEM.exists(copy))
+        assertEquals(FileStage.EXPIRED, made.files.incoming.value.getValue(FILE).stage)
+    }
+
+    @Test
+    fun `no friend's card says it was not played yet as the iPhone counts no plays`() = runBlocking {
+        befriend()
+        val made = launch(started = true, http = friendsSong(audio(300_000)), received = ReceivedSongs.LISTEN_FIRST)
+        assertTrue(mainUntil { made.front.value })
+        made.network.value = FileNetwork.WIFI
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertEquals(listOf(true), made.huddle.received(0, 100)?.map { it.played })
     }
 
     @Test

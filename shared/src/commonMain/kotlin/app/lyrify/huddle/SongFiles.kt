@@ -184,8 +184,17 @@ interface SongFilesPort {
     /** A full disk's Camp songs: their audio's hash by file id, while they only play, never saved (fx12). */
     val streaming: StateFlow<Map<String, String>>
 
-    /** Save on the Camp song [fileId]'s temporary copy (fx14); Get it ([other]) saves it beside another version here (u6). */
+    /** Save on the Camp song [fileId]'s temporary copy (fx14), and Keep on a friend's Listen first copy; Get it ([other]) saves it beside another version here (u6). */
     suspend fun keep(fileId: String, other: Boolean = false): KeepAnswer
+
+    /** The friend's Listen first copy [file] as its card plays it (`kjbfile://<fileId>`): its own, never another card's; null once it is gone. */
+    fun listen(file: IncomingFile): Song?
+
+    /** The days the Listen first copy [file] stays yet unless kept, 1 at least; all of them till they are counted. */
+    fun daysLeft(file: IncomingFile): Int
+
+    /** The addresses of the songs in the queue playing and the kept queues: a Listen first copy there stays. Null while they are not read. */
+    val queued: StateFlow<Set<String>?>
 
     /** Send to a friend's "Send the song file too": [song]'s file to [friendIds] with the card's [note]. */
     suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer
@@ -230,6 +239,12 @@ object NoSongFiles : SongFilesPort {
 
     override suspend fun keep(fileId: String, other: Boolean): KeepAnswer = KeepAnswer.NOT_SAVED
 
+    override fun listen(file: IncomingFile): Song? = null
+
+    override fun daysLeft(file: IncomingFile): Int = 1
+
+    override val queued: StateFlow<Set<String>?> = MutableStateFlow(null)
+
     override suspend fun send(song: Song, friendIds: List<String>, note: String?): SendAnswer = SendAnswer.NO_ANSWER
 
     override suspend fun decline(fileId: String): Boolean = false
@@ -257,7 +272,7 @@ interface Bucket {
 
 /**
  * Where a received song file stands: waiting for its job (or Wi-Fi), arriving, saved, not to be had, or [HELD] on the server
- * till the owner's Download, with "Download songs friends send me" off (fx13), or till its end, as this phone can't play it
+ * till the owner's Download, with "Songs friends send me" on Ask before downloading (fx13), or till its end, as this phone can't play it
  * ([FilePhone.plays]); or [OTHER_COPY], on the server till Get it or No thanks, as this phone has another version of the song (u6).
  */
 enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD, OTHER_COPY }
@@ -269,10 +284,15 @@ enum class FileStage { WAITING, RECEIVING, SAVED, FAILED, EXPIRED, NO_ROOM, HELD
  * with it (4.3), till they go to the lyrics pipeline with the song saved; a temporary copy keeps them for Save. [had]: the
  * same audio was on this phone already (u6), [saved] names that copy, and nothing was fetched or saved for it. [tries]: the
  * runs whose save did not go, All files access given (c5). [yes]: another version of the song here, theirs was wanted all
- * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version. [stalledAt]: since
+ * the same (Get <name>'s copy, or Get it to "Get theirs too?", c5): nothing else saves another version; a Listen first copy
+ * with it is to be kept, at each start till it is, and never goes. [stalledAt]: since
  * when a kept Camp song's upload brought none of it (council, Grok review). [card]: the friend's card as it was, while a
  * Camp holds its file (c5 presence design): shown as it was (`SongFiles.cards`), and its row again when the Camp is over,
- * unless the Camp's copy became that card's own.
+ * unless the Camp's copy became that card's own. [listen]: a friend's song on Listen first, its copy in the app's own listen
+ * folder ([saved]) and played from its card, never in the library, till Keep (`SongFiles.keep`); gone 7 days after it
+ * [landed] by the server's clock (0: not counted yet), its row then [FileStage.EXPIRED]. Never a Camp's: a Camp's end leaves
+ * it. [keeping]: the name its Keep took in the kjb folder, written down before the copy goes there; still a Listen first copy
+ * till the copy is there.
  */
 @Serializable
 data class IncomingFile(
@@ -291,6 +311,9 @@ data class IncomingFile(
     val yes: Boolean = false,
     val stalledAt: Long = 0,
     val card: IncomingFile? = null,
+    val listen: Boolean = false,
+    val landed: Long = 0,
+    val keeping: String? = null,
 )
 
 /**

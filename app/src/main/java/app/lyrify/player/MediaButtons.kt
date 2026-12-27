@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -18,8 +19,6 @@ import androidx.media3.session.SessionResult
 import app.lyrify.Lyrify
 import app.lyrify.R
 import app.lyrify.books.inBook
-import app.lyrify.library.FavouritesPort
-import app.lyrify.library.LibraryGraph
 import app.lyrify.library.SongRef
 import app.lyrify.settings.NotificationButtons
 import app.lyrify.settings.Settings
@@ -214,16 +213,16 @@ class ButtonsPart : ServicePart {
     private var scope: CoroutineScope? = null
     private var headset: HeadsetButtons? = null
     private var core: PlayerCore? = null
-    private var favourites: FavouritesPort? = null
+    private var app: Context? = null
     private var favouriteSongs: StateFlow<List<SongRef>> = MutableStateFlow(emptyList())
     private var settings: StateFlow<Settings> = MutableStateFlow(Settings())
 
     override fun start(service: PlaybackService, session: MediaLibraryService.MediaLibrarySession) {
         val scope = partScope().also { scope = it }
         val core = PlayerGraph.core(service).also { core = it }
-        val favourites = LibraryGraph.favourites(service).also { favourites = it }
+        val app = service.applicationContext.also { app = it }
         settings = Lyrify.settings(service).settings.stateIn(scope, SharingStarted.Eagerly, Settings())
-        favouriteSongs = favourites.songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        favouriteSongs = ReceivedFiles.favourites(app).stateIn(scope, SharingStarted.Eagerly, emptyList())
         headset = HeadsetButtons(scope, enabled = { settings.value.playback.headsetButtons }, book = { inBook(core.book.value.current) })
         scope.launch {
             combine(settings.map { it.advanced.notificationButtons }.distinctUntilChanged(), favouriteSongs, core.book, core.repeat, CampPart.liveCamp) { choice, favourite, book, repeat, live ->
@@ -268,7 +267,7 @@ class ButtonsPart : ServicePart {
             COMMAND_FAVOURITE -> {
                 val song = core.book.value.current?.current?.song ?: return SessionResult(SessionError.ERROR_BAD_VALUE)
                 val favourite = favouriteSongs.value.any { it.path == song.path }
-                scope?.launch { favourites?.setSongs(listOf(song), !favourite) }
+                app?.let { scope?.launch { ReceivedFiles.setFavourite(it, song, !favourite) } }
             }
             COMMAND_SHUFFLE -> core.change { it.toggleShuffle(core.shuffleRandom(), CampPart.liveCamp.value) }
             COMMAND_REPEAT -> core.setRepeat(Repeat.entries[(core.repeat.value.ordinal + 1) % Repeat.entries.size])

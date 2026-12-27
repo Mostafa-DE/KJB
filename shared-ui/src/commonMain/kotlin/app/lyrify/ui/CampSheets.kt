@@ -176,6 +176,7 @@ import app.lyrify.sharedui.camp_join_who
 import app.lyrify.sharedui.camp_just_me
 import app.lyrify.sharedui.camp_just_me_text
 import app.lyrify.sharedui.camp_just_you
+import app.lyrify.sharedui.camp_keep
 import app.lyrify.sharedui.camp_keep_ask
 import app.lyrify.sharedui.camp_keep_ask_text
 import app.lyrify.sharedui.camp_keep_both
@@ -264,10 +265,14 @@ import app.lyrify.sharedui.camp_you_in_list
 import app.lyrify.sharedui.huddle_file_had
 import app.lyrify.sharedui.huddle_file_no_thanks
 import app.lyrify.sharedui.huddle_file_other_copy
+import app.lyrify.sharedui.huddle_file_saved
 import app.lyrify.sharedui.huddle_get_it
 import app.lyrify.sharedui.huddle_joined
+import app.lyrify.sharedui.huddle_keep_ask
+import app.lyrify.sharedui.huddle_keep_ask_text
 import app.lyrify.sharedui.insights_close
 import app.lyrify.sharedui.launch_unreadable
+import app.lyrify.sharedui.lib_not_saved
 import app.lyrify.sharedui.lib_songs
 import app.lyrify.sharedui.player_not_on_phone
 import app.lyrify.sharedui.queue_move_down
@@ -1115,7 +1120,7 @@ fun CampQueueSheet(
                         val words = wait?.let { campWaitText(it) } ?: stringResource(Res.string.player_not_on_phone)
                         val toasts = LocalToasts.current
                         ChromeIconButton(glyph(Glyph.FAVORITE), words, {
-                            if (wait == CampWait.SAVE_ASK) onSaveAsk() else scope.launch { toasts.show(Toast(words, if (wait == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))) }
+                            if (wait == CampWait.SAVE_ASK || wait == CampWait.KEEP_ASK) onSaveAsk() else scope.launch { toasts.show(Toast(words, if (wait == CampWait.DOWNLOAD) glyph(Glyph.DOWNLOAD) else glyph(Glyph.INFO))) }
                         }, glass = false, tint = colors.onSurface.copy(alpha = 0.38f))
                     }
                     if (item != null) onOut?.let { out -> ChromeIconButton(glyph(Glyph.CLOSE), stringResource(Res.string.camp_take_out, row.song.title), { out(item) }, glass = false) }
@@ -1634,13 +1639,16 @@ fun CampAnswerSheets(view: CampView) {
  * says why on the heart instead; Cancel leaves it temporary. The wait is on the activity's scope, so a love asked for lands
  * even once the player is closed. The same audio here already saves nothing and says so, [then] acting on this phone's
  * copy; another version here asks first, as a friend's card does: Get it saves theirs, No thanks leaves it temporary (u6).
+ * A friend's Listen first copy asks "Keep this song?" in its place, and says when it could not be kept, as it would go;
+ * [asked]: Keep was tapped already, so it keeps at once.
  */
 @Composable
-fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit) {
+fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, asked: Boolean = false, then: (SongRef) -> Unit) {
     val graph = LocalUiGraph.current
     val toasts = LocalToasts.current
     val lifecycle = LocalLifecycleOwner.current.lifecycleScope
     var other by remember { mutableStateOf(false) }
+    val listen = remember(graph) { graph.songFiles.incoming }.collectAsStateWithLifecycle().value[playing.path.substringAfter("://")]?.listen == true
     // Save, or Get it once asked about another version here ([anyway]).
     val save = { anyway: Boolean ->
         val files = graph.songFiles
@@ -1648,7 +1656,10 @@ fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit
         lifecycle.launch {
             when (val answer = files.keep(fileId, anyway)) {
                 KeepAnswer.OTHER_COPY -> other = true
-                KeepAnswer.NOT_SAVED -> onDismiss()
+                KeepAnswer.NOT_SAVED -> {
+                    onDismiss()
+                    if (listen) launch { toasts.say(Res.string.lib_not_saved) }
+                }
                 // Not a silent close (Grok review): a tap once it can be read saves it.
                 KeepAnswer.NOT_READ -> {
                     onDismiss()
@@ -1656,7 +1667,7 @@ fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit
                 }
                 KeepAnswer.SAVED, KeepAnswer.HAD -> {
                     onDismiss()
-                    if (answer == KeepAnswer.HAD) launch { toasts.show(Toast(getString(Res.string.huddle_file_had), glyph(Glyph.CHECK))) }
+                    if (answer == KeepAnswer.HAD || asked) launch { toasts.show(Toast(getString(if (answer == KeepAnswer.HAD) Res.string.huddle_file_had else Res.string.huddle_file_saved), glyph(Glyph.CHECK))) }
                     files.incoming.mapNotNull { it[fileId] }.first { it.stage != FileStage.WAITING && it.stage != FileStage.RECEIVING }.saved?.let { then(SongRef(it)) }
                 }
             }
@@ -1674,10 +1685,14 @@ fun CampSaveAsk(playing: SongRef, onDismiss: () -> Unit, then: (SongRef) -> Unit
         )
         return
     }
+    if (asked) {
+        LaunchedEffect(playing) { save(false) }
+        return
+    }
     ConfirmDialog(
-        title = stringResource(Res.string.camp_save_ask),
-        text = stringResource(Res.string.camp_save_ask_text),
-        confirm = stringResource(Res.string.camp_save),
+        title = stringResource(if (listen) Res.string.huddle_keep_ask else Res.string.camp_save_ask),
+        text = stringResource(if (listen) Res.string.huddle_keep_ask_text else Res.string.camp_save_ask_text),
+        confirm = stringResource(if (listen) Res.string.camp_keep else Res.string.camp_save),
         dismiss = stringResource(Res.string.remove_cancel),
         icon = glyph(Glyph.DOWNLOAD),
         destructive = false,

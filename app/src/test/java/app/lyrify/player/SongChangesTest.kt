@@ -33,16 +33,33 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.session.SessionToken
+import androidx.glance.GlanceId
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
+import app.lyrify.Lyrify
 import app.lyrify.data.SharedWrites
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileFriends
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.PhoneFiles
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryReader
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import app.lyrify.tags.CoverVersions
+import app.lyrify.ui.SongActions
 import app.lyrify.widget.WidgetCommand
+import app.lyrify.widget.WidgetHeart
+import app.lyrify.widget.WidgetState
+import app.lyrify.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,7 +72,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,6 +99,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -555,6 +577,229 @@ class SongChangesTest {
 
         tap { onPlayFromSearch("Paper Lantern 5000", Bundle.EMPTY) }
         waitFor("the song asked for") { player.playWhenReady && player.currentMediaItem?.mediaMetadata?.title == "Paper Lantern 5000" }
+    }
+
+    /** Friends' songs on Listen first here since [landed], by [ids], as their cards play them: the app's own song files hold them, saving into a folder of this test's. */
+    private fun listening(vararg ids: String, landed: Long = System.currentTimeMillis()): List<SongRef> {
+        val files = HuddleGraph.files(app)
+        waitFor("the song files") { HuddleGraph.filesStart?.isCompleted == true }
+        // Made up, they can't be played: with a suggested song after it the queue would go on to that one.
+        runBlocking { Lyrify.settings(app).update { it.copy(suggestions = it.suggestions.copy(autoplay = false)) } }
+        val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
+        val music = Files.createTempDirectory("kept").toFile()
+        // No media scanner answers here: a Keep would hold the next one for the scan's whole limit.
+        val scan: suspend (File) -> Unit = {}
+        listOf<Pair<String, Any>>("volume" to { music }, "writes" to SharedWrites.ANYWHERE, "canWrite" to { true }, "scan" to scan).forEach { (name, value) -> phone.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(phone, value) }
+        val now = System.currentTimeMillis()
+        val rows = ids.map { id ->
+            val copy = File(app.noBackupFilesDir, "listen/$id.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("made up $id") }
+            IncomingFile(id, "f-wren", CardSong(id, "Wren", null, 187_000), SongFile("audio:mp3:$id", "mp3", id, "huddle.invalid", copy.length(), 1, now), FileStage.SAVED, got = 1, saved = copy.path, at = now, listen = true, landed = landed)
+        }
+        runBlocking { files.putIncoming(rows) }
+        return ids.map { SongRef("${SongFiles.SCHEME}://$it") }
+    }
+
+    /** [song] alone in the queue playing, paused. */
+    private fun playing(song: SongRef) {
+        core.change { QueueBook().play(listOf(song), 0, QueueSource(SourceKind.HUDDLE, "c-1", "Wren"), now = 1).book }
+        pass(500)
+    }
+
+    /** Whether [done] within 40 s. */
+    private fun comes(done: () -> Boolean): Boolean = (1..400).any { pass(100); done() }
+
+    @Test
+    fun `a friend's song on Listen first put in a list by the notification, the widget, a queue saved as a playlist or Add to is kept, and the list has it from the library`() {
+        queued(40)
+        val lists = LibraryGraph.playlists(app)
+        val roads = listOf<Pair<String, (SongRef) -> Unit>>(
+            "notification" to { song -> playing(song).also { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } } },
+            "widget" to { song -> widgetHeart(song, favourite = false) },
+            "saved queue" to { song -> PlayerGraph.connection(app).saveAsPlaylist(listOf(song), "Road trip") {} },
+            "Add to" to { song -> scope.launch { SongActions(PlayerGraph.commands(app), lists).addToPlaylist(lists.create("Night drive")!!, listOf(song)) } },
+        )
+        val cards = listening(*roads.map { (road, _) -> road }.toTypedArray())
+        val state = lists.state.stateIn(scope, SharingStarted.Eagerly, PlaylistsState())
+        fun listed() = state.value.let { it.favouriteSongs + it.playlists.flatMap { list -> list.songs } }.map { it.path }
+        try {
+            val had = roads.mapIndexed { at, (road, act) ->
+                act(cards[at])
+                comes { listed().size == at + 1 && listed().none { it.startsWith(SongFiles.SCHEME) } }
+                road to listed().filter { it.substringAfterLast('/').contains(road) }.map { File(it).run { name to takeIf { isFile }?.readText() } }
+            }
+            assertEquals(roads.map { (road, _) -> road to listOf("Wren - $road.mp3" to "made up $road") }, had)
+            assertEquals("songs in lists", roads.size, listed().size)
+            assertEquals("none left on Listen first", emptyList<String>(), HuddleGraph.files(app).incoming.value.values.filter { it.listen }.map { it.fileId })
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `a friend's song in a pinned queue, or alone in a kept one, is there and here past its days and a library read, and by its library address once kept`() {
+        queued(40)
+        val ids = listOf("pinned", "alone", "current")
+        val (pinned, alone, current) = listening(*ids.toTypedArray(), landed = System.currentTimeMillis() - SongFiles.LISTEN_MS)
+        val files = HuddleGraph.files(app)
+        playing(current)
+        val (trip, drive) = listOf(listOf(ref(1), ref(2), pinned), listOf(alone)).map { songs -> core.edit { book -> book.newQueue("Road trip", songs, QueueSource(SourceKind.HUDDLE, "c-1", "Wren"), now = 1)!!.book.let { it to it.saved.first() } }!! }
+        core.change { it.pin(trip) }
+        fun paths(queue: String?) = core.book.value.queues.firstOrNull { it.id == queue }?.items?.map { it.song.path }
+        fun done(work: suspend () -> Unit) = scope.launch { work() }.let { job -> waitFor("the song files") { job.isCompleted } }
+
+        /** The library read again without song [gone]: once it is out of the pinned queue, every queue followed. */
+        fun read(gone: Long) {
+            Media.songs -= gone
+            changed(3, PHONE.getValue(3))
+            waitFor("the read") { paths(trip).orEmpty().none { it == ref(gone).path } }
+        }
+        try {
+            read(1)
+            val queues = paths(trip) to paths(drive)
+            val friends = SongFiles::class.java.getDeclaredField("friends").apply { isAccessible = true }.get(files) as FileFriends
+            friends.time.heard(System.currentTimeMillis())
+            done { files.resume() }
+            assertEquals("their audio", ids.associateWith { "made up $it" }, ids.associateWith { id -> files.incoming.value[id]?.saved?.let(::File)?.takeIf { it.isFile }?.readText() })
+            assertEquals("the pinned queue's and the kept one's", listOf(ref(2).path, pinned.path) to listOf(alone.path), queues)
+
+            ids.forEach { done { files.keep(it) } }
+            val kept = ids.associateWith { files.incoming.value.getValue(it).saved!! }
+            Media.songs += ids.mapIndexed { at, id -> 9_001L + at to Row(id, kept.getValue(id)) }
+            read(2)
+            assertEquals("once kept", listOf(kept["pinned"]) to listOf(kept["alone"]), paths(trip) to paths(drive))
+            assertEquals("the song playing", current.path, paths(core.book.value.currentId)?.first())
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `the hearts outside KJB stay full once the friend's song playing is kept, and a tap then takes it out of Favourites, the song still kept`() {
+        queued(40)
+        val card = listening("heart").single()
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        val widget = Widgets.states(app, MutableStateFlow(false)).stateIn(scope, SharingStarted.Eagerly, WidgetState.Empty)
+        fun full(): Pair<Boolean, Boolean?> = service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))!!.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED } to (widget.value as? WidgetState.Loaded)?.favourite
+        try {
+            playing(card)
+            assertEquals("before", false to false, full())
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("kept: ${hearts.value}", comes { hearts.value.singleOrNull()?.path?.endsWith("Wren - heart.mp3") == true })
+            pass(1_000)
+            assertEquals("the notification's and the widget's", true to true, full())
+
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            comes { hearts.value.isEmpty() }
+            assertEquals("taken out", emptyList<SongRef>(), hearts.value)
+            pass(1_000)
+            assertEquals(false to false, full())
+            widgetHeart(card, favourite = false)
+            comes { hearts.value.isNotEmpty() }
+            assertEquals("the widget's, by the song in the library", listOf("Wren - heart.mp3"), hearts.value.map { File(it.path).name })
+            widgetHeart(card, favourite = true)
+            comes { hearts.value.isEmpty() }
+            assertEquals(emptyList<SongRef>(), hearts.value)
+            val row = HuddleGraph.files(app).incoming.value.getValue("heart")
+            assertEquals("still kept", false to "made up heart", row.listen to File(row.saved!!).readText())
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `with a media scan that never answers a friend's song put in Favourites has its heart full at once, the next one too, and both are kept`() {
+        queued(40)
+        val cards = listening("scanned", "waiting")
+        val files = HuddleGraph.files(app)
+        val hand = TestCoroutineScheduler()
+        val scans = CopyOnWriteArrayList<String>()
+        val ended = CopyOnWriteArrayList<String>()
+        fun scanOf(phone: Any) = phone.javaClass.getDeclaredField("scan").apply { isAccessible = true }
+        val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
+        // The app's own scan and its limit, on a clock of this test's.
+        @Suppress("UNCHECKED_CAST")
+        val own = PhoneFiles(app).let { scanOf(it).get(it) } as suspend (File) -> Unit
+        val scan: suspend (File) -> Unit = { song ->
+            withContext(StandardTestDispatcher(hand)) {
+                scans += song.name
+                own(song)
+                ended += song.name
+            }
+        }
+        scanOf(phone).set(phone, scan)
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        fun full() = service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))!!.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED }
+        fun row(id: String) = files.incoming.value.getValue(id)
+        fun heard(card: SongRef) = files.file(card.path)?.let { File(it).readText() }
+        try {
+            playing(cards[0])
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("the first's heart, its scan not begun", comes { full() })
+            assertTrue("the first's scan", comes { hand.runCurrent(); scans.toList() == listOf("Wren - scanned.mp3") })
+            playing(cards[1])
+            assertEquals("the second's before", false, full())
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("the second's heart, the first's scan without an answer", comes { full() })
+            assertTrue("the second to be kept", comes { row("waiting").yes })
+            hand.advanceTimeBy(29_999)
+            hand.runCurrent()
+            pass(1_000)
+            assertEquals("while the scan has no answer: ended, the second's turn, its heart", Triple(emptyList<String>(), true, true), Triple(ended.toList(), row("waiting").listen, full()))
+            assertEquals("what plays", listOf("made up scanned", "made up waiting"), cards.map(::heard))
+
+            hand.advanceTimeBy(1)
+            assertTrue("the second's scan", comes { hand.runCurrent(); scans.toList() == listOf("Wren - scanned.mp3", "Wren - waiting.mp3") })
+            assertTrue("both in Favourites from the library: ${hearts.value}", comes { hearts.value.map { File(it.path).name }.toSet() == scans.toSet() })
+            assertEquals("both kept", listOf(false to "made up scanned", false to "made up waiting"), listOf("scanned", "waiting").map { row(it).listen to File(row(it).saved!!).readText() })
+            pass(1_000)
+            assertTrue("the heart at the end", full())
+        } finally {
+            comes { hand.advanceTimeBy(30_000); hand.runCurrent(); ended.size == 2 }
+            emptied()
+        }
+    }
+
+    @Test
+    fun `the widget's heart takes a friend's song kept before out of Favourites as the first thing KJB does`() {
+        queued(40)
+        val card = listening("first").single()
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        try {
+            widgetHeart(card, favourite = false)
+            assertTrue("kept: ${hearts.value}", comes { hearts.value.singleOrNull()?.path?.endsWith("Wren - first.mp3") == true })
+            // KJB started anew: its song files' book is not read yet.
+            fun field(name: String) = SongFiles::class.java.getDeclaredField(name).apply { isAccessible = true }
+            val files = HuddleGraph.files(app)
+            field("kept").set(files, null)
+            @Suppress("UNCHECKED_CAST")
+            (field("_incoming").get(files) as MutableStateFlow<Map<String, IncomingFile>>).value = emptyMap()
+            val book = File(field("book").get(files).toString())
+            assertTrue(book.setReadable(false))
+            try {
+                assertEquals("its book not to be read: said so", false, runBlocking { ReceivedFiles.setFavourite(app, card, favourite = false) })
+            } finally {
+                assertTrue(book.setReadable(true))
+            }
+            assertEquals("the heart as it was", listOf("Wren - first.mp3"), hearts.value.map { File(it.path).name })
+            widgetHeart(card, favourite = true)
+            comes { hearts.value.isEmpty() }
+            assertEquals(emptyList<SongRef>(), hearts.value)
+        } finally {
+            emptied()
+        }
+    }
+
+    /** A tap on the widget's heart, drawn for [song] and full or not ([favourite]). */
+    private fun widgetHeart(song: SongRef, favourite: Boolean) {
+        scope.launch { WidgetHeart().onAction(app, object : GlanceId {}, actionParametersOf(ActionParameters.Key<String>("path") to song.path, ActionParameters.Key<Boolean>("favourite") to favourite)) }
+        pass(500)
+    }
+
+    /** The lists and the friends' songs outlive a test. */
+    private fun emptied() = runBlocking {
+        LibraryGraph.playlists(app).update { PlaylistsState() }
+        Lyrify.settings(app).update { it.copy(suggestions = Settings().suggestions) }
+        HuddleGraph.files(app).putIncoming(emptyList())
     }
 
     @Test

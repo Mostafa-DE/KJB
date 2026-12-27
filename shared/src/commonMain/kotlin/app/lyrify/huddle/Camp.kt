@@ -1517,6 +1517,9 @@ interface CampFiles {
     /** Fetches a Camp song's [file] as [how] says. */
     fun fetch(file: SongFile, how: CampFetch)
 
+    /** This member keeps the Camp's songs: a friend's copy of the song of [hash] on Listen first, here or on its way, is kept too. */
+    suspend fun keepHere(hash: String) = Unit
+
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
 
@@ -3584,13 +3587,15 @@ class Camp(
                 // then), else a temporary copy (fx14); a host keeps a member's song it lacks. Only on a disk with room: else
                 // it streams (fx12), or on the iPhone ends as no room ([FilePhone.playsArriving]).
                 val v = _view.value
-                val kept = v.phase == CampPhase.HOSTING || v.state?.membersKeep == true && (v.keep ?: keeps())
+                val kept = v.phase == CampPhase.HOSTING || keepsSongs(v)
                 val how = if (!files.room(file.size)) CampFetch.STREAM else if (kept) CampFetch.KEEP else CampFetch.TEMPORARY
                 files.fetch(file, how)
             }
             else -> Unit
         }
     }
+
+    private suspend fun keepsSongs(v: CampView): Boolean = v.state?.membersKeep == true && (v.keep ?: keeps())
 
     /** A member hears a state of its Camp: newer than the last, from its host or one it was handed to. */
     private suspend fun heard(friend: Friend, state: Message.CampState) {
@@ -4833,6 +4838,8 @@ class Camp(
             }
             if (lock.withLock { due(v, song.hash) } == null) continue
             val here = files.playableNow(song.hash) != null
+            // No card of the Camp's comes for it, so it is kept from here.
+            if (here && keepsSongs(_view.value)) files.keepHere(song.hash)
             // Looked at anew: its card may have come meanwhile, another look asked, or this phone left the Camp.
             val since = lock.withLock {
                 val asked = due(v, song.hash) ?: return@withLock null

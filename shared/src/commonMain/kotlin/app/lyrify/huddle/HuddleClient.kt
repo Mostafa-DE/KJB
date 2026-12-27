@@ -75,6 +75,8 @@ class HuddleClient(
     /** The phone's clock in nanos (KJB's: since boot, deep sleep counted), around a reading of the server's ([clock]). */
     private val ticks: () -> Long,
     private val log: (String) -> Unit = {},
+    /** Told the server's clock by each inbox answer. */
+    private val time: ServerTime = ServerTime(ticks),
 ) : HuddleServer, FileServer, Bucket {
     override suspend fun createInvite(invite: String, owner: String): Boolean =
         call("invites/create", body(INVITE to JsonPrimitive(invite), OWNER to JsonPrimitive(owner)))?.code == CREATED
@@ -162,7 +164,7 @@ class HuddleClient(
                 wait = 0
                 val pages = json?.get(MAILBOXES) as? JsonArray ?: return read.takeIf { answered }
                 answered = true
-                val serverNow = json.long(NOW)
+                val serverNow = json.long(NOW).also(time::heard)
                 val more = HashMap<String, String?>()
                 for (element in pages) {
                     val one = element as? JsonObject ?: continue

@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -710,9 +711,12 @@ class QueueStoreTest {
         core.switch { it.play(folderSongs, 0, folderSource, 1_000) }
         val made = core.book.value
         core.follow { PlayerAt(made.current!!.items[0].uid, 4_000) }
+        val told = core.read.stateIn(backgroundScope)
+        assertNull("not read: none of its songs is known", told.value)
 
         disk.fails = false
         advanceTimeBy(31_000)
+        assertEquals("told once they are", core.book.value, told.value)
 
         val book = core.book.value
         assertTrue(core.stored)

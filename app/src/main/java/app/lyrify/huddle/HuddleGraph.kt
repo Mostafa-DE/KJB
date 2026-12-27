@@ -38,9 +38,11 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onSubscription
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,8 +84,9 @@ object HuddleGraph {
     fun huddle(context: Context): Huddle = huddle ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         // The server's clock is sampled on the clock since boot, which runs on in deep sleep (a Camp reads it there, camp-sync-audit.md 2).
-        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log)
-        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, jitter = Math::random)
+        val serverTime = ServerTime(SystemClock::elapsedRealtimeNanos)
+        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, time = serverTime)
+        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, jitter = Math::random, time = serverTime)
         hearNetworks(
             context.applicationContext.getSystemService(ConnectivityManager::class.java),
             object : ConnectivityManager.NetworkCallback() {
@@ -111,6 +114,8 @@ object HuddleGraph {
                 override suspend fun send(friendId: String, card: Card, lyrics: CardLyrics?): Boolean = made.send(friendId, card, lyrics = lyrics) != null
 
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
+
+                override val time = serverTime
             }
             val app = context.applicationContext
             val phone = PhoneFiles(app)
@@ -120,6 +125,23 @@ object HuddleGraph {
             filesStart = scope.launch { phone.start(songs) }
             // Settings > Huddle's Wi-Fi only moves the downloads still to come.
             scope.launch { Lyrify.settings(app).settings.map { it.huddle.wifiOnly }.distinctUntilChanged().drop(1).collect(songs::wifiOnlyChanged) }
+            // A counted play ("Count a play after") of a friend's song marks its card played: "Not played yet" goes. Plays
+            // counted before this listened (a widget's, a headset's) are read from the play log once the library is read,
+            // only those written since the last read.
+            scope.launch {
+                StatsGraph.counter(app).closed.onSubscription {
+                    scope.launch {
+                        val cards = made.unplayed().ifEmpty { return@launch }
+                        val found = matcher(app).filterNotNull().first()
+                        val (ids, read) = playedCards(StatsGraph.log(app), made.state.first().playsRead, cards, songs.incoming.value, found) ?: return@launch
+                        if (ids.isEmpty() || made.cardsPlayed(ids)) made.playsRead(read)
+                    }
+                }.collect { play ->
+                    if (!play.counted) return@collect
+                    val ids = playedCards(play.song.path, made.unplayed(), songs.incoming.value, matcher(app).value)
+                    if (ids.isNotEmpty()) made.cardsPlayed(ids)
+                }
+            }
             // The Camp hears friends' Camp messages from Huddle's first sync on, and plays and sends song files through songs.
             camp = Camp(campLink(made), songs, scope, ticks = System::nanoTime, bootMs = SystemClock::elapsedRealtime, log = log, keeps = { Lyrify.settings(app).settings.first().camp.keep }).also(made::plug).also { plugged ->
                 // The Camp log for Insights (ci1), kept from outside the Camp: what its screen reads.
