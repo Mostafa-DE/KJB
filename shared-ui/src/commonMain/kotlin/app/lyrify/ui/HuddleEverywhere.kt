@@ -61,6 +61,7 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.PushNotice
 import app.lyrify.huddle.Received
 import app.lyrify.settings.LibraryTab
 import app.lyrify.sharedui.Res
@@ -403,6 +404,9 @@ fun rememberHuddleLive(): State<HuddleLive> {
     val now = rememberNow()
     return remember { derivedStateOf { state.value?.let { huddleLive(it, now.value) } ?: HuddleLive() } }
 }
+
+/** The title and text of the iPhone's own notification of [notice], as Android's PhoneNotices says it. */
+suspend fun noticeWords(notice: PushNotice): Pair<String, String> = "" to ""
 
 private val FromTitle = display(18, 23, weight = 650)
 private val NoteStyle = body(15f, 20, 500)

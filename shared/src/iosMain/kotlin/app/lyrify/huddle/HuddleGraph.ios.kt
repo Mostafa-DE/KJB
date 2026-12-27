@@ -316,7 +316,7 @@ class IosHuddleGraph(
             if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
                 // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
                 val own = notices.filterNotNull().first()
-                if (!front.value) own.sent()
+                if (!front.value) own.sent("KJB", "")
             }
         }
     }
@@ -836,8 +836,14 @@ class IosHuddleGraph(
  */
 @HiddenFromObjC
 interface OwnNotices {
-    /** A friend's card, invite or ask came: the server's own notification for it, and in that one's place. */
-    fun sent()
+    /** The title and text of [notice], as Android's. */
+    suspend fun words(notice: PushNotice): Pair<String, String>
+
+    /** A friend's card, invite or ask came: its own notification, in the place of the one before and of the server's. */
+    fun sent(title: String, body: String)
+
+    /** The Camp whose invite shows ended. */
+    fun inviteOver()
 
     /** A friend asks to join this phone's Camp ([CampView.knocks]). */
     fun knocked()
