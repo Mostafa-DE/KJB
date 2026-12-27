@@ -129,7 +129,7 @@ class BookSessionTest {
                 override fun onEnded() = sleep.queueEnded()
             })
             alive.launch { sleep.run() }
-            driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, known, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, known, core.now()).book } }, core::savePlace, core::started) { test.testScheduler.currentTime }
+            driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, known, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, known, core.now()).book } }, core::savePlace, core::started, { true }) { test.testScheduler.currentTime }
             engine.addListener(object : EngineListener {
                 override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) = driver.songStarted(uid, lap, natural)
 

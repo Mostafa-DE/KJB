@@ -312,6 +312,7 @@ class BookDriver(
     private val goTo: (BookStart) -> Unit,
     private val savePlace: (uid: Long, positionMs: Long) -> Unit,
     private val started: () -> SongStart?,
+    private val libraryRead: () -> Boolean,
     private val clock: () -> Long,
 ) {
     private val sounding = MutableStateFlow(false)
@@ -326,7 +327,7 @@ class BookDriver(
     /** Whether the book's own sound came since its place was last kept. */
     private var listenedTo = false
 
-    /** Whether the player came to the part by itself, not from the end of the one before, and it was not heard since: its place never replaces the kept one ([keep]). */
+    /** Whether the player came to the part by itself, not from the end of the one before, and it was not heard since: its place never replaces the kept one ([keep]). Not for music, the library and `books.json` read: marked as a book, it goes on from where it was heard to. */
     private var unheard = false
 
     /** The song last told started. */
@@ -408,8 +409,9 @@ class BookDriver(
         // A part before the song is where the player waits when the queue's last song was taken out, which is still loaded here.
         val playsOn = afterSong && playedOut?.let { it.place == entry?.place && it.finished == entry.finished } == true &&
             port.loaded.indexOf(before) < port.index && store.state.value.placeOf(now.book).partIndex != now.partIndex
-        unheard = wentOn || left != null && start?.picked != true && !(natural && left.book.id == now?.book?.id)
-        if (unheard) listenedTo = false
+        unheard = (now != null || !libraryRead() || !store.readable) &&
+            (wentOn || left != null && start?.picked != true && !(natural && left.book.id == now?.book?.id))
+        if (unheard || now == null) listenedTo = false
         if (afterSong && !playsOn && returnedTo != store.state.value.placeOf(now.book)) {
             waiting = unread
             if (unread) return
