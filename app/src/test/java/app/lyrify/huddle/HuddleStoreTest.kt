@@ -561,6 +561,9 @@ class HuddleStoreTest {
         assertEquals(listOf(PastFriend("f3", "x x", 7_000), PastFriend("f4", "?", 7_000)), restored.past)
         assertEquals(listOf("x x", "?"), restored.joins.map { it.name })
         assertNull("asked for again", HuddleState().restored(HuddleState(name = "\n"), null).name)
+        val long = "x".repeat(2_000)
+        val cut = HuddleState().restored(HuddleState(friends = listOf(friend("f1", long).copy(taken = long)), past = listOf(PastFriend("f2", long, 7_000))), null)
+        assertEquals("a stand-in has room for its number, up to 9999", listOf(40, 45, 45), listOf(cut.friends.single().name, cut.friends.single().taken, cut.past.single().name).map { it?.length })
         assertEquals("the phone's own stay", listOf(friend("f1", tall)), HuddleState(friends = listOf(friend("f1", tall))).restored(HuddleState(), null).friends)
     }
 
