@@ -1508,8 +1508,8 @@ interface CampFiles {
     /** Whether a received song of [size] bytes can be saved: false when the disk is full. */
     fun room(size: Long): Boolean
 
-    /** Fetches a Camp song's [file] as [how] says. */
-    fun fetch(file: SongFile, how: CampFetch)
+    /** Fetches a Camp song's [file] as [how] says; one to keep asks [keep] for a friend's copy of it here ([keepHere]). */
+    fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit = { keepHere(file.hash) })
 
     /** The Camp's song of [hash] is kept here, by a member who keeps them or a host a member added it to: a friend's copy of it on Listen first, here or on its way, is kept too. True while one is to be kept, false with none. */
     suspend fun keepHere(hash: String): Boolean = false
@@ -3572,13 +3572,19 @@ class Camp(
                 // A member's song kept as the host lets it (known from its first state) and it answered (its last answer till
                 // then), else a temporary copy (fx14); a host keeps a member's song it lacks. Only on a disk with room: else
                 // it streams (fx12), or on the iPhone ends as no room ([FilePhone.playsArriving]).
-                val v = _view.value
+                val (v, began) = lock.withLock { _view.value to stay }
                 val kept = v.phase == CampPhase.HOSTING || keepsSongs(v)
                 val how = if (!files.room(file.size)) CampFetch.STREAM else if (kept) CampFetch.KEEP else CampFetch.TEMPORARY
-                files.fetch(file, how)
+                files.fetch(file, how) { keepOnce(file.hash, began) }
             }
             else -> Unit
         }
+    }
+
+    /** [CampFiles.keepHere], once in the stay [began]: a mark the question about another version took off stays off. */
+    private suspend fun keepOnce(hash: String, began: Long) {
+        if (lock.withLock { stay == began && hash in marked }) return
+        if (files.keepHere(hash)) lock.withLock { if (stay == began) marked += hash }
     }
 
     private suspend fun keepsSongs(v: CampView): Boolean = v.state?.membersKeep == true && (v.keep ?: keeps())
@@ -4737,9 +4743,9 @@ class Camp(
             }
             val host = v.hostId ?: continue
             // A member who keeps the Camp's songs keeps a friend's copy on Listen first of one this phone lacks, here before or
-            // come since, whatever the host sends. Once a stay: a mark the question about another version took off stays off.
-            val keeping = lock.withLock { _view.value.takeIf { it.phase in MEMBER && stay == began && song.hash in it.lookedUp && song.hash !in it.copies && song.hash !in marked } }
-            if (keeping != null && keepsSongs(keeping) && files.keepHere(song.hash)) lock.withLock { if (stay == began) marked += song.hash }
+            // come since, whatever the host sends.
+            val keeping = lock.withLock { _view.value.takeIf { it.phase in MEMBER && stay == began && song.hash in it.lookedUp && song.hash !in it.copies } }
+            if (keeping != null && keepsSongs(keeping)) keepOnce(song.hash, began)
             if (!state.autoSend) {
                 // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
                 if (before == null && files.playableNow(song.hash) == null) lock.withLock {

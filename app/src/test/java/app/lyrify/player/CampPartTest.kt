@@ -765,7 +765,7 @@ class CampPartTest {
 
                     override fun room(size: Long): Boolean = true
 
-                    override fun fetch(file: SongFile, how: CampFetch) {}
+                    override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {}
 
                     override fun playable(hash: String): SongRef? = null
 
@@ -948,7 +948,7 @@ class CampPartTest {
 
             override fun room(size: Long): Boolean = true
 
-            override fun fetch(file: SongFile, how: CampFetch) {}
+            override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {}
 
             override fun playable(hash: String): SongRef? = null
 
@@ -2462,7 +2462,7 @@ class CampPartTest {
 
             override fun room(size: Long): Boolean = true
 
-            override fun fetch(file: SongFile, how: CampFetch) {}
+            override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {}
 
             override fun playable(hash: String): SongRef? = null
 

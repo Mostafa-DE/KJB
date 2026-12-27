@@ -4689,6 +4689,30 @@ class CampTest {
     }
 
     @Test
+    fun `a friend's copy asked for by the Camp's card counts for the looks and one from the stay before is still asked for`() = runTest {
+        for (anew in listOf(false, true)) {
+            val net = camped(members = listOf("kit")) { it.cards("wren") }
+            val kit = net["kit"]
+            wait(10_000)
+            val keep = kit.files.keeps.single()
+            if (anew) {
+                kit.camp.leave()
+                wait(2_000)
+                assertTrue(kit.camp.join(camp(net)))
+                wait(10_000)
+            }
+            val asks = kit.files.keepAsks.size
+            kit.files.listenFirst += "h-lantern"
+            keep()
+            assertEquals(asks + 1, kit.files.keepAsks.size, "joined anew $anew, asked for by the card")
+            wait(20_000)
+            assertEquals(asks + if (anew) 2 else 1, kit.files.keepAsks.size, "joined anew $anew, then once a stay by a look")
+            kit.files.keeps.last()()
+            assertEquals(asks + if (anew) 2 else 1, kit.files.keepAsks.size, "joined anew $anew, then no more by a card")
+        }
+    }
+
+    @Test
     fun `a Camp left or ended while its song is looked for says no more that its host sends none`() = runTest {
         val said = listOf("left", "ended").associateWith { way ->
             val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false)) { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }

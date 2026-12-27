@@ -129,7 +129,7 @@ class CampSimTest {
         override suspend fun cardAgain(song: SongRef, friendId: String, campId: String): Boolean = true
         override fun uploading(hash: String): Boolean = false
         override fun room(size: Long): Boolean = true
-        override fun fetch(file: SongFile, how: CampFetch) = Unit
+        override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) = Unit
         override fun playable(hash: String): SongRef? = null
         override fun ready(hash: String, fromMs: Long, lengthMs: Long): Boolean = true
         override fun played(hash: String) = Unit

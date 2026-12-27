@@ -1904,7 +1904,7 @@ class SongFiles(
      * can't play ([FilePhone.plays]) opens no window either and failed at once: nothing of it comes, and the Camp's member
      * hears music of their own.
      */
-    override fun fetch(file: SongFile, how: CampFetch) {
+    override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {
         if (file.host !in hosts || file.key == null || file.token == null) return
         val plays = phone.plays(file.ext)
         if (how == CampFetch.STREAM && phone.playsArriving && plays) {
@@ -1933,7 +1933,7 @@ class SongFiles(
             if (kept == null) book()
             reader?.join()
             // Before the wait for its download, which may outlast the Camp or this run of KJB.
-            if (how == CampFetch.KEEP) keepHere(file.hash)
+            if (how == CampFetch.KEEP) keep()
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null
             var over = false
