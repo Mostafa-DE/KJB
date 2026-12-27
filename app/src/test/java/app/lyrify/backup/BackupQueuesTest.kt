@@ -94,10 +94,10 @@ class BackupQueuesTest {
         return phone.queues.copy(queues = phone.queues.queues.map { queue -> queue.copy(items = queue.items.map { it.copy(song = SongRef(it.song.path)) }) })
     }
 
-    /** New queues from [source], one called by each of [words], as a backup with [huddle] and [labels] has them. */
-    private fun words(source: QueueSource, words: List<String>, huddle: String?, labels: List<String>): List<String?> {
-        val made = words.fold(QueueBook()) { now, word -> now.newQueue(word, listOf(lantern.ref, bell.ref), source, now = 1)!!.book }
-        return contents(zip(BackupSnapshot(queues = made, huddle = huddle, labels = labels))).queues!!.queues.map { it.name }
+    /** New queues from [source], one called by each of [words], as a backup with [huddle], [labels] and [made] has them. */
+    private fun words(source: QueueSource, words: List<String>, huddle: String?, labels: List<String>, made: List<String> = emptyList()): List<String?> {
+        val book = words.fold(QueueBook()) { now, word -> now.newQueue(word, listOf(lantern.ref, bell.ref), source, now = 1)!!.book }
+        return contents(zip(BackupSnapshot(queues = book, huddle = huddle, labels = labels, made = made))).queues!!.queues.map { it.name }
     }
 
     @Test
@@ -121,6 +121,17 @@ class BackupQueuesTest {
         assertEquals(own + kjbs, words(album.source, own + kjbs, huddle, labels))
         assertEquals(own + kjbs, words(pickedSource(""), own + kjbs, huddle, labels = emptyList()))
         assertEquals(own + kjbs, words(pickedSource(""), own + kjbs, part(withKey = false), labels))
+    }
+
+    @Test
+    fun `new queues with a time come back with their own words`() {
+        val made = listOf("From %1\$s", "%1\$s's Camp")
+        val own = listOf("From Wrentham", "Merle", "Merle's Camp", "Merle's Camp fire · 21:30", "Sunday · 21:30", "From · 21:30", "Merle's Camp · the good half")
+        val kjbs = listOf("From Merle · 21:30", "from merle · 9:30 PM", "Merle's Camp · 21:30", "Merle's Camp · 21.30 2")
+        val huddle = part(withKey = true)
+        assertEquals(own + kjbs.map { null }, words(pickedSource(""), own + kjbs, huddle, labels = emptyList(), made))
+        assertEquals(own + kjbs, words(album.source, own + kjbs, huddle, labels = emptyList(), made))
+        assertEquals(own + kjbs, words(pickedSource(""), own + kjbs, part(withKey = false), labels = emptyList(), made))
     }
 
     @Test

@@ -151,6 +151,8 @@ data class BackupSnapshot(
     val downloads: DownloadsMemory? = null,
     /** What KJB calls some queues itself: a picked queue called so is written as one never renamed. */
     val labels: List<String> = emptyList(),
+    /** What KJB calls a queue after anyone, `%1$s` in their place: so with the time it started after it, whoever it is. */
+    val made: List<String> = emptyList(),
 ) {
     /** What each store gave, null for one that could not be read. */
     val stores: List<Any?>
@@ -335,7 +337,7 @@ object BackupBundle {
         }
         val sections = buildList {
             snapshot.playlists?.let { add(Section.PLAYLISTS to PlaylistsJson.encode(bare(it))) }
-            snapshot.queues?.let { add(Section.QUEUES to withKeys(QueuesJson.encode(bare(it, picked = snapshot.huddle?.let(HuddleBackup::locked) != false, snapshot.labels)), REPEAT_KEY to snapshot.repeat?.name?.let(::JsonPrimitive))) }
+            snapshot.queues?.let { add(Section.QUEUES to withKeys(QueuesJson.encode(bare(it, picked = snapshot.huddle?.let(HuddleBackup::locked) != false, snapshot.labels, snapshot.made)), REPEAT_KEY to snapshot.repeat?.name?.let(::JsonPrimitive))) }
             parts[Section.PLAYS]?.let { add(Section.PLAYS to it[0]) }
             snapshot.songState?.let { add(Section.BOOKMARKS to SectionJson.marks(it)) }
             snapshot.equalizer?.let { add(Section.EQUALIZER to EqProfilesJson.encode(it.copy(unknownProfiles = emptyMap()))) }
@@ -413,15 +415,17 @@ object BackupBundle {
         favouriteAdded = state.favouriteAdded,
     )
 
-    /** Every queue, the one playing at its song and second, without ids; [picked]: by [asPicked], and without [labels]. */
-    private fun bare(book: QueueBook, picked: Boolean, labels: List<String>): QueueBook = book.copy(
-        queues = book.queues.map { queue -> (if (picked) unlabelled(asPicked(queue), labels) else queue).copy(items = queue.items.map { it.copy(song = bare(it.song)) }) },
+    /** Every queue, the one playing at its song and second, without ids; [picked]: by [asPicked], and without [labels] and [made]. */
+    private fun bare(book: QueueBook, picked: Boolean, labels: List<String>, made: List<String>): QueueBook = book.copy(
+        queues = book.queues.map { queue -> (if (picked) unlabelled(asPicked(queue), labels, made) else queue).copy(items = queue.items.map { it.copy(song = bare(it.song)) }) },
     )
 
-    /** [queue], a picked one called by one of [labels], alone or with the time it started, as one never renamed. */
-    private fun unlabelled(queue: Queue, labels: List<String>): Queue {
+    /** [queue], a picked one called by one of [labels], alone or with the time it started, or by one of [made] with it, as one never renamed. */
+    private fun unlabelled(queue: Queue, labels: List<String>, made: List<String>): Queue {
         val name = queue.name?.takeIf { queue.source.kind == SourceKind.PICKED } ?: return queue
-        return if (labels.any { name.startsWith(it, ignoreCase = true) && STARTED.matches(name.drop(it.length)) }) queue.copy(name = null) else queue
+        val kjbs = labels.any { name.startsWith(it, ignoreCase = true) && STARTED.matches(name.drop(it.length)) } ||
+            made.any { Regex(it.split("%1\$s").joinToString(".+", transform = Regex::escape) + TIME, RegexOption.IGNORE_CASE).matches(name) }
+        return if (kjbs) queue.copy(name = null) else queue
     }
 
     /** The books without the chapters read from their files: the phone they come back to reads them again. */
@@ -704,8 +708,9 @@ object BackupBundle {
     private const val AI_KEY: String = "aiLyrics"
     private const val CONNECT_KEY: String = "startWhenConnected"
 
-    /** What KJB puts after a label in a queue's name: nothing, or the time it started, in any clock, and a number when two read the same. */
-    private val STARTED = Regex("""( · (\p{L}{1,3}[\s\u00a0\u202f]?)?\p{Nd}{1,2}[:.]\p{Nd}{2}([\s\u00a0\u202f]?\p{L}\.?){0,2}( \p{Nd}+)?)?""")
+    /** The time a queue started, as KJB puts it after a label in its name, in any clock, and a number when two read the same. */
+    private const val TIME: String = """ · (\p{L}{1,3}[\s\u00a0\u202f]?)?\p{Nd}{1,2}[:.]\p{Nd}{2}([\s\u00a0\u202f]?\p{L}\.?){0,2}( \p{Nd}+)?"""
+    private val STARTED = Regex("($TIME)?")
 
     /** The only entries read into memory: the parts of the sections in parts too, as many as a zip may hold entries. */
     private val KEPT: Set<String> = setOf(MANIFEST, SONGS, HUDDLE) + Section.entries.map { it.file } +

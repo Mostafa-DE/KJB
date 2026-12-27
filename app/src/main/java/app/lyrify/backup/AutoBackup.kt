@@ -406,7 +406,7 @@ object Backups {
         // What KJB calls a queue after a friend, and after you: a Camp you host.
         val labels = HuddleFiles.of(app).state.first().let { state -> state.friends.flatMap { listOf(it.rename, it.taken, it.name) } + state.past.map { it.name } + state.name }
             .filterNotNull().filter(String::isNotBlank).distinct().flatMap { listOf(it, app.getString(R.string.huddle_from, it), app.getString(R.string.camp_queue, it)) }
-        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle, labels = labels)
+        val snapshot = AppBackupStores(app).snapshot().copy(huddle = huddle, labels = labels, made = listOf(app.getString(R.string.huddle_from), app.getString(R.string.camp_queue)))
         val songs = library(app)?.all
         val bytes = ByteArrayOutputStream().also { BackupBundle.write(snapshot, songs.orEmpty(), BuildConfig.VERSION_NAME, System.currentTimeMillis(), it) }.toByteArray()
         val read = snapshot.stores.count { it != null }
