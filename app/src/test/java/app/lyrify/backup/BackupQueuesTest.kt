@@ -126,7 +126,7 @@ class BackupQueuesTest {
     @Test
     fun `new queues with a time come back with their own words`() {
         val made = listOf("From %1\$s", "%1\$s's Camp")
-        val own = listOf("From Wrentham", "Merle", "Merle's Camp", "Merle's Camp fire · 21:30", "Sunday · 21:30", "From · 21:30", "Merle's Camp · the good half")
+        val own = listOf("From Wrentham", "Merle", "Merle's Camp", "Merle's Camp fire · 21:30", "Sunday · 21:30", "From · 21:30", "'s Camp · 21:30", "Merle's Camp · the good half")
         val kjbs = listOf("From Merle · 21:30", "from merle · 9:30 PM", "Merle's Camp · 21:30", "Merle's Camp · 21.30 2")
         val huddle = part(withKey = true)
         assertEquals(own + kjbs.map { null }, words(pickedSource(""), own + kjbs, huddle, labels = emptyList(), made))

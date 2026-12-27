@@ -353,7 +353,7 @@ class From460Test {
         val camp = QueueSource(SourceKind.CAMP, campId, "Auk")
         val cards = QueueSource(SourceKind.HUDDLE, "picked", sharedWords("huddle_title"))
         val first = QueueBook(listOf(Queue("q1", camp, songs, index = 1, positionMs = 30_000)), saved = listOf("q1"), nextId = 2, nextUid = 3)
-        val words = listOf("Harbour nights", "Kit from the pier", "auk's camp · 9:30 PM", "From Rook · 21:30", "Rook", "From Kit · 21:30", "From Kestrel · 21:30", "Wren's Camp · 21:30", "From Merle · 21:30", "Merle's Camp · 21:30")
+        val words = listOf("Harbour nights", "Kit from the pier", "auk's camp · 9:30 PM", "From Rook", "Rook", "From Kit", "From Kestrel", "Wren's Camp", "From Merle · 21:30", "Merle's Camp · 21:30")
         val book = (words.map { it to pickedSource("") } + ("Auk" to camp.copy(kind = SourceKind.PICKED)) + ("Huddle night" to cards)).fold(first) { now, (word, source) -> now.newQueue(word, songs.map { it.song }, source, now = 1)!!.book }
         unpacked { name, _ -> if (name == "files/datastore/queues.json") QueuesJson.encode(book) else null }
         started(huddle = true) {
