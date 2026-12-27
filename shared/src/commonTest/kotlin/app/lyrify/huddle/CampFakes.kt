@@ -450,6 +450,15 @@ internal class FakeFiles : CampFiles {
     /** Songs [playable] still names from an earlier look, though their files were deleted since. */
     val gone = mutableSetOf<String>()
 
+    /** Friends' copies on Listen first ([keepHere]), and each time one was asked to be kept. */
+    val listenFirst = mutableSetOf<String>()
+    val keepAsks = mutableListOf<String>()
+
+    override suspend fun keepHere(hash: String): Boolean {
+        keepAsks += hash
+        return hash in listenFirst
+    }
+
     override suspend fun playableNow(hash: String): SongRef? {
         looks++
         delay(looksMs)

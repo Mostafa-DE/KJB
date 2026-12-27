@@ -2710,6 +2710,27 @@ class SongFilesTest {
         assertEquals("the other: on Listen first, to be kept", true to false, files.incoming.value.getValue(left.first).let { it.listen to it.yes })
     }
 
+    @Test
+    fun `a Camp hears that a friend's copy is to be kept, marked by it or before, and that none is, with nothing written then`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        receiver.phone.access = false
+        val files = receiver.files(backgroundScope)
+        files.start()
+        val (fileId, card, copy) = listening(huddle, receiver, files, 136, backgroundScope)
+        val book = File(receiver.root, "huddle-files.json")
+        assertTrue(book.setLastModified(1_000))
+        assertEquals("of another song", false, files.keepHere("test:other"))
+        assertEquals("not written", 1_000, book.lastModified())
+        assertEquals("marked now", true, files.keepHere(card.file!!.hash))
+        assertEquals("marked before", true, files.keepHere(card.file!!.hash))
+        assertTrue(files.incoming.value.getValue(fileId).yes)
+        assertTrue(copy.delete())
+        val gone = listening(huddle, receiver, files, 137, backgroundScope)
+        assertTrue(gone.third.delete())
+        assertEquals("its file gone", false, files.keepHere(gone.second.file!!.hash))
+    }
+
     /** This phone's book as it is written has its one song to be kept. */
     private fun Side.marked(): Boolean = "\"yes\":true" in File(root, "huddle-files.json").readText()
 
@@ -2856,6 +2877,116 @@ class SongFilesTest {
     }
 
     private data class Sendless(val case: String, val rules: CampSettings, val keeps: Boolean, val stops: Boolean)
+
+    @Test
+    fun `A friend's song sent while a Camp that sends none plays it is kept by a member who keeps the Camp's songs, and once a Not kept turns to Keep, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        try {
+            for (keeps in listOf(true, false)) {
+                var now = 1_000L
+                val two = TwoCamps("sent-$keeps", this, huddles(logs), { now }, keeps, CampSettings(autoSend = false)).also(rooms::add)
+                two.member.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+                two.joined()
+                two.till("$keeps: looked for") { two.camp.view.value.let { it.phase == CampPhase.LISTENING && two.hash in it.lookedUp } }
+                var looks = 0
+                two.till("$keeps: more looks", stepMs = 250) { ++looks > 20 }
+                val fileId = two.friendsCard()
+                assertEquals(FileStep.DONE, two.files.receive(fileId))
+                if (!keeps) {
+                    looks = 0
+                    two.till("more looks", stepMs = 250) { ++looks > 20 }
+                    assertEquals("Not kept: to be kept", false, two.member.marked())
+                    assertTrue(two.files.incoming.value.getValue(fileId).listen)
+                    two.camp.keep(true)
+                }
+                two.till("$keeps: kept", stepMs = 250) { !two.files.incoming.value.getValue(fileId).listen }
+                now += 8 * DAY_MS
+                two.files.resume()
+                assertEquals("$keeps: in the library, once", listOf(FileStage.SAVED, false, true, 200_000, 1), two.member.landed(backgroundScope))
+            }
+        } finally {
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
+    fun `A friend's song on its way as a Camp plays it is kept though the host stops sending before its own went, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        val go = CompletableDeferred<Unit>()
+        try {
+            var now = 1_000L
+            val two = TwoCamps("stops", this, huddles(logs), { now }).also(rooms::add)
+            two.member.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+            val fileId = two.friendsCard()
+            val coming = CompletableDeferred<Unit>()
+            two.server.holdGet = {
+                coming.complete(Unit)
+                go.await()
+            }
+            backgroundScope.launch { two.files.receive(fileId, null) }
+            coming.await()
+            two.joined()
+            // The Camp's own card never comes to Wren.
+            two.till("asked for") { two.host.friends.cards.size > 1 }
+            two.hostCamp.changeRules(CampSettings(autoSend = false))
+            two.till("sending off") { two.camp.view.value.state?.autoSend == false }
+            assertEquals("on its way", true, two.files.incoming.value.getValue(fileId).let { it.listen && it.stage != FileStage.SAVED })
+            go.complete(Unit)
+            two.till("here") { two.files.incoming.value.getValue(fileId).stage == FileStage.SAVED }
+            two.till("kept", stepMs = 250) { !two.files.incoming.value.getValue(fileId).listen }
+            now += 8 * DAY_MS
+            two.files.resume()
+            assertEquals("in the library, once", listOf(FileStage.SAVED, false, true, 200_000, 1), two.member.landed(backgroundScope))
+        } finally {
+            go.complete(Unit)
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
+    fun `A friend's song a Camp marked to be kept stays unmarked once the question about another version took the mark off, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        try {
+            for (rules in listOf(CampSettings(autoSend = false), CampSettings())) {
+                val two = TwoCamps("question-${rules.autoSend}", this, huddles(logs), rules = rules).also(rooms::add)
+                val phone = two.member.phone
+                phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+                // Marked, and not saved yet.
+                phone.access = false
+                val fileId = two.friendsCard()
+                assertEquals(FileStep.DONE, two.files.receive(fileId))
+                two.joined()
+                two.till("${rules.autoSend}: marked", stepMs = 250) { two.member.marked() }
+                var looks = 0
+                two.till("${rules.autoSend}: a look after it", stepMs = 250) { ++looks > 8 }
+                phone.library += two.member.song(Random(133).nextBytes(10_000), at = "Music/Rips/Paper Lantern.mp3").copy(durationMs = DAY_MS)
+                phone.access = true
+                assertEquals("${rules.autoSend}: the question", KeepAnswer.OTHER_COPY, two.files.keep(fileId))
+                looks = 0
+                two.till("${rules.autoSend}: many more looks", stepMs = 250) { ++looks > 40 }
+                assertEquals("${rules.autoSend}: marked again", false, two.member.marked())
+                assertEquals("${rules.autoSend}: saved", emptyList<String>(), phone.saves.toList())
+                assertTrue(two.files.incoming.value.getValue(fileId).listen)
+            }
+        } finally {
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
 
     @Test
     fun `A song a member adds that the host has only on Listen first, here or on its way, is kept by the host, and one its library has marks nothing, end to end`() = runTest(timeout = END_TO_END_MAX) {

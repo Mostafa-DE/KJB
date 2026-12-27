@@ -1511,8 +1511,8 @@ interface CampFiles {
     /** Fetches a Camp song's [file] as [how] says. */
     fun fetch(file: SongFile, how: CampFetch)
 
-    /** The Camp's song of [hash] is kept here, by a member who keeps them or a host a member added it to: a friend's copy of it on Listen first, here or on its way, is kept too. */
-    suspend fun keepHere(hash: String) = Unit
+    /** The Camp's song of [hash] is kept here, by a member who keeps them or a host a member added it to: a friend's copy of it on Listen first, here or on its way, is kept too. True while one is to be kept, false with none. */
+    suspend fun keepHere(hash: String): Boolean = false
 
     /** Where the received song of [hash] plays from once enough of it is here (saved, or arriving: `kjbfile://`); null till then. */
     fun playable(hash: String): SongRef?
@@ -1910,6 +1910,9 @@ class Camp(
 
     /** Hashes looked for by a member, each with its asks when missing ([Asked]). Under [lock]. */
     private val looked = HashMap<String, Asked>()
+
+    /** Hashes a friend's copy was marked to be kept for in this stay ([CampFiles.keepHere]). Under [lock]. */
+    private val marked = HashSet<String>()
 
     /** How often this member asked its host for a song (NEED), when it last asked any ([nowMs]), and [settled] once its file or card is here: no more asks this stay. */
     private class Asked(val times: Int = 0, val at: Long? = null, val settled: Boolean = false)
@@ -4733,21 +4736,20 @@ class Camp(
                 if (copy.same != null) continue
             }
             val host = v.hostId ?: continue
+            // A member who keeps the Camp's songs keeps a friend's copy on Listen first of one this phone lacks, here before or
+            // come since, whatever the host sends. Once a stay: a mark the person's No thanks took off stays off.
+            val keeping = lock.withLock { _view.value.takeIf { it.phase in MEMBER && stay == began && song.hash in it.lookedUp && song.hash !in it.copies && song.hash !in marked } }
+            if (keeping != null && keepsSongs(keeping) && files.keepHere(song.hash)) lock.withLock { if (stay == began) marked += song.hash }
             if (!state.autoSend) {
-                if (before != null) continue
-                val here = files.playableNow(song.hash) != null
                 // The look can outlast this phone's stay, its host and its rules: said only in the stay it was for, of the Camp as it is now.
-                val now = lock.withLock {
-                    _view.value.takeIf { it.phase in MEMBER && stay == began }?.also { if (!here && it.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(it.hostName.orEmpty())) }
-                } ?: continue
-                // This member's answer holds for a friend's copy, whether the host sends songs or not.
-                if (keepsSongs(now)) files.keepHere(song.hash)
+                if (before == null && files.playableNow(song.hash) == null) lock.withLock {
+                    val now = _view.value
+                    if (now.phase in MEMBER && stay == began && now.state?.autoSend == false) _said.tryEmit(CampSaid.NotSending(now.hostName.orEmpty()))
+                }
                 continue
             }
             if (lock.withLock { due(v, song.hash) } == null) continue
             val here = files.playableNow(song.hash) != null
-            // No card of the Camp's comes for it, so it is kept from here.
-            if (here && keepsSongs(_view.value)) files.keepHere(song.hash)
             // Looked at anew: its card may have come meanwhile, another look asked, or this phone left the Camp.
             val since = lock.withLock {
                 val asked = due(v, song.hash) ?: return@withLock null
@@ -5537,6 +5539,7 @@ class Camp(
         askedFor = null
         tookOver = false
         looked.clear()
+        marked.clear()
         // No clock's time: one says the same again once the phone was started anew, or right after a leave.
         stay = Random.nextLong()
         askSends.clear()

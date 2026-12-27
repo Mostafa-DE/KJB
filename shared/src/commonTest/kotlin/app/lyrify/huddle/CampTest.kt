@@ -4667,6 +4667,28 @@ class CampTest {
     }
 
     @Test
+    fun `a member keeps a friend's copy of the Camp's song once a stay and never one its own library may have`() = runTest {
+        for (sends in listOf(true, false)) {
+            val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = sends)) { it["kit"].player.copyMs = mapOf("h-lantern" to 10_000L) }
+            val files = net["kit"].files
+            wait(5_000)
+            assertEquals(emptyList(), files.keepAsks.toList(), "$sends, its library not looked through yet")
+            wait(10_000)
+            assertTrue(files.keepAsks.size > 2 && files.keepAsks.all { it == "h-lantern" }, "$sends, none here yet: ${files.keepAsks}")
+            files.listenFirst += "h-lantern"
+            wait(3_000)
+            val asks = files.keepAsks.size
+            wait(20_000)
+            assertEquals(asks, files.keepAsks.size, "$sends, once it is to be kept")
+            net["kit"].camp.leave()
+            wait(2_000)
+            assertTrue(net["kit"].camp.join(camp(net)))
+            wait(20_000)
+            assertEquals(asks + 1, files.keepAsks.size, "$sends, once more in a new stay")
+        }
+    }
+
+    @Test
     fun `a Camp left or ended while its song is looked for says no more that its host sends none`() = runTest {
         val said = listOf("left", "ended").associateWith { way ->
             val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false)) { it["kit"].player.copyMs = mapOf("h-lantern" to 5_000L) }
