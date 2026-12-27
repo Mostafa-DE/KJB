@@ -1299,7 +1299,7 @@ class HuddleTest {
         many.forEach { assertTrue(wren.stopRequests(it, true)) }
         assertEquals(many, wrenState.now.stopped)
         val (newPhone, newState) = phone(storage = MemoryHuddle(HuddleState(name = "Wren", stopped = listOf(auk))))
-        assertEquals(0, newPhone.restore(wren.backupSection()!!, CharArray(0)))
+        assertEquals(0, newPhone.restore(wren.backupSection()!!, CharArray(0))?.friends)
         assertEquals(many.drop(1) + auk, newState.now.stopped)
     }
 
@@ -3074,8 +3074,8 @@ class HuddleTest {
         wrenState.change { it.copy(backupKey = HuddleBackup.newKey("correct horse".toCharArray(), random, rounds = 1_000)) }
         val section = wren.backupSection()!!
         val (newPhone, _) = phone()
-        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray()))
-        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray()))
+        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray())?.friends)
+        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray())?.friends)
         assertEquals(wren.thread(juniperOnWren.id, 0, 10), newPhone.thread(juniperOnWren.id, 0, 10))
         assertEquals(2, newPhone.thread(juniperOnWren.id, 0, 10).size)
         assertEquals(listOf(bell), newPhone.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
@@ -3107,7 +3107,7 @@ class HuddleTest {
         val (newPhone, newState) = phone()
         assertNull(newPhone.restore(section, "wrong horse".toCharArray()))
         assertTrue(newState.now.friends.isEmpty())
-        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray()))
+        assertEquals(1, newPhone.restore(section, "correct horse".toCharArray())?.friends)
         assertEquals(wrenState.now.friends, newState.now.friends)
         assertEquals("Wren", newState.now.name)
         assertEquals(wrenState.now.backupKey, newState.now.backupKey)
@@ -3130,7 +3130,7 @@ class HuddleTest {
         assertNotNull("Huddle is always in the backup", section)
         assertFalse(HuddleBackup.locked(section!!))
         val (newPhone, newState) = phone()
-        assertEquals(1, newPhone.restore(section, CharArray(0)))
+        assertEquals(1, newPhone.restore(section, CharArray(0))?.friends)
         assertEquals(wrenState.now.friends, newState.now.friends)
         assertEquals("Wren", newState.now.name)
         assertNull("no passphrase came with it", newState.now.backupKey)
@@ -3405,13 +3405,13 @@ class HuddleTest {
         assertTrue(wren.remove(juniperOnWren.id))
         val section = wren.backupSection()!!
         val (newPhone, newState) = phone()
-        assertEquals(0, newPhone.restore(section, "correct horse".toCharArray()))
+        assertEquals(0, newPhone.restore(section, "correct horse".toCharArray())?.friends)
         assertEquals(listOf(juniperOnWren.id), newState.now.past.map { it.id })
         assertEquals(wrenState.now.past, newState.now.past)
         assertTrue(newState.now.friends.isEmpty())
         assertEquals(wren.thread(juniperOnWren.id, 0, 10), newPhone.thread(juniperOnWren.id, 0, 10))
         assertEquals(listOf(lantern), newPhone.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
-        assertEquals(1, wren.restore(older, "correct horse".toCharArray()))
+        assertEquals(1, wren.restore(older, "correct horse".toCharArray())?.friends)
         assertTrue("left on this phone, they stay left", wrenState.now.friends.isEmpty())
         assertEquals(listOf(juniperOnWren.id), wrenState.now.past.map { it.id })
     }
@@ -3431,12 +3431,12 @@ class HuddleTest {
         val thread = wren.thread(juniperOnWren.id, 0, 10)
         assertTrue("the history kept on this phone", thread.isNotEmpty())
         val (newPhone, newState) = phone()
-        assertEquals(0, newPhone.restore(section, CharArray(0)))
+        assertEquals(0, newPhone.restore(section, CharArray(0))?.friends)
         assertEquals(wrenState.now.past, newState.now.past)
         assertTrue(newState.now.friends.isEmpty())
         assertEquals(thread, newPhone.thread(juniperOnWren.id, 0, 10))
         assertEquals(listOf(lantern), newPhone.friendPlays(juniperOnWren.id, 0, 10).map { it.song })
-        assertEquals(1, wren.restore(older, CharArray(0)))
+        assertEquals(1, wren.restore(older, CharArray(0))?.friends)
         assertTrue("left on this phone, they stay left", wrenState.now.friends.isEmpty())
         assertEquals(listOf(juniperOnWren.id), wrenState.now.past.map { it.id })
     }
