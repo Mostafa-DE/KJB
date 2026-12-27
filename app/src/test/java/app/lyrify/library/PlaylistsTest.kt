@@ -169,6 +169,18 @@ class PlaylistsTest {
         assertEquals(listOf(water), state.favouriteSongs)
     }
 
+    @Test
+    fun `a song at a new address keeps its place and date in each list, and is there once where the new address was already`() {
+        val new = SongRef(VOLUME + "Music/kjb/Paper Lantern.mp3")
+        val state = PlaylistsState(listOf(roadTrip.copy(songs = listOf(bell, lantern, water)), Playlist("p2", "Night drive", listOf(new, lantern, water), NOW)), favouriteSongs = listOf(water, lantern), favouriteAdded = mapOf(water.path to 1L, lantern.path to 2L))
+        val moved = state.moved(mapOf(lantern.path to new.path))
+
+        assertEquals(listOf(listOf(bell, new, water), listOf(new, water)), moved.playlists.map { it.songs })
+        assertEquals(listOf(water, new), moved.favouriteSongs)
+        assertEquals(mapOf(water.path to 1L, new.path to 2L), moved.favouriteAdded)
+        assertEquals("the date it had there first", mapOf(new.path to 5L), PlaylistsState(favouriteSongs = listOf(lantern, new), favouriteAdded = mapOf(lantern.path to 9L, new.path to 5L)).moved(mapOf(lantern.path to new.path)).favouriteAdded)
+    }
+
     // The stored file
 
     private val everything = PlaylistsState(

@@ -26,7 +26,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -195,6 +197,9 @@ class PlayerCore(
      * ([savePlaceNow]), and nothing they name is let go.
      */
     val stored: Boolean get() = _stored.value
+
+    /** The queues, once they were read ([ready]); null while they could not be, or are not in their file yet ([stored]). */
+    val read: Flow<QueueBook?> = combine(_ready, _stored, _book) { ready, _, _ -> ready }.filter { it }.map { if (stored) _book.value else null }
 
     /** Counts [flush]es: [keep] writes what is not in the file yet when it moves. */
     private val flushes = MutableStateFlow(0L)

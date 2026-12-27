@@ -33,16 +33,30 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.MediaLibraryService
 import androidx.media3.session.MediaSession.ControllerInfo
 import androidx.media3.session.SessionToken
+import androidx.glance.GlanceId
+import androidx.glance.action.ActionParameters
+import androidx.glance.action.actionParametersOf
 import app.lyrify.data.SharedWrites
+import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.HuddleGraph
+import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.SongFile
+import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryReader
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.settings.Settings
 import app.lyrify.tags.CoverVersions
+import app.lyrify.ui.SongActions
 import app.lyrify.widget.WidgetCommand
+import app.lyrify.widget.WidgetHeart
+import app.lyrify.widget.WidgetState
+import app.lyrify.widget.Widgets
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -555,6 +570,105 @@ class SongChangesTest {
 
         tap { onPlayFromSearch("Paper Lantern 5000", Bundle.EMPTY) }
         waitFor("the song asked for") { player.playWhenReady && player.currentMediaItem?.mediaMetadata?.title == "Paper Lantern 5000" }
+    }
+
+    /** Friends' songs on Listen first here, by [ids], as their cards play them: the app's own song files hold them, saving into a folder of this test's. */
+    private fun listening(vararg ids: String): List<SongRef> {
+        val files = HuddleGraph.files(app)
+        waitFor("the song files") { HuddleGraph.filesStart?.isCompleted == true }
+        val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
+        val music = Files.createTempDirectory("kept").toFile()
+        // No media scanner answers here: a Keep would hold the next one for the scan's whole limit.
+        val scan: suspend (File) -> Unit = {}
+        listOf<Pair<String, Any>>("volume" to { music }, "writes" to SharedWrites.ANYWHERE, "canWrite" to { true }, "scan" to scan).forEach { (name, value) -> phone.javaClass.getDeclaredField(name).apply { isAccessible = true }.set(phone, value) }
+        val now = System.currentTimeMillis()
+        val rows = ids.map { id ->
+            val copy = File(app.noBackupFilesDir, "listen/$id.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("made up $id") }
+            IncomingFile(id, "f-wren", CardSong(id, "Wren", null, 187_000), SongFile("audio:mp3:$id", "mp3", id, "huddle.invalid", copy.length(), 1, now), FileStage.SAVED, got = 1, saved = copy.path, at = now, listen = true, landed = now)
+        }
+        runBlocking { files.putIncoming(rows) }
+        return ids.map { SongRef("${SongFiles.SCHEME}://$it") }
+    }
+
+    /** [song] alone in the queue playing, paused. */
+    private fun playing(song: SongRef) {
+        core.change { QueueBook().play(listOf(song), 0, QueueSource(SourceKind.HUDDLE, "c-1", "Wren"), now = 1).book }
+        pass(500)
+    }
+
+    /** Whether [done] within 20 s. */
+    private fun comes(done: () -> Boolean): Boolean = (1..200).any { pass(100); done() }
+
+    @Test
+    fun `a friend's song on Listen first put in a list by the notification, the widget, a queue saved as a playlist or Add to is kept, and the list has it from the library`() {
+        queued(40)
+        val lists = LibraryGraph.playlists(app)
+        val roads = listOf<Pair<String, (SongRef) -> Unit>>(
+            "notification" to { song -> playing(song).also { tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) } } },
+            "widget" to { song -> widgetHeart(song, favourite = false) },
+            "saved queue" to { song -> PlayerGraph.connection(app).saveAsPlaylist(listOf(song), "Road trip") {} },
+            "Add to" to { song -> scope.launch { SongActions(PlayerGraph.commands(app), lists).addToPlaylist(lists.create("Night drive")!!, listOf(song)) } },
+        )
+        val cards = listening(*roads.map { (road, _) -> road }.toTypedArray())
+        val state = lists.state.stateIn(scope, SharingStarted.Eagerly, PlaylistsState())
+        fun listed() = state.value.let { it.favouriteSongs + it.playlists.flatMap { list -> list.songs } }.map { it.path }
+        try {
+            val had = roads.mapIndexed { at, (road, act) ->
+                act(cards[at])
+                comes { listed().size == at + 1 && listed().none { it.startsWith(SongFiles.SCHEME) } }
+                road to listed().filter { it.substringAfterLast('/').contains(road) }.map { File(it).run { name to takeIf { isFile }?.readText() } }
+            }
+            assertEquals(roads.map { (road, _) -> road to listOf("Wren - $road.mp3" to "made up $road") }, had)
+            assertEquals("songs in lists", roads.size, listed().size)
+            assertEquals("none left on Listen first", emptyList<String>(), HuddleGraph.files(app).incoming.value.values.filter { it.listen }.map { it.fileId })
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `the hearts outside KJB stay full once the friend's song playing is kept, and a tap then takes it out of Favourites, the song still kept`() {
+        queued(40)
+        val card = listening("heart").single()
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        val widget = Widgets.states(app, MutableStateFlow(false)).stateIn(scope, SharingStarted.Eagerly, WidgetState.Empty)
+        fun full(): Pair<Boolean, Boolean?> = service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))!!.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED } to (widget.value as? WidgetState.Loaded)?.favourite
+        try {
+            playing(card)
+            assertEquals("before", false to false, full())
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("kept: ${hearts.value}", comes { hearts.value.singleOrNull()?.path?.endsWith("Wren - heart.mp3") == true })
+            pass(1_000)
+            assertEquals("the notification's and the widget's", true to true, full())
+
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            comes { hearts.value.isEmpty() }
+            assertEquals("taken out", emptyList<SongRef>(), hearts.value)
+            pass(1_000)
+            assertEquals(false to false, full())
+            widgetHeart(card, favourite = false)
+            comes { hearts.value.isNotEmpty() }
+            assertEquals("the widget's, by the song in the library", listOf("Wren - heart.mp3"), hearts.value.map { File(it.path).name })
+            widgetHeart(card, favourite = true)
+            comes { hearts.value.isEmpty() }
+            assertEquals(emptyList<SongRef>(), hearts.value)
+            val row = HuddleGraph.files(app).incoming.value.getValue("heart")
+            assertEquals("still kept", false to "made up heart", row.listen to File(row.saved!!).readText())
+        } finally {
+            emptied()
+        }
+    }
+
+    /** A tap on the widget's heart, drawn for [song] and full or not ([favourite]). */
+    private fun widgetHeart(song: SongRef, favourite: Boolean) {
+        scope.launch { WidgetHeart().onAction(app, object : GlanceId {}, actionParametersOf(ActionParameters.Key<String>("path") to song.path, ActionParameters.Key<Boolean>("favourite") to favourite)) }
+        pass(500)
+    }
+
+    /** The lists and the friends' songs outlive a test. */
+    private fun emptied() = runBlocking {
+        LibraryGraph.playlists(app).update { PlaylistsState() }
+        HuddleGraph.files(app).putIncoming(emptyList())
     }
 
     @Test

@@ -66,10 +66,12 @@ internal class IosPhoneFiles(
     private val noName: String,
     /** Where songs, parts and their maps are made ([UnlockedFiles]). */
     private val files: FileSystem,
-    /** The player's queues, once read; null when they could not be. */
-    private val queues: suspend () -> QueueBook?,
-    /** The playlists and Favourites; null when they cannot be read now. */
-    private val playlists: suspend () -> PlaylistsState?,
+    /** The player's queues, once read; null while they cannot be. */
+    private val queues: Flow<QueueBook?>,
+    /** The playlists and Favourites; null while they cannot be read. */
+    private val playlists: Flow<PlaylistsState?>,
+    /** A change made in them; false when it was not stored. */
+    private val updateLists: suspend ((PlaylistsState) -> PlaylistsState) -> Boolean,
 ) : FilePhone {
     private val keys = ContentKeys()
 
@@ -160,9 +162,11 @@ internal class IosPhoneFiles(
 
     override suspend fun receivedSongs(): ReceivedSongs = settings.first().huddle.received
 
-    override suspend fun queues(): QueueBook? = queues.invoke()
+    override fun queues(): Flow<QueueBook?> = queues
 
-    override suspend fun playlists(): PlaylistsState? = playlists.invoke()
+    override fun playlists(): Flow<PlaylistsState?> = playlists
+
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = updateLists(change)
 
     override suspend fun scan(path: String) = library.refresh()
 

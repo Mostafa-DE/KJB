@@ -89,7 +89,7 @@ class PhoneFilesIosTest {
 
     private fun phone(folder: Path = documents, settings: Settings = Settings(), disk: FileSystem = files): IosPhoneFiles {
         val source = FolderSource(files, folder, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk, { QueueBook() }, { PlaylistsState() })
+        return IosPhoneFiles(container, folder, source, repository(source), flowOf(settings), jobs, "Song from a friend", disk, flowOf(QueueBook()), flowOf(PlaylistsState()), { false })
     }
 
     private fun IosPhoneFiles.arriving(keep: Boolean = true, waitMs: Long = 5_000) = arrival(arrived.toString(), song.size.toLong(), keep, waitMs, window = 2)
@@ -111,7 +111,7 @@ class PhoneFilesIosTest {
         val marked = mutableListOf<String>()
         val kept = UnlockedFiles { marked += "${it.name} ${files.metadata(it).size}" }
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept, { QueueBook() }, { PlaylistsState() }).arriving()
+        val arrival = IosPhoneFiles(container, documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", kept, flowOf(QueueBook()), flowOf(PlaylistsState()), { false }).arriving()
 
         arrival.put(0)
         arrival.keepMap()
@@ -128,7 +128,7 @@ class PhoneFilesIosTest {
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
         val library = repository(source)
         withTimeout(10.seconds) { library.state.first { it is LibraryState.Ready } }
-        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files, { QueueBook() }, { PlaylistsState() })
+        val phone = IosPhoneFiles(container, documents, source, library, flowOf(Settings()), jobs, "Song from a friend", files, flowOf(QueueBook()), flowOf(PlaylistsState()), { false })
 
         val saved = phone.save(
             part,
@@ -326,7 +326,7 @@ class PhoneFilesIosTest {
         assertTrue(phone().room(1))
         assertFalse(phone().room(Long.MAX_VALUE / 2))
         val source = FolderSource(files, documents, { _, song, _ -> TagsRead.Read(song) }, emptyFlow())
-        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files, { QueueBook() }, { PlaylistsState() }).room(1), "not known is not none")
+        assertTrue(IosPhoneFiles(container / "Not there", documents, source, repository(source), flowOf(Settings()), jobs, "Song from a friend", files, flowOf(QueueBook()), flowOf(PlaylistsState()), { false }).room(1), "not known is not none")
         assertTrue(phone().canSave())
     }
 

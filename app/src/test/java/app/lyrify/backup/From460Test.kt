@@ -20,15 +20,22 @@ import app.lyrify.huddle.CardKind
 import app.lyrify.huddle.CardSong
 import app.lyrify.huddle.FileFriends
 import app.lyrify.huddle.FilePhone
+import app.lyrify.huddle.FileStage
+import app.lyrify.huddle.FileStep
+import app.lyrify.huddle.Friend
 import app.lyrify.huddle.GoldenServer
 import app.lyrify.huddle.Huddle
 import app.lyrify.huddle.HuddleFiles
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddlePhotoFiles
 import app.lyrify.huddle.HuddleServer
+import app.lyrify.huddle.Message
+import app.lyrify.huddle.Messages
 import app.lyrify.huddle.PhoneFiles
 import app.lyrify.huddle.Received
 import app.lyrify.huddle.Sent
+import app.lyrify.huddle.ServerTime
+import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.huddle.SongFilesGoldenPhone
 import app.lyrify.huddle.SqlHuddleLog
@@ -44,6 +51,7 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.queuesStore
 import app.lyrify.settings.LibraryTab
 import app.lyrify.settings.ReceivedSongs
+import app.lyrify.settings.SettingsJson
 import app.lyrify.settings.ThemeChoice
 import app.lyrify.stats.LoggedPlay
 import app.lyrify.stats.MoodOffer
@@ -54,6 +62,7 @@ import app.lyrify.stats.PlaysSchema
 import app.lyrify.stats.StatsGraph
 import app.lyrify.stats.StoredPlay
 import app.lyrify.tags.Settled
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
@@ -63,6 +72,7 @@ import java.net.URI
 import java.security.SecureRandom
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.zip.ZipInputStream
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,11 +84,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okio.Path.Companion.toOkioPath
 import org.junit.After
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -175,14 +195,14 @@ class From460Test {
             // What the phone's own song files read, and what keeps a copy: its queues and playlists.
             val android = PhoneFiles(app)
             assertEquals(ReceivedSongs.LISTEN_FIRST, android.receivedSongs())
-            assertEquals(WATER, android.queues()?.current?.current?.song?.name)
-            assertEquals(listOf(WATER, LANTERN), android.playlists()?.favouriteSongs?.map { it.name })
+            assertEquals(WATER, android.queues().first()?.current?.current?.song?.name)
+            assertEquals(listOf(WATER, LANTERN), android.playlists().first()?.favouriteSongs?.map { it.name })
             val phone = SongFilesGoldenPhone(app.filesDir, GoldenServer(), HuddleFiles.of(app).state.first().friends.first())
             var now = 1_800_000_000_000L
             for (day in listOf(0, 8, 29, 60)) {
                 now = 1_800_000_000_000L + day * 86_400_000L
                 val friends = object : FileFriends by phone {
-                    override suspend fun serverNow(): Long = now
+                    override val time = ServerTime { 0 }.apply { heard(now) }
                 }
                 val files = SongFiles(
                     friends, GoldenServer(), GoldenServer(), object : FilePhone by phone {
@@ -194,6 +214,128 @@ class From460Test {
                 assertFalse("day $day", files.incoming.value.values.any { it.listen })
                 assertEquals("day $day", "made up", saved.readText())
             }
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.on"])
+    fun `a phone of 4_6_0 with downloading on listens first from the update on, and no song it had a card of ever goes, however far it had come`() {
+        val server = GoldenServer()
+        val kit = SongFilesGoldenPhone(File(app.cacheDir, "kit"), server, Friend("f-Wren", "Wren", "o", "i", "ok", "ik", "j", addedAt = 1, level = 2))
+        val auk = Friend(AUK, "Auk", "o", "i", "ok", "ik", "j", addedAt = 1, level = 2)
+        val music = File(app.cacheDir, "Music")
+        val sent = LinkedHashMap<String, Pair<Card, ByteArray>>()
+        runBlocking {
+            val sending = kit.files(scope)
+            for ((n, state) in listOf("SAVED", "RECEIVING", "WAITING", "HELD", "OTHER_COPY", "IN_CAMP", "NEW").withIndex()) {
+                val bytes = Random(n).nextBytes(if (state == "RECEIVING") 2 * Messages.FILE_PART_BYTES.toInt() + 70_000 else 10_000)
+                // A song of its own: the book has a "Get Auk's copy" of Paper Lantern, which saves that one for good.
+                sending.send(kit.song(bytes).copy(title = state), listOf("f-Wren"))
+                assertEquals(FileStep.DONE, sending.upload("F${n + 1}".padEnd(22, 'x'), null))
+                sent[state] = kit.cards.last().first to bytes
+            }
+            // Half of one is here, as every KJB leaves it.
+            val before = SongFilesGoldenPhone(File(app.cacheDir, "before"), server, auk)
+            val (half) = sent.getValue("RECEIVING")
+            val files = before.files(scope)
+            files.received(auk, Message.Share("m", SongFilesGoldenPhone.NOW, half))
+            server.getsLeft = 1
+            assertEquals(FileStep.RETRY, files.receive(half.file!!.fileId, null))
+            server.getsLeft = Int.MAX_VALUE
+            File(before.root, "received").copyRecursively(File(app.filesDir, "received"))
+        }
+        val heard = File(music, "Harbour Glass/01 Paper Lantern.mp3").apply { parentFile!!.mkdirs() }.apply { writeBytes(sent.getValue("SAVED").second) }
+        var settings = ""
+        unpacked { name, text ->
+            when (name) {
+                "files/datastore/settings.json" -> text.replace("\"autoDownload\":false", "\"autoDownload\":true").also { assertTrue(it != text) }.also { settings = it }
+                "files/huddle-files.json" -> {
+                    // 4.6.0's own rows, each with the file of a card really sent.
+                    val book = Json.parseToJsonElement(text).jsonObject
+                    val rows = book.getValue("incoming").jsonArray.map { it.jsonObject }.associateBy { it.getValue("stage").jsonPrimitive.content }
+                    fun row(state: String, stage: String = state): JsonObject = rows.getValue(stage).let { row ->
+                        val file = sent.getValue(state).first.file!!
+                        JsonObject(
+                            row + mapOf(
+                                "fileId" to JsonPrimitive(file.fileId), "at" to JsonPrimitive(SongFilesGoldenPhone.NOW), "saved" to if (state == "SAVED") JsonPrimitive(heard.path) else JsonNull,
+                                "song" to JsonObject(row.getValue("song").jsonObject + ("title" to JsonPrimitive(state))),
+                                "file" to JsonObject(row.getValue("file").jsonObject + Json.encodeToJsonElement(SongFile.serializer(), file).jsonObject),
+                            ),
+                        )
+                    }
+                    val held = row("IN_CAMP", "HELD")
+                    val camp = JsonObject(held + mapOf("stage" to JsonPrimitive("WAITING"), "friendId" to JsonNull, "temporary" to JsonPrimitive(true), "card" to held, "file" to JsonObject(held.getValue("file").jsonObject + ("campId" to JsonPrimitive("camp-1")))))
+                    JsonObject(book + ("incoming" to JsonArray(listOf("SAVED", "RECEIVING", "WAITING", "HELD", "OTHER_COPY").map { row(it) } + camp))).toString()
+                }
+                else -> null
+            }
+        }
+        started {
+            assertEquals("downloading was on", ReceivedSongs.LISTEN_FIRST, stores.settings()?.huddle?.received)
+            assertEquals("a file without it", ReceivedSongs.LISTEN_FIRST, SettingsJson.decode(settings.replace("\"autoDownload\":true,", "").also { assertTrue(it != settings) })?.huddle?.received)
+            var now = SongFilesGoldenPhone.NOW
+            val phone = SongFilesGoldenPhone(app.filesDir, server, auk)
+            suspend fun opened(): SongFiles {
+                val friends = object : FileFriends by phone {
+                    override val time = ServerTime { 0 }.apply { heard(now) }
+                }
+                val asSet = object : FilePhone by phone {
+                    override suspend fun receivedSongs(): ReceivedSongs = stores.settings()!!.huddle.received
+                }
+                return SongFiles(friends, server, server, asSet, File(app.filesDir, "received").toOkioPath(), File(app.filesDir, SongFilesGoldenPhone.BOOK).toOkioPath(), GoldenServer.HOST, listOf(GoldenServer.HOST), { now }, SecureRandom(), scope).also { it.start() }
+            }
+            val files = opened()
+            for (asked in listOf("HELD", "OTHER_COPY")) files.download(sent.getValue(asked).first.file!!.fileId)
+            // One whose card comes after the update is listened to first.
+            val (new) = sent.getValue("NEW")
+            files.received(auk, Message.Share("m", now, new))
+            for (state in sent.keys - "SAVED") assertEquals(state, FileStep.DONE, files.receive(sent.getValue(state).first.file!!.fileId, null))
+            val came = files.incoming.value.getValue(new.file!!.fileId)
+            assertEquals(FileStage.SAVED to true, came.stage to came.listen)
+
+            val zip = ByteArrayOutputStream().also { BackupBundle.write(stores.snapshot(), emptyList(), "4.7.0", 1, it) }.toByteArray()
+            val texts = ZipInputStream(zip.inputStream()).use { all -> generateSequence { all.nextEntry }.map { all.readBytes().decodeToString() }.toList() }
+            assertTrue("the backup says both settings", texts.any { "\"autoDownload\":true" in it && "\"received\":\"LISTEN_FIRST\"" in it })
+
+            for (day in listOf(8, 29)) {
+                now = SongFilesGoldenPhone.NOW + day * 86_400_000L
+                val rows = opened().apply { resume() }.incoming.value
+                assertEquals("day $day, the days are counted", FileStage.EXPIRED, rows.getValue(new.file!!.fileId).stage)
+                for ((state, song) in sent - "NEW") {
+                    val row = rows.getValue(song.first.file!!.fileId)
+                    assertEquals("day $day, $state", Triple(FileStage.SAVED, false, 0L), Triple(row.stage, row.listen, row.landed))
+                    assertArrayEquals("day $day, $state", song.second, File(row.saved!!).readBytes())
+                    assertFalse("day $day, $state is in the library", "/listen/" in row.saved!!)
+                }
+            }
+        }
+    }
+
+    @Test
+    @Config(instrumentedPackages = ["from460.mark"])
+    fun `KJB's backup holds nothing of a Listen first copy, so none brings its mark back`() {
+        val copy = """{"fileId":"file-listen","friendId":"$AUK","song":{"title":"Glass Tide","artist":"Mira Solen","album":null,"durationMs":180000},"file":{"hash":"h","ext":"mp3","fileId":"file-listen","host":"kjb.test","size":7,"parts":1,"expiresAt":1},"stage":"SAVED","saved":"/data/listen/file-listen.mp3","at":1,"listen":true,"landed":1}"""
+        unpacked { name, text -> if (name == "files/huddle-files.json") text.replace("\"incoming\":[", "\"incoming\":[$copy,").also { assertTrue(it != text) } else null }
+        started {
+            val phone = SongFilesGoldenPhone(app.filesDir, GoldenServer(), HuddleFiles.of(app).state.first().friends.first())
+            assertEquals("here, and marked", listOf(true), phone.files(scope, phone).saved()!!.filter { it.fileId == "file-listen" }.map { it.listen })
+            val zip = ByteArrayOutputStream().also { BackupBundle.write(stores.snapshot(), emptyList(), "4.7.0", 1, it) }.toByteArray()
+            val texts = ZipInputStream(zip.inputStream()).use { all -> generateSequence { all.nextEntry }.map { all.readBytes().decodeToString() }.toList() }
+            assertTrue("the backup is a whole one", texts.any { "Paper Lantern" in it })
+            assertTrue("4.6.0 given it goes on asking before a download", texts.any { "\"autoDownload\":false" in it })
+            assertEquals(emptyList<String>(), listOf("file-listen", "Glass Tide", "\"landed\"").filter { word -> texts.any { word in it } })
+        }
+    }
+
+    @Test
+    fun `the phone's own backup and its move to a new phone take none of KJB's files`() {
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue("android:allowBackup=\"false\"" in manifest && "android:fullBackupContent=\"false\"" in manifest && "android:dataExtractionRules=\"@xml/data_extraction_rules\"" in manifest)
+        val rules = File("src/main/res/xml/data_extraction_rules.xml").readText()
+        for (kind in listOf("cloud-backup", "device-transfer")) {
+            val left = rules.substringAfter("<$kind>").substringBefore("</$kind>")
+            assertEquals(kind, listOf("root", "file", "database", "sharedpref", "external"), Regex("""<exclude domain="(\w+)" />""").findAll(left).map { it.groupValues[1] }.toList())
+            assertFalse(kind, "<include" in left)
         }
     }
 
@@ -211,8 +353,13 @@ class From460Test {
                 Song(SongRef("/storage/emulated/0/Music/Harbour Glass/$name"), song.title, song.artist, song.album, null, song.durationMs, null, null, null, null, "Music/Harbour Glass/", null, null, 1, "audio/mpeg")
             }
             HuddleGraph.putMatcher(MutableStateFlow(cardMatcher(songs)))
-            HuddleGraph.huddle(app)
-            suspend fun left(ids: List<String>) = withTimeoutOrNull(10_000) { while (history.unplayed()?.map { it.id } != ids) delay(20) }.let { history.unplayed()?.map { card -> card.id } }
+            val made = HuddleGraph.huddle(app)
+            fun Any.part(name: String): Any? = javaClass.getDeclaredField(name).apply { isAccessible = true }.get(this)
+            // One clock of the server's: told by the answers over HTTP and the live link, read by the song files.
+            val time = (HuddleGraph.files(app).part("friends") as FileFriends).time
+            assertSame(time, made.part("server")!!.part("time"))
+            assertSame(time, made.part("socket")!!.part("time"))
+            suspend fun left(ids: List<String>) = withTimeoutOrNull(40_000) { while (history.unplayed()?.map { it.id } != ids) delay(20) }.let { history.unplayed()?.map { card -> card.id } }
             assertEquals("the play log has a counted play of m1's song since it came, none of m7's", listOf("m7"), left(listOf("m7")))
 
             val counter = StatsGraph.counter(app)

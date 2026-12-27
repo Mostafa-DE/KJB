@@ -65,9 +65,10 @@ class HuddleTest {
         log: (String) -> Unit = {},
         openCamp: () -> String? = { null },
         decode: (ByteArray) -> Message? = Messages::decode,
+        countsPlays: Boolean = true,
     ): Pair<Huddle, MemoryHuddle> {
         server.clock = { now + testScheduler.currentTime }
-        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }, decode = decode) to storage
+        return Huddle(storage, server, host, hosts, { now + ahead + testScheduler.currentTime }, random, backgroundScope, history, log, openCamp = openCamp, photos = tempPhotos(), opens = { it.picture != null }, decode = decode, countsPlays = countsPlays) to storage
     }
 
     /** The cards friends sent [this] phone, the newest first, as Sent to you's See all lists them. */
@@ -180,6 +181,18 @@ class HuddleTest {
         assertEquals(written + 1, juniper.cardsWritten.value)
         assertEquals(listOf(sent.id), juniper.unplayed().map { it.id })
         assertTrue(juniper.cards().single { it.id == brought.id }.played)
+    }
+
+    @Test
+    fun `a phone that counts no plays has every friend's card as played, a sent one's and an invite's`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper", countsPlays = false)
+        val (juniperOnWren, _) = friends(wren, juniper, song)
+        assertNotNull(wren.send(juniperOnWren.id, Card(CardKind.SONG, listOf(bell))))
+        advanceTimeBy(Huddle.UNDO_MS + 1)
+        assertTrue(juniper.sync())
+        assertEquals(listOf(true, true), juniper.cards().map { it.played })
+        assertEquals(emptyList<Received>(), juniper.unplayed())
     }
 
     @Test

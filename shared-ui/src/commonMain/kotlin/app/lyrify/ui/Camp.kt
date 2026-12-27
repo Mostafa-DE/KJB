@@ -248,7 +248,7 @@ enum class CampWait { FAILED, EXPIRED, NO_ROOM, TEMP_HOST, SAVE_ASK, KEEP_ASK, D
  * download still to come, or why this phone will not keep it: it could not be received, it expired, or no room (a full
  * disk, or [streaming] only on a phone almost full). Each whole in the one-line toast at 360 dp and font 1.5 (fx12). A
  * temporary copy ([IncomingFile.temporary], fx14), coming or here, offers "Save this song to keep it?" while [view]'s host
- * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?".
+ * lets members keep songs, else says the host keeps them temporary. A friend's Listen first copy asks "Keep this song?" once it is here.
  */
 fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streaming: Map<String, String>, view: CampView): CampWait {
     val entry = incoming[playing.path.substringAfter("://")]
@@ -257,7 +257,7 @@ fun campWaitWords(playing: SongRef, incoming: Map<String, IncomingFile>, streami
         entry?.stage == FileStage.EXPIRED -> CampWait.EXPIRED
         entry?.stage == FileStage.NO_ROOM -> CampWait.NO_ROOM
         entry?.temporary == true -> if (view.state?.membersKeep == false) CampWait.TEMP_HOST else CampWait.SAVE_ASK
-        entry?.listen == true -> CampWait.KEEP_ASK
+        entry?.listen == true && entry.stage == FileStage.SAVED -> CampWait.KEEP_ASK
         entry == null && playing.path.substringAfter("://") in streaming -> CampWait.NO_ROOM
         else -> CampWait.DOWNLOAD
     }

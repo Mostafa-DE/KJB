@@ -87,6 +87,19 @@ data class PlaylistsState(
         favouriteAdded = favouriteAdded - paths,
     )
 
+    /** The songs at [to]'s addresses by their new ones, in their places with their dates; one whose new address a list has already falls away there. */
+    fun moved(to: Map<String, String>): PlaylistsState {
+        fun moved(songs: List<SongRef>): List<SongRef> {
+            val here = songs.mapTo(HashSet()) { it.path }
+            return songs.mapNotNull { song -> to[song.path].let { new -> if (new == null) song else SongRef(new).takeIf { here.add(new) } } }
+        }
+        return copy(
+            playlists = playlists.map { it.copy(songs = moved(it.songs)) },
+            favouriteSongs = moved(favouriteSongs),
+            favouriteAdded = favouriteAdded.mapNotNull { (path, at) -> to[path]?.let { new -> new to at } }.toMap() + (favouriteAdded - to.keys),
+        )
+    }
+
     private fun edit(id: String, change: (Playlist) -> Playlist): PlaylistsState = copy(playlists = playlists.map { if (it.id == id) change(it) else it })
 
     companion object {

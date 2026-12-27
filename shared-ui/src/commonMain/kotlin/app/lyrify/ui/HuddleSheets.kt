@@ -563,7 +563,7 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     }
                 }
                 // Said where Keep is, from the first day on.
-                arriving?.listen == true && arriving.stage == FileStage.SAVED -> Text(stringResource(Res.string.huddle_listen_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                arriving?.listen == true && arriving.stage == FileStage.SAVED -> if (goes(arriving)) Text(stringResource(Res.string.huddle_listen_note), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 // What Get <name>'s copy does; every later step is on the button, its file's on the chip too.
                 arriving == null && copy == CopyState.Offer && offer == PeekOffer.Missing && graph.features.songFiles -> Text(copyWords(copy, from, wifiOnly), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }

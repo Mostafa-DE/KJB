@@ -359,6 +359,9 @@ class CampScreenTest {
         val listen = mapOf("file-1" to IncomingFile("file-1", "f-kit", lantern, file, FileStage.SAVED, saved = "/data/listen/file-1.mp3", listen = true))
         assertNull(campOwnSong(playing, listen))
         assertEquals(CampWait.KEEP_ASK, campWaitWords(playing, listen, emptyMap(), member()))
+        for (stage in listOf(FileStage.WAITING, FileStage.RECEIVING)) {
+            assertEquals("still coming: nothing to keep yet", CampWait.DOWNLOAD, campWaitWords(playing, mapOf("file-1" to listen.getValue("file-1").copy(stage = stage, saved = null)), emptyMap(), member()))
+        }
     }
 
     @Test

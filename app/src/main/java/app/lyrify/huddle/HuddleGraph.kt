@@ -84,8 +84,9 @@ object HuddleGraph {
     fun huddle(context: Context): Huddle = huddle ?: run {
         val log: (String) -> Unit = { Log.w(LOG_TAG, it) }
         // The server's clock is sampled on the clock since boot, which runs on in deep sleep (a Camp reads it there, camp-sync-audit.md 2).
-        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log)
-        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, jitter = Math::random)
+        val serverTime = ServerTime(SystemClock::elapsedRealtimeNanos)
+        val server = HuddleClient(BuildConfig.HUDDLE_HOST, USER_AGENT, UrlConnectionHttp(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, time = serverTime)
+        val socket = HuddleSocket("wss://${BuildConfig.HUDDLE_HOST}/ws", USER_AGENT, scope, OkHttpSockets(), clock = System::currentTimeMillis, ticks = SystemClock::elapsedRealtimeNanos, log = log, jitter = Math::random, time = serverTime)
         hearNetworks(
             context.applicationContext.getSystemService(ConnectivityManager::class.java),
             object : ConnectivityManager.NetworkCallback() {
@@ -114,7 +115,7 @@ object HuddleGraph {
 
                 override suspend fun post(friendId: String, wake: Boolean, make: (id: String, at: Long) -> Message): PostAnswer? = made.post(friendId, wake, make)
 
-                override suspend fun serverNow(): Long? = made.serverClock()?.serverMs?.toLong()
+                override val time = serverTime
             }
             val app = context.applicationContext
             val phone = PhoneFiles(app)

@@ -348,6 +348,32 @@ class HuddleClientTest {
     }
 
     @Test
+    fun `the inbox's answer says the server's clock, which runs on by the time since boot, never this phone's clock, and no other answer says it`() = runTest {
+        val time = ServerTime { testScheduler.currentTime * 1_000_000 }
+        val queue = mutableListOf(
+            Answer(0, fails = true),
+            Answer(503, """{"error":"busy","now":1800000000000}"""),
+            Answer(200, """{"now":1700000500000}"""),
+            Answer(200, """{"now":1700000000000,"mailboxes":[{"mailbox":"$box","messages":[],"more":false}]}"""),
+        )
+        val http = UrlConnectionHttp(StandardTestDispatcher(testScheduler)) { uri -> FakeConnection(uri, queue.removeAt(0)).also { opened += it } }
+        val huddle = HuddleClient(host, "KJB/test", http, clock = { now }, ticks = { testScheduler.currentTime * 1_000_000 }, time = time)
+        assertNull(huddle.inbox(listOf(box)))
+        assertNull("no answer", time.now())
+        assertNull(huddle.inbox(listOf(box)))
+        assertNull("refused", time.now())
+        testScheduler.advanceTimeBy(120_000)
+        huddle.serverClock()
+        assertNull("the Camp's clock call is its own", time.now())
+        testScheduler.advanceTimeBy(120_000)
+        assertEquals(emptyMap<String, List<Posted>>(), huddle.inbox(listOf(box)))
+        assertEquals(1_700_000_000_000L, time.now())
+        now += 400 * 86_400_000L
+        testScheduler.advanceTimeBy(5_000)
+        assertEquals(1_700_000_005_000L, time.now())
+    }
+
+    @Test
     fun `a later inbox page that gets no answer keeps the pages read`() = runTest {
         val huddle = client(
             Answer(200, """{"now":1,"mailboxes":[{"mailbox":"$box","messages":[{"id":"3","kind":"play","data":"YQ","sentAt":1}],"more":true}]}"""),

@@ -82,6 +82,7 @@ import app.lyrify.player.CoverFound
 import app.lyrify.player.PlaybackService
 import app.lyrify.player.PlayerGraph
 import app.lyrify.player.RESUME_WAIT_MS
+import app.lyrify.player.ReceivedFiles
 import app.lyrify.player.ServicePart
 import app.lyrify.settings.WidgetControl
 import app.lyrify.settings.WidgetSettings
@@ -248,7 +249,7 @@ internal object Widgets {
             book = PlayerGraph.core(context).book,
             library = LibraryGraph.repository(context).state.map { (it as? LibraryState.Ready)?.library },
             playing = playing,
-            favourites = LibraryGraph.favourites(context).songs,
+            favourites = ReceivedFiles.favourites(context),
             settings = settings.map { it.library },
             versions = CoverVersions.versions,
             playback = settings.map { it.playback },
@@ -936,7 +937,7 @@ class WidgetHeart : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val path = parameters[SONG_PATH] ?: return
         val favourite = parameters[FAVOURITE] ?: return
-        val stored = LibraryGraph.favourites(context.applicationContext).setSongs(listOf(SongRef(path, parameters[SONG_ID])), !favourite)
+        val stored = ReceivedFiles.setFavourite(context.applicationContext, SongRef(path, parameters[SONG_ID]), !favourite)
         if (!stored) Log.w(LOG_TAG, "widget: the heart could not be stored")
         // No player pushes (the service stopped, or a widget left from before a kill): it is drawn again from the saved queue.
         if (!Widgets.playerAlive) Widgets.refresh(context.applicationContext)

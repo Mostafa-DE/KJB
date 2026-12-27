@@ -855,33 +855,4 @@ class HuddleScreenTest {
         assertTrue(page.contains("is Cancelled.Joined -> toasts.show(Toast(getString(Res.string.huddle_cancel_joined, cancelled.friend.shownName), glyph(Glyph.PERSON)))"))
         assertTrue(page.contains("Cancelled.NoAnswer -> toasts.show(Toast(getString(Res.string.huddle_no_answer), glyph(Glyph.ERROR), Tone.ERROR))"))
     }
-
-    @Test
-    fun `a Listen first copy plays from the postcard at once, its own copy, with Send back, and its heart asks only while the copy is here`() {
-        val ui = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui")
-        val sheet = File(ui, "HuddleSheets.kt").readText().substringAfter("private fun ReceivedSheet(").substringBefore("\n}\n")
-        // The postcard's Play (playNow): a Listen first copy here plays at once, as a song you have; one still coming opens the sheet.
-        assertTrue(sheet.contains("((found.singleOrNull() as? Match.Found)?.song ?: arriving?.let(files::listen))?.let { play(listOf(it)) }"))
-        // Play, Send back, then Keep; each card plays its own copy.
-        val listen = sheet.substringAfter("arriving?.listen == true && arriving.stage == FileStage.SAVED ->").substringBefore("offer is PeekOffer.Play ->")
-        val order = listOf("Res.string.huddle_play", "Res.string.huddle_send_back", "Res.string.camp_keep").map { listen.indexOf(it) }
-        assertTrue("$order", order.all { it >= 0 } && order == order.sorted())
-        assertTrue(listen.contains("files.listen(arriving)"))
-        // The same sheet says when it goes.
-        assertTrue(sheet.contains("Res.string.huddle_listen_note"))
-        val huddle = File(ui, "Huddle.kt").readText()
-        assertTrue(huddle.substringAfter("fun FriendSongButton(").substringBefore("\n}\n").contains("files.listen(file)?.let(onPlay)"))
-        // Gone after 7 days only for a copy that came: one the server let go before it came reads expired as any.
-        assertTrue(huddle.contains("FileStage.EXPIRED -> stringResource(if (copy.file.listen && copy.file.got >= FileSeal.records(copy.file.file.size)) Res.string.huddle_listen_gone else Res.string.huddle_file_expired)"))
-        // The player's heart: Keep this song? only for a Listen first copy here, else the heart as for any song not here.
-        val row = File(ui, "PlayerControls.kt").readText().substringAfter("PlayerButton.FAVOURITE ->").substringBefore("PlayerButton.LIBRARY ->")
-        assertTrue(row.contains("it.listen && it.stage == FileStage.SAVED"))
-        assertTrue(row.contains("graph.songFiles.onDisk(path)"))
-        // Keep from the sheet says it went, or that it did not; the setting's line reads as its siblings, no full stop.
-        val asks = File(ui, "CampSheets.kt").readText().substringAfter("fun CampSaveAsk(").substringBefore("\n}\n")
-        assertTrue(asks.contains("Res.string.huddle_file_had else Res.string.huddle_file_saved"))
-        assertTrue(asks.contains("if (listen) launch { toasts.say(Res.string.lib_not_saved) }"))
-        val strings = File("../shared-ui/src/commonMain/composeResources/values/strings_huddle.xml").readText()
-        assertEquals("Play it from the card, then tap Keep to add it to your library. It goes after 7 days if you don't", strings.substringAfter("name=\"set_huddle_listen_first_text\">").substringBefore("</string>"))
-    }
 }

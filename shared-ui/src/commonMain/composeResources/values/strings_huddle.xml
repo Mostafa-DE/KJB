@@ -30,6 +30,7 @@
         <item quantity="one">Goes away in %1$s day</item>
         <item quantity="other">Goes away in %1$s days</item>
     </plurals>
+    <string name="huddle_listen_stays">Not in your library yet</string>
     <string name="huddle_listen_gone">Gone after 7 days</string>
     <string name="huddle_listen_note">Songs you listen to first go after 7 days. Tap Keep and it stays.</string>
     <string name="huddle_keep_ask">Keep this song?</string>

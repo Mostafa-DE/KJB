@@ -1,5 +1,8 @@
 package app.lyrify.huddle
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+
 /**
  * A message waiting in a mailbox: the server's [seq] in it (its message id), the sealed [data] (base64url), and [at] when
  * the server got it, on this phone's clock (from the server's own clock, so a phone clock that is off changes nothing).
@@ -51,6 +54,26 @@ enum class PostAnswer { POSTED, REFUSED, NO_ANSWER, WAKE_GONE }
  * trip is `backNanos - sentNanos`, the server's clock `serverMs - (sentNanos + backNanos) / 2` ahead of the phone's.
  */
 data class ClockSample(val sentNanos: Long, val serverMs: Double, val backNanos: Long)
+
+/**
+ * The server's clock, as the mailbox answers KJB gets anyway say it (their `now`), run on by [ticks], this phone's nanos since
+ * boot, which nobody sets. In memory only: unknown till the first answer since KJB started.
+ */
+class ServerTime(private val ticks: () -> Long) {
+    /** The server's epoch millis when [ticks] began. */
+    private val began = MutableStateFlow<Long?>(null)
+
+    fun heard(now: Long?) {
+        if (now != null) began.value = now - ticks() / 1_000_000
+    }
+
+    fun now(): Long? = began.value?.let { it + ticks() / 1_000_000 }
+
+    /** Returns once an answer said it. */
+    suspend fun known() {
+        began.first { it != null }
+    }
+}
 
 /**
  * Where 4.2's parts plug into Huddle (spec 7, lane A1): a friend's Camp state ([Message.CampState], each one read) and

@@ -45,8 +45,10 @@ import app.lyrify.tags.durableCopy
 import app.lyrify.tags.fsyncDirectory
 import app.lyrify.ui.readLrc
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -310,12 +312,11 @@ internal class PhoneFiles(
 
     override suspend fun receivedSongs(): ReceivedSongs = Lyrify.settings(context).settings.first().huddle.received
 
-    override suspend fun queues(): QueueBook? = PlayerGraph.core(context).let { core ->
-        core.ready.first { it }
-        core.book.value.takeIf { core.stored }
-    }
+    override fun queues(): Flow<QueueBook?> = PlayerGraph.core(context).read
 
-    override suspend fun playlists(): PlaylistsState? = LibraryGraph.playlists(context).stored()
+    override fun playlists(): Flow<PlaylistsState?> = LibraryGraph.playlists(context).state.map { it.takeIf(PlaylistsState::readable) }
+
+    override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = LibraryGraph.playlists(context).update(change)
 
     override suspend fun scan(path: String) = scan(File(path))
 

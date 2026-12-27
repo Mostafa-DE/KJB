@@ -68,6 +68,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.filterNotNull
@@ -305,7 +306,7 @@ class HuddleGraphIosTest {
      * The process's graph as KJB's launch makes it, over [folder], with [info] as Info.plist and KJB [started] or not. A
      * friend's song is saved at once unless [received] says so; the player's [queues] and the playlists have none.
      */
-    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read, received: ReceivedSongs = ReceivedSongs.ALWAYS_KEEP, queues: suspend () -> QueueBook? = { QueueBook() }) = IosHuddleGraph.graph(
+    private fun launch(info: Map<String, String> = plist, started: Boolean = false, http: HttpPort = offline, library: IosLibraryGraph = library(), sockets: SocketPort = KtorSockets(), paths: (heard: (nw_path_t) -> Unit) -> () -> Unit = { {} }, picture: (SongPicture) -> CoverFound<ByteArray>? = SongPicture::read, received: ReceivedSongs = ReceivedSongs.ALWAYS_KEEP, queues: Flow<QueueBook?> = flowOf(QueueBook())) = IosHuddleGraph.graph(
         { folder }, info::get, { http }, { folder / "Documents" }, { library }, { flowOf(Settings(huddle = HuddleSettings(received = received))) }, { flowOf(favourites) },
         sockets = { sockets },
         awake = { expired ->
@@ -316,7 +317,7 @@ class HuddleGraphIosTest {
         paths = paths,
         picture = picture,
         queues = queues,
-        playlists = { PlaylistsState() },
+        playlists = flowOf(PlaylistsState()),
     ) {
         startedAsked++
         started
@@ -903,7 +904,7 @@ class HuddleGraphIosTest {
     fun `a Listen first copy past its 7 days stays while the player's queues can't be read and goes once they can`() = runBlocking {
         befriend()
         val book = MutableStateFlow<QueueBook?>(null)
-        val made = launch(started = true, http = friendsSong(audio(300_000)), received = ReceivedSongs.LISTEN_FIRST, queues = { book.value })
+        val made = launch(started = true, http = friendsSong(audio(300_000)), received = ReceivedSongs.LISTEN_FIRST, queues = book)
         assertTrue(mainUntil { made.front.value })
         made.network.value = FileNetwork.WIFI
         assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
@@ -921,20 +922,13 @@ class HuddleGraphIosTest {
     }
 
     @Test
-    fun `a friend's card is not played yet till its song was played long enough for friends to hear of it`() = runBlocking {
+    fun `no friend's card says it was not played yet as the iPhone counts no plays`() = runBlocking {
         befriend()
         val made = launch(started = true, http = friendsSong(audio(300_000)), received = ReceivedSongs.LISTEN_FIRST)
         assertTrue(mainUntil { made.front.value })
         made.network.value = FileNetwork.WIFI
         assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
-        assertEquals(listOf(false), made.huddle.unplayed().map { it.played })
-
-        val song = SongRef("kjbfile://$FILE")
-        val began = Clock.System.now().toEpochMilliseconds()
-        plays(1, song, began, 0)
-        assertFalse(mainUntil(2.seconds) { runBlocking { made.huddle.unplayed().isEmpty() } }, "a play just begun")
-        plays(1, song, began, SharedPlays.SHARE_AFTER_MS)
-        assertTrue(mainUntil(20.seconds) { runBlocking { made.huddle.unplayed().isEmpty() } }, "${made.huddle.unplayed()}")
+        assertEquals(listOf(true), made.huddle.received(0, 100)?.map { it.played })
     }
 
     @Test
