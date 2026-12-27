@@ -152,4 +152,17 @@
     <string name="whats_new_pit_text">Met someone great in a Camp? Tap Add friend on their row in Who's in the Camp.</string>
     <string name="whats_new_one_row_title">One row, more music</string>
     <string name="whats_new_one_row_text">The player shows one row under the title. Help slides in when you need it, and Mood sits up top.</string>
+    <!-- KJB 4.7's cards. -->
+    <string name="whats_new_any_phone_title">Every friend, any phone</string>
+    <string name="whats_new_any_phone_text">Friends whose phone is a different kind from yours can have KJB now too. Ask whoever gave you KJB how they get it, then start a Camp and hear the same song at the same moment. Turn it up 🤘</string>
+    <string name="whats_new_listen_first_title">A friend sends a song?</string>
+    <string name="whats_new_listen_first_text">With Listen first, you play it from its card. Tap Keep if it rocks, or it goes after 7 days. What KJB already saved stays. Want Always keep, or to be asked before each download? Pick it in Settings, Huddle.</string>
+    <string name="whats_new_who_moved_title">Who did that?</string>
+    <string name="whats_new_who_moved_text">Someone skipped your song? Now the Camp says who. It also says who went back, jumped ahead or picked a song. The host needs KJB 4.7 for it. No hard feelings 🎸</string>
+    <string name="whats_new_long_titles_title">Long titles move</string>
+    <string name="whats_new_long_titles_text">A title or artist too long for the player now scrolls by, so you can read all of it. Yes, even that live version from 1987.</string>
+    <string name="whats_new_chapters_title">Chapters that read right</string>
+    <string name="whats_new_chapters_text">Chapter titles that came out as boxes now read as words, and chapters missing from the end of some long audiobooks show up. A long one without any says so.</string>
+    <string name="whats_new_small_things_title">Small things, tuned up</string>
+    <string name="whats_new_small_things_text">Your favourites show a heart in your library and in Search. Insights sits at the top of your main pages. Lyrics over the lock screen close once you unlock your phone.</string>
 </resources>
