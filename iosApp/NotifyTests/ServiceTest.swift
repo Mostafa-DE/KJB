@@ -75,7 +75,6 @@ final class ServiceTest: XCTestCase {
             ("another place", .init(status: "307 Temporary Redirect", headers: ["Location: /elsewhere"], body: song)),
             ("a page", .init(body: Data("<html></html>".utf8))),
             ("nothing", .init(body: Data())),
-            ("a huge answer", .init(body: Data(repeating: 0x20, count: 2 * 1024 * 1024) + song)),
             ("none that shows", .init(body: try inbox((4, InboxTest.camp("join"))))),
             ("no answer at all", .init(body: nil)),
         ]
@@ -104,10 +103,75 @@ final class ServiceTest: XCTestCase {
         XCTAssertEqual(shown(self.service())?.body, "Harbour Lights")
     }
 
-    func testAMessageThatComesASecondAfterItsWakeUpIsShown() throws {
+    func testAnAnswerOverTwoMegabytesIsLeftForItsSize() async throws {
+        let song = try inbox((4, InboxTest.song("Harbour Lights")))
+        let huddle = Server(url: URL(string: "http://127.0.0.1:\(server.port)")!, agent: "KJB", seconds: 60)
+        let most = 2 * 1024 * 1024
+        server.answer = .init(body: Data(repeating: 0x20, count: most - song.count) + song)
+        let answer = try await huddle.post(Data())
+        XCTAssertEqual(answer.count, most)
+        server.answer = .init(body: Data(repeating: 0x20, count: most - song.count + 1) + song)
+        do {
+            _ = try await huddle.post(Data())
+            XCTFail("read")
+        } catch is Server.Refused {}
+    }
+
+    /// Its figure is for a reader: KJB runs in the same process here and takes memory of its own meanwhile.
+    func testTenFullPagesAreReadAndPrintTheMemoryTheyTake() throws {
+        let songs = Array(repeating: #"{"t":"\#(String(repeating: "a", count: 200))","d":1}"#, count: 46).joined(separator: ",")
+        let album = try InboxTest.sealed(#"{"v":1,"i":"m","t":1,"k":"share","c":{"k":"album","n":"Low Tide","s":[\#(songs)]}}"#, for: "in-Kit")
+        var pages = (0..<10).map { page -> LoopbackServer.Answer in
+            let messages = (1...100).map { #"{"id":"\#(page * 100 + $0)","kind":"card","sentAt":5,"data":"\#(album)"}"# }.joined(separator: ",")
+            return .init(body: Data(#"{"now":9,"mailboxes":[{"mailbox":"in-Kit","more":\#(page < 9),"messages":[\#(messages)]}]}"#.utf8))
+        }
+        XCTAssertGreaterThan(pages[0].body!.count, 1024 * 1024)
+        server.answer = pages.removeFirst()
+        server.later = pages
+
+        let began = Date()
+        let before = Self.memory()
+        var most = before
+        let looking = DispatchQueue(label: "memory")
+        let look = DispatchSource.makeTimerSource(queue: looking)
+        look.schedule(deadline: .now(), repeating: .milliseconds(2))
+        look.setEventHandler { most = max(most, Self.memory()) }
+        look.resume()
+        let words = shown(service(seconds: 60, request: 30), within: 70)
+        look.cancel()
+        let took = looking.sync { Double(most - before) / 1_048_576 }
+        XCTAssertEqual(words?.title, "Kit sent you an album")
+        XCTAssertEqual(server.asked.count, 10)
+        print("ten full pages: \(took) MB of the 24 iOS gives, with this test's server and KJB, in \(Date().timeIntervalSince(began)) s")
+    }
+
+    /// What iOS counts against an app's limit, in bytes.
+    private static func memory() -> UInt64 {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let got = withUnsafeMutablePointer(to: &info) { info in
+            info.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
+        }
+        XCTAssertEqual(got, KERN_SUCCESS)
+        return info.phys_footprint
+    }
+
+    func testWhatWasReadIsKeptBeforeItIsShownAsIOSMayStopTheExtensionThen() {
+        let service = NotificationService(read: { _ in .init(words: .init(title: "Kit sent you a song", body: "Harbour Lights"), read: 4) }, place: place)
+        let answered = expectation(description: "shown")
+        var kept: Any?
+        service.didReceive(UNNotificationRequest(identifier: "kjb", content: fixed, trigger: nil)) { _ in
+            kept = self.place.object(forKey: "read")
+            answered.fulfill()
+        }
+        wait(for: [answered], timeout: 15)
+        XCTAssertEqual(kept as? Int64, 4)
+    }
+
+    func testAMessageThatComesAfterTheFirstQuestionIsShown() throws {
         server.answer = .init(body: try inbox())
-        let late = try inbox((4, InboxTest.song("Harbour Lights")))
-        XCTAssertEqual(shown(service()) { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.server.answer = .init(body: late) } }?.body, "Harbour Lights")
+        server.later = [.init(body: try inbox((4, InboxTest.song("Harbour Lights"))))]
+        XCTAssertEqual(shown(service())?.body, "Harbour Lights")
         XCTAssertEqual(server.asked.count, 2)
     }
 
@@ -149,6 +213,29 @@ final class ServiceTest: XCTestCase {
         XCTAssertNil(NotifyItem.read(service: service))
     }
 
+    func testTheExtensionAsIOSMakesItReadsWhatKJBKept() async throws {
+        // By its name, as this bundle can't import KJB's module without Kotlin's and Firebase's.
+        let made = try XCTUnwrap(NSClassFromString("KJB.HuddleKeys") as? NSObject.Type).init()
+        XCTAssertTrue(made.responds(to: #selector(KeysOfKotlin.put(item:))))
+        let keys = unsafeBitCast(made, to: KeysOfKotlin.self)
+        let service = NotificationService()
+        XCTAssertIdentical(service.place, UserDefaults.standard)
+        var asked: Error?
+        // Again a few times: KJB, which runs here without a friend, takes the item away as it starts.
+        for _ in 1...20 where asked == nil {
+            XCTAssertTrue(keys.put(item: #"{"openCamps":false,"asks":true,"friends":[{"box":"in-Kit","key":"k","name":"Kit","level":7}]}"#))
+            do {
+                let read = try await service.read(nil)
+                XCTAssertNil(read)
+                try await Task.sleep(nanoseconds: 250_000_000)
+            } catch { asked = error }
+        }
+        XCTAssertTrue(asked is URLError, "it asks huddle.invalid, which is nowhere: \(String(describing: asked))")
+        XCTAssertTrue(keys.put(item: nil))
+        let none = try await service.read(nil)
+        XCTAssertNil(none)
+    }
+
     func testTheExtensionIsInKJBAndAsksNoLiveServerHere() throws {
         let built = try XCTUnwrap(Bundle.main.builtInPlugInsURL.flatMap { Bundle(url: $0.appendingPathComponent("KJBNotify.appex")) })
         XCTAssertEqual(built.bundleIdentifier, "app.lyrify.kjb.notify")
@@ -161,6 +248,11 @@ final class ServiceTest: XCTestCase {
         XCTAssertEqual(huddle.url.absoluteString, "https://huddle.invalid")
         XCTAssertEqual(huddle.agent, "KJB/0.1.0 ( https://github.com/Mostafa-DE/KJB )")
     }
+}
+
+/// NotifyKeys.kt's put, as Kotlin gives it to Swift.
+@objc private protocol KeysOfKotlin {
+    @objc(putItem:) func put(item: String?) -> Bool
 }
 
 /// Plain HTTP on 127.0.0.1, one answer for every request, all of them noted. Used on the main thread but for the server's own.
@@ -184,6 +276,7 @@ private final class LoopbackServer {
     private var listener: NWListener?
     private var heard: [Asked] = []
     private var says = Answer()
+    private var next: [Answer] = []
     private(set) var port: UInt16 = 0
 
     var asked: [Asked] {
@@ -194,6 +287,21 @@ private final class LoopbackServer {
     var answer: Answer {
         get { lock.withLock { says } }
         set { lock.withLock { says = newValue } }
+    }
+
+    /// Each takes the answer's place once a question was heard, the first after the first.
+    var later: [Answer] {
+        get { lock.withLock { next } }
+        set { lock.withLock { next = newValue } }
+    }
+
+    /// `one` noted, and its answer.
+    private func hear(_ one: Asked) -> Answer {
+        lock.withLock {
+            heard.append(one)
+            defer { if !next.isEmpty { says = next.removeFirst() } }
+            return says
+        }
     }
 
     func start() async throws {
@@ -232,8 +340,7 @@ private final class LoopbackServer {
                 let head = String(decoding: all[..<end.lowerBound], as: UTF8.self)
                 let length = head.components(separatedBy: "\r\n").first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) } ?? 0
                 if all.count - end.upperBound >= length {
-                    self.asked.append(Asked(line: head.components(separatedBy: "\r\n")[0], head: head, body: Data(all[end.upperBound...])))
-                    let answer = self.answer
+                    let answer = self.hear(Asked(line: head.components(separatedBy: "\r\n")[0], head: head, body: Data(all[end.upperBound...])))
                     self.queue.asyncAfter(deadline: .now() + answer.after) { self.send(answer, connection) }
                     return
                 }

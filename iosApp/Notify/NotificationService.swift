@@ -7,8 +7,8 @@ final class NotificationService: UNNotificationServiceExtension {
     /// iOS gives about 30 s.
     static let seconds: TimeInterval = 20
 
-    private let read: (_ after: Int64?) async throws -> Inbox.Newest?
-    private let place: UserDefaults
+    let read: (_ after: Int64?) async throws -> Inbox.Newest?
+    let place: UserDefaults
     private let seconds: TimeInterval
     private var showing: Showing?
 
@@ -32,8 +32,9 @@ final class NotificationService: UNNotificationServiceExtension {
         let (read, place) = (read, place)
         let reading = Task {
             let newest = try? await read(place.object(forKey: "read") as? Int64)
-            // Kept only once its words are shown, so what time ran out for comes with the next wake-up.
-            if showing.finish(newest?.words), let newest { place.set(newest.read, forKey: "read") }
+            // Kept only if its words show, so what time ran out for comes with the next wake-up, and before they do: iOS may stop the
+            // extension then.
+            showing.finish(newest?.words) { if let newest { place.set(newest.read, forKey: "read") } }
         }
         DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
             if showing.finish(nil) { reading.cancel() }
@@ -55,14 +56,15 @@ final class NotificationService: UNNotificationServiceExtension {
             self.show = show
         }
 
-        /// Shows `words`, or the server's own for nil; false when it was shown before.
+        /// Shows `words`, or the server's own for nil, after `first`; false, and neither, when it was shown before.
         @discardableResult
-        func finish(_ words: Message.Words?) -> Bool {
+        func finish(_ words: Message.Words?, first: () -> Void = {}) -> Bool {
             lock.lock()
             let show = show
             self.show = nil
             lock.unlock()
             guard let show else { return false }
+            first()
             if let words, let said = content.mutableCopy() as? UNMutableNotificationContent {
                 said.title = words.title
                 said.body = words.body

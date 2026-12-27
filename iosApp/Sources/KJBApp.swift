@@ -53,7 +53,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 }
 
 /// Where Kotlin keeps what the notification extension reads (NotifyKeys.kt).
-final class HuddleKeys: NotifyKeys {
+final class HuddleKeys: NSObject, NotifyKeys {
     func put(item: String?) -> Bool { NotifyItem.put(item) }
 }
 
