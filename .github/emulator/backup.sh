@@ -266,6 +266,8 @@ back_red() { echo "LOOK: $1"; [ "$(cat "$T/installed.txt")" != new ] || echo "$1
 # look. Twice: the keyboard is up, so the first Back may only put that away; the second counts.
 back_on() {
   if ! await "$2"; then back_red "$1: not reached"; words; return 0; fi
+  # looks.sh brings a finger of its own, and asks Android whether it sent a Back.
+  if [ "$3" = swipe ] && declare -F swiped_shut > /dev/null; then swiped_shut "$1" "$2"; return 0; fi
   if [ "$3" = twice ]; then
     phone shell input keyevent KEYCODE_BACK; sleep 4
     if ! see "$2" > /dev/null; then echo "LOOK: the first Back closed $1"; return 0; fi

@@ -3,14 +3,34 @@
 # quick swipe down does, and what a slow drag does to one scrolled equally far. Then one on the lyrics over the lock screen: are
 # they gone once the phone is unlocked, by Android's own word and by a fingerprint? And whether Back closes a sheet. 4.6.0 is
 # printed beside. Judged in the new KJB: every quick swipe and every held pull by finger.py closes its menu, Back closes every
-# sheet, the page is gone after each unlock; what was not reached is red too, not green. Red as well if KJB stopped responding, or
+# sheet, the page is gone after each unlock; what was not reached is red too, not green. A swipe for Back is told by finger.py and
+# judged by Android's own word on whether it sent a Back; the rule is in update/backs.py. Red as well if KJB stopped responding, or
 # Android's System UI did: with the new KJB open, or installed and not open, or unread when, or four times in a step.
+# On the Back that did not close What's new on Android 12 in run 52094399015: `uiautomator dump` hands out the words only after a second
+# in which the page reported no change (DumpCommand.java, line 91, uiAutomation.waitForIdle(1000, 1000 * 10), the same on 11, 12, 14
+# and 16). So that page had been quiet for about a second before the swipe, and one still coming up is ruled out as the cause as far
+# as Android's reader can tell. No swipe here goes sooner than those words either.
 # Run by offline.sh from the new tree after update/build.sh.
 # The check of the backups brings the taps: its functions, down to where the check itself begins.
 source <(sed '/^red=()$/,$d' "$(dirname "$0")/backup.sh")
 
 # The finger of run 51990647636: from 40 to 90 % of the phone's height, in the middle, between two tiles.
 x=540 from=960 to=2160 shots=/data/local/tmp
+
+# TWO SWITCHES, set by hand before the push, and printed.
+# mend: "with" on a head that has the mend of a Back lost now and then from a finger on the cards, else "without": then that series is
+# printed and not judged.
+mend=without
+# only_backs: with the sha of 4.7.0's head of 27 December the swipes for Back run alone, as its pulls and unlocks were read in run
+# 52094399015; refused where the tree beside .github is not that head's. Empty, and everything runs, as it must on any other head.
+only_backs=1955de6ad059485ad472f98f7502e44d420b14c0
+[ $mend = with ] || [ $mend = without ] || fail "mend is \"$mend\", not with or without"
+if [ -n "$only_backs" ]; then
+  tree=$(git ls-tree HEAD | grep -v $'\t.github$' | sha256sum | cut -d' ' -f1)
+  [ "$only_backs $tree" = "1955de6ad059485ad472f98f7502e44d420b14c0 342d2e3339feba79c4b718df6f6f06ba35188978dff8a14213ed3d31e9908c91" ] ||
+    fail "only_backs is for the app of 1955de6ad alone, and this is not it ($only_backs, $tree)"
+  echo "THE SWIPES FOR BACK ALONE: pulls and unlocks not run here, see 52094399015"
+fi
 
 # on <words>: as see, on the page last looked at.
 on() { python3 "$here/page.py" "$T/page.xml" "$1"; }
@@ -251,6 +271,177 @@ finger_looks() {
   done
 }
 
+# back_words <on|off>: Android's own words on a Back in its log: its report of each gesture, from Android 13 on the hand-over too.
+back_words() {
+  local off=0 text=disable-text
+  [ "$1" = off ] || off= text=enable-text
+  phone shell cmd stats print-logs $off || true
+  [ "$sdk" -ge 33 ] || return 0
+  phone shell wm logging $text WM_DEBUG_BACK_PREVIEW || true
+  phone shell dumpsys activity service com.android.systemui/.SystemUIService WMShell protolog $text WM_SHELL_BACK_PREVIEW || true
+}
+# asked_back <once|rest> <coming|there> <words> <finger|android> <from x> <y> <to x> <ms>: one swipe for Back by back.sh, on a page
+# that is there or that comes with KJB's start, made here once the phone waits for it. Android's word in $word and $said, how it went
+# in $went, how things stood at the first touch in $stood, KJB's windows 1, 3 and 5 s after the lift in $windows. 1: no such page.
+asked_back() {
+  local since focus words=${3#\~} way=$4 at_x=$5 at_y=$6 to_x=$7 ms=$8 device=- run
+  words=${words%%\'*}
+  since=$(one "date '+%m-%d %H:%M:%S.000'")
+  [ "$way" = android ] || device=${screen%% *}
+  run="sh $shots/back.sh $1 '$words' $app $device $at_x $at_y $to_x $ms"
+  # Gone before finger.py looks for its word there.
+  rm -f "$T/after.txt"
+  if [ "$way" = finger ]; then
+    python3 "$here/finger.py" across $at_y $at_x $to_x $ms 0 1080 2400 ${screen#* } "$T/after.txt" 2> "$T/went.txt" | phone shell "$run" > "$T/after.txt" &
+  else
+    phone shell "$run" > "$T/after.txt" < /dev/null &
+  fi
+  if [ "$2" = coming ]; then
+    until [ -e "$T/after.txt" ]; do sleep 0.1; done
+    sleep 1; start > /dev/null
+  fi
+  wait $! || true
+  grep -q '^GO' "$T/after.txt" || return 1
+  if [ "$way" = finger ]; then went=$(cat "$T/went.txt")
+  else
+    went=$(sed -nE 's/^WENT ([0-9]+ - [0-9]+)$/\1/p' "$T/after.txt")
+    went="${went:+$(((went) / 1000000)) ms with its start by the clock of the phone}"
+  fi
+  windows=$(sed -n 's/^WINDOWS //p' "$T/after.txt" | paste -sd ' ')
+  for name in back back-windows back-frames; do one "cat $shots/$name.txt" > "$T/$name.txt" || true; done
+  phone logcat -d -v time -T "$since" > "$T/back-log.txt" || true
+  read -r word said <<< "$(python3 "$here/backs.py" sent "$T/back.txt" "$T/back-log.txt" "$sdk")"
+  stood=$(python3 "$here/backs.py" before "$T/after.txt" "$T/back-windows.txt" "$T/back.txt" "$T/back-frames.txt" $ms)
+  # A Back goes to the window in front.
+  focus=$(grep -oE 'mCurrentFocus=.*' "$T/back-windows.txt" | tail -1)
+  [[ "$focus" == *"$app/"* ]] || { word=unread; said="KJB was not in front: $focus; $said"; }
+}
+# why_open <what>: for the reader, what tells why a page did not close or no Back was named: its list, its own gesture, the
+# log, the screen.
+why_open() {
+  local since
+  echo "-- $1: Android's last events, 1 and 5 s after"; cut -c1-330 "$T/back.txt"
+  echo "-- System UI on the touches at its edge"
+  one dumpsys activity service com.android.systemui/.SystemUIService 2> /dev/null | grep -E 'Gesture \[|mEdgeWidth|mIsBackGestureAllowed|mDisabledForQuickstep|mInRejectedExclusion|mExcludeRegion' | tail -14 | cut -c1-330 || true
+  echo "-- KJB, System UI and Android's input, the last minute; lines of statsd since the swipe: $(grep -c statsd "$T/back-log.txt" || true)"
+  since=$(date -d "$(one "date '+%Y-%m-%d %H:%M:%S'") 60 seconds ago" '+%m-%d %H:%M:%S.000')
+  phone logcat -d -v time -T "$since" | tr -d '\r' | grep -E "\( *$(one pidof $app || echo none)\)|KJB|$app|Choreographer|InputDispatcher|EdgeBack|BackPreview|BackNavigation|statsd.*\(224\)|[tT]riggerBack|not responding" | grep -v InputTransport | tail -120 | cut -c1-260 || true
+  if [ $page = there ] && [ "$(ls "$T"/seen-*.raw 2> /dev/null | wc -l)" -lt 6 ]; then
+    phone exec-out screencap > "$T/seen-$SECONDS$RANDOM.raw"
+    echo "-- the screen, a PNG in base64"; python3 "$here/backs.py" picture "$(ls -t "$T"/seen-*.raw | head -1)" || true
+  fi
+  echo "-- so far"
+}
+# back_told <what> <series> <how many> <asked_back's>: one swipe, its line and its result; the page is $page. 1: no such page.
+back_told() {
+  local what=$1 series=$2 many=$3 version card name word= said= went= stood= windows=; shift 3
+  version=$(cat "$T/installed.txt")
+  asked_back "$@" || return 1
+  one "cat $shots/back.xml" > "$T/before.xml"
+  card=$(python3 "$here/page.py" "$T/before.xml" | grep -oiE 'card [0-9]+ of [0-9]+' | tail -1 || true)
+  if see "$3" > /dev/null; then page=there; else page=gone; fi
+  asked=$word
+  echo "LOOK: $version, $what: the page $page, a Back $word ($said); ${went:-its time not known}; $stood; KJB's windows 1, 3 and 5 s after: $windows${card:+; $card in front}"
+  echo "$version|$series|$many|$word|$page" >> "$T/backs.txt"
+  if [ $page = there ] || [ $word != sent ]; then why_open "$version, $what"; fi
+}
+# put_away <words>: a page left open closed for the next look, by a drag down, else with KJB.
+put_away() {
+  swipe 40 90; sleep 3
+  if see "$1" > /dev/null; then echo "LOOK: a drag down did not close it either"; phone shell am force-stop $app; else echo "LOOK: a drag down did"; fi
+}
+# swiped_shut <sheet> <words>: in place of back_on's swipe, on an open sheet. A swipe without a Back says nothing of KJB: it is
+# made again, three times at most, and only the last one counts; the others stay in the results as voids of no series.
+swiped_shut() {
+  local n
+  [ -n "$screen" ] || { back_red "$1: no touch screen for a finger"; return 0; }
+  for n in 1 2 3; do
+    back_told "$1, 2 px from the edge, try $n" "$1 by a swipe" 1 once there "$2" finger 2 1200 540 200 || { back_red "$1: gone before the swipe"; return 0; }
+    if [ $page = gone ] || [ $asked = sent ] || [ $asked = unread ] || [ $n = 3 ]; then break; fi
+    sed -i '$s/|1|/|0|/' "$T/backs.txt"
+  done
+  [ $page = gone ] || put_away "$2"
+}
+# as_updated: KJB closed, with the filled phone's settings, so that its next start brings What's new, as after an update.
+as_updated() { phone shell "am force-stop $app; cat $shots/settings.json > $data/files/datastore/settings.json"; }
+# reader_fit: before anything else, whether the reader hears a Back on this Android at all, on What's new of 4.6.0: $T/reader-fit when
+# it did. A page that goes with no Back named: not fit. No Back and the page there says nothing: three tries at most.
+reader_fit() {
+  local n page= asked= opened=$SECONDS
+  phone uninstall $app
+  fresh "$T/old.apk" "$T/filled"
+  phone shell "cp $data/files/datastore/settings.json $shots/settings.json"
+  trap 'phone shell touch $shots/back.stop; wait' EXIT
+  for n in 1 2 3; do
+    as_updated
+    if ! back_told "the reader's own swipe, try $n" "the reader's own swipe" 1 once coming "Skip What's new" finger 2 1200 540 200; then
+      echo "LOOK: What's new of 4.6.0 did not come, no swipe"; see "Skip What's new" > /dev/null || words
+      continue
+    fi
+    if [ $asked = sent ]; then echo "LOOK: the reader heard the Back"; touch "$T/reader-fit"; return 0; fi
+    echo "-- every line of the log since the swipe with statsd or Back in it"; grep -iE 'statsd|back' "$T/back-log.txt" | tail -60 | cut -c1-260 || true
+    if [ $page = gone ]; then echo "LOOK: the page went and the reader heard no Back"; return 0; fi
+    put_away "Skip What's new"
+  done
+}
+# new_again <cold|settings>: What's new opened anew, by KJB's start, or by its row in Settings, which stays in sight under the sheet;
+# by a start where that is not reached.
+new_again() {
+  opened_by=$1
+  if [ "$1" = settings ]; then
+    if [ -z "$row" ]; then
+      if (in_kjb; tap Tools; tap Settings; seek "What's new"; swipe 60 40) > "$T/way.txt" 2>&1; then row=$(see "What's new") || row=; fi
+      [ -n "$row" ] || { echo "LOOK: Settings was not reached, What's new opened cold: $(tail -1 "$T/way.txt")"; row=none; }
+    fi
+    if [ "$row" != none ]; then
+      phone shell input tap $row; sleep 1
+      if await "Skip What's new"; then return 0; fi
+      row=none
+    fi
+    opened_by=cold
+  fi
+  as_updated
+  start > /dev/null
+  await "Skip What's new" || await "Skip What's new"
+}
+# back_series <old|new> <plan>: What's new opened and swiped, as the plan's steps say: <kind>:<times>[:<cold|settings>].
+# once and rest: a finger from 2 px, after a start of KJB, as soon as Android's reader lets the page's words through, or once the page
+# is at rest.
+# android: as once, by `input swipe`, as in the looks before this one. cards: a quick flick that starts on the cards, 20 dp in, at rest.
+back_series() {
+  local version=$1 step kind how times n try skip dots y row= from_s=$SECONDS mode come what page asked opened=$SECONDS; shift
+  phone uninstall $app
+  fresh "$T/$version.apk" "$T/filled"
+  phone shell "cp $data/files/datastore/settings.json $shots/settings.json"
+  # KJB's start may end this round: then no finger may be left waiting for a page.
+  trap 'phone shell touch $shots/back.stop; wait' EXIT
+  for step in "$@"; do
+    IFS=: read -r kind times how <<< "$step"
+    mode=rest come=coming
+    case $kind in once) mode=once what="finger 2 1200 540 200" ;; rest) what="finger 2 1200 540 200" ;; android) mode=once what="android 2 1200 540 200" ;; esac
+    [ -n "$screen" ] || [ $kind = android ] || { echo "LOOK: no touch screen for a finger"; continue; }
+    for n in $(seq "$times"); do
+      if [ $((SECONDS - series_from)) -gt 2100 ]; then echo "LOOK: $version, $kind: left out, 35 minutes are over"; continue; fi
+      for try in 1 2; do
+        if [ $kind = cards ]; then
+          come=there
+          new_again "$how" || { echo "LOOK: $version, $kind: What's new did not come"; words; continue; }
+          skip=$(on "Skip What's new") && dots=$(on "~card 1 of ") || { echo "LOOK: $version: the cards were not found"; words; continue; }
+          y=$(((${skip#* } + ${dots#* }) / 2)) what="finger $((20 * dpi / 160)) $y 540 120"
+        else
+          opened_by=cold; as_updated
+        fi
+        if back_told "${named[$kind]}, opened ${opened_by/settings/from Settings}, $n" "${named[$kind]}" ${many[$kind]} $mode $come "Skip What's new" $what; then
+          [ $page = gone ] || put_away "Skip What's new"
+          break
+        fi
+        echo "LOOK: $version, $kind: What's new did not come, no swipe"; see "Skip What's new" > /dev/null || words
+      done
+    done
+  done
+  echo "this series took $((SECONDS - from_s)) s"
+}
+
 ready
 songs
 step "filled by 4.6.0's stores"
@@ -268,8 +459,21 @@ sleep 5
 bar=$(one settings get secure navigation_mode)
 if [ "$bar" = 2 ]; then back=swipes; else back=buttons; fi
 echo "$dpi dpi; the way Back is asked for, 2 for gestures: $bar, so by $back; the touch screen: ${screen:-none}; the old version is $was"
+phone push "$here/back.sh" $shots/back.sh
+echo "A HEAD $mend THE MEND of a Back lost from a finger on the cards: that series is $([ $mend = with ] && echo judged || echo "printed and NOT JUDGED")"
 red=()
-: > "$T/results.txt"; : > "$T/back-red.txt"; : > "$T/unlocks.txt"
+: > "$T/results.txt"; : > "$T/back-red.txt"; : > "$T/unlocks.txt"; : > "$T/backs.txt"
+if [ $back = swipes ]; then
+  step "the reader of Back first, on 4.6.0"
+  [ -n "$screen" ] || fail "OPEN: no touch screen for a finger, no swipe for Back can be judged"
+  back_words on
+  reader_fit 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+  back_words off
+  [ -e "$T/reader-fit" ] || fail "OPEN: no Back was heard on this Android, so nothing more is run and nothing is judged; its own words are above, how to read them is at the top of update/backs.py"
+  : > "$T/backs.txt"
+fi
+# Not indented, so that what was read before stays as it was.
+if [ -z "$only_backs" ]; then
 for version in new old; do
   step "held, quick and slow pulls in the $version version"
   looks $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
@@ -288,13 +492,44 @@ for sheet in player song; do
   echo "LOOK: a held pull closed the $sheet's menu $gone of 4 times in the new version, $missed not reached; $rested"
   [ "$gone" = 4 ] || red+=("a held pull closed the $sheet's menu $gone of 4 times in the new version, $missed not reached")
 done
+fi
 phone shell settings put secure show_ime_with_hard_keyboard 1 || true
+[ $back != swipes ] || back_words on
 for version in old new; do
   step "Back on the sheets, the $version version"
   back_looks $version $back 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
 done
+# The versions take turns. On Android 12, where one was missed on 27 December, 25 swipes each, else 6.
+if [ $back = swipes ]; then
+  series_from=$SECONDS
+  declare -A many=([once]=2 [rest]=1 [cards]=3) named=(
+    [once]="What's new, 2 px from the edge, as soon as Android's reader lets the words through" [rest]="What's new, 2 px from the edge, at rest" [cards]="What's new, from on the cards"
+    [android]="What's new, by input swipe, as soon as Android's reader lets the words through (only a Back that was sent counts)")
+  [ $mend = with ] || named[cards]+=" (not judged)"
+  first="once:1 cards:2:cold" second="once:1 rest:1 cards:1:cold"
+  if [ "$sdk" = 31 ] || [ "$sdk" = 32 ]; then
+    many=([once]=5 [rest]=5 [cards]=10 [android]=5)
+    first="once:3 android:3 rest:2 cards:5:settings" second="once:2 android:2 rest:3 cards:5:settings"
+  fi
+  for plan in "$first" "$second"; do
+    for version in new old; do
+      step "What's new and swipes for Back, the $version version: $plan"
+      back_series $version $plan 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
+    done
+  done
+  back_words off
+  step "Android's word on each swipe for Back"
+  awaited=()
+  for kind in once rest cards android; do [ -z "${many[$kind]:-}" ] || awaited+=("${named[$kind]}|${many[$kind]}"); done
+  python3 "$here/backs.py" judge "$T/backs.txt" "$T/backs-red.txt" "${awaited[@]}" | tee "$T/backs-said.txt"
+  while read -r line; do red+=("$line"); done < "$T/backs-red.txt"
+else
+  red+=("OPEN: this phone has no swipe for Back")
+  echo "BACKS NOT JUDGED IN THE NEW VERSION: this phone has no swipe for Back" > "$T/backs-said.txt"
+fi
 [ -e "$T/backed-new" ] || echo "the looks at the new version ended early" >> "$T/back-red.txt"
 [ ! -s "$T/back-red.txt" ] || red+=("Back in the new version: $(paste -sd, "$T/back-red.txt")")
+if [ -z "$only_backs" ]; then
 for version in old new; do
   step "the lyrics over the lock screen, the $version version"
   lyrics_locked $version 2>&1 | sed -u 's/^RED at/LOOK: not reached, it ended at/' || true
@@ -317,8 +552,13 @@ cat "$T/unlocks.txt"
 gone=$(grep -cE "^(Android's own word|a fingerprint, time [123]): unlocked, the lyrics page gone$" "$T/unlocks.txt" || true)
 [ "$gone" = 4 ] || red+=("the lyrics page was seen gone after $gone of 4 unlocks of the new version$missed")
 [ -e "$T/looked-old" ] && [ -e "$T/looked-new" ] || red+=("the looks at the menus ended early, for the reason above")
+fi
 [ "$(hangs none)" = 0 ] || red+=("OPEN: System UI hung with KJB not open")
 [ "$(hangs new)" = 0 ] || red+=("FINDING: System UI hung with the new version open")
+step "each swipe for Back once more: a head $mend the mend"
+cat "$T/backs-said.txt"
+backs="$(tail -1 "$T/backs-said.txt")" looked="the menus, Back by $back and the unlocks"
+[ -z "$only_backs" ] || { looked="Back by $back alone"; backs+=". PULLS AND UNLOCKS NOT RUN HERE, see 52094399015"; }
 now_at="what is judged"
-[ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the lines are above"
-echo "LOOKED at the menus, Back by $back and the unlocks of both versions on Android $(one getprop ro.build.version.release)$([ "$(hangs before)" = 0 ] || echo "; System UI hung$(hung_before)")"
+[ ${#red[@]} = 0 ] || fail "$(printf '%s; ' "${red[@]}")the lines are above; $backs"
+echo "LOOKED at $looked of both versions on Android $(one getprop ro.build.version.release)$([ "$(hangs before)" = 0 ] || echo "; System UI hung$(hung_before)"); $backs"

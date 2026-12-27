@@ -55,5 +55,5 @@ jobs:
         timeout-minutes: 10
         run: .github/emulator/install.sh ${{ matrix.api }}
       - name: The looks, offline
-        timeout-minutes: 75
+        timeout-minutes: 95
         run: .github/emulator/offline.sh .github/emulator/looks.sh
