@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
@@ -666,8 +667,8 @@ private class RestedPull(private val sheet: SheetState, tremble: Float) : Nested
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
  * buttons, Cancel at the start and the confirm at the end ([destructive]: red; else ink). The buttons stack when the
- * phone's text is large, Cancel still first ([DIALOG_BUTTONS]), and a card higher than the screen, or than what the
- * keyboard leaves of it, scrolls. Over a brand-tinted scrim that fades in with it; a tap
+ * phone's text is large, Cancel still first ([DIALOG_BUTTONS]), and a card higher than what the
+ * system bars and the keyboard leave of the screen scrolls. Over a brand-tinted scrim that fades in with it; a tap
  * on it or back cancels ([onDismiss]), as Cancel does unless it says more ([onDismissButton]: a No that is kept). It never leaves at once: the card and the scrim fade away first, and the action runs once they
  * have (decision D5, [DialogExit]).
  */
@@ -710,7 +711,7 @@ fun ConfirmDialog(
                 .fillMaxSize()
                 .drawBehind { drawRect(chrome.scrim, alpha = chrome.scrim.alpha * scrim) }
                 .pointerInput(Unit) { detectTapGestures { cancel() } }
-                .imePadding()
+                .safeDrawingPadding()
                 .padding(24.dp),
         ) {
             AnimatedVisibility(visibleState = shown, enter = dialogEnter(reduced), exit = dialogExit(reduced)) {
