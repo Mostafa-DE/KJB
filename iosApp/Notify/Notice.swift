@@ -52,7 +52,7 @@ enum Message {
         let read = songs.compactMap { ($0 as? [String: Any]).flatMap(Song.init) }
         guard read.count == songs.count else { return nil }
         // A Camp's song file is the Camp's to fetch, not a song sent to you.
-        if (card["f"] as? [String: Any])?["c"] != nil { return nil }
+        if id((card["f"] as? [String: Any])?["c"]) != nil { return nil }
         let title: String
         switch card["k"] as? String {
         case "song": title = "\(friend.name) sent you a song"

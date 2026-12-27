@@ -42,7 +42,7 @@ final class InboxTest: XCTestCase {
     }
 
     static func sealed(_ json: String, for box: String) throws -> String {
-        let plain = Data(json.utf8) + [0x80] + Data(count: 1023 - json.utf8.count)
+        let plain = Data(json.utf8) + [0x80] + Data(count: 1023 - json.utf8.count % 1024)
         let sealed = try AES.GCM.seal(plain, using: SymmetricKey(data: key), authenticating: Data([1] + box.utf8))
         return (Data([1]) + sealed.combined!).base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
     }
@@ -157,15 +157,36 @@ final class InboxTest: XCTestCase {
         try server.post(Self.song("Low Tide"), from: "Rook")
         try server.post(Self.camp("invite"), from: "Kit")
         newest = try await self.newest()
+        XCTAssertEqual(newest.words?.title, "Kit started a Camp. Join?", "open to you again")
+        try server.post(Self.camp("end"), from: "Kit")
+        newest = try await self.newest()
         XCTAssertEqual(newest.words?.body, "Low Tide", "the next newest in its place")
 
         server.held = []
-        try server.post(Self.camp("invite"), from: "Kit", ago: 6 * 60 * 60 * 1000 + 1)
+        try server.post(Self.camp("invite"), from: "Kit", ago: 6 * 60 * 60 * 1000)
         newest = try await self.newest()
         XCTAssertNil(newest.words)
+        try server.post(Self.camp("invite"), from: "Kit", ago: 6 * 60 * 60 * 1000 - 1)
+        newest = try await self.newest()
+        XCTAssertNotNil(newest.words)
         try server.post(Self.song("Harbour Lights"), from: "Kit", ago: 6 * 60 * 60 * 1000 + 1)
         newest = try await self.newest()
         XCTAssertNotNil(newest.words, "a song waits as long as it takes")
+    }
+
+    func testANewInviteToACampThatEndedForYouBeforeIsShown() async throws {
+        try server.post(Self.camp("invite"), from: "Kit")
+        try server.post(Self.camp("end"), from: "Kit")
+        try server.post(Self.camp("invite"), from: "Kit")
+        var newest = try await newest(after: 1)
+        XCTAssertEqual(newest, Inbox.Newest(words: .init(title: "Kit started a Camp. Join?", body: "Salt Road"), read: 3))
+
+        // Handed over: Kit ends it for those not in it, and Rook, its host now, asks you again.
+        server.held = []
+        try server.post(Self.camp("end"), from: "Kit")
+        try server.post(Self.camp("invite"), from: "Rook")
+        newest = try await self.newest()
+        XCTAssertEqual(newest.words?.title, "Rook started a Camp. Join?")
     }
 
     func testNothingAfterAGoodbyeIsRead() async throws {

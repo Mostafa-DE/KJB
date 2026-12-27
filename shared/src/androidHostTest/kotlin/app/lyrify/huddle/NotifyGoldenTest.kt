@@ -46,6 +46,7 @@ class NotifyGoldenTest {
         Case("a song with a note", sent(Card(CardKind.SONG, listOf(harbour), note = "for the \"drive\"\n\uD83E\uDD18"))),
         Case("a song with its file", sent(Card(CardKind.SONG, listOf(harbour), file = file))),
         Case("a Camp's song file", sent(Card(CardKind.SONG, listOf(harbour), file = file.copy(campId = campId)))),
+        Case("a song file whose Camp has no id", sent(Card(CardKind.SONG, listOf(harbour), file = file.copy(campId = campId))).toString(Charsets.ISO_8859_1).replace(campId, "-".repeat(21) + "!").toByteArray(Charsets.ISO_8859_1)),
         Case("an album", sent(Card(CardKind.ALBUM, listOf(harbour, saltRoad), name = "Low Tide", note = "all of it"))),
         Case("an album without its name", sent(Card(CardKind.ALBUM, listOf(saltRoad, harbour)))),
         Case("a playlist", sent(Card(CardKind.PLAYLIST, listOf(harbour, saltRoad), name = "Coast"))),
@@ -134,6 +135,7 @@ class NotifyGoldenTest {
         assertEquals("Kit sent you an album" to "Low Tide\nall of it", said["an album"])
         assertEquals("Kit sent you a playlist" to "Coast", said["a playlist"])
         assertEquals("Rookie sent you a song" to "Harbour Lights", said["a friend you named"])
+        assertEquals("Kit sent you a song" to "Harbour Lights", said["a song file whose Camp has no id"])
         assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["a Camp"])
         assertEquals("Kit started a Camp. Join?" to "Harbour Lights", said["an open Camp with that setting on"])
         assertEquals("Kit asks for Harbour Lights again" to "Auk", said["an ask for a song again"])

@@ -1,7 +1,6 @@
 import Foundation
 
-/// What waits for this iPhone on Huddle's server, read as HuddleClient.kt reads it but never acknowledged: KJB finds all of it when
-/// it opens.
+/// What waits for this iPhone on Huddle's server, never acknowledged: KJB finds all of it when it opens.
 struct Inbox {
     /// Nil shows the server's own words. `read` is the newest message's place, to read on from the next time.
     struct Newest: Equatable {
@@ -30,11 +29,12 @@ struct Inbox {
             came = try await waiting(after: read)
         }
         if read != nil, !came.contains(where: \.wakes) { came = try await waiting(after: nil) }
-        let ended = Set(came.compactMap { one -> String? in if case .end(let camp) = one.message { camp } else { nil } })
+        // A Camp may end for you and invite you again: only an end after the invite is its end.
+        let ended = Dictionary(came.compactMap { one -> (String, Int64)? in if case .end(let camp) = one.message { (camp, one.place) } else { nil } }, uniquingKeysWith: max)
         let shown = came.sorted { $0.place > $1.place }.lazy.compactMap { one -> Message.Words? in
             guard case .notice(let words, let camp) = one.message else { return nil }
             // As long as Android shows an invite, and not once its Camp is over.
-            if let camp, ended.contains(camp) || one.age > Inbox.inviteShown { return nil }
+            if let camp, ended[camp] ?? 0 > one.place || one.age >= Inbox.inviteShown { return nil }
             return words
         }
         return Newest(words: shown.first, read: came.map(\.place).max() ?? read ?? 0)
