@@ -618,7 +618,8 @@ class ReceivedCardTest {
         val saved = "/storage/emulated/0/Music/kjb/Kit Calloway - Paper Lantern.mp3"
         val lists = LibraryGraph.playlists(compose.activity)
         fun loved() = runBlocking { lists.stored()!!.favouriteSongs.map { it.path } }
-        assertEquals(emptyList<String>(), loved())
+        // Another test's hearts would still be here.
+        assertTrue(runBlocking { lists.update { PlaylistsState() } })
         var onDisk = true
         val card = "kjbfile://${file.fileId}"
         val shown = playerUi(QueueBook().play(listOf(SongRef(card)), 0, QueueSource(SourceKind.HUDDLE, "c-lantern", "Wren"), now = 1).book, Repeat.OFF, place = null, Transport(), library = null, now = 0)!!

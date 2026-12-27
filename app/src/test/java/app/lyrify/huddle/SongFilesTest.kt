@@ -2190,7 +2190,7 @@ class SongFilesTest {
             now = phone
             server = says ?: server
             receiver.friends.answered = says != null
-            return receiver.files(backgroundScope).also { it.start() }.incoming.value.getValue(fileId)
+            return receiver.anew(backgroundScope).also { it.start() }.incoming.value.getValue(fileId)
         }
         // This phone's clock 40 days ahead, over a row's 30 days too, then a year back; the server's is a day on.
         for (phone in listOf(came + 40 * DAY_MS, came - 365 * DAY_MS)) {
@@ -2374,7 +2374,7 @@ class SongFilesTest {
             // No access to the music, then no room for the song.
             receiver.phone.access = day == 30
             receiver.phone.saveFails = day == 30
-            val files = receiver.files(backgroundScope)
+            val files = receiver.anew(backgroundScope)
             files.start()
             files.resume()
             val row = files.incoming.value.getValue(fileId)
@@ -2383,7 +2383,7 @@ class SongFilesTest {
             assertTrue(copy.exists())
         }
         receiver.phone.saveFails = false
-        val files = receiver.files(backgroundScope)
+        val files = receiver.anew(backgroundScope)
         files.start()
         val kept = files.incoming.value.getValue(fileId)
         assertFalse(kept.listen)
@@ -2534,7 +2534,7 @@ class SongFilesTest {
         var now = 1_800_000_000_000L
         val huddle = FakeFiles { 1_900_000_000_000L }
         val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
-        val files = receiver.files(backgroundScope)
+        val files = receiver.anew(backgroundScope)
         files.start()
         val (fileId, _, copy) = listening(huddle, receiver, files, 91, backgroundScope)
         receiver.phone.access = false
@@ -2550,7 +2550,7 @@ class SongFilesTest {
             assertTrue(stopped, copy.exists())
         }
         receiver.phone.saveFails = false
-        val next = receiver.files(backgroundScope)
+        val next = receiver.anew(backgroundScope)
         next.start()
         assertFalse(next.incoming.value.getValue(fileId).listen)
         assertEquals(listOf(next.incoming.value.getValue(fileId).saved), receiver.phone.saves.toList())
@@ -2599,7 +2599,7 @@ class SongFilesTest {
         receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$first")))
         lookTill({ "the first's mark" }) { before.incoming.value.getValue(first).yes }
         receiver.phone.playlists = PlaylistsState()
-        run.cancel()
+        run.coroutineContext.job.cancelAndJoin()
 
         receiver.phone.access = true
         val saving = CompletableDeferred<Unit>()
@@ -2675,7 +2675,7 @@ class SongFilesTest {
             receiver.phone.access = false
             receiver.phone.playlists = PlaylistsState(favouriteSongs = listOf(SongRef("${SongFiles.SCHEME}://$fileId")))
             if (marked) lookTill({ "its mark" }) { before.incoming.value.getValue(fileId).yes }
-            run.cancel()
+            run.coroutineContext.job.cancelAndJoin()
 
             receiver.phone.access = true
             val next = receiver.files(backgroundScope)
@@ -11004,6 +11004,15 @@ class SongFilesTest {
             lookMs = lookMs,
             log = log,
         )
+
+        private var running = Job()
+
+        /** [files] as a phone has them, one KJB at a time: the one before is over first, as its own jobs would write the same book beside this one. */
+        suspend fun anew(scope: CoroutineScope): SongFiles {
+            running.cancelAndJoin()
+            running = Job(scope.coroutineContext.job)
+            return files(CoroutineScope(scope.coroutineContext + running))
+        }
 
         /** A full disk for the book ([on]): its next copy cannot be written beside it. */
         fun full(on: Boolean) {

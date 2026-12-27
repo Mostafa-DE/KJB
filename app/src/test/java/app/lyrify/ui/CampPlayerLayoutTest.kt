@@ -181,6 +181,7 @@ import app.lyrify.huddle.Messages
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
+import app.lyrify.library.PlaylistsState
 import app.lyrify.library.Song
 import app.lyrify.library.SongRef
 import app.lyrify.huddle.StepOut
@@ -3312,6 +3313,8 @@ class CampPlayerLayoutTest {
         camp(CampView())
         streaming(emptyMap())
         incoming(emptyMap())
+        // The hearts tapped here outlive a test, and this class.
+        runBlocking { LibraryGraph.playlists(compose.activity).update { PlaylistsState() } }
     }
 
     @Test
