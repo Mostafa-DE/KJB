@@ -4492,7 +4492,8 @@ class Camp(
             val folded = line.apply(command, serverNow, startLead() - (if (atOnce) COALESCE_MS else 0), startLead(seek = true) - (if (atOnce) COALESCE_MS else 0))
             this.line = folded
             // Who moved: a tap folded now that moved the room, named by its mover, the host by its own self. One held for its
-            // song's file is told as that song starts, never once another move took its place.
+            // song's file is told as that song starts, never once another move took its place; a pick whose song never plays is
+            // told to no one.
             val tap = command as? Timeline.Command.Tapping
             val took = tap
                 ?.takeIf { new -> line.taps.none { it.by == new.by } }
@@ -4513,7 +4514,9 @@ class Camp(
                     // the one after it, which nobody picked.
                     lastMove = null
                 } else if (campId != null && now.outcome == Timeline.Outcome.APPLIED && line.taps.any { it.by == made.by && it.outcome == Timeline.Outcome.HELD }) {
-                    val started = last.copy(at = serverNow)
+                    // A Previous whose song can't be read goes on to the song after it: the one playing starts again, as a restart below.
+                    val again = last.action == CampAction.PREVIOUS && now.target?.entryId == line.rebased(serverNow).current?.entryId
+                    val started = last.copy(at = serverNow, action = if (again) CampAction.SEEK else last.action)
                     lastMove = started to made
                     heardMove(campId, started, line.host)
                 }
