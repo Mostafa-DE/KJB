@@ -675,7 +675,7 @@ object SettingsJson {
                         "membersInvite" to it.membersInvite,
                     )
                 },
-                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "received" to it.received.name, "openCamps" to it.openCamps) },
+                "huddle" to settings.huddle.let { obj("wifiOnly" to it.wifiOnly, "sendNoteSeen" to it.sendNoteSeen, "sendFile" to it.sendFile, "askFirst" to it.askFirst, "autoDownload" to (it.received != ReceivedSongs.ASK_FIRST), "received" to it.received.name, "openCamps" to it.openCamps) },
             ),
         ),
     )
@@ -832,7 +832,7 @@ object SettingsJson {
                     sendNoteSeen = it.flag("sendNoteSeen", d.huddle.sendNoteSeen),
                     sendFile = sendFile(it, version, d.huddle.sendFile),
                     askFirst = askFirst(it, version, d.huddle.askFirst),
-                    received = received(it, version, d.huddle.received),
+                    received = received(it, d.huddle.received),
                     openCamps = it.flag("openCamps", d.huddle.openCamps),
                 )
             } ?: d.huddle,
@@ -1015,15 +1015,13 @@ object SettingsJson {
         return if (version < ASK_FIRST_ON && !stored) base else stored
     }
 
-    /** The version from which "Songs friends send me" is stored by name, Listen first the default. */
-    private const val LISTEN_FIRST_DEFAULT: Int = 7
-
     /**
-     * "Songs friends send me" as stored: before [LISTEN_FIRST_DEFAULT] it was "Download songs friends send me", whose off is
-     * Ask before downloading, and whose on was its default, written into every file, so no choice: it reads as [base].
+     * "Songs friends send me" as stored; before version 7 it was "Download songs friends send me", whose off is Ask before
+     * downloading, and whose on was its default, written into every file, so no choice: it reads as [base]. That one is
+     * still written, for a KJB 4.6.0 put back or given a backup.
      */
-    private fun received(huddle: JsonObject, version: Int, base: ReceivedSongs): ReceivedSongs =
-        if (version >= LISTEN_FIRST_DEFAULT) huddle.choice("received", base) else if (huddle.flag("autoDownload", true)) base else ReceivedSongs.ASK_FIRST
+    private fun received(huddle: JsonObject, base: ReceivedSongs): ReceivedSongs =
+        huddle.choiceOrNull<ReceivedSongs>("received") ?: if (huddle.flag("autoDownload", true)) base else ReceivedSongs.ASK_FIRST
 
     /** The picked devices: entries with a whole positive id and a name, the first one of each id. */
     private fun connectDevices(stored: JsonArray): List<ConnectDevice> = stored.mapNotNull { item ->

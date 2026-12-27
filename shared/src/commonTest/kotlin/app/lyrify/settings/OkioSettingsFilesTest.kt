@@ -422,6 +422,6 @@ class OkioSettingsFilesTest {
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
-            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"received":"ASK_FIRST","openCamps":false}}"""
+            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":false,"received":"ASK_FIRST","openCamps":false}}"""
     }
 }

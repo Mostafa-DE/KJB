@@ -78,8 +78,11 @@ import app.lyrify.sharedui.set_headset
 import app.lyrify.sharedui.set_headset_detail
 import app.lyrify.sharedui.set_health
 import app.lyrify.sharedui.set_hidden
+import app.lyrify.sharedui.set_huddle_always_keep
 import app.lyrify.sharedui.set_huddle_ask
+import app.lyrify.sharedui.set_huddle_ask_download
 import app.lyrify.sharedui.set_huddle_ask_sheet
+import app.lyrify.sharedui.set_huddle_listen_first
 import app.lyrify.sharedui.set_huddle_open_camps
 import app.lyrify.sharedui.set_huddle_received
 import app.lyrify.sharedui.set_huddle_received_sheet
@@ -336,7 +339,7 @@ val SettingItem.words: StringResource?
         else -> null
     }
 
-/** A row as search reads it: its [title] and [line] as shown, and the name of its [section]. */
+/** A row as search reads it: its [title] and [line] as shown, its choices after the line, and the name of its [section]. */
 @HiddenFromObjC
 data class SettingText(val item: SettingItem, val title: String, val line: String?, val section: String)
 
@@ -362,7 +365,13 @@ fun findSettings(query: String, rows: List<SettingText>): List<SettingItem> {
  */
 @Composable
 fun SettingsResults(words: String, shown: List<SettingItem>, padding: PaddingValues, onGo: (SettingItem) -> Unit) {
-    val results = findSettings(words, shown.map { SettingText(it, stringResource(it.title), it.words?.let { line -> stringResource(line) }, stringResource(it.section?.title ?: Res.string.settings_advanced)) })
+    val results = findSettings(
+        words,
+        shown.map { item ->
+            val lines = listOfNotNull(item.words) + if (item == SettingItem.HUDDLE_RECEIVED) listOf(Res.string.set_huddle_listen_first, Res.string.set_huddle_always_keep, Res.string.set_huddle_ask_download) else emptyList()
+            SettingText(item, stringResource(item.title), lines.map { stringResource(it) }.joinToString("\n").ifEmpty { null }, stringResource(item.section?.title ?: Res.string.settings_advanced))
+        },
+    )
     LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = padding.calculateTopPadding() + 8.dp, bottom = padding.calculateBottomPadding() + 24.dp)) {
         if (results.isEmpty()) {
             item(key = "none", contentType = "empty") { EmptyState(EmptyArt.Icon(glyph(Glyph.SEARCH_OFF)), stringResource(Res.string.set_search_none)) }

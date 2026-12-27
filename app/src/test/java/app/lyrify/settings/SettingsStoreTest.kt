@@ -10,6 +10,10 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -249,7 +253,7 @@ class SettingsStoreTest {
             """"widget":{"theme":"SYSTEM","transparency":35,"cover":false,"controls":["ADD","SHUFFLE"]},""" +
             """"suggestions":{"autoplay":false,"adventure":"DISCOVER","showReasons":false,"forYouCard":false,"soundPaused":true,"forYouHiddenUntil":1800003600000,"never":[{"path":"/storage/emulated/0/Music/Odds/Glass Steps.mp3","id":13,"at":1799913600000}],"notNow":[{"path":"/storage/emulated/0/Music/Singles/Copper Moon.mp3","at":1802592000000}],"weeklyMix":false,"weeklyDay":"THURSDAY","weeklyNotify":true,"weeklyHiddenUntil":1800604800000},""" +
             """"camp":{"control":"EVERYONE","membersAdd":true,"autoSend":false,"membersKeep":false,"lateMs":{"bluetooth:Harbour Buds":180,"wired":20},"keep":false,"join":"INVITE","reactionsSent":{"${"\uD83C\uDFB8"}":4,"${"\u2764\uFE0F"}":2,"${"\uD83D\uDC9C"}":1},"cleanWords":true,"membersInvite":true},""" +
-            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"received":"ALWAYS_KEEP","openCamps":false}}"""
+            """"huddle":{"wifiOnly":true,"sendNoteSeen":true,"sendFile":false,"askFirst":false,"autoDownload":true,"received":"ALWAYS_KEEP","openCamps":false}}"""
         val defaultText =
             """{"version":7,""" +
             """"playback":{"rememberPlace":"LONG_SONGS","headsetButtons":true,"skipShortClips":true,"countPlayAfterPercent":50,"skipBackSeconds":30,"skipForwardSeconds":10,"connectDevices":[]},""" +
@@ -264,7 +268,7 @@ class SettingsStoreTest {
             """"widget":{"theme":"ART","transparency":0,"cover":true,"controls":["LOVE","QUEUE","ADD","REWIND","FORWARD"]},""" +
             """"suggestions":{"autoplay":true,"adventure":"MIX","showReasons":true,"forYouCard":true,"soundPaused":false,"forYouHiddenUntil":null,"never":[],"notNow":[],"weeklyMix":true,"weeklyDay":"MONDAY","weeklyNotify":false,"weeklyHiddenUntil":null},""" +
             """"camp":{"control":"HOST","membersAdd":false,"autoSend":true,"membersKeep":true,"lateMs":{},"keep":true,"join":"INVITE","reactionsSent":{},"cleanWords":false,"membersInvite":false},""" +
-            """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"received":"LISTEN_FIRST","openCamps":false}}"""
+            """"huddle":{"wifiOnly":false,"sendNoteSeen":false,"sendFile":true,"askFirst":true,"autoDownload":true,"received":"LISTEN_FIRST","openCamps":false}}"""
         assertEquals(changedText, SettingsJson.encode(changed))
         assertEquals(changed, SettingsJson.decode(changedText))
         assertEquals(defaultText, SettingsJson.encode(Settings()))
@@ -1016,14 +1020,24 @@ class SettingsStoreTest {
         val keeping = Settings(huddle = HuddleSettings(received = ReceivedSongs.ALWAYS_KEEP))
         assertEquals(ReceivedSongs.ALWAYS_KEEP, read("""{"version":6,"huddle":{"autoDownload":true}}""", keeping))
         assertEquals(ReceivedSongs.ASK_FIRST, read("""{"version":6,"huddle":{"autoDownload":false}}""", keeping))
-        // From version 7 every choice is kept by name, the old key no longer read.
+        // From version 7 every choice is kept by name, whatever the old key beside it says.
         ReceivedSongs.entries.forEach { choice ->
-            assertEquals(choice, read("""{"version":7,"huddle":{"received":"${choice.name}","autoDownload":false}}"""))
+            for (old in listOf(true, false)) assertEquals("$choice, $old", choice, read("""{"version":7,"huddle":{"received":"${choice.name}","autoDownload":$old}}"""))
             assertEquals(choice, SettingsJson.decode(SettingsJson.encode(Settings(huddle = HuddleSettings(received = choice))), keeping)?.huddle?.received)
         }
         assertEquals(ReceivedSongs.LISTEN_FIRST, read("""{"version":7,"huddle":{"received":"LATER"}}"""))
-        val text = SettingsJson.encode(keeping)
-        assertTrue(""""received":"ALWAYS_KEEP"""" in text)
-        assertFalse("autoDownload" in text)
+    }
+
+    @Test
+    fun `Songs friends send me is written for 4_6_0 too, downloading off on Ask before downloading alone`() {
+        for ((choice, downloads) in listOf(ReceivedSongs.LISTEN_FIRST to true, ReceivedSongs.ALWAYS_KEEP to true, ReceivedSongs.ASK_FIRST to false)) {
+            val huddle = Json.parseToJsonElement(SettingsJson.encode(Settings(huddle = HuddleSettings(received = choice)))).jsonObject.getValue("huddle").jsonObject
+            assertEquals(choice.name, huddle.getValue("received").jsonPrimitive.content)
+            // 4.6.0 reads a true or false that is no text, and the phone's own for anything else.
+            val old = huddle.getValue("autoDownload").jsonPrimitive
+            assertEquals("$choice", listOf(false, downloads), listOf(old.isString, old.boolean))
+        }
+        // Without the new key it is read, as 4.6.0 leaves the file.
+        assertEquals(ReceivedSongs.ASK_FIRST, SettingsJson.decode("""{"version":7,"huddle":{"autoDownload":false}}""")?.huddle?.received)
     }
 }

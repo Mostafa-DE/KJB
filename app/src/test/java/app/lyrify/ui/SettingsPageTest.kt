@@ -78,6 +78,10 @@ class SettingsPageTest {
             search(sharedWords(item.title))
             assertTrue(item.name, item in drawn())
         }
+        for (choice in listOf("Listen first", "Always keep", "Ask before downloading")) {
+            search(choice)
+            assertEquals(choice, listOf(SettingItem.HUDDLE_RECEIVED), drawn())
+        }
     }
 
     @Test
@@ -127,6 +131,8 @@ class SettingsPageTest {
         assertTrue(SettingItem.BAR_HIDE in drawn())
         search(sharedWords(SettingItem.HUDDLE_WIFI.title))
         assertTrue(SettingItem.HUDDLE_WIFI in drawn())
+        search("Listen first")
+        assertEquals(listOf(SettingItem.HUDDLE_RECEIVED), drawn())
         search("crash")
         compose.onNodeWithText("No setting matches").assertExists()
     }
