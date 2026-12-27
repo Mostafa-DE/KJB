@@ -536,6 +536,21 @@ class BookSessionTest {
     }
 
     @Test
+    fun `a book whose queue goes as it plays is left where it was, not finished`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            val run = Wired(this, InMemory(), index = 1, positionMs = 300_000, crossfade = crossfade)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(20_000)
+            run.core.change { QueueBook() }
+            shadowOf(Looper.getMainLooper()).idle()
+            run.rig.run(0)
+            assertEquals("crossfade $crossfade", emptyList<Long>(), run.engine.loaded)
+            assertFalse("crossfade $crossfade", run.store.state.value.entryOf(book)!!.finished)
+            assertEquals("crossfade $crossfade", 1, run.store.state.value.placeOf(book).partIndex)
+        }
+    }
+
+    @Test
     fun `a last part shorter than a second finishes the book after a song too`() = runTest {
         val brief = parts.take(2) + song("Audiobooks/Folder Book/3.mp3", album = "Folder Book", durationMs = 700)
         val known = Library.of(brief + music, Settings())

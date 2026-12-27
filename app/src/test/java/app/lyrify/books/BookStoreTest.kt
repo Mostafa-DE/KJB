@@ -62,6 +62,17 @@ class BookStoreTest {
     private fun TestScope.store(storage: BookStorage): BookStore = BookStore(storage, TestScope(StandardTestDispatcher(testScheduler)))
 
     @Test
+    fun `a pause at the start of a book never played keeps it as played, the next one there changes nothing`() = runTest {
+        val book = booksOf(listOf(song("Audiobooks/Quiet Orchard.m4b", durationMs = 900_000)), BookMarks()).single()
+        val store = store(MemoryBooks(BookState().withSpeed(book, Speed(1.25f))))
+        runCurrent()
+        for (now in listOf(5L, 9L)) {
+            store.keep(book, BookPlace(), now, listenedTo = false)
+            assertEquals(5L, store.state.value.entryOf(book)?.lastPlayedAt)
+        }
+    }
+
+    @Test
     fun `a restore's change is written at once, and says when every write fails, so the books' note stays`() = runTest {
         val storage = MemoryBooks().apply { writes = false }
         val store = store(storage)

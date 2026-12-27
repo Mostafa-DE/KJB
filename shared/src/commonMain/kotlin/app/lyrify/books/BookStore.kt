@@ -323,8 +323,8 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     }
 
     /**
-     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by Next, Previous, its chapter or
-     * the book's own queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
+     * The person went to a place in [book] (a seek, a bookmark, Start over, a part's start by its chapter or the book's own
+     * queue), or finished it (heard to its end, Mark finished): the kept place does not take it from there.
      */
     fun chose(book: Book) {
         if (book.id !in chosen) chosen[book.id] = kept(book)
