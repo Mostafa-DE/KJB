@@ -723,6 +723,16 @@ class SongFiles(
     private fun inQueues(book: QueueBook?): Set<String>? = book?.let { queues -> (listOfNotNull(queues.current) + queues.saved.mapNotNull(queues::queue)).flatMapTo(HashSet()) { queue -> queue.items.map { it.song.path } } }
 
     /**
+     * What a queue has a friend's song by after a library read ([app.lyrify.player.PlayerCore.followLibrary]), from its card's
+     * address: that address while its row is here or the book is not read yet, its path once saved into the library; null for a
+     * Camp's temporary copy or a song no row names. It never waits for the book: [held] waits for the queues.
+     */
+    fun queuedAs(card: SongRef): SongRef? {
+        val row = (kept ?: return card).incoming.firstOrNull { it.fileId == card.path.substringAfter("://") && !it.temporary } ?: return null
+        return row.saved?.takeIf { row.stage == FileStage.SAVED && !row.listen }?.let(::SongRef) ?: card
+    }
+
+    /**
      * The listen folder's files KJB is done with ([FileBook.leaving]) deleted, their lyrics too, then off the book: one KJB
      * stopped before is at the next [resume]. One of a song [held] waits: the player may open it again. Holding [landing].
      */

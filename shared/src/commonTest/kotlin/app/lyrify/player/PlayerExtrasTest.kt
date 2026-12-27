@@ -89,7 +89,7 @@ class PlayerExtrasTest {
         // The library is read, and does not change again.
         val moved = song("Music/Archive/Low Water 1.mp3", id = 1)
         val library = MutableStateFlow<LibraryState>(LibraryState.Ready(Library.of(listOf(moved, last), Settings())))
-        backgroundScope.launch { core.followLibrary(library) }
+        backgroundScope.launch { core.followLibrary(library) { null } }
         backgroundScope.launch { extras.followLibrary(library) }
         advanceTimeBy(10_000)
         assertEquals(QueueBook() to SongState(), core.book.value to extras.state.value)

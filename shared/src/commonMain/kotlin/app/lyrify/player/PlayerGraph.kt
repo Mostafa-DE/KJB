@@ -12,7 +12,9 @@ import app.lyrify.data.SyncedMoves
 import app.lyrify.data.keepAside
 import app.lyrify.data.writeSynced
 import app.lyrify.data.writeWithRetries
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.library.LibraryState
+import app.lyrify.library.SongRef
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -347,17 +349,21 @@ class PlayerCore(
 
     /**
      * Each library read of [libraries], once the queues are read, and the last one again for queues read later: moved songs
-     * take their new path, and songs gone leave the saved queues.
+     * take their new path, and songs gone leave the saved queues. A friend's song there by its card's address is asked of
+     * [friendsSong] first ([app.lyrify.huddle.SongFiles.queuedAs]): null is gone, and one the library lacks stays as it is.
      */
-    suspend fun followLibrary(libraries: Flow<LibraryState>) {
+    suspend fun followLibrary(libraries: Flow<LibraryState>, friendsSong: (SongRef) -> SongRef?) {
         _ready.first { it }
         combine(libraries, _stored) { state, _ -> state }.collect { state ->
             val library = (state as? LibraryState.Ready)?.library ?: return@collect
+            val find: (SongRef) -> SongRef? = { ref ->
+                if (ref.path.startsWith("$SONG_FILE_SCHEME://")) friendsSong(ref)?.let { library.resolver.find(it)?.ref ?: ref } else library.resolver.find(ref)?.ref
+            }
             // Every queued song (Recent alone keeps up to 20,000) looked up off the main thread; on it only the answers
             // are taken, and a song queued meanwhile is looked up there.
             val queued = _book.value
-            val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to library.resolver.find(it.song)?.ref } }
-            upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else library.resolver.find(ref)?.ref } }
+            val found = withContext(Dispatchers.Default) { queued.queues.flatMap { it.items }.associate { it.song to find(it.song) } }
+            upkeep { book -> book.refresh { ref -> if (ref in found) found[ref] else find(ref) } }
         }
     }
 

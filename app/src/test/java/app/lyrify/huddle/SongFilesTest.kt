@@ -2381,6 +2381,24 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a queue has a friend's song by its card's address till it is kept, then by its library address, and none of a Camp's temporary copy once the book is read`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        val before = receiver.files(backgroundScope)
+        val fileId = listening(huddle, receiver, before, 106, backgroundScope).first
+        val row = before.incoming.value.getValue(fileId)
+        before.putIncoming(listOf(row, row.copy(fileId = "camp", friendId = null, temporary = true, listen = false)))
+        val (card, camp, unknown) = listOf(fileId, "camp", "none").map { SongRef("${SongFiles.SCHEME}://$it") }
+
+        val files = receiver.files(backgroundScope)
+        assertEquals("not read", listOf(card, camp, unknown), listOf(card, camp, unknown).map(files::queuedAs))
+        files.saved()
+        assertEquals("read", listOf(card, null, null), listOf(card, camp, unknown).map(files::queuedAs))
+        assertEquals(KeepAnswer.SAVED, files.keep(fileId))
+        assertEquals("kept", SongRef(receiver.phone.saves.single()), files.queuedAs(card))
+    }
+
+    @Test
     fun `a Listen first copy put into Favourites and a playlist is kept, and both have it once by its address in the library, in its place with its date, after a second tap too`() = runTest {
         val huddle = FakeFiles { 1_000L }
         val receiver = Side("receiver", huddle, listOf(juniper))

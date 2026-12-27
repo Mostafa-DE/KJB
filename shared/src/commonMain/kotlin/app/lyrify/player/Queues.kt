@@ -1,5 +1,6 @@
 package app.lyrify.player
 
+import app.lyrify.huddle.SONG_FILE_SCHEME
 import app.lyrify.library.SongRef
 import kotlin.random.Random
 
@@ -602,6 +603,8 @@ data class QueueBook(
                 val found = find(item.song)
                 when {
                     found == null -> if (dropMissing) null else item
+                    // A friend's song kept since stays by its card's address under the player.
+                    queue.id == currentId && item.song.path.startsWith("$SONG_FILE_SCHEME://") -> item
                     found != item.song -> item.copy(song = found)
                     else -> item
                 }

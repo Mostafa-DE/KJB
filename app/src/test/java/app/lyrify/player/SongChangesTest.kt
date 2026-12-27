@@ -38,6 +38,7 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import app.lyrify.data.SharedWrites
 import app.lyrify.huddle.CardSong
+import app.lyrify.huddle.FileFriends
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.IncomingFile
@@ -572,8 +573,8 @@ class SongChangesTest {
         waitFor("the song asked for") { player.playWhenReady && player.currentMediaItem?.mediaMetadata?.title == "Paper Lantern 5000" }
     }
 
-    /** Friends' songs on Listen first here, by [ids], as their cards play them: the app's own song files hold them, saving into a folder of this test's. */
-    private fun listening(vararg ids: String): List<SongRef> {
+    /** Friends' songs on Listen first here since [landed], by [ids], as their cards play them: the app's own song files hold them, saving into a folder of this test's. */
+    private fun listening(vararg ids: String, landed: Long = System.currentTimeMillis()): List<SongRef> {
         val files = HuddleGraph.files(app)
         waitFor("the song files") { HuddleGraph.filesStart?.isCompleted == true }
         val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
@@ -584,7 +585,7 @@ class SongChangesTest {
         val now = System.currentTimeMillis()
         val rows = ids.map { id ->
             val copy = File(app.noBackupFilesDir, "listen/$id.mp3").apply { parentFile!!.mkdirs() }.apply { writeText("made up $id") }
-            IncomingFile(id, "f-wren", CardSong(id, "Wren", null, 187_000), SongFile("audio:mp3:$id", "mp3", id, "huddle.invalid", copy.length(), 1, now), FileStage.SAVED, got = 1, saved = copy.path, at = now, listen = true, landed = now)
+            IncomingFile(id, "f-wren", CardSong(id, "Wren", null, 187_000), SongFile("audio:mp3:$id", "mp3", id, "huddle.invalid", copy.length(), 1, now), FileStage.SAVED, got = 1, saved = copy.path, at = now, listen = true, landed = landed)
         }
         runBlocking { files.putIncoming(rows) }
         return ids.map { SongRef("${SongFiles.SCHEME}://$it") }
@@ -621,6 +622,44 @@ class SongChangesTest {
             assertEquals(roads.map { (road, _) -> road to listOf("Wren - $road.mp3" to "made up $road") }, had)
             assertEquals("songs in lists", roads.size, listed().size)
             assertEquals("none left on Listen first", emptyList<String>(), HuddleGraph.files(app).incoming.value.values.filter { it.listen }.map { it.fileId })
+        } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `a friend's song in a pinned queue, or alone in a kept one, is there and here past its days and a library read, and by its library address once kept`() {
+        queued(40)
+        val ids = listOf("pinned", "alone", "current")
+        val (pinned, alone, current) = listening(*ids.toTypedArray(), landed = System.currentTimeMillis() - SongFiles.LISTEN_MS)
+        val files = HuddleGraph.files(app)
+        playing(current)
+        val (trip, drive) = listOf(listOf(ref(1), ref(2), pinned), listOf(alone)).map { songs -> core.edit { book -> book.newQueue("Road trip", songs, QueueSource(SourceKind.HUDDLE, "c-1", "Wren"), now = 1)!!.book.let { it to it.saved.first() } }!! }
+        core.change { it.pin(trip) }
+        fun paths(queue: String?) = core.book.value.queues.firstOrNull { it.id == queue }?.items?.map { it.song.path }
+        fun done(work: suspend () -> Unit) = scope.launch { work() }.let { job -> waitFor("the song files") { job.isCompleted } }
+
+        /** The library read again without song [gone]: once it is out of the pinned queue, every queue followed. */
+        fun read(gone: Long) {
+            Media.songs -= gone
+            changed(3, PHONE.getValue(3))
+            waitFor("the read") { paths(trip).orEmpty().none { it == ref(gone).path } }
+        }
+        try {
+            read(1)
+            val queues = paths(trip) to paths(drive)
+            val friends = SongFiles::class.java.getDeclaredField("friends").apply { isAccessible = true }.get(files) as FileFriends
+            friends.time.heard(System.currentTimeMillis())
+            done { files.resume() }
+            assertEquals("their audio", ids.associateWith { "made up $it" }, ids.associateWith { id -> files.incoming.value[id]?.saved?.let(::File)?.takeIf { it.isFile }?.readText() })
+            assertEquals("the pinned queue's and the kept one's", listOf(ref(2).path, pinned.path) to listOf(alone.path), queues)
+
+            ids.forEach { done { files.keep(it) } }
+            val kept = ids.associateWith { files.incoming.value.getValue(it).saved!! }
+            Media.songs += ids.mapIndexed { at, id -> 9_001L + at to Row(id, kept.getValue(id)) }
+            read(2)
+            assertEquals("once kept", listOf(kept["pinned"]) to listOf(kept["alone"]), paths(trip) to paths(drive))
+            assertEquals("the song playing", current.path, paths(core.book.value.currentId)?.first())
         } finally {
             emptied()
         }
