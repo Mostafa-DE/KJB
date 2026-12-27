@@ -3,24 +3,34 @@ package app.lyrify.ui
 import androidx.compose.animation.core.SeekableTransitionState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.graphics.vector.VectorPath
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.v2.runComposeUiTest
+import androidx.compose.ui.unit.Velocity
+import androidx.compose.ui.unit.dp
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventDispatcher
@@ -30,11 +40,14 @@ import app.lyrify.huddle.NowCover
 import app.lyrify.settings.DockTab
 import app.lyrify.widget.CropRect
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 import platform.Foundation.NSNotificationCenter
 import platform.UIKit.UIAccessibilityVoiceOverStatusDidChangeNotification
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -227,6 +240,118 @@ class PlatformUiIosTest {
         back.backCompleted()
         mainClock.advanceTimeBy(700)
         assertEquals(1, away)
+    }
+
+    @Test
+    fun `Back over a sheet not in sight yet or one that must be answered is never the page's under it`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        var page = 0
+        var away = 0
+        var busy by mutableStateOf(false)
+        mainClock.autoAdvance = false
+        setContent {
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, LocalToasts provides rememberToastState(null)) {
+                PredictiveBack { events ->
+                    events.collect {}
+                    page++
+                }
+                LyrifyTheme { LyrifySheet(onDismiss = { away++ }, dismissible = !busy) { BasicText("Notes") } }
+            }
+        }
+        untilInSight { back.backCompleted() }
+        mainClock.autoAdvance = true
+        busy = true
+        waitForIdle()
+        back.backCompleted()
+        waitForIdle()
+        swipe(back, NavigationEvent.EDGE_LEFT)
+        back.backCompleted()
+        waitForIdle()
+        assertEquals(0 to 0, page to away)
+        onNodeWithText("Notes").assertIsDisplayed()
+    }
+
+    /** A sheet that says Notes while [open], Back sent to it by [back], a fling in it by [inside]; and a scope that outlives it. */
+    private fun ComposeUiTest.sheetToFling(back: DirectNavigationEventInput, inside: NestedScrollDispatcher, open: () -> Boolean, onDismiss: () -> Unit): CoroutineScope {
+        val owner = object : NavigationEventDispatcherOwner {
+            override val navigationEventDispatcher = NavigationEventDispatcher().also { it.addInput(back) }
+        }
+        lateinit var outside: CoroutineScope
+        setContent {
+            outside = rememberCoroutineScope()
+            CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides owner, LocalToasts provides rememberToastState(null)) {
+                LyrifyTheme {
+                    if (open()) LyrifySheet(onDismiss = onDismiss) { BasicText("Notes", Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
+                }
+            }
+        }
+        waitForIdle()
+        return outside
+    }
+
+    @Test
+    fun `a fling that waited for Back does not take the sheet from the finger that catches it`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val inside = NestedScrollDispatcher()
+        var away = 0
+        val outside = sheetToFling(back, inside, { true }) { away++ }
+        val notes = onNodeWithText("Notes")
+        fun top() = notes.getUnclippedBoundsInRoot().top
+        val rest = top()
+        mainClock.autoAdvance = false
+        runOnUiThread { back.backCompleted() }
+        mainClock.advanceTimeByFrame()
+        val fling = runOnUiThread { outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) } }
+        mainClock.advanceTimeByFrame()
+        assertFalse(fling.isCompleted, "it didn't wait")
+        notes.performTouchInput {
+            down(center)
+            repeat(2) { moveBy(Offset(0f, 60f)) }
+        }
+        mainClock.advanceTimeByFrame()
+        val held = top()
+        assertTrue(held > rest, "Back never slid it: $held, from $rest")
+        repeat(20) {
+            mainClock.advanceTimeByFrame()
+            assertEquals(held, top(), "from under the finger, frame $it")
+        }
+        notes.performTouchInput {
+            repeat(3) { moveBy(Offset(0f, -60f)) }
+            up()
+        }
+        mainClock.autoAdvance = true
+        waitForIdle()
+        assertEquals(Triple(true, 0, rest), Triple(fling.isCompleted, away, top()))
+    }
+
+    @Test
+    fun `a fling that ends in a sheet as Back slides it away does not keep it there`() = runComposeUiTest {
+        val back = DirectNavigationEventInput()
+        val inside = NestedScrollDispatcher()
+        var open by mutableStateOf(true)
+        val outside = sheetToFling(back, inside, { open }) { open = false }
+        // By a finger or not, the fling's end in frames after Back, and a second Back's after that, if any.
+        val cases = listOf(false, true).flatMap { finger -> (0..3).flatMap { end -> listOf(null, 0, 1, 3).map { Triple(finger, end, it) } } }
+        val after = cases.associateWith { (finger, end, second) ->
+            open = true
+            waitForIdle()
+            mainClock.autoAdvance = false
+            if (finger) swipe(back, NavigationEvent.EDGE_LEFT)
+            runOnUiThread { back.backCompleted() }
+            repeat(end) { mainClock.advanceTimeByFrame() }
+            val fling = runOnUiThread { outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) } }
+            repeat(second ?: 3) { mainClock.advanceTimeByFrame() }
+            // Without the wait this one is over in a frame. Material itself keeps a later one longer than the wait does.
+            if (end == 1 && (second ?: 3) > 1) assertFalse(fling.isCompleted, "it didn't wait, by a finger $finger, a second Back after $second")
+            if (second != null) runOnUiThread { back.backCompleted() }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            fling.isCompleted to open
+        }
+        assertEquals(after.mapValues { true to false }, after)
     }
 
     @Test

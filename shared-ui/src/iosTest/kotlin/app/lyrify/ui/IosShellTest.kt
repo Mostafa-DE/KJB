@@ -22,6 +22,7 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.platform.AccessibilityManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
@@ -49,6 +50,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -482,7 +484,7 @@ class IosShellTest {
 
     @Test
     fun backOverTheTourIsAnInvitesSheetsBeforeTheToursWhicheverCameFirst() = runComposeUiTest {
-        // Back whole at once, as the Escape key sends it: a finger's swipe closes no sheet on the iPhone (Compose 1.13.0), but is its sheet's too.
+        // Back whole at once, as the Escape key and VoiceOver's scrub send it.
         own.start(SettingsJson.encode(Settings(nav = NavSettings(setupDone = true))))
         val songs = MutableStateFlow<LibraryState>(LibraryState.Loading)
         val graph = object : UiGraph by offline {
@@ -600,6 +602,37 @@ class IosShellTest {
         val back = openASongsSheet()
         halfASwipe(back)
         closesTheSheetOnly { back.backCompleted() }
+    }
+
+    @Test
+    fun backClosesASongsSheetAsItsListIsFlickedToItsEnd() = onASmallPhone(fontScale = 1.5f) {
+        val back = openASongsSheet()
+        fun shown() = onAllNodes(sheetContent).fetchSemanticsNodes().isNotEmpty()
+        fun list() = onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        val lost = listOf(false, true).flatMap { finger -> (0..10).map { finger to it } }.filter { (finger, gap) ->
+            if (!shown()) onNode(songsMore).performClick()
+            waitFor(sheetContent)
+            waitForIdle()
+            val end = list().maxValue()
+            assertTrue(end > 120, "only $end px to scroll")
+            val near = end - 60 - list().value()
+            onNode(sheetContent).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, near) }
+            waitForIdle()
+            val before = list().value()
+            mainClock.autoAdvance = false
+            onNode(sheetContent).performTouchInput { swipeUp(startY = centerY, endY = centerY - 300f, durationMillis = 100) }
+            assertTrue(list().value() > before, "the list did not move from $before of $end")
+            repeat(gap) { mainClock.advanceTimeByFrame() }
+            if (finger) halfASwipe(back)
+            runOnUiThread { back.backCompleted() }
+            mainClock.autoAdvance = true
+            waitForIdle()
+            shown().also {
+                if (it) runOnUiThread { back.backCompleted() }
+                waitForIdle()
+            }
+        }
+        assertEquals(emptyList(), lost, "Back lost, by a finger or not, in frames after the lift")
     }
 
     /** A song's sheet closes by a drag down begun at [from], and no page moves. */
