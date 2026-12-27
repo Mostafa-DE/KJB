@@ -3530,8 +3530,11 @@ class HuddleTest {
         wren.plug { friend, _ -> handed += friend.name }
         val join = { id: String, at: Long -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) }
         rook.post(wrenOnRook.id, make = join)
+        val first = server.waiting(wrenOnRook.outBox).single().data
         juniper.post(wrenOnJuniper.id, make = join)
         rook.post(wrenOnRook.id, make = join)
+        // A copy of the first keeps the first's place.
+        server.replay(wrenOnRook.outBox, first)
         assertTrue(wren.sync())
         assertEquals(listOf("Rook", "Juniper", "Rook"), handed)
     }

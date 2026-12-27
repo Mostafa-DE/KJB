@@ -230,9 +230,12 @@ final class InboxTest: XCTestCase {
         for title in ["Harbour Lights", "Salt Road", "Low Tide", "Salt Road"] { try server.post(Self.song(title), from: "Kit") }
         let inbox = Inbox(item: Self.friends("Kit"), post: { body in
             Data(String(decoding: try self.server.answer(body), as: UTF8.self).replacingOccurrences(of: #""id":"2""#, with: #""id":"x""#).replacingOccurrences(of: #""id":"4""#, with: #""id":"4x""#).utf8)
-        })
-        let newest = try await inbox.newest(after: nil)
+        }, pause: {})
+        var newest = try await inbox.newest(after: nil)
         XCTAssertEqual(newest, Inbox.Newest(words: .init(title: "Kit sent you a song", body: "Low Tide"), read: 3))
+        server.held.removeAll { $0.place != 2 }
+        newest = try await inbox.newest(after: nil)
+        XCTAssertEqual(newest, Inbox.Newest(words: nil, read: 0))
     }
 
     func testAnAnswerThatIsNotHuddlesIsNone() async throws {
