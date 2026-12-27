@@ -3637,7 +3637,7 @@ class CampPlayerLayoutTest {
 
     @Test
     fun aMoveNeverTakesADedicationsBubbleNorItsThanksAndADedicationTakesAMovesWhichTalkBackHears() {
-        inTheAppsCamp { readingNotes { notes ->
+        inTheAppsCamp { readingNotes { notes, down ->
             camp(hosting)
             compose.mainClock.autoAdvance = false
             compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
@@ -3660,6 +3660,7 @@ class CampPlayerLayoutTest {
             compose.mainClock.advanceTimeBy(1_000)
             saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
             assertEquals("the dedication with its Thanks, no skip", listOf("thanks" to false, null to true), notes.map { it.reply to (it.words == drink) })
+            assertEquals("bubbles taken down as the skip came to a dedication", emptyList<String>(), down.map { it.words })
             // Move first: it shows, and a dedication of the song it moved to takes its place for its whole time.
             say(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), skipped)
             say(CampMoment.Dedicated(campId, "s-auk", "s-wren", null, "h-bell"), thanks)
@@ -3675,17 +3676,19 @@ class CampPlayerLayoutTest {
             say(CampMoment.Joined(campId, "s-auk"), hi)
             saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
             assertEquals("the join with its Say hi, no skip", listOf("hello" to false, null to true), notes.takeLast(2).map { it.reply to (it.words == drink) })
+            assertFalse("the Say hi taken down as the skip came", down.any { it.reply == "hello" })
             // So does a dedication to someone else, which has no button.
             val dedicated = hasContentDescription(sharedWords("camp_dedicated", "Auk", sharedWords("camp_you")))
             say(CampMoment.Dedicated(campId, "s-wren", "s-auk", null, "h-lantern"), dedicated)
             saidAndTaken(CampMoment.Moved(campId, "s-auk", CampAction.NEXT), notes)
             assertEquals("your dedication, no skip", listOf(true to false, false to true), notes.takeLast(2).map { it.dedication to (it.words == drink) })
+            assertFalse("your dedication taken down as the skip came", down.any { it.dedication && it.reply == null })
         } }
     }
 
     @Test
     fun aMoveToldWhileKjbIsStoppedOrStillShowingAsItStopsIsNeverShownWhenItOpensAgainADedicationIs() {
-        inTheAppsCamp { readingNotes { notes ->
+        inTheAppsCamp { readingNotes { notes, _ ->
             camp(hosting)
             compose.mainClock.autoAdvance = false
             compose.setContent { Shell(1f) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
@@ -4682,7 +4685,7 @@ class CampPlayerLayoutTest {
         val real = state.get(huddle)
         state.set(huddle, read)
         try {
-            readingNotes { notes ->
+            readingNotes { notes, _ ->
                 camp(hosting)
                 compose.setContent { Shell(1f, graph) { CampHeader(rememberCampView(), onClose = {}, onSettings = {}, onMembers = {}) } }
                 compose.waitForIdle()
@@ -4693,12 +4696,22 @@ class CampPlayerLayoutTest {
         }
     }
 
-    /** [test] with each note the header sets, in their order. */
-    private fun readingNotes(test: (List<CampNote>) -> Unit) {
+    /** [test] with each note the header sets, in their order, and each it takes down with none in its place. */
+    private fun readingNotes(test: (notes: List<CampNote>, down: List<CampNote>) -> Unit) {
         val notes = CopyOnWriteArrayList<CampNote>()
-        val watching = Snapshot.registerGlobalWriteObserver { set -> (((set as? State<*>)?.value as? IndexedValue<*>)?.value as? CampNote)?.let { notes += it } }
+        val down = CopyOnWriteArrayList<CampNote>()
+        var header: Any? = null
+        val watching = Snapshot.registerGlobalWriteObserver { set ->
+            val note = ((set as? State<*>)?.value as? IndexedValue<*>)?.value as? CampNote
+            if (note != null) {
+                header = set
+                notes += note
+            } else if (set === header) {
+                down += notes.last()
+            }
+        }
         try {
-            test(notes)
+            test(notes, down)
         } finally {
             watching.dispose()
         }

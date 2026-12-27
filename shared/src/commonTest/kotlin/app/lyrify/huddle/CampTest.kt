@@ -6005,6 +6005,50 @@ class CampTest {
     }
 
     @Test
+    fun `a song the host picks before its file is read is told once to every member as it starts who moved`() = runTest {
+        val net = camped(listOf("auk", "kit", "rook"), CampSettings(CampControl.EVERYONE))
+        val wren = net["wren"]
+        wren.player.songs = mapOf(tinSong.path to CampSong(ferry, "h-tin"))
+        wren.player.songMs = mapOf(tinSong.path to 8_000L)
+        val line = wren.camp.timeline!!
+        val tin = line.nextId
+        wren.camp.putLine(line.apply(Timeline.Command.Add(listOf(Timeline.Entry(0, ferry.copy(title = "Tin Roof"))), next = false), wren.camp.serverNow()!!, 0), mapOf(tin to tinSong))
+        assertTrue(wren.camp.pick(tin))
+        wait(5_000)
+        assertEquals(Timeline.Outcome.HELD, wren.camp.timeline!!.taps.last().outcome)
+        listOf("auk", "kit", "rook").forEach { assertEquals(emptyList(), net.moved(it), "$it, not read yet") }
+        wait(9_000)
+        assertEquals("h-tin", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash)
+        listOf("auk", "kit", "rook").forEach { assertEquals(listOf(listOf("s-wren", null, 0L, "Tin Roof")), net.moved(it), it) }
+        assertEquals(emptyList(), net.moved("wren"))
+    }
+
+    @Test
+    fun `a Previous to a song whose file can't be read is told as the song that starts the one playing again or the one before it who moved`() = runTest {
+        // A Camp started past its queue's first songs, which are read only once someone goes back to them.
+        val before = listOf(ferry.copy(title = "Reed") to reedSong, ferry.copy(title = "Tin Roof") to tinSong)
+        val told = listOf(1, 2).associateWith { back ->
+            val net = camped(listOf("auk", "kit"), CampSettings(CampControl.EVERYONE), now = playing.copy(queue = before.takeLast(back) + listOf(lantern to lanternCopy, bell to bellCopy), at = back)) {
+                // Back one song, Tin Roof's file is gone; back two, Reed's is, and Tin Roof after it can be read.
+                it["wren"].player.songs = if (back == 2) mapOf(tinSong.path to CampSong(ferry, "h-tin")) else emptyMap()
+                it["wren"].player.songMs = mapOf(tinSong.path to 400L)
+            }
+            net["auk"].camp.control(CampAction.SEEK, 500)
+            // Told by itself, then a Previous still in the song's first 3 s.
+            wait(1_500)
+            repeat(back) {
+                net["auk"].camp.control(CampAction.PREVIOUS)
+                wait(200)
+            }
+            assertEquals(Timeline.Outcome.HELD, net["wren"].camp.timeline!!.taps.last().outcome, "back $back")
+            wait(4_000)
+            assertEquals(if (back == 1) "h-lantern" else "h-tin", campPlace(net["kit"].view.state!!, net["kit"].camp.serverNow()!!)!!.hash, "back $back")
+            listOf("wren", "kit").map { net.moved(it) }
+        }
+        assertEquals(mapOf(1 to CampAction.SEEK, 2 to CampAction.PREVIOUS).mapValues { (_, action) -> List(2) { listOf(listOf<Any?>("s-auk", CampAction.SEEK, 500L, null), listOf("s-auk", action, 0L, null)) } }, told, "by the songs gone back")
+    }
+
+    @Test
     fun `a pick folded in the same millisecond as the held Next it takes the place of is told to every member who moved`() = runTest {
         val net = slowNext(readMs = 8_000)
         val wren = net["wren"]
