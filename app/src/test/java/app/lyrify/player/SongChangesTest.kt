@@ -1096,8 +1096,7 @@ class SongChangesTest {
             var heard = 0
             try {
                 if (what == late) {
-                    val playing = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }
-                    Handler((playing as ExoPlayer).playbackLooper).post { held.complete(go.await(90, TimeUnit.SECONDS)) }
+                    playback().post { held.complete(go.await(90, TimeUnit.SECONDS)) }
                 }
                 act()
                 if (again) {
@@ -1117,7 +1116,13 @@ class SongChangesTest {
                 // A look is 1 ms of the phone's and 15 ms or more of the test's: the wait gives up long before KJB's second post.
                 waitFor("$what: what the player held back", step = 1) { changes > heard }
             }
-            repeat(20) { pass(500) }
+            repeat(20) {
+                // The clock waits for the player's thread: Media3 gives up a song that stands still for 10 s, and KJB plays the next.
+                val done = CountDownLatch(1)
+                playback().post { done.countDown() }
+                assertTrue("$what: waited 30 s for the player's thread", done.await(30, TimeUnit.SECONDS))
+                pass(500)
+            }
             assertEquals("$what: posts for ${changes - heard} changes${if (again) " after KJB's first post, and its second" else ""}", changes - heard + if (again) 1 else 0, Sent.notifications - posted)
             if (details == 0) assertEquals("$what: the song", song, marked())
             assertTrue("$what: the details of ${Sent.metadata.map { it.getString(MediaMetadata.METADATA_KEY_TITLE) }}", Sent.metadata.size <= details)
@@ -1463,6 +1468,9 @@ class SongChangesTest {
 
     /** How many of its own posts KJB has still to make. */
     private fun toPost(): Int = listOf("repost", "left").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }.let { (it as List<*>).size }
+
+    /** The player's own thread. */
+    private fun playback(): Handler = listOf("engine", "active", "player").fold<String, Any>(service.get()) { of, name -> of.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(of)!! }.let { Handler((it as ExoPlayer).playbackLooper) }
 
     /** The song the phone marks as playing in the queue it has. */
     private fun marked() = Sent.queue.getOrNull(Sent.state!!.activeQueueItemId.toInt())?.description?.title
