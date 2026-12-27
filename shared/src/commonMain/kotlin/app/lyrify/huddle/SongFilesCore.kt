@@ -632,11 +632,12 @@ class SongFiles(
                 }
             }
         }
-        // A kept song's row a month on goes once no queue has the song by its card's address ([queuedAs]): beside the start, as
-        // the queues may be read late, and never while they can't be.
-        if (book.incoming.any { it.stage == FileStage.SAVED && !it.listen && now - it.at >= KEEP_MS }) scope.launch {
+        // A kept song's row a month on goes once no queue has the song by its card's address ([queuedAs]), in a change after the
+        // start's own, as the queues may be read late; none while they can't be, and not one changed since.
+        val old = book.incoming.filter { it.stage == FileStage.SAVED && !it.listen && now - it.at >= KEEP_MS }
+        if (old.isNotEmpty()) scope.launch {
             val named = inQueues(phone.queues().first()) ?: return@launch
-            change { book -> book.copy(incoming = book.incoming.filter { now - it.at < KEEP_MS || it.stage != FileStage.SAVED || it.listen || "$SCHEME://${it.fileId}" in named }) }
+            change { book -> book.copy(incoming = book.incoming.filter { it !in old || "$SCHEME://${it.fileId}" in named }) }
         }
         resume()
     }

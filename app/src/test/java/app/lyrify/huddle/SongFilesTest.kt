@@ -3142,7 +3142,7 @@ class SongFilesTest {
     }
 
     @Test
-    fun `KJB's start waits for no queue, a Camp's copy that comes before they are read stays, and a kept song's old row goes once they are`() = runTest {
+    fun `KJB starts without the queues, and once they are read an old row of a kept song goes, not a Camp's copy come meanwhile nor a row changed since`() = runTest {
         var now = 1_800_000_000_000L
         val huddle = FakeFiles { 1_900_000_000_000L }
         val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
@@ -3151,6 +3151,9 @@ class SongFilesTest {
         assertEquals(KeepAnswer.SAVED, before.keep(old))
         // One not kept, whose days no answer of the server has counted.
         val left = listening(huddle, receiver, before, 129, backgroundScope).first
+        val late = listening(huddle, receiver, before, 134, backgroundScope).first
+        val (taken, takenCard) = listening(huddle, receiver, before, 135, backgroundScope)
+        assertEquals(KeepAnswer.SAVED, before.keep(taken))
         receiver.friends.answered = false
         now += 40 * DAY_MS
         val read = CompletableDeferred<Unit>()
@@ -3162,9 +3165,16 @@ class SongFilesTest {
             val (camps, card) = sent(huddle, Random(126).nextBytes(10_000), backgroundScope)
             files.fetch(card.file!!.copy(campId = "c1"), CampFetch.TEMPORARY)
             lookTill({ "the Camp's copy: ${files.incoming.value[camps]}" }) { files.incoming.value[camps]?.stage == FileStage.SAVED }
-            assertEquals("all, no queue read yet", setOf(old, left, camps), files.incoming.value.keys)
+            // One kept only now, and one whose file was deleted, fetched again for the Camp.
+            backgroundScope.launch { files.keep(late) }
+            lookTill({ "kept meanwhile" }) { !files.incoming.value.getValue(late).listen }
+            assertTrue(File(files.incoming.value.getValue(taken).saved!!).delete())
+            files.fetch(takenCard.file!!.copy(campId = "c1"), CampFetch.TEMPORARY)
+            lookTill({ "taken by the Camp" }) { files.incoming.value.getValue(taken).temporary }
+            assertEquals("all, no queue read yet", setOf(old, left, late, taken, camps), files.incoming.value.keys)
             read.complete(Unit)
             lookTill({ "the old row gone: ${files.incoming.value}" }) { old !in files.incoming.value }
+            assertEquals("all but the old one", setOf(left, late, taken, camps), files.incoming.value.keys)
             assertEquals("the Camp's copy", FileStage.SAVED to true, files.incoming.value.getValue(camps).let { it.stage to it.temporary })
             assertNotNull("it plays", files.playableNow(card.file!!.hash))
             assertEquals("the one not kept", FileStage.SAVED to true, files.incoming.value.getValue(left).let { it.stage to it.listen })
