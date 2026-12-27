@@ -11,7 +11,6 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -146,8 +145,9 @@ class HuddleBackupTest {
 
     @Test
     fun `half an emoji in a Camp's text is past its limits and a whole one is not`() {
-        for (half in listOf("\ud83e", "a\udd18", "\udd18\ud83e", "\ud83e\ud83e\udd18")) assertFalse(camp(1).copy(closing = half).withinLimits())
-        assertTrue(camp(1).copy(closing = "\ud83e\udd18\ud83e\udd18 \ufffd ?").withinLimits())
+        for (half in listOf("\ud83e", "a\udd18", "\udd18\ud83e", "\ud83e\ud83e\udd18")) assertNull(camp(1).copy(closing = half).withinLimits())
+        val whole = camp(1).copy(closing = "\ud83e\udd18\ud83e\udd18 \ufffd ?")
+        assertEquals(whole, whole.withinLimits())
     }
 
     /** A playlist whose one line in the section runs past 8 KiB, past an Okio segment. */

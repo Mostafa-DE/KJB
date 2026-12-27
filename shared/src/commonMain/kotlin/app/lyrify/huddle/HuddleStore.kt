@@ -457,7 +457,7 @@ object HuddleBackup {
      * opened with [passphrase], its box only, with the key that opened it ([HuddleState.backupKey]) for the next backups.
      * Null for another passphrase, a changed section, none, or one that unpacks past [limits] (a zip bomb, or not KJB's),
      * as the play log's parts do: [ZipLimits.partsBytes] in all, [ZipLimits.entryBytes] in one line. A line of the
-     * history this version cannot read (a newer KJB's) is left out, as is a Camp past what one may hold
+     * history this version cannot read (a newer KJB's) is left out, as is a Camp no backup may bring
      * ([CampRecap.withinLimits]). A sealed one is slow, as [newKey].
      */
     fun open(section: String, passphrase: CharArray, limits: ZipLimits = ZipLimits()): Opened? {
@@ -511,7 +511,7 @@ object HuddleBackup {
                             item[RECEIVED_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Received.serializer(), it) }
                             item[SENT_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Sent.serializer(), it) }
                             item[PLAY_LINE]?.let { plays += HuddleJson.json.decodeFromJsonElement(FriendPlay.serializer(), it) }
-                            item[CAMP_LINE]?.let { HuddleJson.json.decodeFromJsonElement(CampRecap.serializer(), it) }?.takeIf(CampRecap::withinLimits)?.let { camp ->
+                            item[CAMP_LINE]?.let { HuddleJson.json.decodeFromJsonElement(CampRecap.serializer(), it) }?.withinLimits()?.let { camp ->
                                 val bytes = HuddleJson.json.encodeToString(CampRecap.serializer(), camp).utf8Size().toInt()
                                 if (bytes <= CampRecap.BYTES_MAX) camps.add(camp, bytes)
                             }

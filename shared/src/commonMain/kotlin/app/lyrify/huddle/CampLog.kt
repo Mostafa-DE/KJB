@@ -177,23 +177,33 @@ data class CampRecap(
         )
     }
 
-    /** Whether a backup may bring this Camp back: one that ended, not before it started, every text, time, count and list in it within what the screens show. */
-    fun withinLimits(): Boolean {
-        // Half an emoji is refused too: a row that holds one can't be read again.
+    /**
+     * This Camp as a backup may bring it back: each time, count and list within what the screens show, one past it brought
+     * inside (a clock set on during a Camp adds years to it, one set back ends it before it started). Null for one that
+     * hasn't ended or whose texts KJB never writes: too long, or with half an emoji, whose row can't be read again.
+     */
+    fun withinLimits(): CampRecap? {
+        fun time(of: Long) = of.coerceIn(0, TIME_MAX)
+        fun length(of: Long) = of.coerceIn(0, MS_MAX)
+        fun count(of: Int) = of.coerceIn(0, COUNT_MAX)
+        fun counts(of: Map<String, Int>): Map<String, Int> {
+            var room = COUNT_MAX
+            return of.entries.take(LIST_MAX).associate { (emoji, times) -> emoji to times.coerceIn(0, room).also { room -= it } }
+        }
         fun texts(of: Iterable<String?>, max: Int = Messages.TEXT_MAX) = of.all { it == null || it.length <= max && it.encodeToByteArray().decodeToString() == it }
-        fun times(of: Iterable<Long>) = of.all { it in 0..TIME_MAX }
-        fun lengths(of: Iterable<Long>) = of.all { it in 0..MS_MAX }
-        fun counts(of: Iterable<Int>) = of.all { it in 0..COUNT_MAX }
-        return endedAt != null && endedAt >= startedAt && campId.isNotEmpty() &&
-            listOf(friends, sent, received, loved).all { it.size <= LIST_MAX } && listOf(songs, dedications, goodbyes).all { it.size <= LIST_MAX } &&
-            texts(listOf(campId, host, newHost, closing) + friends.keys + sent.keys + received.keys + loved.keys) &&
-            texts(songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
-            texts(dedications.flatMap { listOf(it.from, it.to, it.hash) } + goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
-            texts(dedications.map { it.note }, Messages.CAMP_NOTE_MAX) &&
-            times(listOf(startedAt, endedAt) + songs.map { it.at }) &&
-            lengths(listOf(togetherMs, inMs) + friends.values + songs.flatMap { listOf(it.song.durationMs, it.heardMs) }) &&
-            counts(listOf(others, otherDedications, joins, breaks, lost, celebrations) + sent.values + received.values + loved.values) &&
-            listOf(sent, received).all { it.values.sum() <= COUNT_MAX }
+        return copy(
+            startedAt = time(startedAt), endedAt = time(endedAt ?: return null), togetherMs = length(togetherMs), inMs = length(inMs),
+            friends = friends.entries.take(LIST_MAX).associate { (friend, ms) -> friend to length(ms) }, others = count(others),
+            sent = counts(sent), received = counts(received), loved = loved.entries.take(LIST_MAX).associate { (hash, times) -> hash to count(times) },
+            songs = songs.take(LIST_MAX).map { it.copy(song = it.song.copy(durationMs = length(it.song.durationMs)), at = time(it.at), heardMs = length(it.heardMs)) },
+            dedications = dedications.take(LIST_MAX), otherDedications = count(otherDedications), goodbyes = goodbyes.take(LIST_MAX),
+            joins = count(joins), breaks = count(breaks), lost = count(lost), celebrations = count(celebrations),
+        ).takeIf { camp ->
+            campId.isNotEmpty() && texts(listOf(campId, host, newHost, closing) + camp.friends.keys + camp.sent.keys + camp.received.keys + camp.loved.keys) &&
+                texts(camp.songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
+                texts(camp.dedications.flatMap { listOf(it.from, it.to, it.hash) } + camp.goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
+                texts(camp.dedications.map { it.note }, Messages.CAMP_NOTE_MAX)
+        }
     }
 
     companion object {
@@ -208,7 +218,7 @@ data class CampRecap(
         const val NEW_HOST: String = "new_host"
         const val CLOSED: String = "closed"
 
-        /** What a Camp from a backup may hold ([withinLimits]): more than any Camp has, and no more than Insights and the recap can show. */
+        /** What a Camp from a backup may hold ([withinLimits]): no more than Insights and the recap can show. */
         const val LIST_MAX: Int = 1_000
         const val COUNT_MAX: Int = 100_000
         const val MS_MAX: Long = 366L * 24 * 60 * 60 * 1_000
