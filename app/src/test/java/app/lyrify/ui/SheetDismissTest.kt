@@ -328,14 +328,14 @@ class SheetDismissTest {
     }
 
     /** A fling ends in the sheet as Back begins to slide it away, then [then]: whether the fling is let go, and the sheet stands. */
-    private fun flingAsBackSlidesIt(dismissible: Boolean = true, then: (close: () -> Unit) -> Unit = {}): Pair<Boolean, Boolean> {
+    private fun flingAsBackSlidesIt(then: (close: () -> Unit) -> Unit = {}): Pair<Boolean, Boolean> {
         val words = "Wren asks to join"
         val inside = NestedScrollDispatcher()
         var open by mutableStateOf(true)
         lateinit var outside: CoroutineScope
         show {
             outside = rememberCoroutineScope()
-            if (open) LyrifySheet(onDismiss = { open = false }, dismissible = dismissible) { Text(words, Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
+            if (open) LyrifySheet(onDismiss = { open = false }) { Text(words, Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
         }
         compose.settle()
         compose.mainClock.autoAdvance = false
@@ -343,7 +343,7 @@ class SheetDismissTest {
         compose.mainClock.advanceTimeByFrame()
         val fling = compose.runOnUiThread { outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) } }
         compose.mainClock.advanceTimeByFrame()
-        if (dismissible) assertFalse("it didn't wait", fling.isCompleted)
+        assertFalse("it didn't wait", fling.isCompleted)
         then { open = false }
         compose.mainClock.autoAdvance = true
         compose.settle()
@@ -380,10 +380,29 @@ class SheetDismissTest {
     )
 
     @Test
-    fun aFlingInASheetThatMustBeAnsweredIsLetGoAfterBack() = assertEquals(true to true, flingAsBackSlidesIt(dismissible = false))
+    fun aFlingThatWaitsForABackItsSheetRefusesGoesOnToTheSheet() {
+        var busy by mutableStateOf(false)
+        val inside = NestedScrollDispatcher()
+        lateinit var outside: CoroutineScope
+        show {
+            outside = rememberCoroutineScope()
+            LyrifySheet(onDismiss = {}, dismissible = !busy) { Text("Wren asks to join", Modifier.height(300.dp).nestedScroll(object : NestedScrollConnection {}, inside)) }
+        }
+        compose.settle()
+        backSwipeAcross()
+        busy = true
+        compose.waitForIdle()
+        // In one go: the refused slide is over before the next frame.
+        val fling = compose.runOnUiThread {
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            outside.launch { inside.dispatchPostFling(Velocity.Zero, Velocity.Zero) }
+        }
+        compose.settle()
+        assertEquals("over, dropped, the sheet stands", Triple(true, false, true), Triple(fling.isCompleted, fling.isCancelled, compose.sheetShows("Wren asks to join")))
+    }
 
     @Test
-    fun aSecondBackAsAFlingWaitsForTheFirstStillClosesTheSheet() {
+    fun aFlingWaitingForBackDoesNotStopASecondBack() {
         val words = "Wren asks to join"
         val inside = NestedScrollDispatcher()
         var open by mutableStateOf(true)

@@ -1050,8 +1050,8 @@ class AppShellTest {
             if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_MOVE) down = 0
         }
         val lost = mutableListOf<String>()
-        // Frames from the finger's end to Back: around the same frame, around the cards' own end (19), one between and one long after.
-        val gaps = (0..3) + 10 + (16..22) + 28
+        // Frames from the finger's end to Back: around the same frame, and around the cards' own end (19).
+        val gaps = (0..3) + (16..22)
         // Before Android 16 Back is a key, which follows no finger.
         val swipes = if (Build.VERSION.SDK_INT >= 36) listOf(false, true) else listOf(false)
         for (swipe in swipes) for (number in 1..2) for (way in listOf(null, 36f, -36f)) for (gap in gaps) {

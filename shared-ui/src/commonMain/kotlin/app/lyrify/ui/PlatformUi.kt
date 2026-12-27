@@ -106,7 +106,7 @@ internal expect fun SheetWindowExit()
 
 /**
  * Inside a sheet's content: Back as the phone sends it to the sheet, as [PredictiveBack] hears the page's; Material's own
- * is off. On Android it comes to the sheet's own window, where Material listens at the page's under a shell that lends its
+ * is off. On Android it comes to the sheet's own window, while Material listens at the page's under a shell that lends its
  * own dispatcher ([TourHost], a kept root). On the iPhone one place hears Back for every window, the newest listener first.
  */
 @Composable

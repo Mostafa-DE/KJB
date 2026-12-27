@@ -609,7 +609,7 @@ class IosShellTest {
         val back = openASongsSheet()
         fun shown() = onAllNodes(sheetContent).fetchSemanticsNodes().isNotEmpty()
         fun list() = onNode(sheetContent).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
-        val lost = listOf(false, true).flatMap { finger -> (0..3).map { finger to it } }.filter { (finger, gap) ->
+        val lost = listOf(false, true).flatMap { finger -> (0..10).map { finger to it } }.filter { (finger, gap) ->
             if (!shown()) onNode(songsMore).performClick()
             waitFor(sheetContent)
             waitForIdle()

@@ -648,7 +648,8 @@ private class LastWay(private val tremble: Float) {
 /**
  * Lets a pull that rests before the lift close the [sheet] from Material's 56 dp on, if it last went down: at a speed of
  * exactly 0 Material 1.5 takes the nearest place, half the sheet's way. The sheet moves after [onPostScroll], so the last
- * move is read at the lift. A fling that ends as Back slides the sheet away ([backs]) waits for that.
+ * move is read at the lift. A fling that ends as Back slides the sheet away ([backs]) waits for that, and goes no further
+ * if that slide was stopped.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 private class RestedPull(private val sheet: SheetState, tremble: Float, private val backs: Kept<Job?>) : NestedScrollConnection {
@@ -664,7 +665,7 @@ private class RestedPull(private val sheet: SheetState, tremble: Float, private 
         // word that the sheet slides can outlast the slide, so this waits for Back's.
         backs.value?.takeIf { it.isActive }?.let {
             it.join()
-            // A finger or a second Back has the sheet now.
+            // A finger or a second Back has the sheet now, or it left the tree.
             if (it.isCancelled) throw CancellationException()
         }
         way.follow(sheet.requireOffset())
