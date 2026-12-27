@@ -3,18 +3,20 @@ package app.lyrify.ui
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -30,8 +32,10 @@ import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.KeptCampSong
 import app.lyrify.huddle.Messages
 import app.lyrify.huddle.HuddlePhotos
+import app.lyrify.huddle.Invites
 import app.lyrify.huddle.RecapDedication
 import app.lyrify.huddle.RecapSong
+import app.lyrify.huddle.clip
 import app.lyrify.huddle.fullCamp
 import app.lyrify.library.Library
 import app.lyrify.library.LibraryState
@@ -185,33 +189,63 @@ class CampRecapTest {
         compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
     }
 
-    @Test
-    fun aCampOfDedicationsWithNothingButLineBreaksOpensItsRecap() {
-        val title = CardSong("\n".repeat(Messages.TEXT_MAX), null, null, 1)
+    @Test(timeout = 120_000)
+    fun aCampWithNothingButLineBreaksOpensItsRecap() = lineBreaks(Density(3.5f, fontScale = 1.3f))
+
+    @Test(timeout = 120_000)
+    fun aCampWithNothingButLineBreaksOpensItsRecapOnTheSharpestScreenWithTheLargestText() = lineBreaks(Density(4f, fontScale = 2f))
+
+    private fun lineBreaks(density: Density) {
+        val title = CardSong("\n".repeat(Messages.TEXT_MAX), "\n".repeat(Messages.TEXT_MAX), null, 1)
+        val tall = FriendName("f-tall", "\n".repeat(1_000), true)
         val recap = quiet.copy(
+            hosted = true, host = tall.id, friends = mapOf(tall.id to 1L), newHost = tall.id, loved = mapOf("h" to 1), sent = mapOf("\n".repeat(Messages.TEXT_MAX) to 1),
             songs = listOf(RecapSong("h", title, T0, 1)),
-            dedications = List(CampRecap.LIST_MAX) { RecapDedication(HuddlePhotos.OWN, HuddlePhotos.OWN, "h", "\n".repeat(Messages.CAMP_NOTE_MAX)) },
+            dedications = List(CampRecap.LIST_MAX) { RecapDedication(tall.id, tall.id, "h", "\n".repeat(Messages.CAMP_NOTE_MAX)) },
         )
         compose.setContent {
-            CompositionLocalProvider(LocalDensity provides Density(3.5f, fontScale = 1.3f)) {
-                LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = {}) }
+            CompositionLocalProvider(LocalDensity provides density) {
+                LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk, tall), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = {}) }
             }
         }
-        compose.onAllNodesWithText("You to You").assertCountEquals(CampRecap.LIST_MAX)
-        assertEquals(2, layoutOf(compose.onAllNodesWithText(title.title, useUnmergedTree = true).onFirst()).lineCount)
-        assertEquals(15, layoutOf(compose.onAllNodesWithText(recap.dedications.first().note!!, useUnmergedTree = true).onFirst()).lineCount)
+        compose.onAllNodesWithText("${tall.name} to ${tall.name}").assertCountEquals(CampRecap.LIST_MAX)
+        fun lines(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).let { all -> List(all.fetchSemanticsNodes().size) { layoutOf(all[it]).lineCount } }
+        val row = CampRecap.LIST_MAX
+        assertEquals("the most loved song's title and artist, and the dedications' titles", listOf(100, 100) + List(row) { 50 }, lines(title.title))
+        assertEquals(List(row) { 20 }, lines("${tall.name} to ${tall.name}"))
+        assertEquals(List(row) { 15 }, lines(recap.dedications.first().note!!))
+        assertEquals(listOf(200), lines("You rocked it with ${tall.name} 🤘"))
+        assertEquals(listOf(200), lines("Showed up: ${nameList(listOf("You", tall.name))} 🤘"))
+        assertEquals(listOf(100), lines("You passed the mic to ${tall.name} 🎤"))
         compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
     }
 
-    @Test
+    @Test(timeout = 120_000)
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     @Config(qualifiers = "w320dp-h640dp-xhdpi", fontScale = 2f)
-    fun noNoteKjbWritesIsCutInARecapOnASmallPhoneWithTheLargestText() {
+    fun nothingKjbWritesIsCutInARecapOnASmallPhoneWithTheLargestText() {
         // As wide as letters get, in words of every length: each length wastes another part of a line.
-        val notes = listOf("W", "語", "🤘").flatMap { letter -> (1..20).map { n -> (letter.repeat(n) + " ").repeat(60).take(Messages.CAMP_NOTE_MAX / letter.length * letter.length).trim() } }.distinct()
-        val recap = quiet.copy(dedications = notes.map { RecapDedication(wren.id, HuddlePhotos.OWN, "h-lantern", it) })
-        compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
-        assertEquals(emptyList<String>(), notes.filter { layoutOf(compose.onNodeWithText(it, useUnmergedTree = true)).hasVisualOverflow })
+        fun words(letter: String, n: Int, max: Int) = checkNotNull(clip((letter.repeat(n) + " ").repeat(max), max))
+        var shown by mutableStateOf("W" to 1)
+        fun title() = words(shown.first, shown.second, Messages.TEXT_MAX)
+        compose.setContent {
+            val friends = List(Messages.CAMP_MEMBERS_MAX) { FriendName("f-$it", words(shown.first, shown.second, Invites.NAME_MAX) + " 2", false) }
+            val recap = quiet.copy(
+                hosted = true, host = "f-0", newHost = "f-0", friends = friends.associate { it.id to 1L }, loved = mapOf("h" to 1), sent = mapOf("❤️" to 1),
+                songs = listOf(RecapSong("h", CardSong(title(), title(), null, 200_000), T0, 1)),
+                dedications = listOf(RecapDedication("f-0", "f-1", "h", words(shown.first, shown.second, Messages.CAMP_NOTE_MAX))),
+            )
+            // With its cover, which leaves the most loved song less room.
+            val library = Library.of(listOf(song("Music/a.mp3", title = title(), artist = title())), Settings())
+            LyrifyTheme { CampRecapScreen(recap, friends, library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) }
+        }
+        for (letter in listOf("W", "語", "🤘")) for (n in 1..20) {
+            shown = letter to n
+            val texts = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsActions.GetTextLayoutResult), useUnmergedTree = true)
+            val layouts = List(texts.fetchSemanticsNodes().size) { layoutOf(texts[it]) }
+            assertEquals("its title twice, its artist", 3, layouts.count { it.layoutInput.text.text == title() })
+            assertEquals("$letter $n", emptyList<String>(), layouts.filter { it.multiParagraph.didExceedMaxLines }.map { it.layoutInput.text.text })
+        }
     }
 
     private fun layoutOf(text: SemanticsNodeInteraction): TextLayoutResult =

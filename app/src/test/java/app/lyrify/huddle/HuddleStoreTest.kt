@@ -18,6 +18,7 @@ import org.junit.Test
 import java.io.ByteArrayOutputStream
 import java.security.SecureRandom
 import java.util.zip.GZIPOutputStream
+import kotlin.random.Random
 
 /**
  * `huddle.json` there and back, the history in plays.db (its SQL on the laptop's SQLite), and the backup's Huddle section:
@@ -544,6 +545,42 @@ class HuddleStoreTest {
         assertEquals(listOf(PastFriend("f1", "Junco", 8_000), PastFriend("f3", "Kea", 7_000)), restored.past)
         assertEquals("once each", restored, restored.restored(backup, key))
     }
+
+    @Test
+    fun `a name a backup brings is cleaned as one from an invite is, and no friend is left out for it`() {
+        val tall = "x" + "\n".repeat(1_000) + "x"
+        val backup = HuddleState(
+            name = tall,
+            friends = listOf(friend("f1", tall).copy(rename = tall, taken = tall), friend("f2", "\n \u202e").copy(rename = "\n", taken = " ")),
+            past = listOf(PastFriend("f3", tall, 7_000), PastFriend("f4", "\n", 7_000)),
+            joins = listOf(join.copy(name = tall), join.copy(joinId = "j-none", name = " ")),
+        )
+        val restored = HuddleState().restored(backup, null)
+        assertEquals("x x", restored.name)
+        assertEquals(listOf(friend("f1", "x x").copy(rename = "x x", taken = "x x"), friend("f2", "?")), restored.friends)
+        assertEquals(listOf(PastFriend("f3", "x x", 7_000), PastFriend("f4", "?", 7_000)), restored.past)
+        assertEquals(listOf("x x", "?"), restored.joins.map { it.name })
+        assertNull("asked for again", HuddleState().restored(HuddleState(name = "\n"), null).name)
+        assertEquals("the phone's own stay", listOf(friend("f1", tall)), HuddleState(friends = listOf(friend("f1", tall))).restored(HuddleState(), null).friends)
+    }
+
+    @Test
+    fun `every name KJB writes comes back letter for letter`() {
+        val random = Random(7)
+        val parts = listOf("x", "W", " ", "  ", "é", "وردة", "語", "🤘", "🤘🏽", "👩‍👩‍👧", "\n", "\u202e", "\u00a0", "\u2028", "'", "2")
+        val typed = List(5_000) { List(random.nextInt(1, 45)) { parts.random(random) }.joinToString("") } + listOf("x".repeat(39) + "🤘", "x".repeat(39) + " x", "🤘".repeat(25), " x ")
+        val names = typed.mapNotNull(Invites::cleanName)
+        assertTrue("${names.size}", names.size > 4_500 && names.any { it.length == Invites.NAME_MAX })
+        for (name in names) {
+            // Whose name another friend has goes by "<name> 2" (Huddle's standIn), and may have left so.
+            for (standIn in listOf("$name 2", "$name 1000")) {
+                val backup = HuddleState(name = name, friends = listOf(friend("f1", name).copy(rename = name, taken = standIn)), past = listOf(PastFriend("f2", standIn, 7_000), PastFriend("f3", name, 7_000)), joins = listOf(join.copy(name = name)))
+                assertEquals(backup, HuddleState().restored(backup, null))
+            }
+        }
+    }
+
+    private val join = PendingJoin("j-1", "data", "out", "in", "ok", "ik", "Rook")
 
     private fun assertThrows(block: () -> Unit) {
         try {

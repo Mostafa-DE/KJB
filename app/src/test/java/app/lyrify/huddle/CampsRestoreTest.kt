@@ -308,7 +308,7 @@ class CampsRestoreTest {
         val songs = List(CampRecap.LIST_MAX) { RecapSong("h-$it", CardSong(long, long, long, 200_000), T0 + it * 200_000L, 200_000) }
         val camps = List(40) { recap(it).copy(songs = songs, loved = mapOf("h-999" to 9, "h-0" to 2, "h-1" to 5)) }
         val phone = Phone()
-        assertEquals(1, phone.restore(part(camps.map(::camp))))
+        assertEquals(BroughtBack(1, campsLeftOut = 24), phone.back(part(camps.map(::camp))))
         val back = phone.camps()
         assertEquals(HuddleBackup.CAMPS_BYTES / CampRecap.BYTES_MAX, back.size)
         val fit = back.last().songs.size

@@ -161,6 +161,36 @@ class HuddleBackupTest {
     }
 
     @Test
+    fun `a Camp of any shape is within its bytes as JSON and one more of its songs is not when they were cut by size`() {
+        val random = Random(7)
+        val letters = listOf("a", "é", "語", "🤘", "\"", "\\", "\n", "\u0001", " ")
+        fun text(least: Int, most: Int = Messages.TEXT_MAX) = clip((letters.random(random) + letters.random(random)).repeat(100), random.nextInt(least, most) + 1).orEmpty()
+        fun bytes(camp: CampRecap) = HuddleJson.json.encodeToString(CampRecap.serializer(), camp).encodeToByteArray().size
+        var cut = 0
+        repeat(300) { n ->
+            // Every second one is large, so that many are cut.
+            val large = n % 2 == 0
+            val least = random.nextInt(if (large) 150 else 0, 190)
+            val hashes = List(random.nextInt(1, 1_200)) { if (it == 0) "" else "$it${text(0, 20)}" }
+            val songs = List(random.nextInt(if (large) 800 else 0, 1_100)) { RecapSong(hashes.random(random), CardSong(text(least), text(least).takeIf { random.nextBoolean() }, text(least).takeIf { random.nextInt(9) > 0 }, random.nextLong()), random.nextLong(), random.nextLong()) }
+            val given = camp(n).copy(songs = songs, loved = (hashes.shuffled(random).take(random.nextInt(0, hashes.size + 1)) + "of no song").associateWith { random.nextInt() }, goodbyes = List(random.nextInt(0, 9)) { RecapGoodbye(text(0), "rock") }, closing = text(0))
+            val back = assertNotNull(given.withinLimits(), "$n")
+            assertTrue(bytes(back) <= CampRecap.BYTES_MAX, "$n: ${bytes(back)}")
+            assertEquals(songs.take(back.songs.size).map { it.hash to it.song.title }, back.songs.map { it.hash to it.song.title }, "$n")
+            val kept = back.songs.mapTo(HashSet()) { it.hash }
+            assertEquals(given.loved.keys.filter { it in kept }, back.loved.keys.toList(), "$n")
+            if (back.songs.size == minOf(songs.size, CampRecap.LIST_MAX)) return@repeat
+            cut++
+            val next = songs[back.songs.size]
+            fun within(value: Long, most: Long) = value.coerceIn(0, most)
+            val one = next.copy(song = next.song.copy(durationMs = within(next.song.durationMs, CampRecap.MS_MAX)), at = within(next.at, CampRecap.TIME_MAX), heardMs = within(next.heardMs, CampRecap.MS_MAX))
+            val more = back.copy(songs = back.songs + one, loved = back.loved + listOfNotNull(given.loved[next.hash]?.let { next.hash to it.coerceIn(0, CampRecap.COUNT_MAX) }))
+            assertTrue(bytes(more) > CampRecap.BYTES_MAX, "$n: ${bytes(more)} with one more")
+        }
+        assertTrue(cut in 50..250, "$cut cut by size")
+    }
+
+    @Test
     fun `half an emoji in a Camp's text is past its limits and a whole one is not`() {
         for (half in listOf("\ud83e", "a\udd18", "\udd18\ud83e", "\ud83e\ud83e\udd18")) assertNull(camp(1).copy(closing = half).withinLimits())
         val whole = camp(1).copy(closing = "\ud83e\udd18\ud83e\udd18 \ufffd ?")
