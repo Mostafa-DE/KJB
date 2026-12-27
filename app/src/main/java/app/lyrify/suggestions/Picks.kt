@@ -103,13 +103,11 @@ class Pools(val familiar: List<Scored>, val rediscover: List<Scored>, val discov
     }
 }
 
-/** A song skipped early this often, and liked less than not at all, is skipped a lot: never suggested, whoever loves it. */
-private const val SKIPPED_A_LOT = 2
+/** Whether the user's skips keep the song [taste] tells of out of suggestions at [at]: it rests, or is held out ([Weights]). */
+internal fun heldBySkips(taste: SongTaste?, at: Long): Boolean = taste != null && (taste.heldOut || at < taste.restsUntil)
 
-internal fun skippedALot(taste: SongTaste?): Boolean = taste != null && taste.earlySkips >= SKIPPED_A_LOT && taste.love < 0
-
-/** A quiet song is a rediscovery when it was liked at least this much (or is a favourite). */
-private const val REDISCOVER_LOVE = 3.0
+/** A song liked at least this much (or a favourite) is loved: a rediscovery once quiet, and never held out by skips. */
+internal const val LOVED = 3.0
 
 /** An artist liked at least this much (0 to 1) is one "you play a lot". */
 private const val LIKED_ARTIST = 0.3
@@ -124,7 +122,7 @@ private const val FRIENDS_CAP = 0.15
 private const val FRIENDS_SHARE_CAP = 0.1
 
 /**
- * The candidates in [library]'s music for [taste], without the songs at [avoid] and those skipped a lot:
+ * The candidates in [library]'s music for [taste], without the songs at [avoid] and those [heldBySkips]:
  * - familiar: played lately and liked, weighed by their score;
  * - rediscover: quiet for 60 days and loved before (or a favourite), weighed by how much;
  * - discover: never or once played, weighed by their artists', genre's and album's place in your taste, artists like
@@ -138,12 +136,12 @@ fun pools(taste: Taste, library: Library, avoid: Set<String>): Pools {
     library.songs.forEach { song ->
         if (song.path in avoid || !music(library, song)) return@forEach
         val mine = taste.songs[song.path]
-        if (skippedALot(mine)) return@forEach
+        if (heldBySkips(mine, taste.now)) return@forEach
         val friends = taste.friends[song.path]
         when (bucketOf(taste, song.path)) {
             Bucket.FAMILIAR -> taste.score(song.path).takeIf { it > 0 }?.let { familiar += Scored(song, it * friendsShare(friends), Bucket.FAMILIAR) }
-            Bucket.REDISCOVER -> mine?.takeIf { it.love >= REDISCOVER_LOVE || it.favourite }?.let {
-                rediscover += Scored(song, (max(it.love, 0.0) + if (it.favourite) taste.weights.favourite else 0.0) * friendsShare(friends), Bucket.REDISCOVER)
+            Bucket.REDISCOVER -> mine?.takeIf { it.love >= LOVED || it.favourite }?.let {
+                rediscover += Scored(song, (it.love + if (it.favourite) taste.weights.favourite else 0.0) * friendsShare(friends), Bucket.REDISCOVER)
             }
             Bucket.DISCOVER -> discover += Scored(song, discoverWeight(song, taste, library, likeness, friends), Bucket.DISCOVER)
         }
@@ -418,11 +416,19 @@ private fun filled(wanted: Map<Bucket, Int>, pools: Pools): Map<Bucket, Int> {
     return out
 }
 
-/** For you: [count] songs for today, mostly loved, some rediscovered, a few new, kept fresh, each with its reason. */
+/**
+ * For you: [count] songs for today, mostly loved, some rediscovered, a few new, kept fresh, each with its reason. When
+ * every song left only rests from a skip, those come back, the longest rested first, so it is never empty for that.
+ */
 @Suppress("LongParameterList")
 fun forYou(taste: Taste, library: Library, mix: Mix, avoid: Set<String>, random: Random, zone: ZoneId, count: Int = FOR_YOU_SONGS): List<Pick> {
     val pools = pools(taste, library, avoid)
-    val songs = freshest(pools, filled(shares(mix, count), pools), count, emptyList(), null, taste, library, random)
+    val songs = freshest(pools, filled(shares(mix, count), pools), count, emptyList(), null, taste, library, random).ifEmpty {
+        library.songs.filter { it.path !in avoid && music(library, it) && taste.songs[it.path]?.let { mine -> !mine.heldOut && taste.now < mine.restsUntil } == true }
+            .sortedBy { taste.songs[it.path]?.lastSkipAt }
+            .take(count)
+            .map { Scored(it, taste.score(it.path), bucketOf(taste, it.path)) }
+    }
     return songs.mapIndexed { i, it -> Pick(it.song, it.bucket, reasonFor(it.song, it.bucket, taste, library, zone, songs.getOrNull(i - 1)?.song)) }
 }
 
@@ -457,7 +463,7 @@ fun autoplay(taste: Taste, library: Library, mix: Mix, queue: List<Song>, avoid:
     val follow = last?.let { taste.follows[it.path] }.orEmpty()
         .firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
         ?.let { library.song(it.path) }
-        ?.takeIf { music(library, it) && !skippedALot(taste.songs[it.path]) && fits(it, tail, null, library) }
+        ?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fits(it, tail, null, library) }
     val base = pools(taste, library, avoid + listOfNotNull(follow?.path))
     val like = { scored: Scored ->
         val artist = if (library.artistsOf(scored.song).any { it.name in artists }) LIKE_ARTIST else 0.0
@@ -534,7 +540,7 @@ fun smartInserts(taste: Taste, library: Library, mix: Mix, playing: Song?, upcom
         val after = sequence.subList(slot + offset + 1, min(sequence.size, slot + offset + 1 + ARTIST_GAP))
         val fitsHere = { song: Song -> song.path !in used && fits(song, before, startedAlbum, library, after) }
         val follow = taste.follows[prev.path].orEmpty().firstOrNull { it.weight >= FOLLOW_MIN && it.path !in avoid }
-            ?.let { library.song(it.path) }?.takeIf { music(library, it) && !skippedALot(taste.songs[it.path]) && fitsHere(it) }
+            ?.let { library.song(it.path) }?.takeIf { music(library, it) && !heldBySkips(taste.songs[it.path], taste.now) && fitsHere(it) }
         val pick = if (follow != null) {
             Pick(follow, bucketOf(taste, follow.path), Reason.Follows(prev))
         } else {
@@ -590,7 +596,7 @@ private const val TASTE_PART = 0.1
 private const val TASTE_CAP = 5.0
 
 /**
- * Songs that go with [seed], from [bases] only, without the seed's songs, the songs at [avoid] and songs skipped a lot,
+ * Songs that go with [seed], from [bases] only, without the seed's songs, the songs at [avoid] and those [heldBySkips],
  * the best first: songs played around the seed's (both ways in the next-song table), its artist's (or for an artist,
  * the artists like it), its genre's (other artists), its years'; songs you like weigh a little more, and friends' songs
  * of the week a little. Each with the reason that weighed most.
@@ -619,7 +625,7 @@ fun moreLike(taste: Taste, library: Library, seed: Seed, bases: Set<Basis>, avoi
     val available = LinkedHashSet<Basis>()
     val scored = ArrayList<Triple<Song, Double, Reason>>()
     library.songs.forEach { song ->
-        if (song.path in seedPaths || !music(library, song) || skippedALot(taste.songs[song.path])) return@forEach
+        if (song.path in seedPaths || !music(library, song) || heldBySkips(taste.songs[song.path], taste.now)) return@forEach
         val artistsHere = library.artistsOf(song).map(Artist::name)
         val withSeed = together[song.path]
         val sameArtist = seed !is Seed.OfArtist && artistsHere.any { it in seedArtists }

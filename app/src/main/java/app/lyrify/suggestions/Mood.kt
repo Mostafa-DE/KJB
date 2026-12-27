@@ -253,10 +253,10 @@ class MoodContext(val library: Library, val likeness: Likeness, val taste: Taste
     }
 }
 
-/** The songs a session may offer: the library's music, none banned, played, to avoid, the seed or skipped a lot. */
+/** The songs a session may offer: the library's music, none banned, played, to avoid, the seed or [heldBySkips]. */
 private fun candidates(session: MoodSession, context: MoodContext): List<Song> = context.library.songs.filter { song ->
     song.path != session.seed && song.path !in session.banned && song.path !in context.avoid && song.path !in session.played &&
-        music(context.library, song) && !skippedALot(context.taste.songs[song.path])
+        music(context.library, song) && !heldBySkips(context.taste.songs[song.path], context.taste.now)
 }
 
 /**
