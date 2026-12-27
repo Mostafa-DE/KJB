@@ -1013,8 +1013,8 @@ class InsightsPageTest {
         val card = shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = sources).cards.camp)
 
         assertEquals(500_000_000 to 500_000_000, card.sent to card.received)
-        assertEquals(5_000 * CampRecap.MS_MAX, card.togetherMs)
-        assertEquals(listOf(Top(wren, 5_000, 5_000 * CampRecap.MS_MAX, null)), card.friends)
+        assertEquals(158_112_000_000_000, card.togetherMs)
+        assertEquals(listOf(Top(wren, 5_000, 158_112_000_000_000, null)), card.friends)
         assertEquals(5_000, card.recaps.size)
     }
 

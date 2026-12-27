@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import java.time.Instant
 import kotlin.random.Random
 
 /** Past Camps in Huddle's part of a backup, brought back by [Huddle.restore] into plays.db on Android's SQLite. Made-up names only. */
@@ -261,10 +262,12 @@ class CampsRestoreTest {
             "sent emoji" to base.copy(sent = mapOf(long to 1)),
             "sent below 0" to base.copy(sent = mapOf("🔥" to -1, "🤘" to 5)),
             "sent" to base.copy(sent = mapOf("🔥" to Int.MAX_VALUE, "🤘" to Int.MAX_VALUE, "🥁" to 5)),
+            "sent in all" to base.copy(sent = mapOf("🔥" to CampRecap.COUNT_MAX, "🤘" to 1)),
             "sent emojis" to base.copy(sent = (1..many).associate { "$it" to 1 }),
             "received emoji" to base.copy(received = mapOf(long to 1)),
             "received below 0" to base.copy(received = mapOf("🔥" to -1, "🤘" to 5)),
             "received" to base.copy(received = mapOf("🔥" to most)),
+            "received in all" to base.copy(received = mapOf("🔥" to CampRecap.COUNT_MAX, "🤘" to 1)),
             "received emojis" to base.copy(received = (1..many).associate { "$it" to 1 }),
             "loved hash" to base.copy(loved = mapOf(long to 1)),
             "loved below 0" to base.copy(loved = mapOf("h-lantern" to -1)),
@@ -311,6 +314,7 @@ class CampsRestoreTest {
         val phone = Phone()
         assertEquals(1, phone.restore(part(listOf(camp(fullCamp(campId(1)))))))
         assertEquals(listOf(fullCamp(campId(1))), phone.camps())
+        assertEquals("the last day with a year of four digits", "9999-12-31T23:59:59.999Z", Instant.ofEpochMilli(CampRecap.TIME_MAX).toString())
     }
 
     @Test
