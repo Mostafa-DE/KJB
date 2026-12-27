@@ -1525,7 +1525,7 @@ class SongFiles(
         arrivals.remove(entry.fileId)?.delete()
         // None came with it: the usual lookup, outside the landing as it may take a while.
         lookup?.let { phone.lyrics(it, entry.song, null) }
-        // To be kept since it was on its way ([keepHere]).
+        // One to be kept, marked here or on its way ([keepHere], [keepListed]), goes into the library now.
         if (entry.listen) keepAsked()
         return if (done) FileStep.DONE else FileStep.RETRY
     }

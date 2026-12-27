@@ -2693,6 +2693,7 @@ class SongFilesTest {
         files.fetch(card.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.KEEP)
         lookTill({ "the song: ${files.incoming.value[fileId]}" }) { files.incoming.value.getValue(fileId).stage == FileStage.SAVED }
         now += 8 * DAY_MS
+        assertEquals("the server's clock, past its days", now, receiver.friends.time.now())
         files.resume()
         assertEquals("in the library, once", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
     }
@@ -2719,7 +2720,7 @@ class SongFilesTest {
             run.launch { before.receive(fileId, null) }
             coming.await()
             before.fetch(card.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.KEEP)
-            withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { while (!receiver.marked()) delay(20) } }
+            lookTill({ "the song marked to be kept" }) { receiver.marked() }
             val next = receiver.anew(backgroundScope)
             huddle.holdGet = {}
             next.start()
@@ -2727,6 +2728,7 @@ class SongFilesTest {
             assertEquals(FileStep.DONE, next.receive(fileId))
             assertEquals("in the library as it arrives, once", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
             now += 8 * DAY_MS
+            assertEquals("the server's clock, past its days", now, receiver.friends.time.now())
             next.resume()
             assertEquals("still there", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
         } finally {
@@ -2904,8 +2906,7 @@ class SongFilesTest {
                 two.till("the Camp's card") { two.host.friends.cards.size > 1 }
                 two.hand(two.host.friends.cards.last().second)
                 two.till("listening") { two.camp.view.value.phase == CampPhase.LISTENING }
-                var looks = 0
-                two.till("marked, or not at all") { two.member.marked() || ++looks > 50 }
+                two.till("the song marked to be kept") { two.member.marked() }
                 assertEquals("$left: on its way", true, two.files.incoming.value.getValue(fileId).let { it.listen && it.stage != FileStage.SAVED })
 
                 if (left) two.camp.leave() else two.hostCamp.end()
