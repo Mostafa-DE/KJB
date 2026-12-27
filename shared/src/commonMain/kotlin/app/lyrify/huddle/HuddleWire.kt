@@ -56,7 +56,7 @@ data class ClockSample(val sentNanos: Long, val serverMs: Double, val backNanos:
  * Where 4.2's parts plug into Huddle (spec 7, lane A1): a friend's Camp state ([Message.CampState], each one read) and
  * signal ([Message.CampSignal], once), and each card ([Message.Share], once, after it is in the history), are handed to
  * every part plugged in ([Huddle.plug]): the Camp (lane A3), song files (lane A2, the cards with a file) and the
- * notifications (lane A5, huddle/HuddlePush.kt). Called after the sync step that read them, in the order read, outside
+ * notifications (lane A5, huddle/HuddlePush.kt). Called after the sync step that read them, as the server got them, outside
  * Huddle's lock.
  */
 fun interface HuddleFeatures {

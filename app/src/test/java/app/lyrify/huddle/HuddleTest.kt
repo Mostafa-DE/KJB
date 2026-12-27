@@ -3519,6 +3519,24 @@ class HuddleTest {
     }
 
     @Test
+    fun `two friends' messages in one read are handed on as the server got them, whichever friend is first`() = runTest {
+        val (wren, _) = phone("Wren")
+        val (juniper, _) = phone("Juniper")
+        val (rook, _) = phone("Rook")
+        val (_, wrenOnJuniper) = friends(wren, juniper)
+        val wrenOnRook = (rook.accept(checkNotNull(rook.parse(link(wren)))) as Accepted.Joined).friend
+        assertTrue(wren.sync())
+        val handed = ArrayList<String>()
+        wren.plug { friend, _ -> handed += friend.name }
+        val join = { id: String, at: Long -> Message.CampSignal(id, at, campId, CampSignalType.JOIN) }
+        rook.post(wrenOnRook.id, make = join)
+        juniper.post(wrenOnJuniper.id, make = join)
+        rook.post(wrenOnRook.id, make = join)
+        assertTrue(wren.sync())
+        assertEquals(listOf("Rook", "Juniper", "Rook"), handed)
+    }
+
+    @Test
     fun `a Camp's song file is in neither phone's You and name nor Sent to you, still handed on, and the same song sent with Send is`() = runTest {
         val (wren, _) = phone("Wren")
         val (juniper, _) = phone("Juniper")
