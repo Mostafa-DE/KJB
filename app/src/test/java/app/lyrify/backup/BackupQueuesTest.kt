@@ -101,8 +101,8 @@ class BackupQueuesTest {
     @Test
     fun `new queues come back with their own words`() {
         val source = QueueSource(SourceKind.PICKED, CAMP_ID, "Al")
-        val own = listOf("Sunday songs", "All night", "Finals", "Al2")
-        assertEquals(own + List(4) { null }, words(source, own + listOf("Al", "al's night", "From AL", "Medal, Al"), huddle = null, labels = emptyList()))
+        val own = listOf("Sunday songs", "All night", "Final songs", "Al2")
+        assertEquals(own + List(4) { null }, words(source, own + listOf("Al", "al's night", "From AL", "Medal, al"), huddle = null, labels = emptyList()))
     }
 
     @Test
