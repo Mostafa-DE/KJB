@@ -26,12 +26,28 @@ import app.lyrify.player.Repeat
 import app.lyrify.player.SongsTabSource
 import app.lyrify.player.SourceKind
 import app.lyrify.settings.Settings
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 /** The player's controls on the iPhone (U3b-2): each button's spoken name, and what its tap asks of the player. */
 @OptIn(ExperimentalTestApi::class)
 class PlayerControlsIosTest {
+    private val own = OwnSettings()
+
+    /** For the heart, which asks for friends' songs: the iPhone's own takes its host from KJB's Info.plist. */
+    private val offline = OfflineGraph()
+
+    @BeforeTest
+    fun open() = own.start()
+
+    @AfterTest
+    fun close() {
+        offline.close()
+        own.close()
+    }
+
     private val player = FakePlayer()
     private val toasts = ToastState()
     private val seeks = mutableListOf<Long>()
@@ -45,7 +61,7 @@ class PlayerControlsIosTest {
     }
 
     private fun ComposeUiTest.showControls() = setContent {
-        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides IosUiGraph) {
+        CompositionLocalProvider(LocalToasts provides toasts, LocalUiGraph provides offline) {
             LyrifyTheme {
                 Column {
                     ProgressBar(ui, onTop = true, onSeek = { seeks += it })

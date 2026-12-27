@@ -100,6 +100,8 @@ import platform.CoreGraphics.CGRectMake
 import platform.CoreGraphics.CGSizeMake
 import platform.Foundation.NSData
 import platform.Foundation.NSDate
+import platform.Foundation.NSFileManager
+import platform.Foundation.NSFileSystemFileNumber
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
 import platform.Foundation.NSRunLoop
@@ -852,13 +854,33 @@ class HuddleGraphIosTest {
         befriend()
         val marked = MutableStateFlow<Set<String>>(emptySet())
         val library = library()
-        val made = graph(http = friendsSong(audio(300_000)), library = library, unlocked = UnlockedFiles { file -> marked.update { it + file.name } })
+        val made = graph(http = friendsSong(audio(300_000)), library = library, unlocked = UnlockedFiles { file -> marked.update { it + file.name } }, settings = Settings(huddle = HuddleSettings(received = ReceivedSongs.ALWAYS_KEEP)))
         made.network.value = FileNetwork.WIFI
         made.front.value = true
         made.huddle.sync()
 
         assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
         assertEquals(setOf("huddle-files.json.new", "$FILE.mp3", "$FILE.mp3.got", ".Rook - Paper Lantern.mp3.part"), marked.value)
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    @Test
+    fun `a Listen first copy is read while the phone is locked and so is the song in Documents once kept`() = runBlocking {
+        befriend()
+        // By iOS's own number of each file, which it keeps where it is moved: its mark goes with it.
+        fun number(file: Path) = (NSFileManager.defaultManager.attributesOfItemAtPath(file.toString(), null)?.get(NSFileSystemFileNumber) as? NSNumber)?.unsignedLongLongValue
+        val marked = MutableStateFlow<Map<String, ULong?>>(emptyMap())
+        val made = graph(http = friendsSong(audio(300_000)), unlocked = UnlockedFiles { file -> marked.update { it + (file.name to number(file)) } }, settings = Settings(huddle = HuddleSettings(received = ReceivedSongs.LISTEN_FIRST)))
+        made.network.value = FileNetwork.WIFI
+        made.front.value = true
+        made.huddle.sync()
+
+        assertTrue(mainUntil(20.seconds) { made.files.incoming.value[FILE]?.stage == FileStage.SAVED }, "${made.files.incoming.value}")
+        assertEquals(setOf("huddle-files.json.new", "$FILE.mp3", "$FILE.mp3.got"), marked.value.keys)
+        assertEquals(assertNotNull(number(folder / "huddle" / "listen" / "$FILE.mp3")), marked.value["$FILE.mp3"], "the copy that landed")
+
+        assertEquals(KeepAnswer.SAVED, made.files.keep(FILE, other = false))
+        assertEquals(assertNotNull(number(folder / "Documents" / "Rook - Paper Lantern.mp3")), marked.value[".Rook - Paper Lantern.mp3.part"], "the song kept")
     }
 
     @Test
