@@ -126,6 +126,7 @@ class WorkflowRulesTest {
             *listOf(
                 "plutil -p \"\$RUNNER_TEMP/profile.plist\"", "/usr/libexec/PlistBuddy -c Print a", "step a plutil -lint a; plutil -p a",
                 "a=\$(plutil -extract Name raw a)", "echo \"\$team\"", "echo \"\${profile_name}\"",
+                "echo \$profile_app", "echo \"\${profile_app#*.}\"", "step \"\$profile_app\" test a = a",
             ).map { it to listOf("sign: a plist's value, or the team's or the profile's name: $it") }.toTypedArray(),
         )
         assertEquals(steps, steps.mapValues { broken("$GOOD\n      - run: ${it.key}") })
@@ -353,9 +354,11 @@ class WorkflowRulesTest {
          * A line that reads a plist, or names the team or the profile, and the ones ios.yml has: into /dev/null, a variable,
          * a file, `test`'s arguments or, through the wrapper, the log.
          */
-        val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|profile_name)\b""")
+        val PLIST = Regex("""\b(plutil|PlistBuddy)\b|\$\{?(team|profile_name|profile_app)\b""")
         val PLIST_READ = listOf(
             """if plutil -lint -s "${'$'}config" > /dev/null 2>&1; then echo "firebase config: pass"; else echo "firebase config: fail"; exit 1; fi""",
+            """profile_app=${'$'}(plutil -extract Entitlements.application-identifier raw "${'$'}RUNNER_TEMP/profile.plist" 2>/dev/null || echo absent)""",
+            """step profile-app test "${'$'}{profile_app#*.}" = app.lyrify.kjb""",
             """profile_name=${'$'}(plutil -extract Name raw "${'$'}RUNNER_TEMP/profile.plist")""",
             """team=${'$'}(plutil -extract TeamIdentifier.0 raw "${'$'}RUNNER_TEMP/profile.plist")""",
             """<key>teamID</key><string>${'$'}team</string>""",
