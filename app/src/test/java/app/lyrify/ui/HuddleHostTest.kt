@@ -32,14 +32,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeTimeoutException
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onLast
@@ -47,8 +52,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -1661,27 +1666,47 @@ class HuddleHostTest {
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhoneOverTheKeyboardWithTheLargestText() = passphraseReached(keyboard = 260.dp)
 
-    /** The dialog's words, then its two fields and two buttons, each whole on the screen once scrolled to, and cut off by nothing. */
-    private fun passphraseReached(keyboard: Dp = 0.dp) {
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhoneAsTheKeyboardComesUpToAField() = passphraseReached(keyboard = 260.dp, typing = true)
+
+    /**
+     * The passphrase dialog's two fields and two buttons, each whole on the screen, or on what [keyboard] leaves of it, after
+     * one scroll of the card: never performScrollTo, which goes on for ever where a card stays put. [typing]: the first field has focus.
+     */
+    private fun passphraseReached(keyboard: Dp = 0.dp, typing: Boolean = false) {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
         waitFor(sharedWords("menu_more"))
         compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
         compose.onNodeWithText(sharedWords("huddle_passphrase_title")).performClick()
         waitFor(sharedWords("huddle_passphrase_text"))
-        compose.runOnUiThread {
-            val decor = ShadowDialog.getLatestDialog().window!!.decorView
-            decor.setOnApplyWindowInsetsListener { view, insets ->
-                view.onApplyWindowInsets(WindowInsets.Builder(insets).setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, with(compose.density) { keyboard.roundToPx() })).setVisible(WindowInsets.Type.ime(), keyboard > 0.dp).build())
-            }
-            decor.requestApplyInsets()
-        }
-        compose.waitForIdle()
-        val whole = listOf("huddle_passphrase_field", "huddle_passphrase_again", "remove_cancel", "huddle_passphrase_set").map { name ->
+        val decor = ShadowDialog.getLatestDialog().window!!.decorView
+        assertEquals("the window", 320.dp to 568.dp, with(compose.density) { decor.width.toDp() to decor.height.toDp() })
+        fun scrolledTo(name: String): SemanticsNodeInteraction {
             val node = compose.onNodeWithText(sharedWords(name))
-            node.performScrollTo()
+            val card = compose.onNode(hasScrollAction() and hasAnyDescendant(hasText(sharedWords(name))))
+            val (at, room) = node.getUnclippedBoundsInRoot() to card.getBoundsInRoot()
+            val by = with(compose.density) { (if (at.top < room.top) at.top - room.top else (at.bottom - room.bottom).coerceAtLeast(0.dp)).toPx() }
+            card.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, by) }
+            return node
+        }
+        if (typing) scrolledTo("huddle_passphrase_field").performClick().assertIsFocused()
+        if (keyboard > 0.dp) {
+            compose.runOnUiThread {
+                decor.setOnApplyWindowInsetsListener { view, insets ->
+                    view.onApplyWindowInsets(WindowInsets.Builder(insets).setInsets(WindowInsets.Type.ime(), Insets.of(0, 0, 0, with(compose.density) { keyboard.roundToPx() })).setVisible(WindowInsets.Type.ime(), true).build())
+                }
+                decor.requestApplyInsets()
+            }
+            compose.waitForIdle()
+        }
+        val screen = compose.onNode(isRoot() and hasAnyDescendant(hasText(sharedWords("huddle_passphrase_text")))).getUnclippedBoundsInRoot()
+        val whole = listOf("huddle_passphrase_field", "huddle_passphrase_again", "remove_cancel", "huddle_passphrase_set").map { name ->
+            val node = scrolledTo(name)
             val at = node.getUnclippedBoundsInRoot()
-            Triple(name, at.bottom - at.top >= 48.dp, at == node.getBoundsInRoot() && at.bottom <= 568.dp - keyboard)
+            // Cut off by nothing, on no side.
+            Triple(name, at.bottom - at.top >= 48.dp, at == node.getBoundsInRoot() && at.bottom <= screen.bottom - keyboard)
         }
         assertEquals(whole.map { (name) -> Triple(name, true, true) }, whole)
     }
