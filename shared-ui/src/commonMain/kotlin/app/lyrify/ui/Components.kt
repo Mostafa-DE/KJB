@@ -666,7 +666,8 @@ private class RestedPull(private val sheet: SheetState, tremble: Float) : Nested
 /**
  * The confirm dialog: a card with an icon tile, the title (a heading), the text, maybe a [body] (a field), and two equal
  * buttons, Cancel at the start and the confirm at the end ([destructive]: red; else ink). The buttons stack when the
- * phone's text is large, Cancel still first ([DIALOG_BUTTONS]). Over a brand-tinted scrim that fades in with it; a tap
+ * phone's text is large, Cancel still first ([DIALOG_BUTTONS]), and a card higher than the screen, or than what the
+ * keyboard leaves of it, scrolls. Over a brand-tinted scrim that fades in with it; a tap
  * on it or back cancels ([onDismiss]), as Cancel does unless it says more ([onDismissButton]: a No that is kept). It never leaves at once: the card and the scrim fade away first, and the action runs once they
  * have (decision D5, [DialogExit]).
  */
@@ -724,7 +725,6 @@ fun ConfirmDialog(
                         .shadow(24.dp, DialogShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                         .background(chrome.sheet, DialogShape)
                         .semantics { paneTitle = title }
-                        // Higher than the screen: the fields and buttons are scrolled to.
                         .verticalScroll(rememberScrollState())
                         .padding(24.dp),
                 ) {
