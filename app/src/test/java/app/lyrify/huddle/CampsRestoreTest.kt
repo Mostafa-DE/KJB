@@ -88,6 +88,9 @@ class CampsRestoreTest {
         suspend fun restore(part: String, passphrase: String = ""): Int? = back(part, passphrase)?.friends
 
         suspend fun camps(): List<CampRecap> = campRecapsOf(checkNotNull(log.campHistorySince(0)))
+
+        /** The Camps with a recap here, one that can't be read too. */
+        fun rows(): List<String> = db.readableDatabase.rawQuery("SELECT camp_id FROM camp_recaps ORDER BY camp_id", null).use { found -> buildList { while (found.moveToNext()) add(found.getString(0)) } }
     }
 
     private fun bytes(recap: CampRecap): Int = json.encodeToString(CampRecap.serializer(), recap).encodeToByteArray().size
@@ -189,7 +192,7 @@ class CampsRestoreTest {
             val phone = Phone()
             phone.db.writableDatabase.execSQL("INSERT INTO $table $row")
             assertEquals(table, 1, phone.restore(part(listOf(camp(recap(1)), camp(recap(2))))))
-            assertEquals(table, listOf(campId(2)), phone.db.readableDatabase.rawQuery("SELECT camp_id FROM camp_recaps", null).use { found -> buildList { while (found.moveToNext()) add(found.getString(0)) } })
+            assertEquals(table, listOf(campId(2)), phone.rows())
         }
     }
 
@@ -202,6 +205,22 @@ class CampsRestoreTest {
         assertEquals(1, phone.restore(part(listOf(camp(recap(1))))))
         assertEquals(listOf(recap(1)), phone.camps())
         assertEquals(listOf("Wren"), phone.storage.now.friends.map { it.name })
+    }
+
+    @Test
+    fun `when a Camp can't be written, the cards and plays before it aren't kept either`() = runBlocking {
+        val phone = Phone()
+        phone.db.writableDatabase.execSQL("DROP TABLE camp_recaps")
+        val section = part(
+            listOf("""{"received":${json.encodeToString(Received.serializer(), received)}}""", """{"play":${json.encodeToString(FriendPlay.serializer(), plays.first())}}""", camp(recap(1))),
+        )
+        assertNull(phone.restore(section))
+        assertEquals(emptyList<KeptCard>(), phone.log.cards(0, 10))
+        assertEquals(emptyList<FriendPlay>(), phone.log.plays(null, 0, 10))
+        assertEquals(HuddleState(), phone.storage.now)
+        val whole = Phone()
+        assertEquals(1, whole.restore(section))
+        assertEquals(listOf(received) to plays.take(1), whole.log.cards(0, 10) to whole.log.plays(null, 0, 10))
     }
 
     @Test
@@ -248,6 +267,7 @@ class CampsRestoreTest {
             "start past the last day" to base.copy(startedAt = CampRecap.TIME_MAX + 1),
             "end before 1970" to base.copy(endedAt = -1),
             "end past the last day" to base.copy(endedAt = CampRecap.TIME_MAX + 1),
+            "end before the start" to base.copy(endedAt = base.startedAt - 1),
             "host" to base.copy(host = long),
             "time together below 0" to base.copy(togetherMs = -1),
             "time together" to base.copy(togetherMs = CampRecap.MS_MAX + 1),
@@ -310,14 +330,41 @@ class CampsRestoreTest {
     }
 
     @Test
+    fun `half an emoji in any text of a Camp leaves that Camp out alone, a whole one comes back`() = runBlocking {
+        val base = recap(3)
+        val song = base.songs.single()
+        val dedication = base.dedications.single()
+        val texts = mapOf(
+            "id" to base.copy(campId = HALF), "host" to base.copy(host = HALF), "friend's id" to base.copy(friends = mapOf(HALF to 1)),
+            "sent emoji" to base.copy(sent = mapOf(HALF to 1)), "received emoji" to base.copy(received = mapOf(HALF to 1)), "loved hash" to base.copy(loved = mapOf(HALF to 1)),
+            "song's hash" to base.copy(songs = listOf(song.copy(hash = HALF))), "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = HALF)))),
+            "song's artist" to base.copy(songs = listOf(song.copy(song = lantern.copy(artist = HALF)))), "song's album" to base.copy(songs = listOf(song.copy(song = lantern.copy(album = HALF)))),
+            "dedication from" to base.copy(dedications = listOf(dedication.copy(from = HALF))), "dedication to" to base.copy(dedications = listOf(dedication.copy(to = HALF))),
+            "dedication hash" to base.copy(dedications = listOf(dedication.copy(hash = HALF))), "dedication note" to base.copy(dedications = listOf(dedication.copy(note = HALF))),
+            "goodbye's friend" to base.copy(goodbyes = listOf(RecapGoodbye(HALF, "rock"))), "goodbye" to base.copy(goodbyes = listOf(RecapGoodbye("f-auk", HALF))),
+            "new host" to base.copy(newHost = HALF), "closing line" to base.copy(closing = HALF),
+        )
+        for ((what, camp) in texts) {
+            for (half in listOf("\\ud83e", "a\\udd18", "\\udd18\\ud83e")) {
+                val phone = Phone()
+                assertEquals("$what $half", 1, phone.restore(part(listOf(camp(recap(1)), camp(camp).replace(HALF, half), camp(recap(2))))))
+                assertEquals("$what $half", listOf(campId(1), campId(2)), phone.rows())
+            }
+            val phone = Phone()
+            assertEquals(what, 1, phone.restore(part(listOf(camp(camp).replace(HALF, "a\\ud83e\\udd18")))))
+            assertEquals(what, listOf(json.decodeFromString(CampRecap.serializer(), json.encodeToString(CampRecap.serializer(), camp).replace(HALF, "a🤘"))), phone.camps())
+        }
+    }
+
+    @Test
     fun `a Camp at every one of those limits comes back`() = runBlocking {
         val phone = Phone()
         assertEquals(1, phone.restore(part(listOf(camp(fullCamp(campId(1)))))))
         assertEquals(listOf(fullCamp(campId(1))), phone.camps())
-        assertEquals("the last day with a year of four digits", "9999-12-31T23:59:59.999Z", Instant.ofEpochMilli(CampRecap.TIME_MAX).toString())
+        assertEquals("a day before the year 10000, which has begun nowhere then", "9999-12-30T23:59:59.999Z", Instant.ofEpochMilli(CampRecap.TIME_MAX).toString())
     }
 
-    @Test
+    @Test(timeout = 120_000)
     fun `the newest 5,000 Camps of a backup come back, and the newest 16 MB of them, in any order, the rest counted`() = runBlocking {
         fun small(n: Int) = CampRecap("c-$n", T0 - n, T0 - n, hosted = false)
         val most = HuddleBackup.CAMPS_MAX
@@ -339,7 +386,7 @@ class CampsRestoreTest {
         }
     }
 
-    @Test
+    @Test(timeout = 120_000)
     fun `at both limits every Camp comes back, and none is counted`() = runBlocking {
         val full = Phone()
         val one = fullBytes(campId(0))
@@ -353,6 +400,10 @@ class CampsRestoreTest {
 
     private companion object {
         const val PASSPHRASE = "low tide at noon"
+
+        /** Stands in a Camp for what its JSON gets in its place. */
+        const val HALF = "half an emoji"
+
         const val T0 = 1_790_000_000_000L
         const val HOUR = 3_600_000L
 

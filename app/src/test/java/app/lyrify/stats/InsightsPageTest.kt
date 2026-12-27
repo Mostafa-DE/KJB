@@ -23,9 +23,11 @@ import app.lyrify.settings.Settings
 import app.lyrify.suggestions.FriendPlay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -1006,8 +1008,10 @@ class InsightsPageTest {
     }
 
     @Test
-    fun `Camps at every limit of a backup add up, as many as one brings`() {
-        val full = fullCamp("c-full").copy(friends = mapOf(wren.id to CampRecap.MS_MAX), sent = mapOf("\uD83D\uDD25" to CampRecap.COUNT_MAX), songs = emptyList(), dedications = emptyList(), goodbyes = emptyList(), loved = emptyMap())
+    fun `Camps at every limit of a backup add up, as many as one brings, with the songs they have room for`() {
+        val nobodys = CardSong("Nobody Has This", null, null, CampRecap.MS_MAX)
+        val full = fullCamp("c-full").copy(friends = mapOf(wren.id to CampRecap.MS_MAX), sent = mapOf("\uD83D\uDD25" to CampRecap.COUNT_MAX), songs = List(20) { RecapSong("h", nobodys, CampRecap.TIME_MAX, CampRecap.MS_MAX) }, dedications = emptyList(), goodbyes = emptyList(), loved = emptyMap())
+        assertTrue(HuddleBackup.CAMPS_MAX * Json { encodeDefaults = true }.encodeToString(CampRecap.serializer(), full).length <= HuddleBackup.CAMPS_BYTES)
         val sources = PageSources(friends = listOf(wren), camps = CampHistory(recaps = (1..HuddleBackup.CAMPS_MAX).map { full.copy(campId = "c-$it") }))
 
         val card = shown(page(emptyList(), period = ListeningPeriod.ALL_TIME, sources = sources).cards.camp)
@@ -1016,6 +1020,7 @@ class InsightsPageTest {
         assertEquals(158_112_000_000_000, card.togetherMs)
         assertEquals(listOf(Top(wren, 5_000, 158_112_000_000_000, null)), card.friends)
         assertEquals(5_000, card.recaps.size)
+        assertEquals(listOf(CampPlayed(nobodys, 100_000, 3_162_240_000_000_000, null)), card.songs)
     }
 
     @Test

@@ -58,16 +58,23 @@ import androidx.test.core.app.ActivityScenario
 import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.BackupSnapshot
+import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleCrypto
+import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleJson
 import app.lyrify.huddle.HuddleState
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
+import app.lyrify.library.LibraryState
 import app.lyrify.library.PlaylistsState
 import app.lyrify.library.SongsRead
 import app.lyrify.settings.Settings
+import app.lyrify.stats.ListeningPeriod
+import app.lyrify.stats.LoggedPlay
+import app.lyrify.stats.StatsGraph
+import app.lyrify.stats.phoneCalendar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -818,8 +825,8 @@ class SheetDismissTest {
 
     /** The backup here has no Covers & tags part: the line shows with every backup. */
     @Test(timeout = 120_000)
-    fun theRestoreSheetSaysPastCampsAndUndoHistoryAreNotIncludedBeforeAndAfterARestore() {
-        val left = "Past Camps and the Undo history from Covers & tags aren't included."
+    fun theRestoreSheetSaysPastCampsComeBackWithYourHuddleFriendsAndUndoHistoryDoesNotBeforeAndAfterARestore() {
+        val left = "Past Camps come back with your Huddle friends, if this backup has them. The Undo history from Covers & tags isn't included."
         restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists)).invoke()
         compose.onNodeWithText(left).assertIsDisplayed()
         tap(text(R.string.restore_button))
@@ -830,11 +837,45 @@ class SheetDismissTest {
     @Test(timeout = 120_000)
     fun aRestoreSaysHowManyPastCampsItLeftOutAtTheLimit() {
         val camps = (1..HuddleBackup.CAMPS_MAX + 2).map { """{"camp":{"campId":"c-$it","startedAt":$it,"endedAt":$it,"hosted":false}}""" }
-        val packed = Buffer().also { sink -> GzipSink(sink).buffer().use { out -> (listOf(HuddleJson.encode(HuddleState())) + camps).forEach { out.writeUtf8(it).writeByte('\n'.code) } } }
-        restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists, huddle = """{"format":2,"lines":"${HuddleCrypto.encode(packed.readByteArray())}"}""")).invoke()
+        restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists, huddle = huddlePart(HuddleState(), camps))).invoke()
         tap(text(R.string.restore_button))
         waitFor("what came back") { compose.sheetShows(text(R.string.restore_partly)) }
         compose.onNodeWithText("2 past Camps not restored, the limit is reached.").performScrollTo().assertIsDisplayed()
+        val back = runBlocking { HuddleGraph.campLog(compose.activity).campHistorySince(0) }?.recaps.orEmpty().mapTo(HashSet()) { it.campId }
+        assertEquals("the newest 5,000", (3..HuddleBackup.CAMPS_MAX + 2).toList(), (1..HuddleBackup.CAMPS_MAX + 2).filter { "c-$it" in back })
+    }
+
+    /** Huddle's part of a backup, plain: [state], then [lines]. */
+    private fun huddlePart(state: HuddleState, lines: List<String>): String {
+        val packed = Buffer().also { sink -> GzipSink(sink).buffer().use { out -> (listOf(HuddleJson.encode(state)) + lines).forEach { out.writeUtf8(it).writeByte('\n'.code) } } }
+        return """{"format":2,"lines":"${HuddleCrypto.encode(packed.readByteArray())}"}"""
+    }
+
+    @Test(timeout = 120_000)
+    fun aRestoreOfHuddleAloneShowsItsCampsAndFriendsPlaysInInsightsRightAway() {
+        val now = System.currentTimeMillis()
+        val kept = StatsGraph::class.java.getDeclaredField("stats").apply { isAccessible = true }
+        val before = kept.get(StatsGraph)
+        val song = BackupFixtures.lantern
+        val plays = (1..12).map { """{"play":{"friend":"f-ouzel","at":${now - it * 60_000},"song":{"title":"${song.title}","artist":"${song.artist}","album":null,"durationMs":${song.durationMs}}}}""" }
+        val friend = Friend("f-ouzel", "Ouzel", "o", "i", "ok", "ik", "j", addedAt = 1)
+        val open = restoreOf(BackupSnapshot(huddle = huddlePart(HuddleState(friends = listOf(friend)), plays + """{"camp":{"campId":"c-ouzel","startedAt":${now - 60_000},"endedAt":$now,"hosted":true}}""")))
+        // Insights of this test's phone, not of one before it.
+        kept.set(StatsGraph, null)
+        try {
+            waitFor("the library") { LibraryGraph.repository(compose.activity).state.value is LibraryState.Ready }
+            assertTrue(runBlocking { StatsGraph.log(compose.activity).putAll((1..12).map { LoggedPlay(song.ref, now - it * 60_000, song.durationMs, counted = true) }) })
+            fun insights() = runBlocking { StatsGraph.stats(compose.activity).page(ListeningPeriod.ALL_TIME, now, phoneCalendar()) }.cards.let { cards ->
+                ("c-ouzel" in cards.camp?.recaps.orEmpty().map { it.campId }) to ("Ouzel" in cards.friends?.matches.orEmpty().map { it.name })
+            }
+            open()
+            assertEquals("before", false to false, insights())
+            tap(text(R.string.restore_button))
+            waitFor("what came back") { compose.sheetShows(text(R.string.restore_done)) }
+            assertEquals("a Camp and a friend's plays", true to true, insights())
+        } finally {
+            kept.set(StatsGraph, before)
+        }
     }
 
     @Test(timeout = 120_000)

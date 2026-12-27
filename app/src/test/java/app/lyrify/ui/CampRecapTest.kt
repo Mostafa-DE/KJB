@@ -169,6 +169,11 @@ class CampRecapTest {
     @Test
     fun aCampAtEveryLimitOfABackupOpensItsRecap() {
         compose.setContent { LyrifyTheme { CampRecapScreen(fullCamp("c-full"), listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = {}) } }
+        compose.onNodeWithText("${dayText(LAST_DAY, weekday = true)} · ", substring = true).assertExists()
+        compose.onNodeWithText("8,784h0min").assertExists()
+        compose.onNodeWithText("101,002 in the crowd").assertExists()
+        compose.onAllNodesWithText("Wren to You").assertCountEquals(CampRecap.LIST_MAX)
+        compose.onNodeWithText("100,000 grand entrances", substring = true).assertExists()
         compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
     }
 
@@ -179,6 +184,7 @@ class CampRecapTest {
             val nav = remember { Navigator(NavState.start(DockTab.LIBRARY)) }
             CompositionLocalProvider(LocalNavigator provides nav, LocalToasts provides remember { ToastState() }) { LyrifyTheme { CampTogether(camp, Settings(), onSong = {}) } }
         }
+        compose.onNodeWithText("${dayText(LAST_DAY)} · ", substring = true).assertExists()
         compose.onNodeWithText("1,000 songs", substring = true).assertExists()
     }
 
@@ -368,6 +374,7 @@ class CampRecapTest {
 
     private companion object {
         const val T0 = 1_764_000_000_000L
+        val LAST_DAY = Instant.ofEpochMilli(CampRecap.TIME_MAX).atZone(ZoneId.systemDefault()).toLocalDate().toKotlinLocalDate()
         const val HOUR = 3_600_000L
         const val LOCK = "Everything else from this Camp is deleted. Only this recap is kept. It stays on your phone."
     }

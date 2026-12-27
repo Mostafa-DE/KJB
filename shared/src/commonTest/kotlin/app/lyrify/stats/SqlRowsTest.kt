@@ -176,6 +176,17 @@ class SqlRowsTest {
     }
 
     @Test
+    fun `a backup's Camp comes back only where this phone has nothing of that Camp`() = runBlocking {
+        fun recap(n: Int) = CampRecap("c-$n", T0 + n, T0 + n + HOUR, hosted = n % 2 == 0, joins = n)
+        huddle.keep(playsFrom = 0, camps = listOf(recap(1), recap(2)))
+        huddle.keepCamp(CampVisit("c-3", T0 + 3, hosted = false, endedAt = null, lastSeen = T0 + 3))
+        huddle.keep(playsFrom = 0, camps = listOf(recap(1).copy(joins = 9), recap(3), recap(4)))
+        assertEquals(listOf(recap(1), recap(2), recap(4)), huddle.campHistorySince(0)?.recaps)
+        val columns = buildList { sql.query("SELECT camp_id, started_at, ended_at, hosted FROM camp_recaps ORDER BY camp_id", emptyArray()) { row -> add(listOf(row.text(0), row.number(1), row.number(2), row.number(3))) } }
+        assertEquals(listOf(1, 2, 4).map { listOf("c-$it", T0 + it, T0 + it + HOUR, if (it % 2 == 0) 1L else 0L) }, columns)
+    }
+
+    @Test
     fun `a transaction that throws keeps none of its writes and throws on`() {
         val thrown = runCatching {
             sql.transaction {

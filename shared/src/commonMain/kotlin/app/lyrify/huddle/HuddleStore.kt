@@ -504,7 +504,7 @@ object HuddleBackup {
                     val cards = ArrayList<KeptCard>()
                     val plays = ArrayList<FriendPlay>()
                     val photos = HashMap<String, NowCover>()
-                    val camps = ArrayList<Pair<CampRecap, Int>>()
+                    val camps = NewestCamps()
                     while (true) {
                         val item = jsonObject(text.readUtf8Line() ?: break) ?: continue
                         try {
@@ -513,7 +513,7 @@ object HuddleBackup {
                             item[PLAY_LINE]?.let { plays += HuddleJson.json.decodeFromJsonElement(FriendPlay.serializer(), it) }
                             item[CAMP_LINE]?.let { HuddleJson.json.decodeFromJsonElement(CampRecap.serializer(), it) }?.takeIf(CampRecap::withinLimits)?.let { camp ->
                                 val bytes = HuddleJson.json.encodeToString(CampRecap.serializer(), camp).utf8Size().toInt()
-                                if (bytes <= CampRecap.BYTES_MAX) camps += camp to bytes
+                                if (bytes <= CampRecap.BYTES_MAX) camps.add(camp, bytes)
                             }
                             (item[PHOTO_LINE] as? JsonObject)?.let { photo ->
                                 val id = photo.text(PHOTO_ID) ?: return@let
@@ -523,13 +523,8 @@ object HuddleBackup {
                             // Not what this version reads in that line: left out, the rest restores.
                         }
                     }
-                    val newest = camps.sortedWith(compareByDescending<Pair<CampRecap, Int>> { it.first.startedAt }.thenBy { it.first.campId }).distinctBy { it.first.campId }
-                    var room = CAMPS_BYTES
-                    val kept = newest.take(CAMPS_MAX).takeWhile { (_, bytes) ->
-                        room -= bytes
-                        room >= 0
-                    }
-                    Opened(state, cards, plays, photos, kept.map { it.first }, newest.size - kept.size)
+                    camps.cut()
+                    Opened(state, cards, plays, photos, camps.held.map { it.first }, camps.leftOut)
                 }
             }
         } catch (_: SerializationException) {
@@ -824,6 +819,36 @@ internal class OkioHuddlePhotos(
         val KEY = Regex("[A-Za-z0-9_-]{1,64}")
         const val SUFFIX = ".jpg"
         const val PART = ".part"
+    }
+}
+
+/**
+ * A backup's past Camps as they are read, each with its bytes as JSON: the newest [HuddleBackup.CAMPS_MAX] of them, in
+ * [HuddleBackup.CAMPS_BYTES], and how many were [leftOut].
+ */
+internal class NewestCamps {
+    val held: ArrayList<Pair<CampRecap, Int>> = ArrayList()
+    var leftOut: Int = 0
+        private set
+
+    fun add(camp: CampRecap, bytes: Int) {
+        held += camp to bytes
+    }
+
+    fun cut() {
+        val newest = held.sortedWith(NEWEST).distinctBy { it.first.campId }
+        var room = HuddleBackup.CAMPS_BYTES
+        val kept = newest.take(HuddleBackup.CAMPS_MAX).takeWhile { (_, bytes) ->
+            room -= bytes
+            room >= 0
+        }
+        leftOut += newest.size - kept.size
+        held.clear()
+        held += kept
+    }
+
+    private companion object {
+        val NEWEST: Comparator<Pair<CampRecap, Int>> = compareByDescending<Pair<CampRecap, Int>> { it.first.startedAt }.thenBy { it.first.campId }
     }
 }
 

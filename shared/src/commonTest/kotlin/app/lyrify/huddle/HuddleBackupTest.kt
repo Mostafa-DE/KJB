@@ -7,9 +7,11 @@ import okio.Buffer
 import okio.GzipSink
 import okio.buffer
 import okio.use
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -89,6 +91,60 @@ class HuddleBackupTest {
         override suspend fun unplayed(): List<Received>? = error("not read by seal")
         override suspend fun cardsPlayed(ids: List<String>): Boolean = error("not read by seal")
         override suspend fun forget(friend: String): Boolean = error("not read by seal")
+    }
+
+    /** [NewestCamps] given [camps], each with its size, and the most it held at any time. */
+    private fun newestOf(camps: List<Pair<CampRecap, Int>>): Pair<NewestCamps, Int> {
+        val newest = NewestCamps()
+        val most = camps.maxOf { (camp, bytes) -> newest.add(camp, bytes).let { newest.held.size } }
+        newest.cut()
+        return newest to most
+    }
+
+    private fun camp(n: Int) = CampRecap("c-$n", 1_000_000L - n, 1_000_000L - n, hosted = false)
+
+    @Test
+    fun `however many Camps a backup has no more than twice those that come back are held while it is read`() {
+        val all = (1..50_000).map { camp(it) to 80 }
+        for ((order, camps) in mapOf("newest first" to all, "oldest first" to all.reversed(), "no order" to all.shuffled(Random(7)))) {
+            val (newest, most) = newestOf(camps)
+            assertEquals(all.take(HuddleBackup.CAMPS_MAX), newest.held, order)
+            assertEquals(45_000, newest.leftOut, order)
+            assertTrue(most <= 2 * HuddleBackup.CAMPS_MAX, "$order: $most held")
+        }
+    }
+
+    @Test
+    fun `nor more than twice their bytes`() {
+        val all = (1..500).map { camp(it) to CampRecap.BYTES_MAX }
+        for ((order, camps) in mapOf("newest first" to all, "oldest first" to all.reversed(), "no order" to all.shuffled(Random(7)))) {
+            val (newest, most) = newestOf(camps)
+            assertEquals(all.take(16), newest.held, order)
+            assertEquals(484, newest.leftOut, order)
+            assertTrue(most <= 32, "$order: $most held")
+        }
+    }
+
+    @Test
+    fun `an older Camp never takes the room of a newer one that was left out`() {
+        val large = (1..40).map { camp(it) to CampRecap.BYTES_MAX - 1 }
+        val (newest, _) = newestOf(large + (camp(99) to 9))
+        assertEquals(large.take(16), newest.held)
+        assertEquals(25, newest.leftOut)
+        val mixed = (1..3_000).map { n -> camp(n) to Random(n).nextInt(1, CampRecap.BYTES_MAX) }
+        var room = HuddleBackup.CAMPS_BYTES
+        val first = mixed.takeWhile { (_, bytes) -> (room >= bytes).also { room -= bytes } }
+        repeat(20) { seed ->
+            val (any, _) = newestOf(mixed.shuffled(Random(seed)))
+            assertEquals(first, any.held)
+            assertEquals(mixed.size - first.size, any.leftOut)
+        }
+    }
+
+    @Test
+    fun `half an emoji in a Camp's text is past its limits and a whole one is not`() {
+        for (half in listOf("\ud83e", "a\udd18", "\udd18\ud83e", "\ud83e\ud83e\udd18")) assertFalse(camp(1).copy(closing = half).withinLimits())
+        assertTrue(camp(1).copy(closing = "\ud83e\udd18\ud83e\udd18 \ufffd ?").withinLimits())
     }
 
     /** A playlist whose one line in the section runs past 8 KiB, past an Okio segment. */
