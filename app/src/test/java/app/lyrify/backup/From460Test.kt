@@ -465,7 +465,7 @@ class From460Test {
         // As BackupScreens restores: Huddle first, then the sections.
         val server = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HuddleServer::class.java)) { _, method, _ -> error("the server was asked: ${method.name}") } as HuddleServer
         val huddle = Huddle(HuddleFiles.of(app), server, "huddle.invalid", listOf("huddle.invalid"), System::currentTimeMillis, SecureRandom(), scope, history, photos = photos, opens = { true })
-        assertEquals("the friends in the backup", 2, huddle.restore(contents.huddle!!, MADE_UP_PASSPHRASE.toCharArray()))
+        assertEquals("the friends in the backup", 2, huddle.restore(contents.huddle!!, MADE_UP_PASSPHRASE.toCharArray())?.friends)
         // The same songs in other folders, and the tone's file: an album settled and a tone come back only onto their files.
         val library = BackupFixtures.library.map { song ->
             val file = File(app.cacheDir, song.path).apply { parentFile!!.mkdirs() }.apply { writeText("made up") }

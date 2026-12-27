@@ -135,7 +135,7 @@ class NotifyKeysTest {
         val section = assertNotNull(HuddleBackup.seal(HuddleState(name = "Wren", self = "s-wren", friends = listOf(friend("Kit"))), HuddleBackupTest.MemoryHuddleLog(), SecureRandom()))
         val huddle = huddle()
         kept(huddle)
-        assertEquals(1, huddle.restore(section, CharArray(0)))
+        assertEquals(1, huddle.restore(section, CharArray(0))?.friends)
         runCurrent()
         assertEquals(mapOf("Kit" to "6"), named)
 

@@ -45,6 +45,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeDown
@@ -57,6 +58,10 @@ import androidx.test.core.app.ActivityScenario
 import app.lyrify.R
 import app.lyrify.backup.BackupFixtures
 import app.lyrify.backup.BackupSnapshot
+import app.lyrify.huddle.HuddleBackup
+import app.lyrify.huddle.HuddleCrypto
+import app.lyrify.huddle.HuddleJson
+import app.lyrify.huddle.HuddleState
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryRepository
 import app.lyrify.library.LibrarySource
@@ -72,6 +77,9 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import okio.Buffer
+import okio.GzipSink
+import okio.buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -817,6 +825,16 @@ class SheetDismissTest {
         tap(text(R.string.restore_button))
         waitFor("what came back") { compose.sheetShows(text(R.string.restore_done)) }
         compose.onNodeWithText(left).assertIsDisplayed()
+    }
+
+    @Test(timeout = 120_000)
+    fun aRestoreSaysHowManyPastCampsItLeftOutAtTheLimit() {
+        val camps = (1..HuddleBackup.CAMPS_MAX + 2).map { """{"camp":{"campId":"c-$it","startedAt":$it,"endedAt":$it,"hosted":false}}""" }
+        val packed = Buffer().also { sink -> GzipSink(sink).buffer().use { out -> (listOf(HuddleJson.encode(HuddleState())) + camps).forEach { out.writeUtf8(it).writeByte('\n'.code) } } }
+        restoreOf(BackupSnapshot(playlists = BackupFixtures.playlists, huddle = """{"format":2,"lines":"${HuddleCrypto.encode(packed.readByteArray())}"}""")).invoke()
+        tap(text(R.string.restore_button))
+        waitFor("what came back") { compose.sheetShows(text(R.string.restore_partly)) }
+        compose.onNodeWithText("2 past Camps not restored, the limit is reached.").performScrollTo().assertIsDisplayed()
     }
 
     @Test(timeout = 120_000)

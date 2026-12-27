@@ -173,6 +173,7 @@ data class RestoreResult(
     val failed: List<Section>,
     val placesLeftOut: Int = 0,
     val bookmarksLeftOut: Int = 0,
+    val campsLeftOut: Int = 0,
     val counts: Map<Section, Int> = emptyMap(),
     val notFound: Int = 0,
     val tonesNotFound: Int = 0,
@@ -292,7 +293,7 @@ class RestorePlan(val contents: BackupContents, phone: List<Song>) {
         log("restore: ${restored.size} sections restored, ${failed.size} failed${if (failed.isEmpty()) "" else ": " + failed.joinToString { it.key }}; $notFound songs not found")
         if (placesLeftOut + bookmarksLeftOut > 0) log("restore: $placesLeftOut places and $bookmarksLeftOut bookmarks left out at the limit")
         if (tally.tonesNotFound > 0) log("restore: ${tally.tonesNotFound} tones without their files")
-        return RestoreResult(restored, failed, placesLeftOut, bookmarksLeftOut, counts, notFound, tally.tonesNotFound, tally.pickAgain)
+        return RestoreResult(restored, failed, placesLeftOut, bookmarksLeftOut, counts = counts, notFound = notFound, tonesNotFound = tally.tonesNotFound, pickAgain = tally.pickAgain)
     }
 
     /** What the writes tell the summary besides their counts. */

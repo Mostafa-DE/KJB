@@ -278,7 +278,7 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true
                 picked.value = null
-                sheet.value = RestoreSheet.Done(result, missing, ai, friends)
+                sheet.value = RestoreSheet.Done(result, missing, ai, friends?.friends)
             }
         },
         onClose = {

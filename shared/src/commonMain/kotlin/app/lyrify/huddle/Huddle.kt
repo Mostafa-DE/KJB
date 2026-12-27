@@ -42,6 +42,9 @@ import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.concurrent.atomics.fetchAndIncrement
 import kotlin.concurrent.atomics.incrementAndFetch
 
+/** What [Huddle.restore] brought back: how many [friends] the backup holds, and how many of its past Camps are past the limit and left out. */
+data class BroughtBack(val friends: Int, val campsLeftOut: Int = 0)
+
 /**
  * Huddle (plan part 3, 3b): friends by invite, cards and plays through the server's mailboxes, all sealed on the phone.
  *
@@ -788,7 +791,7 @@ class Huddle(
      * ([restored]), a sealed one's key kept for the next backups. How many friends it holds, or null when the passphrase
      * does not open it (or it could not be read or written). Slow, as [HuddleBackup.open]: off the main thread.
      */
-    suspend fun restore(section: String, passphrase: CharArray): Int? {
+    suspend fun restore(section: String, passphrase: CharArray): BroughtBack? {
         val backup = HuddleBackup.open(section, passphrase) ?: return null
         if (!keep(backup.cards, backup.plays)) return null
         if (!storage.change { it.restored(backup.state, backup.state.backupKey) }) return null
@@ -796,7 +799,7 @@ class Huddle(
         val held = photos.load()
         val friends = now().friends.mapTo(HashSet()) { it.id }
         backup.photos.filter { (id, photo) -> id !in held && (id == HuddlePhotos.OWN || id in friends) && opens(photo) }.forEach { (id, photo) -> photos.put(id, photo) }
-        return backup.state.friends.size
+        return BroughtBack(backup.state.friends.size)
     }
 
     /**

@@ -178,15 +178,18 @@ class BackupScreensTest {
     }
 
     @Test
-    fun `a restore that left places or bookmarks out, or failed a part, says so in a sheet, the limit named`() {
+    fun `a restore that left places, bookmarks or past Camps out, or failed a part, says so in a sheet, the limit named`() {
         assertTrue(complete(RestoreResult(listOf(Section.PLAYS), emptyList())))
         assertFalse(complete(RestoreResult(listOf(Section.PLAYS), listOf(Section.QUEUES))))
         assertFalse(complete(RestoreResult(listOf(Section.BOOKMARKS), emptyList(), placesLeftOut = 3)))
         assertFalse(complete(RestoreResult(listOf(Section.BOOKMARKS), emptyList(), bookmarksLeftOut = 1)))
+        assertFalse(complete(RestoreResult(listOf(Section.PLAYS), emptyList(), campsLeftOut = 2)))
         assertEquals("3 places not restored, the limit is reached.", plural("restore_places_full")["other"]?.format("3"))
         assertEquals("1 place not restored, the limit is reached.", plural("restore_places_full")["one"]?.format("1"))
         assertEquals("3 bookmarks not restored, the limit is reached.", plural("restore_bookmarks_full")["other"]?.format("3"))
         assertEquals("1 bookmark not restored, the limit is reached.", plural("restore_bookmarks_full")["one"]?.format("1"))
+        assertEquals("3 past Camps not restored, the limit is reached.", plural("restore_camps_full")["other"]?.format("3"))
+        assertEquals("1 past Camp not restored, the limit is reached.", plural("restore_camps_full")["one"]?.format("1"))
     }
 
     @Test

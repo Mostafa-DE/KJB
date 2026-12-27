@@ -236,7 +236,7 @@ class HuddlePhotosTest {
         assertEquals(setOf(HuddlePhotos.OWN, juniperOnWren.id), opened.photos.keys)
 
         val newPhone = phone(null)
-        assertEquals(1, newPhone.huddle.restore(section, CharArray(0)))
+        assertEquals(1, newPhone.huddle.restore(section, CharArray(0))?.friends)
         assertArrayEquals(mine.jpeg, newPhone.photos.shown.value[HuddlePhotos.OWN]?.jpeg)
         assertArrayEquals(theirs.jpeg, newPhone.photos.shown.value[juniperOnWren.id]?.jpeg)
         assertArrayEquals(theirs.jpeg, tempPhotos(newPhone.dir).load()[juniperOnWren.id]?.jpeg)
@@ -245,7 +245,7 @@ class HuddlePhotosTest {
         val other = phone("Rook")
         val rooks = photo(4)
         assertTrue(other.huddle.setPhoto(rooks))
-        assertEquals(1, other.huddle.restore(section, CharArray(0)))
+        assertEquals(1, other.huddle.restore(section, CharArray(0))?.friends)
         assertArrayEquals(rooks.jpeg, other.photos.shown.value[HuddlePhotos.OWN]?.jpeg)
         assertArrayEquals(theirs.jpeg, other.photos.shown.value[juniperOnWren.id]?.jpeg)
         assertEquals("Rook", other.state.now.name)

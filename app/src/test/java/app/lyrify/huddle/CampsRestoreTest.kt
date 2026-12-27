@@ -27,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import java.lang.reflect.Proxy
 import java.security.SecureRandom
+import kotlin.random.Random
 
 /** Past Camps in Huddle's part of a backup, brought back by [Huddle.restore] into plays.db on Android's SQLite. Made-up names only. */
 @RunWith(RobolectricTestRunner::class)
@@ -74,9 +75,23 @@ class CampsRestoreTest {
         private val server = Proxy.newProxyInstance(javaClass.classLoader, arrayOf(HuddleServer::class.java)) { _, method, _ -> error("the server was asked: ${method.name}") } as HuddleServer
         private val huddle = Huddle(storage, server, "huddle.invalid", listOf("huddle.invalid"), { T0 + 1_000 * HOUR }, random, scope, log, photos = tempPhotos(), opens = { true })
 
-        suspend fun restore(part: String, passphrase: String = ""): Int? = huddle.restore(part, passphrase.toCharArray())
+        suspend fun back(part: String, passphrase: String = ""): BroughtBack? = huddle.restore(part, passphrase.toCharArray())
+
+        suspend fun restore(part: String, passphrase: String = ""): Int? = back(part, passphrase)?.friends
 
         suspend fun camps(): List<CampRecap> = campRecapsOf(checkNotNull(log.campHistorySince(0)))
+    }
+
+    private fun bytes(recap: CampRecap): Int = json.encodeToString(CampRecap.serializer(), recap).encodeToByteArray().size
+
+    /** A Camp of [CampRecap.BYTES_MAX] bytes to the byte: songs of two-byte letters, just past it, then as many letters of one byte as it is past. */
+    private fun fullBytes(campId: String): CampRecap {
+        fun of(songs: Int, past: Int) = CampRecap(
+            campId, T0, T0, hosted = false,
+            songs = List(songs) { i -> (past - i * 200).coerceIn(0, 200).let { RecapSong("h", CardSong("x".repeat(it) + "é".repeat(200 - it), "é".repeat(200), "é".repeat(200), 1), 1, 1) } },
+        )
+        val songs = (1..CampRecap.LIST_MAX).first { bytes(of(it, 0)) >= CampRecap.BYTES_MAX }
+        return of(songs, bytes(of(songs, 0)) - CampRecap.BYTES_MAX).also { assertEquals(CampRecap.BYTES_MAX, bytes(it)) }
     }
 
     @Test
@@ -254,18 +269,37 @@ class CampsRestoreTest {
     }
 
     @Test
-    fun `the first 5,000 Camps of a backup come back, and the first 16 MB of them`() = runBlocking {
-        val phone = Phone()
+    fun `the newest 5,000 Camps of a backup come back, and the newest 16 MB of them, in any order, the rest counted`() = runBlocking {
         fun small(n: Int) = CampRecap("c-$n", T0 - n, T0 - n, hosted = false)
-        assertEquals(1, phone.restore(part((1..HuddleBackup.CAMPS_MAX + 2).map { camp(small(it)) })))
-        assertEquals((HuddleBackup.CAMPS_MAX downTo 1).map { "c-$it" }, phone.camps().map { it.campId })
+        val most = HuddleBackup.CAMPS_MAX
+        val lines = (1..most + 2).map { camp(small(it)) }
+        for ((order, given) in mapOf("newest first" to lines, "oldest first" to lines.reversed(), "no order, some twice" to (lines + lines.take(9)).shuffled(Random(7)))) {
+            val phone = Phone()
+            assertEquals(order, BroughtBack(1, campsLeftOut = 2), phone.back(part(given)))
+            assertEquals(order, (most downTo 1).map { "c-$it" }, phone.camps().map { it.campId })
+        }
 
-        val large = Phone()
-        val bytes = json.encodeToString(CampRecap.serializer(), fullCamp("c-10")).encodeToByteArray().size
-        val room = HuddleBackup.CAMPS_BYTES / bytes
-        assertTrue("$bytes", room in 16..80)
-        assertEquals(1, large.restore(part((10..99).map { camp(fullCamp("c-$it").copy(startedAt = T0 - it)) } + camp(small(1)))))
-        assertEquals((1..room).map { "c-${it + 9}" } + "c-1", large.camps().map { it.campId }.sortedByDescending { it.length })
+        fun large(n: Int) = fullCamp("c-$n").copy(startedAt = T0 - n)
+        val room = HuddleBackup.CAMPS_BYTES / bytes(large(10))
+        assertTrue("$room", room in 16..80)
+        for ((order, given) in mapOf("newest first" to (10..99), "oldest first" to (99 downTo 10))) {
+            val phone = Phone()
+            // The small one is older than all of them: no older Camp takes the room of a newer one.
+            assertEquals(order, BroughtBack(1, campsLeftOut = 91 - room), phone.back(part(listOf(camp(small(200))) + given.map { camp(large(it)) })))
+            assertEquals(order, (10 + room - 1 downTo 10).map { "c-$it" }, phone.camps().map { it.campId })
+        }
+    }
+
+    @Test
+    fun `at both limits every Camp comes back, and none is counted`() = runBlocking {
+        val full = Phone()
+        val one = fullBytes(campId(0))
+        val sixteen = List(HuddleBackup.CAMPS_BYTES / CampRecap.BYTES_MAX) { one.copy(campId = campId(it)) }
+        assertEquals(BroughtBack(1), full.back(part(sixteen.map(::camp))))
+        assertEquals(sixteen, full.camps())
+        val phone = Phone()
+        assertEquals(BroughtBack(1), phone.back(part((1..HuddleBackup.CAMPS_MAX).map { camp(CampRecap("c-$it", T0 - it, T0 - it, hosted = false)) })))
+        assertEquals(HuddleBackup.CAMPS_MAX, phone.camps().size)
     }
 
     private companion object {
