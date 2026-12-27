@@ -460,7 +460,7 @@ private fun settingShown(item: SettingItem, features: UiFeatures, settings: Sett
     -> features.downloads
     // What becomes of the song files friends send and ask for.
     SettingItem.HUDDLE_WIFI, SettingItem.HUDDLE_DOWNLOAD, SettingItem.HUDDLE_ASK -> features.huddle && features.songFiles
-    // The iPhone shows the server's notice whatever KJB is set to.
+    // The iPhone's notification extension says who opened a Camp whatever this is set to.
     SettingItem.HUDDLE_OPEN_CAMPS -> features.huddle && features.camp && features.wakesItself
     SettingItem.BACKUP_NOW, SettingItem.RESTORE, SettingItem.IMPORT, SettingItem.AUTO_BACKUP -> features.backupFiles
     SettingItem.UPDATES -> features.updates

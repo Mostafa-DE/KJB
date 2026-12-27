@@ -382,9 +382,6 @@ internal class PhoneNotices(private val context: Context) : PushNotices {
     private fun campId(campId: String): Int = "camp:$campId".hashCode()
 
     companion object {
-        /** A Camp invite shows 6 hours at most, as its card on Library (spec 5). */
-        private const val INVITE_SHOWN_MS: Long = 6 * 60 * 60 * 1000L
-
         /**
          * [asItOpens]'s code: not 0, the AI's notifications' code. PendingIntents that differ in their extras
          * only are one, so with 0 an invite would open the AI page, or the AI's notification KJB as it opens.

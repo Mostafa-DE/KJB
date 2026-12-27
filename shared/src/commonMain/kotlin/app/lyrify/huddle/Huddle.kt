@@ -1242,13 +1242,15 @@ class Huddle(
      * by its id ([Friend.seenPlays]); a now or a
      * Camp's state (or a member's reactions, 4.3) stays until a newer one: a box of only those asks no acknowledgement. Each box is read after where this
      * run got to ([readTo]), once kept. Then, outside the lock, each Camp's state read and each new Camp signal and song
-     * file's card go to the parts plugged in ([plugged]), in the order read. False when the server did not answer, the
+     * file's card go to the parts plugged in ([plugged]), as the server got them. False when the server did not answer, the
      * acknowledgement included.
      */
     private suspend fun fetch(waitMs: Long): Boolean {
         var heard = true
         // What goes to the parts plugged in once the locks are let go, by friend.
         val handOn = ArrayList<Pair<Friend, Message>>()
+        // By friend and message id: its seq, higher for a later one whichever friend sent it.
+        val places = HashMap<Pair<String, String>, Long>()
         val answered = reading.withLock {
             val friends = now().friends
             if (friends.isEmpty()) return true
@@ -1313,6 +1315,7 @@ class Huddle(
                         if (message == null) {
                             closed += one.seq
                         } else if (message !is Message.Play || message.id !in seen[friend.id].orEmpty()) {
+                            places.getOrPut(friend.id to message.id) { one.seq }
                             read += friend.id to when (message) {
                                 is Message.Now -> message.copy(at = one.at)
                                 is Message.Play -> message.copy(at = minOf(message.at, one.at))
@@ -1427,7 +1430,7 @@ class Huddle(
             }
         }
         // In the caller's coroutine: the Camp reads from it which gate a sync's answer is for (F-26).
-        for ((friend, message) in handOn) {
+        for ((friend, message) in handOn.sortedBy { (friend, message) -> places[friend.id to message.id] }) {
             for (part in plugged) {
                 // A part that fails fails its own work only, never the sync or the other parts.
                 try {

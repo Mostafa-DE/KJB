@@ -59,6 +59,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -611,6 +612,22 @@ class HuddleGraphIosTest {
         }
     }
 
+    /** The items the notification extension was given, null for none left. */
+    private val items = MutableStateFlow<List<String?>>(emptyList())
+    private val keys = NotifyKeys { item -> items.update { it + item }.let { true } }
+
+    @Test
+    fun `KJB's launch gives the notification extension its friends' keys and the last goodbye takes them away`() = runBlocking {
+        befriend()
+        val made = launch(http = online)
+        startHuddle(firebase, keys)
+        assertTrue(mainUntil { items.value.isNotEmpty() }, "nothing given")
+        assertEquals(listOf<String?>("""{"asks":true,"friends":[{"box":"in-kit","key":"${HuddleCrypto.encode(key)}","name":"Kit","level":2}]}"""), items.value)
+        assertTrue(made.huddle.remove(kit.id))
+        assertTrue(mainUntil { items.value.size == 2 }, "not taken away")
+        assertNull(items.value.last())
+    }
+
     /** huddle.json's address once it is [push]; huddle.json not to be read at first may be read again up to 16 s later. */
     private suspend fun IosHuddleGraph.addressed(push: String) {
         assertNotNull(withTimeoutOrNull(20_000) { huddle.state.first { it.push == push } }, "not $push: ${huddle.state.first().push}, asked ${firebase.steps}")
@@ -619,8 +636,10 @@ class HuddleGraphIosTest {
     @Test
     fun `KJB with no friend asks Firebase and Apple for nothing at its start nor back in front`() = runBlocking {
         val made = launch(started = true, http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { checkNotNull(made.socket).wanted && made.address != null }, "KJB started")
+        assertTrue(mainUntil { items.value.isNotEmpty() }, "the keychain left as it was")
+        assertEquals(listOf<String?>(null), items.value, "what a KJB deleted before left there goes")
         post(UIApplicationDidEnterBackgroundNotification)
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(1.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
@@ -634,7 +653,7 @@ class HuddleGraphIosTest {
     @Test
     fun `the first friend starts Firebase and the last one gone has the address deleted and none made till the next`() = runBlocking {
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(made.huddle.setName("Wren"))
         val rook = (made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) as Accepted.Joined).friend
         made.addressed("wren-1")
@@ -657,7 +676,7 @@ class HuddleGraphIosTest {
     fun `a new phone whose delete fails at first tells its first friend an address once KJB is opened again`() = runBlocking {
         val made = launch(http = online)
         firebase.fails = 4
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(made.huddle.setName("Wren"))
         assertTrue(made.huddle.accept(checkNotNull(made.huddle.parse(link("kjb-huddle.test")))) is Accepted.Joined)
         assertTrue(mainUntil { firebase.deletes >= 1 }, "not asked ${firebase.steps}")
@@ -675,7 +694,7 @@ class HuddleGraphIosTest {
     fun `KJB with friends starts Firebase as it is launched and tells them an address Firebase changed meanwhile`() = runBlocking {
         stored("wren-old", "Kit")
         firebase.address = "wren-new"
-        launch(http = online).also { startHuddle(firebase) }.addressed("wren-new")
+        launch(http = online).also { startHuddle(firebase, keys) }.addressed("wren-new")
         assertEquals(0, firebase.deletes)
         assertTrue("register" in firebase.steps)
     }
@@ -689,7 +708,7 @@ class HuddleGraphIosTest {
         val file = (folder / "huddle" / "huddle.json").toString()
         chmod(file, 0u)
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { startedAsked == 1 && made.address != null }, "the front rule is installed")
         post(UIApplicationWillEnterForegroundNotification)
         assertFalse(mainUntil(2.seconds) { firebase.steps.isNotEmpty() }, "asked ${firebase.steps}")
@@ -707,7 +726,7 @@ class HuddleGraphIosTest {
         firebase.address = "wren-old"
         firebase.fails = 4
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { firebase.deletes == 1 })
         assertFalse(mainUntil(1.seconds) { runBlocking { made.huddle.state.first().push != null } }, "the old address is kept again")
         firebase.fails = null
@@ -723,7 +742,7 @@ class HuddleGraphIosTest {
         // No new address is made meanwhile, which would take the old one's place.
         firebase.apple = false
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { "register" in firebase.steps }, "not deleted: ${firebase.steps}")
         firebase.holdsDelete = true
         // On this thread: its delete is done while the graph's threads are all taken, so what was told before it is looked at after.
@@ -762,7 +781,7 @@ class HuddleGraphIosTest {
         stored("wren-old", "Kit")
         firebase.address = "wren-old"
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { "token" in firebase.steps }, "not started: ${firebase.steps}")
         firebase.address = "wren-new"
         pushToken("wren-new")
@@ -777,7 +796,7 @@ class HuddleGraphIosTest {
         stored("wren-old", "Kit")
         firebase.config = false
         val made = launch(http = online)
-        startHuddle(firebase)
+        startHuddle(firebase, keys)
         assertTrue(mainUntil { firebase.steps.isNotEmpty() }, "not asked to start")
         assertFalse(mainUntil(500.milliseconds) { firebase.steps.any { it != "start" } }, "asked ${firebase.steps}")
         assertEquals("wren-old", made.huddle.state.first().push)
@@ -833,9 +852,12 @@ class HuddleGraphIosTest {
     }
 
     /** What the server answers a read with while Kit's [message] waits, its [place]th. */
-    private fun inbox(message: Message, place: Int = 1): String {
-        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), "in-kit".encodeToByteArray(), SecureRandom()))
-        return """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}]}"""
+    private fun inbox(message: Message, place: Int = 1): String = inbox(Triple("in-kit", message, place))
+
+    /** Each in the mailbox it names, at its place. */
+    private fun inbox(vararg messages: Triple<String, Message, Int>): String = messages.joinToString(",", """{"now":1800000000000,"mailboxes":[""", "]}") { (box, message, place) ->
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), box.encodeToByteArray(), SecureRandom()))
+        """{"mailbox":"$box","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}"""
     }
 
     @Test
@@ -2142,8 +2164,28 @@ class HuddleGraphIosTest {
     private class Notices : OwnNotices {
         val asked = mutableListOf<String>()
 
-        override fun sent() {
-            asked += "sent"
+        /** What the next notice's words wait for. */
+        var making: CompletableDeferred<Unit>? = null
+
+        /** How many notices' words were made. */
+        var worded = 0
+
+        override suspend fun words(notice: PushNotice): Pair<String, String> {
+            making.also { making = null }?.await()
+            worded++
+            return when (notice) {
+                is PushNotice.CampStarted -> "${notice.name} starts" to notice.song.title
+                is PushNotice.CardSent -> "${notice.name} sends" to notice.card.songs.first().title
+                is PushNotice.SongAsked -> "${notice.name} ${if (notice.copy) "wants" else "asks"}" to notice.song.title
+            }
+        }
+
+        override fun sent(title: String, body: String) {
+            asked += "$title $body"
+        }
+
+        override fun inviteOver() {
+            asked += "invite over"
         }
 
         override fun knocked() {
@@ -2160,14 +2202,15 @@ class HuddleGraphIosTest {
     }
 
     /**
-     * Kit's messages as a KJB over [library] with [settings] reads them behind the front, and what it asks of its notifications,
-     * given to it at once, or, not [shown], by [show].
+     * Friends' messages as a KJB over [library] with [settings] reads them behind the front, the process's own once [launched],
+     * and what it asks of its notifications, given to it at once, or, not [shown], by [show].
      */
-    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true) {
-        private var message: Message? = null
+    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true, launched: Boolean = false) {
+        private var answer = """{"now":1800000000000,"mailboxes":[]}"""
         private var place = 0
-        private val notices = Notices()
-        val made = graph(http = { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(checkNotNull(message), place).encodeToByteArray()) else online.exchange(it) }, library = library, sockets = null, settings = settings)
+        private val http = HttpPort { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), answer.encodeToByteArray()) else online.exchange(it) }
+        val notices = Notices()
+        val made = if (launched) launch(http = http, library = library) else graph(http = http, library = library, sockets = null, settings = settings)
 
         init {
             // Its first word, of knocks, is no message's.
@@ -2182,10 +2225,12 @@ class HuddleGraphIosTest {
             return notices.asked.toList()
         }
 
-        /** What [next] asks for, with [then] before the main queue's turn. */
-        suspend fun asksFor(next: Message, then: () -> Unit = {}): List<String> {
-            message = next
-            place++
+        /** What Kit's [next] asks for, with [then] before the main queue's turn. */
+        suspend fun asksFor(next: Message, then: () -> Unit = {}): List<String> = asksFor(inbox(next, ++place), then)
+
+        /** What the server's [inbox] asks for. */
+        suspend fun asksFor(inbox: String, then: () -> Unit = {}): List<String> {
+            answer = inbox
             notices.asked.clear()
             assertTrue(made.huddle.sync())
             then()
@@ -2201,11 +2246,13 @@ class HuddleGraphIosTest {
         befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
         val reads = Reads(library())
 
-        assertEquals(listOf("sent"), reads.asksFor(card), "a card")
-        assertEquals(listOf("sent"), reads.asksFor(campInvite), "an invite")
-        assertEquals(listOf("sent"), reads.asksFor(ask), "an ask")
+        assertEquals(listOf("Kit sends Paper Lantern"), reads.asksFor(card), "a card")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite), "an invite")
+        assertEquals(listOf("Kit asks Paper Lantern"), reads.asksFor(ask), "an ask")
         assertEquals(emptyList(), reads.asksFor(openInvite), "an open Camp's with that setting off")
         assertEquals(emptyList(), reads.asksFor(want), "a want not kept to choose")
+        val file = SongFile("audio-mp3:" + "a1".repeat(32), "mp3", FILE, "kjb-huddle.test", 100, 1, 4_000_000_000_000, HuddleCrypto.encode(ByteArray(32)), HuddleCrypto.encode(ByteArray(32)))
+        assertEquals(emptyList(), reads.asksFor(card.copy(id = "m9", card = card.card.copy(file = file.copy(campId = campInvite.campId)))), "a Camp's own song file")
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m6")) { reads.made.front.value = true }, "KJB opened before it shows")
         reads.made.front.value = true
         assertEquals(emptyList(), reads.asksFor(card.copy(id = "m7")), "in front")
@@ -2219,7 +2266,7 @@ class HuddleGraphIosTest {
         val reads = Reads(library(), shown = false)
         assertEquals(emptyList(), reads.asksFor(card), "nothing to show it with")
         // In either order: each is a turn of its own on the main queue.
-        assertEquals(listOf("knock over", "sent"), reads.show().sorted())
+        assertEquals(listOf("Kit sends Paper Lantern", "knock over"), reads.show().sorted())
     }
 
     @Test
@@ -2241,8 +2288,91 @@ class HuddleGraphIosTest {
         withTimeout(10.seconds) { library.repository.state.first { (it as? LibraryState.Ready)?.library?.songs?.singleOrNull()?.artist == "Rook" } }
         val reads = Reads(library, Settings(huddle = HuddleSettings(openCamps = true)))
 
-        assertEquals(listOf("sent"), reads.asksFor(want), "a want kept to choose: ${reads.made.files.asks.value}")
-        assertEquals(listOf("sent"), reads.asksFor(openInvite), "an open Camp's with that setting on")
+        assertEquals(listOf("Kit wants Paper Lantern"), reads.asksFor(want), "a want kept to choose: ${reads.made.files.asks.value}")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(openInvite), "an open Camp's with that setting on")
+    }
+
+    @Test
+    fun `behind the front KJB's own notification names a friend as you call them`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL, rename = "Auk")))
+        assertEquals(listOf("Auk starts Paper Lantern"), Reads(library()).asksFor(campInvite))
+    }
+
+    @Test
+    fun `of two messages behind the front the newer one shows last also when the older one's words take longer`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+        val making = CompletableDeferred<Unit>()
+        reads.notices.making = making
+        assertEquals(emptyList(), reads.asksFor(campInvite), "its words are not there yet")
+        assertEquals(emptyList(), reads.asksFor(Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))), "the older one is not shown yet")
+        making.complete(Unit)
+        mainTurn()
+        assertTrue(mainUntil { reads.notices.asked.size == 2 }, "${reads.notices.asked}")
+        assertEquals(listOf("Kit starts Paper Lantern", "Kit sends Paper Lantern"), reads.notices.asked.toList())
+    }
+
+    @Test
+    fun `KJB opened while a notification's words are made shows none`() = runBlocking {
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+        val making = CompletableDeferred<Unit>()
+        reads.notices.making = making
+        assertEquals(emptyList(), reads.asksFor(campInvite), "its words are not there yet")
+        reads.made.front.value = true
+        making.complete(Unit)
+        assertTrue(mainUntil { reads.notices.worded == 1 }, "its words are not made")
+        mainTurn()
+        assertEquals(emptyList(), reads.notices.asked.toList())
+    }
+
+    @Test
+    fun `of two friends' messages in one read behind the front the newer one shows last whichever friend is first`() = runBlocking {
+        val rook = kit.copy(id = "f-rook", name = "Rook", outBox = "out-rook", inBox = "in-rook", joinId = "join-rook")
+        befriend(friends = listOf(kit, rook).map { it.copy(level = Messages.LEVEL) })
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        val reads = Reads(library())
+        assertEquals(listOf("Rook sends Paper Lantern", "Kit starts Paper Lantern"), reads.asksFor(inbox(Triple("in-kit", campInvite, 8), Triple("in-rook", card, 7))))
+        assertEquals(listOf("Kit sends Paper Lantern", "Rook sends Paper Lantern"), reads.asksFor(inbox(Triple("in-kit", card.copy(id = "m2b"), 9), Triple("in-rook", card.copy(id = "m3b"), 10))))
+    }
+
+    @Test
+    fun `behind the front a Camp's end takes its own invite away and nothing else`() = runBlocking {
+        val end = campInvite.copy(id = "m10", type = CampSignalType.END, song = null, startedAt = null)
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library())
+
+        assertEquals(emptyList(), reads.asksFor(end), "none shown")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite))
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m11", campId = openInvite.campId)), "another Camp's")
+        assertEquals(listOf("invite over"), reads.asksFor(end.copy(id = "m12")), "this one's")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m15")), "what shows since is not its own")
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite.copy(id = "m13")))
+        assertEquals(listOf("Kit sends Paper Lantern"), reads.asksFor(card), "in the invite's place")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m14")), "the card stays")
+    }
+
+    @Test
+    fun `a Camp's end takes nothing away once KJB was opened after its invite`() = runBlocking {
+        val end = campInvite.copy(id = "m10", type = CampSignalType.END, song = null, startedAt = null)
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), launched = true)
+        assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
+
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite))
+        reads.made.front.value = true
+        assertEquals("opened", reads.show().first())
+        reads.made.front.value = false
+        assertEquals(emptyList(), reads.asksFor(end), "its screen made in front")
+
+        // Last, as KJB in front reads by itself.
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite.copy(id = "m11")))
+        post(UIApplicationWillEnterForegroundNotification)
+        assertTrue(mainUntil { reads.made.front.value }, "not in front")
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil { !reads.made.front.value }, "still in front")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m12")), "back in front")
     }
 
     @Test

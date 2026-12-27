@@ -61,9 +61,13 @@ import app.lyrify.huddle.CardMatcher
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddleState
 import app.lyrify.huddle.Match
+import app.lyrify.huddle.PushNotice
 import app.lyrify.huddle.Received
 import app.lyrify.settings.LibraryTab
 import app.lyrify.sharedui.Res
+import app.lyrify.sharedui.huddle_camp_started
+import app.lyrify.sharedui.huddle_file_asks
+import app.lyrify.sharedui.huddle_file_wants
 import app.lyrify.sharedui.huddle_hide
 import app.lyrify.sharedui.huddle_invite
 import app.lyrify.sharedui.huddle_note_quoted
@@ -90,6 +94,7 @@ import app.lyrify.sharedui.lib_songs
 import kotlin.experimental.ExperimentalObjCRefinement
 import kotlin.native.HiddenFromObjC
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -402,6 +407,20 @@ fun rememberHuddleLive(): State<HuddleLive> {
     val state = rememberHuddle().state.collectAsStateWithLifecycle(initialValue = null)
     val now = rememberNow()
     return remember { derivedStateOf { state.value?.let { huddleLive(it, now.value) } ?: HuddleLive() } }
+}
+
+/** The title and text of the iPhone's own notification of [notice], as Android's PhoneNotices says it. */
+suspend fun noticeWords(notice: PushNotice): Pair<String, String> = when (notice) {
+    is PushNotice.CampStarted -> getString(Res.string.huddle_camp_started, notice.name) to notice.song.title
+    is PushNotice.CardSent -> getString(
+        when (notice.card.kind) {
+            CardKind.SONG -> Res.string.huddle_sent_song
+            CardKind.ALBUM -> Res.string.huddle_sent_album
+            CardKind.PLAYLIST -> Res.string.huddle_sent_playlist
+        },
+        notice.name,
+    ) to listOfNotNull(notice.card.name ?: notice.card.songs.firstOrNull()?.title, notice.card.note).joinToString("\n")
+    is PushNotice.SongAsked -> getString(if (notice.copy) Res.string.huddle_file_wants else Res.string.huddle_file_asks, notice.name, notice.song.title) to notice.song.artist.orEmpty()
 }
 
 private val FromTitle = display(18, 23, weight = 650)

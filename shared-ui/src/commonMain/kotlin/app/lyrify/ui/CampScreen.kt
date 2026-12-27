@@ -82,6 +82,7 @@ import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.Friend
 import app.lyrify.huddle.HuddlePhotos
 import app.lyrify.huddle.HuddleState
+import app.lyrify.huddle.INVITE_SHOWN_MS
 import app.lyrify.huddle.IncomingFile
 import app.lyrify.huddle.Message
 import app.lyrify.huddle.Match
@@ -2265,9 +2266,6 @@ private val CLEAN_TWINS: Map<String, String> = mapOf("shit" to "whoa", "fuck" to
 
 /** How old a tap's answer may be and still be said: past a held tap's song read ([Camp.HASH_STUCK_MS]) and a few sends. */
 private const val ANSWER_SAID_MS: Long = 30_000
-
-/** How long an invite shows on Library's card (spec 5). */
-private const val INVITE_SHOWN_MS: Long = 6 * 3_600_000L
 
 /** The header's faces: 28 dp, each over the one before by 8 dp, four at most before "+N". */
 private val STACK_FACE = 28.dp

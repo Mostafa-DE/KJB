@@ -16,13 +16,16 @@ targets:
     platform: iOS
     # A shared scheme, so xcodebuild finds one on a runner that never opened Xcode; LaunchTest is its test (T-I1-1).
     scheme:
-      testTargets: [KJBUITests]
+      testTargets: [KJBUITests, KJBNotifyTests]
     sources:
       - Sources
       - Assets.xcassets
+      # What KJB leaves for its notification extension, in one file for both.
+      - Notify/NotifyItem.swift
     dependencies:
       - package: Firebase
         product: FirebaseMessaging
+      - target: KJBNotify
     preBuildScripts:
       - name: Huddle's server
         basedOnDependencyAnalysis: false
@@ -102,6 +105,62 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+  # Says what a friend sent where the server's wake-up can't, also with KJB closed: Swift alone, as iOS gives it 24 MB.
+  KJBNotify:
+    type: app-extension
+    platform: iOS
+    sources:
+      - Notify
+    preBuildScripts:
+      - name: Huddle's server
+        basedOnDependencyAnalysis: false
+        script: |
+          # As KJB's own.
+          case "$CONFIGURATION $KJB_HUDDLE_HOST $KJB_HUDDLE_DOMAIN" in
+            "Release kjb-huddle.up.railway.app huddle.kjb.mostafade.com"|"Debug huddle.invalid huddle.invalid") ;;
+            *) echo "error: $CONFIGURATION names the Huddle hosts '$KJB_HUDDLE_HOST' and '$KJB_HUDDLE_DOMAIN'"; exit 1 ;;
+          esac
+    info:
+      path: NotifyInfo.plist
+      properties:
+        CFBundleDisplayName: KJB
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        KJBHuddleHost: $(KJB_HUDDLE_HOST)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb.notify
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+        CODE_SIGN_ENTITLEMENTS: KJBNotify.entitlements
+        KJB_HUDDLE_HOST: huddle.invalid
+        KJB_HUDDLE_DOMAIN: huddle.invalid
+      configs:
+        Release:
+          KJB_HUDDLE_HOST: kjb-huddle.up.railway.app
+          KJB_HUDDLE_DOMAIN: huddle.kjb.mostafade.com
+  # The extension's code in KJB itself, for a keychain; iOS runs an extension only for a wake-up.
+  KJBNotifyTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - NotifyTests
+      - path: Notify
+        excludes: [PrivacyInfo.xcprivacy]
+    dependencies:
+      - target: KJB
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.lyrify.kjb.notifytests
         GENERATE_INFOPLIST_FILE: YES
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

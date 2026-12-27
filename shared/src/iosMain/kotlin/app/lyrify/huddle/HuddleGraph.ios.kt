@@ -54,6 +54,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import okio.FileHandle
@@ -128,7 +130,7 @@ class IosHuddleGraph(
     val folder: Path,
     documents: Path,
     library: IosLibraryGraph,
-    settings: Flow<Settings>,
+    private val settings: Flow<Settings>,
     /** The favourite songs. */
     favourites: Flow<List<SongRef>>,
     host: String,
@@ -309,16 +311,43 @@ class IosHuddleGraph(
     private val notices = MutableStateFlow<OwnNotices?>(null)
     private var knocks: Job? = null
 
+    /** What KJB's own notification says, null once it went. Main thread only. */
+    private var said: PushNotice? = null
+
+    /** Held by one message from its words to its notification, so the newest shows last. */
+    private val saying = Mutex()
+
     init {
         // The server sends no notification for what KJB reads over a link it holds. In front as it is read (Android's rule)
-        // or as it would show, it needs none.
+        // or as it would show, it needs none. A Camp's end takes its invite away, as on Android.
         huddle.plug { friend, message ->
-            if (!front.value && noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps } != null) scope.launch(Dispatchers.Main) {
-                // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
-                val own = notices.filterNotNull().first()
-                if (!front.value) own.sent()
+            val over = (message as? Message.CampSignal)?.takeIf { it.type == CampSignalType.END }?.campId
+            val notice = if (front.value) null else noticeOf(friend, message, files.asks::value) { settings.first().huddle.openCamps }
+            if (over != null || notice != null) scope.launch(Dispatchers.Main) {
+                saying.withLock {
+                    // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
+                    val own = notices.filterNotNull().first()
+                    if (notice == null) {
+                        if ((said as? PushNotice.CampStarted)?.campId == over) {
+                            own.inviteOver()
+                            said = null
+                        }
+                    } else {
+                        val (title, body) = own.words(notice)
+                        if (!front.value) {
+                            own.sent(title, body)
+                            said = notice
+                        }
+                    }
+                }
             }
         }
+    }
+
+    /** KJB is in front: its notifications go. Main thread only. */
+    private fun opened() {
+        said = null
+        notices.value?.opened()
     }
 
     /**
@@ -327,7 +356,7 @@ class IosHuddleGraph(
      */
     fun show(notices: OwnNotices) {
         this.notices.value = notices
-        if (front.value) notices.opened()
+        if (front.value) opened()
         knocks?.cancel()
         knocks = scope.launch(Dispatchers.Main) {
             var asking = emptySet<String>()
@@ -441,6 +470,11 @@ class IosHuddleGraph(
         val tokens = SwiftTokens(firebase).also { this.tokens = it }
         val address = PushAddress(huddle, tokens, scope, log).also { this.address = it }
         scope.launch { address.keep() }
+    }
+
+    /** What the notification extension reads kept in [keys] as the friends and settings change ([keepNotifyKeys]). */
+    fun keepNotify(keys: NotifyKeys) {
+        scope.launch { keepNotifyKeys(huddle.state, settings.map { it.huddle }, keys, log) }
     }
 
     /** [token], told by Firebase itself, if it counts ([SwiftTokens.telling]). */
@@ -642,7 +676,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
-                notices.value?.opened()
+                opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -659,7 +693,7 @@ class IosHuddleGraph(
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
-            notices.value?.opened()
+            opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.
@@ -826,13 +860,19 @@ class IosHuddleGraph(
 }
 
 /**
- * KJB's own notifications while it is not in front ([IosHuddleGraph.show]), with no name in them, as the server's have none:
- * iOS's (:shared-ui's IosNotices), a list in tests. Main thread only.
+ * KJB's own notifications while it is not in front ([IosHuddleGraph.show]): iOS's (:shared-ui's IosNotices), a list in tests.
+ * Main thread only.
  */
 @HiddenFromObjC
 interface OwnNotices {
-    /** A friend's card, invite or ask came: the server's own notification for it, and in that one's place. */
-    fun sent()
+    /** The title and text of [notice], as Android's. */
+    suspend fun words(notice: PushNotice): Pair<String, String>
+
+    /** A friend's card, invite or ask came: its own notification, in the place of the one before and of the server's. */
+    fun sent(title: String, body: String)
+
+    /** The Camp whose invite shows ended. */
+    fun inviteOver()
 
     /** A friend asks to join this phone's Camp ([CampView.knocks]). */
     fun knocked()
@@ -876,10 +916,14 @@ private fun backgroundTask(expired: () -> Unit): () -> Unit {
 
 /**
  * Huddle started as KJB launches (KJBApp.swift), off the main thread as Android's MainActivity starts its graph. Swift's
- * [firebase] starts only once there is a friend.
+ * [firebase] starts only once there is a friend; [keys] is written at each launch ([IosHuddleGraph.keepNotify]).
  */
-fun startHuddle(firebase: SwiftFirebase) {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) { IosHuddleGraph.graph().keepAddress(firebase) }
+fun startHuddle(firebase: SwiftFirebase, keys: NotifyKeys) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY.toLong(), 0u)) {
+        val graph = IosHuddleGraph.graph()
+        graph.keepNotify(keys)
+        graph.keepAddress(firebase)
+    }
 }
 
 /**
