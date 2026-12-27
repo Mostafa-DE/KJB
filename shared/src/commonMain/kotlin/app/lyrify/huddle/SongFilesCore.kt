@@ -669,13 +669,17 @@ class SongFiles(
         if (kept.isNotEmpty()) phone.updatePlaylists { it.moved(kept) }
         val asked = rows.filter { it.listen && !it.yes }.mapTo(HashSet()) { it.fileId }
         if (asked.isEmpty()) return
-        change { book -> book.copy(incoming = book.incoming.map { if (it.listen && it.fileId in asked) it.copy(yes = true) else it }) } ?: return
+        change { it.toKeep(asked) } ?: return
         // Beside this: a song put in a list meanwhile is marked at once too.
         scope.launch { keepAsked() }
     }
 
+    /** The Listen first copies of [fileIds] still here marked to be kept ([IncomingFile.yes]): from then on none goes with its days. */
+    private fun FileBook.toKeep(fileIds: Set<String>): FileBook =
+        copy(incoming = incoming.map { if (it.fileId in fileIds && it.listen && it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true) it.copy(yes = true) else it })
+
     /** The Listen first copies to be kept saved into the library, one after another; one that can't be now stays to be kept, for the next time. */
-    private suspend fun keepAsked() = book()?.incoming.orEmpty().filter { it.listen && it.stage == FileStage.SAVED && it.yes }.forEach { if (phone.canSave()) keep(it.fileId, other = true) }
+    private suspend fun keepAsked() = book()?.incoming.orEmpty().filter { it.listen && it.stage == FileStage.SAVED && it.yes }.forEach { if (phone.canSave()) keep(it.fileId, other = true, asked = true) }
 
     /**
      * Listen first copies not kept go [LISTEN_MS] after they landed, their rows saying so. By the server's clock alone
@@ -2056,21 +2060,33 @@ class SongFiles(
      * here hands its lyrics on (4.3), or goes to the usual lookup, once kept and off Save's wait, as it may take a while. With the same audio on this phone already nothing is saved: Save acts on this phone's copy, while the Camp
      * reads theirs on till it ends ([source], council P1); with another
      * version of the song here Save asks first, and Get it ([other]) saves theirs too (u6). Keep on a friend's Listen first
-     * copy ([IncomingFile.listen]) is the same, its copy in the listen folder let go once kept or found here.
+     * copy ([IncomingFile.listen]) is the same, its copy in the listen folder let go once kept or found here; it counts from the
+     * tap, before the wait for another song's save, and one cut short or not saved is gone on with at each [resume].
      */
     override suspend fun keep(fileId: String, other: Boolean): KeepAnswer {
+        var tapped = false
+        change { book -> book.toKeep(setOf(fileId)).also { tapped = it != book } } ?: run { tapped = false }
+        return keep(fileId, other, tapped)
+    }
+
+    /** [keep], marked by this tap alone ([tapped]): asking about another version takes the mark off. [asked]: only while it is marked. */
+    private suspend fun keep(fileId: String, other: Boolean, tapped: Boolean = false, asked: Boolean = false): KeepAnswer {
         var dropped: OwedAck? = null
         val answer = landing.withLock {
             // A Listen first copy only while it is here: one gone (its days, or its file) is kept no more.
             val entry = book()?.incoming?.firstOrNull { it.fileId == fileId && (it.temporary || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true) } ?: return@withLock KeepAnswer.NOT_SAVED
             // Kept already, by a Keep this one waited for.
             if (!entry.temporary && !entry.listen) return@withLock KeepAnswer.HAD
+            if (asked && !entry.yes) return@withLock KeepAnswer.NOT_SAVED
             // A library not read says nothing of a copy here, as in [finish] (council): not saved now, so no check undoes it later.
             if (phone.songs() == null) return@withLock KeepAnswer.NOT_READ
             // Copied into the library by a Keep stopped before the book said so: that copy, never a second, as [finish] does.
             val landed = entry.keeping?.takeIf { phone.hash(it, entry.file.size) == entry.file.hash }
             val copy = if (landed != null) null else alreadyHere(entry.song, entry.file)
-            if (copy != null && copy.path == null && !other) return@withLock KeepAnswer.OTHER_COPY
+            if (copy != null && copy.path == null && !other) {
+                if (tapped) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(yes = false) else it }) }
+                return@withLock KeepAnswer.OTHER_COPY
+            }
             val here = entry.stage == FileStage.SAVED
             // The card's token goes in the slot, acked after the write; the row's own first, so the slot never drops an owed one (c5).
             // The slot takes the card as the book has it then: one sent again during the save gives its own token, and the row's
