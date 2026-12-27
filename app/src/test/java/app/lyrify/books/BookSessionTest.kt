@@ -537,7 +537,8 @@ class BookSessionTest {
 
     @Test
     fun `a queue with the book's parts in another order plays on after a song, the part before it heard to its end`() = runTest {
-        for (crossfade in listOf(0, 6)) {
+        // To its end, swiped, and to its end with 1 and 3 taken out as it plays.
+        for (crossfade in listOf(0, 6)) for (way in listOf("ends", "swiped", "1 and 3 taken out")) {
             for ((from, next) in listOf(0 to 2, 2 to 1)) {
                 val order = listOf(parts[0], parts[2], parts[1])
                 val songAt = order.indexOf(parts[from]) + 1
@@ -545,8 +546,11 @@ class BookSessionTest {
                 run.engine.setPlayWhenReady(true)
                 run.rig.run(15_000)
                 assertEquals("crossfade $crossfade: the song plays", songAt, run.engine.index)
-                run.rig.run(25_000)
-                run.standsIn("crossfade $crossfade, song $songAt", next, 0, plays = true)
+                if (way == "swiped") leaves[0].second(run)
+                if (way == "1 and 3 taken out") run.core.change { queues -> queues.removeUids(queues.currentId!!, queues.current!!.items.filter { it.song.path in listOf(parts[0].path, parts[2].path) }.map { it.uid }) }
+                shadowOf(Looper.getMainLooper()).idle()
+                run.rig.run(if (way == "swiped") 5_000 else 25_000)
+                run.standsIn("crossfade $crossfade, song $songAt, $way", if (way == "1 and 3 taken out") 1 else next, 0, plays = true)
             }
         }
     }

@@ -344,7 +344,7 @@ class BookDriver(
     /** The kept place the player last went to after a song, till the person picks one or hears it: a part there that cannot be played is not tried after each song. */
     private var returnedTo: BookPlace? = null
 
-    /** The entry of the book whose part played to its end into a song, as that left it: till a mark or another place, a queue in another order than the book plays on after the song. */
+    /** The entry of the book whose part played to its end into a song, as that left it: till a mark, another place or the queue's end, a queue in another order than the book plays on after the song. */
     private var playedOut: BookEntry? = null
 
     /** Runs until cancelled. */
@@ -405,7 +405,7 @@ class BookDriver(
             leave(left, leftMs, natural)
             if (natural) playedOut = store.state.value.entryOf(left.book)
         }
-        // A part before the song is where the player waits when nothing came after it. A song taken out is still loaded here.
+        // A part before the song is where the player waits when the queue's last song was taken out, which is still loaded here.
         val playsOn = afterSong && playedOut?.let { it.place == entry?.place && it.finished == entry.finished } == true &&
             port.loaded.indexOf(before) < port.index && store.state.value.placeOf(now.book).partIndex != now.partIndex
         unheard = wentOn || left != null && start?.picked != true && !(natural && left.book.id == now?.book?.id)
@@ -448,6 +448,7 @@ class BookDriver(
     fun ended() {
         // An emptied player ends too.
         if (port.loaded.isEmpty()) return
+        playedOut = null
         finished((current ?: return).book)
     }
 

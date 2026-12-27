@@ -679,7 +679,9 @@ class SlotPartsTest {
 
     @Test
     fun aQueueWithTheBooksPartsInAnotherOrderPlaysOnAfterASong() = runTest {
-        for ((from, next) in listOf(0 to 2, 2 to 1)) {
+        // To its end, swiped, and to its end with 1 and 3 taken out as it plays.
+        for (way in listOf("ends", "swiped", "1 and 3 taken out")) for ((from, next) in listOf(0 to 2, 2 to 1)) {
+            val what = "song after part $from, $way"
             val order = listOf(folderParts[0], folderParts[2], folderParts[1])
             val songAt = order.indexOf(folderParts[from]) + 1
             val rig = Rig(this, order.take(songAt) + lantern + order.drop(songAt))
@@ -691,12 +693,18 @@ class SlotPartsTest {
             rig.sync()
             assertEquals(songAt to true, rig.engine.index to rig.engine.playWhenReady, "the song plays")
             rig.rendered(10_000, slot = 1)
-            rig.toTheEnd(1)
+            val without = way == "1 and 3 taken out"
+            if (without) {
+                rig.core.change { queues -> queues.removeUids(queues.currentId!!, listOf(folderParts[0], folderParts[2]).map { rig.engine.loaded[rig.queued.indexOf(it.path)] }) }
+                rig.sync()
+            }
+            if (way == "swiped") rig.remove() else rig.toTheEnd(1)
             rig.sync()
-            assertEquals(Triple(songAt + 1, 0L, true), Triple(rig.engine.index, rig.engine.positionMs, rig.engine.playWhenReady), "song $songAt")
+            val part = if (without) 1 else next
+            assertEquals(Triple(folderParts[part].path, 0L, true), Triple(rig.queued[rig.engine.index], rig.engine.positionMs, rig.engine.playWhenReady), what)
             rig.rendered(5_000)
             rig.engine.setPlayWhenReady(false)
-            assertEquals(false to BookPlace(next, 5_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "song $songAt")
+            assertEquals(false to BookPlace(part, 5_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
         }
     }
 
