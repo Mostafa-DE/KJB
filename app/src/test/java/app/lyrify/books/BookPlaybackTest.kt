@@ -222,7 +222,7 @@ class BookPlaybackTest {
         }, TestScope(StandardTestDispatcher(testScheduler)))
         val port = FakeExtrasPort().apply { positionMs = 0 }
         lateinit var run: Run
-        val driver = BookDriver(port, { run.playing }, store, goTo = { run.went += it }, savePlace = { _, _ -> }, started = { run.start }) { testScheduler.currentTime }
+        val driver = BookDriver(port, { run.playing }, store, goTo = { run.went += it }, savePlace = { _, _ -> }, started = { run.start }, libraryRead = { true }) { testScheduler.currentTime }
         run = Run(port, store, driver, PlayingBook(book, 0))
         backgroundScope.launch { driver.run() }
         runCurrent()
@@ -438,7 +438,7 @@ class BookPlaybackTest {
         override var index: Int = -1
         override var positionMs: Long = 0
         val at: BookPlace get() = BookPlace(index, positionMs)
-        val driver = BookDriver(this, { playingBook(core.book.value.current, known, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, books, core.now()).book } }, core::savePlace, core::started) { test.testScheduler.currentTime }
+        val driver = BookDriver(this, { playingBook(core.book.value.current, known, loaded.getOrNull(index)) }, store, { start -> core.upkeep { it.toPlace(start, books, core.now()).book } }, core::savePlace, core::started, { known != null }) { test.testScheduler.currentTime }
 
         /** The screens' own port, whose Play makes this player sound. */
         val page = object : OwnPlayerPort(
@@ -2429,6 +2429,73 @@ class BookPlaybackTest {
         }
     }
 
+    /** The library with "Not a book" on the book's folder. */
+    private val asMusic = Library.of(parts + music, Settings(), BookMarks(notFolders = setOf(book.folder)))
+
+    @Test
+    fun `a book heard as music and marked as a book again goes on from where it was heard to`() = runTest {
+        val wrong = mutableListOf<String>()
+        for ((to, again) in listOf(2 to false, 1 to false, 2 to true)) {
+            var end = Late(this, keptAt(0, 590_000), fails = false)
+            end.goOn()
+            end.hear(8)
+            end.known = asMusic
+            if (again) {
+                end.kill()
+                end = Late(this, end.kept, queues = end.stored, known = asMusic, fails = false)
+                end.page.play()
+            }
+            for (part in 1..to) {
+                end.byItself(part)
+                end.hear(5)
+            }
+            end.pause()
+            end.known = library
+            end.close()
+            val outside = end.stored.play(listOf(music.ref), 0, QueueSource(SourceKind.OPENED, "", ""), now = testScheduler.currentTime).book
+            val roads = mapOf(
+                "music, closed twice" to {
+                    val run = Late(this, end.kept, queues = end.stored, fails = false)
+                    run.playMusic()
+                    run.hear(20)
+                    run.pause()
+                    run.close()
+                    Late(this, run.kept, queues = run.stored, fails = false)
+                },
+                "music from another app before the queue is loaded" to { Late(this, end.kept, queues = outside, fails = false).also { it.page.play(); it.hear(20) } },
+                "a backup restored without the queue" to { Late(this, end.kept, fails = false) },
+            )
+            for ((road, start) in roads) {
+                val run = start()
+                run.goOn()
+                run.hear(2)
+                if (run.playsAt != Triple(parts[to].path, 7_000L, true)) wrong += "into ${to + 1}, started again: $again, $road: ${run.playsAt}"
+                run.close()
+            }
+        }
+        assertEquals("", wrong.joinToString("\n"))
+    }
+
+    @Test
+    fun `a part that came by itself before books json and its marks are read leaves the kept place`() = runTest {
+        val first = Late(this, keptAt(0, 587_000), fails = false)
+        first.goOn()
+        first.hear(8)
+        first.kill()
+        val run = Late(this, first.kept, queues = first.stored, known = asMusic)
+        run.page.play()
+        run.hear(2)
+        run.byItself(1)
+        run.hear(5)
+        run.pause()
+        run.fails = false
+        advanceTimeBy(31_100)
+        assertTrue(run.store.readable)
+        run.known = library
+        run.close()
+        assertEquals(first.kept.placeOf(book), run.kept.placeOf(book))
+    }
+
     @Test
     fun `whatever is taken out of the queue or moved in it during the song, the part after the song plays`() = runTest {
         val ways = listOf<Triple<String, Int, (Late) -> Unit>>(
@@ -2879,7 +2946,7 @@ class BookPlaybackTest {
     @Test
     fun `the service hands the book driver the way to a kept place, and a part picked in the car to the store`() {
         val part = File("src/main/java/app/lyrify/books/BookPlayback.kt").readText()
-        assertTrue(part.contains("BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, core::started, System::currentTimeMillis)"))
+        assertTrue(part.contains("BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, core::savePlace, core::started, { library.value is LibraryState.Ready }, System::currentTimeMillis)"))
         val service = File("src/main/java/app/lyrify/player/PlaybackService.kt").readText()
         val beforeSeek = service.substringAfter("beforeSeek = {").substringBefore("campTap = {").filterNot(Char::isWhitespace)
         assertTrue(beforeSeek, "playingBook(core.book.value.current,library.value,it)" in beforeSeek && "BooksGraph.store(this).chose(it.book)" in beforeSeek)

@@ -1,6 +1,7 @@
 package app.lyrify.player
 
 import app.lyrify.books.BookChapters
+import app.lyrify.books.BookMarks
 import app.lyrify.books.BookPlace
 import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
@@ -745,6 +746,24 @@ class SlotPartsTest {
         }
         assertEquals(0 to false, rig.engine.index to rig.engine.playWhenReady)
         assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+    }
+
+    @Test
+    fun aPartHeardAsMusicIsKeptOnceItsFolderIsABookAgainAndOneBeforeTheLibraryIsReadIsNot() = runTest {
+        val music = LibraryState.Ready(Library.of(folderParts, Settings(), BookMarks(notFolders = setOf("Audiobooks/Folder Book"))))
+        for ((read, positionMs) in listOf(music to 5_000L, LibraryState.Loading to 0L)) {
+            val rig = Rig(this, folderParts)
+            val book = rig.library.books.single()
+            rig.play(bookSource(book))
+            rig.rendered(599_000)
+            rig.read.value = read
+            rig.toTheEnd()
+            rig.rendered(5_000, slot = 1)
+            rig.engine.setPlayWhenReady(false)
+            rig.read.value = LibraryState.Ready(rig.library)
+            rig.close()
+            assertEquals(BookPlace(1, positionMs), rig.books.state.value.placeOf(book), "$positionMs")
+        }
     }
 
     @Test
