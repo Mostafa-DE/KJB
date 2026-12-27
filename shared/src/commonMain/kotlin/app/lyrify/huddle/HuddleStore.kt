@@ -824,25 +824,39 @@ internal class OkioHuddlePhotos(
 
 /**
  * A backup's past Camps as they are read, each with its bytes as JSON: the newest [HuddleBackup.CAMPS_MAX] of them, in
- * [HuddleBackup.CAMPS_BYTES], and how many were [leftOut].
+ * [HuddleBackup.CAMPS_BYTES], and how many were [leftOut]. Cut each time they pass twice either, so a file of millions
+ * never fills the memory.
  */
 internal class NewestCamps {
     val held: ArrayList<Pair<CampRecap, Int>> = ArrayList()
     var leftOut: Int = 0
         private set
+    private var room: Long = 2L * HuddleBackup.CAMPS_BYTES
+
+    /** The newest one left out: an older one is too, so it never takes the room of a newer. */
+    private var newestOut: Pair<CampRecap, Int>? = null
 
     fun add(camp: CampRecap, bytes: Int) {
-        held += camp to bytes
+        val added = camp to bytes
+        if (newestOut?.let { NEWEST.compare(it, added) <= 0 } == true) {
+            leftOut++
+            return
+        }
+        held += added
+        room -= bytes
+        if (room < 0 || held.size > 2 * HuddleBackup.CAMPS_MAX) cut()
     }
 
     fun cut() {
         val newest = held.sortedWith(NEWEST).distinctBy { it.first.campId }
-        var room = HuddleBackup.CAMPS_BYTES
+        var left = HuddleBackup.CAMPS_BYTES
         val kept = newest.take(HuddleBackup.CAMPS_MAX).takeWhile { (_, bytes) ->
-            room -= bytes
-            room >= 0
+            left -= bytes
+            left >= 0
         }
         leftOut += newest.size - kept.size
+        newestOut = newest.getOrNull(kept.size) ?: newestOut
+        room = 2L * HuddleBackup.CAMPS_BYTES - kept.sumOf { it.second }
         held.clear()
         held += kept
     }

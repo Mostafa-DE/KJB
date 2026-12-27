@@ -788,7 +788,7 @@ class Huddle(
     /**
      * Restores a backup's Huddle [section] into what this phone has, opened with [passphrase] when it is sealed (a plain
      * one needs none): its history first (each card, play and past Camp once, so a restore made twice adds nothing), then the rest
-     * ([restored]), a sealed one's key kept for the next backups. How many friends it holds, or null when the passphrase
+     * ([restored]), a sealed one's key kept for the next backups. What it brought back, or null when the passphrase
      * does not open it (or it could not be read or written). Slow, as [HuddleBackup.open]: off the main thread.
      */
     suspend fun restore(section: String, passphrase: CharArray): BroughtBack? {
@@ -946,7 +946,10 @@ class Huddle(
         return history
     }
 
-    /** [cards], [plays] and [camps] kept in the history ([HuddleLog.keep]: plays past [PLAYS_KEPT_MS] let go), told to what shows them. */
+    /**
+     * [cards], [plays] and [camps] kept in the history ([HuddleLog.keep]: plays past [PLAYS_KEPT_MS] let go), the cards and
+     * plays told to what shows them; Insights read the Camps as they open.
+     */
     private suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList(), camps: List<CampRecap> = emptyList()): Boolean =
         moved().keep(cards, plays, clock() - PLAYS_KEPT_MS, camps).also { kept ->
             if (kept && cards.isNotEmpty()) _cardsWritten.update { it + 1 }

@@ -15,7 +15,8 @@ import kotlinx.serialization.SerializationException
 
 // The Camp log (KJB 4.4, ci1): what Insights' Camp card counts, kept in plays.db beside Huddle's history (PlaysSchema
 // version 10) and written by watching the Camp from outside (Camp.view and Camp.reactions, as the Camp screen reads
-// them), so huddle/Camp.kt has no part in it. On the phone only: nothing of it is sent, and it is in no backup.
+// them), so huddle/Camp.kt has no part in it. On the phone only: nothing of it is sent, and KJB writes it in no backup
+// yet; a restore brings back the past Camps of one that has them ([HuddleBackup]).
 
 /**
  * A Camp this phone was in, by its [campId] (a rejoin after Leave is the same Camp): when it [startedAt] here, whether this
@@ -178,7 +179,8 @@ data class CampRecap(
 
     /** Whether a backup may bring this Camp back: one that ended, every text, time, count and list in it within what the screens show. */
     fun withinLimits(): Boolean {
-        fun texts(of: Iterable<String?>) = of.all { (it?.length ?: 0) <= Messages.TEXT_MAX }
+        // Half an emoji is refused too: a row that holds one can't be read again.
+        fun texts(of: Iterable<String?>, max: Int = Messages.TEXT_MAX) = of.all { it == null || it.length <= max && it.encodeToByteArray().decodeToString() == it }
         fun times(of: Iterable<Long>) = of.all { it in 0..TIME_MAX }
         fun lengths(of: Iterable<Long>) = of.all { it in 0..MS_MAX }
         fun counts(of: Iterable<Int>) = of.all { it in 0..COUNT_MAX }
@@ -187,7 +189,7 @@ data class CampRecap(
             texts(listOf(campId, host, newHost, closing) + friends.keys + sent.keys + received.keys + loved.keys) &&
             texts(songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
             texts(dedications.flatMap { listOf(it.from, it.to, it.hash) } + goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
-            dedications.all { (it.note?.length ?: 0) <= Messages.CAMP_NOTE_MAX } &&
+            texts(dedications.map { it.note }, Messages.CAMP_NOTE_MAX) &&
             times(listOf(startedAt, endedAt) + songs.map { it.at }) &&
             lengths(listOf(togetherMs, inMs) + friends.values + songs.flatMap { listOf(it.song.durationMs, it.heardMs) }) &&
             counts(listOf(others, otherDedications, joins, breaks, lost, celebrations) + sent.values + received.values + loved.values) &&
@@ -211,8 +213,8 @@ data class CampRecap(
         const val COUNT_MAX: Int = 100_000
         const val MS_MAX: Long = 366L * 24 * 60 * 60 * 1_000
 
-        /** The end of the year 9999: a later day has no date. */
-        const val TIME_MAX: Long = 253_402_300_799_999
+        /** A day before the year 10000, which has begun in no time zone then. */
+        const val TIME_MAX: Long = 253_402_214_399_999
 
         /** The largest recap as JSON, in bytes: half of what Android reads of one row. */
         const val BYTES_MAX: Int = 1024 * 1024

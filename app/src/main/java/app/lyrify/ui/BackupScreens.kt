@@ -55,6 +55,7 @@ import app.lyrify.data.all
 import app.lyrify.huddle.HuddleBackup
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.HuddleSerializer
+import app.lyrify.stats.StatsGraph
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -273,8 +274,13 @@ fun rememberBackupActions(setAutomatic: (Boolean) -> Unit): BackupActions {
                     return@launch
                 }
                 // Huddle came back: its started-over note goes, as AppBackupStores.restored takes the sections' away.
-                if (friends != null) StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
+                if (friends != null) {
+                    StartedOver(app.filesDir, HuddleSerializer.NOTE).clear()
+                    // Insights hear only the play log: told here, they read Huddle's cards, plays and Camps again.
+                    StatsGraph.stats(app).changed(null)
+                }
                 val result = withContext(NonCancellable) { Backups.restore(app, summary.plan, summary.chosen, huddleBack = friends != null) }.copy(campsLeftOut = friends?.campsLeftOut ?: 0)
+                if (result.campsLeftOut > 0) Log.i(LOG_TAG, "restore: ${result.campsLeftOut} past Camps left out at the limit")
                 val missing = withContext(Dispatchers.Default) { summary.plan.missing(summary.chosen) }
                 val ai = Section.SETTINGS in result.restored && summary.plan.contents.aiLyrics == true
                 picked.value = null
@@ -319,8 +325,8 @@ private fun release(app: Context, tree: String) {
 
 /**
  * The restore sheet: the summary (when the backup was made, a check box per section with what it holds, the parts a
- * newer KJB made, the songs not on this phone, what merges and what replaces, and that past Camps and Undo history
- * aren't included), then Restore; then, after the restore, one summary of what came back (each part with its count), the songs not found
+ * newer KJB made, the songs not on this phone, what merges and what replaces, that past Camps come back with Huddle's
+ * friends, and that Undo history isn't included), then Restore; then, after the restore, one summary of what came back (each part with its count), the songs not found
  * on this phone, the tones whose files aren't here, the devices to pick again, the parts that failed and the places,
  * bookmarks and past Camps the limits left out. Shows nothing otherwise.
  */
