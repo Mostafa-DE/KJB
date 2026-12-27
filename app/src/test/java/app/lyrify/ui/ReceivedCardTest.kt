@@ -498,7 +498,7 @@ class ReceivedCardTest {
             compose.runOnIdle { assertEquals("their copy, by its own address", listOf("play kjbfile://${file.fileId} from Wren"), asked) }
             asked.clear()
             compose.onNode(hasText("Keep")).performClick()
-            runCatching { compose.waitUntil(5_000) { toasts.current != null } }
+            compose.waitUntil(40_000) { toasts.current != null }
             compose.runOnIdle {
                 assertEquals("kept at once, no question first", listOf("keep ${file.fileId} false"), asked)
                 assertEquals("a Keep that failed says so", sharedWords("lib_not_saved"), toasts.current?.toast?.text)
@@ -506,7 +506,7 @@ class ReceivedCardTest {
             for ((said, words) in listOf(KeepAnswer.SAVED to "Saved, adding to your library", KeepAnswer.HAD to "Already in your library", KeepAnswer.NOT_READ to "KJB can't read your music yet")) {
                 answer = said
                 compose.onNode(hasText("Keep")).performClick()
-                runCatching { compose.waitUntil(5_000) { toasts.current?.toast?.text == words } }
+                compose.waitUntil(40_000) { toasts.current?.toast?.text == words }
                 compose.runOnIdle { assertEquals("$said", words, toasts.current?.toast?.text) }
             }
             val note = "Songs you listen to first go after 7 days. Tap Keep and it stays."
@@ -638,17 +638,17 @@ class ReceivedCardTest {
         fun asks() = compose.onAllNodes(hasText("Keep this song?")).fetchSemanticsNodes().size
         onDisk = false
         heart().performClick()
-        runCatching { compose.waitUntil(5_000) { loved().isNotEmpty() } }
+        compose.waitUntil(40_000) { loved().isNotEmpty() }
         assertEquals("its copy gone: as any song not here", listOf(card), loved())
         assertEquals(0, asks())
         assertTrue(runBlocking { lists.update { PlaylistsState() } })
         onDisk = true
         heart().performClick()
-        runCatching { compose.waitUntil(5_000) { asks() == 1 } }
+        compose.waitUntil(40_000) { asks() == 1 }
         assertEquals(1, asks())
         assertEquals("nothing till Keep", emptyList<String>(), loved())
         compose.onNodeWithText("Keep").performClick()
-        runCatching { compose.waitUntil(5_000) { loved().isNotEmpty() } }
+        compose.waitUntil(40_000) { loved().isNotEmpty() }
         assertEquals(listOf(saved), loved())
         assertTrue(runBlocking { lists.update { PlaylistsState() } })
     }

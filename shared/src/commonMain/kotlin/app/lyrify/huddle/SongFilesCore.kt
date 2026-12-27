@@ -383,7 +383,7 @@ private data class FileBook(
  * - With "Songs friends send me" on Ask before downloading, a card's file is [FileStage.HELD] on the server till its end, or
  *   till [download]; one asked for with Get <name>'s copy comes at once. On Listen first it comes whole into the app's own
  *   listen folder ([IncomingFile.listen]), plays from its card and is saved only by [keep]; it goes [LISTEN_MS]
- *   after it landed ([start], [resume]). On Always keep, and for one asked for, it is saved as above. One this phone can't play ([FilePhone.plays]) is HELD either
+ *   after it landed ([start], [resume], the server's first answer). On Always keep, and for one asked for, it is saved as above. One this phone can't play ([FilePhone.plays]) is HELD either
  *   way, its sender told nothing, and a Camp's failed, without a window too.
  * - A Camp's song ([fetch]) plays while it arrives (`kjbfile://<fileId>`, [source]); on a full disk only through a small
  *   window in memory, never saved, and let go once the Camp moved on ([played]). A temporary copy (fx14) comes whole as a

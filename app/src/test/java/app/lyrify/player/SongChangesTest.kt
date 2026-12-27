@@ -773,6 +773,14 @@ class SongChangesTest {
             field("kept").set(files, null)
             @Suppress("UNCHECKED_CAST")
             (field("_incoming").get(files) as MutableStateFlow<Map<String, IncomingFile>>).value = emptyMap()
+            val book = File(field("book").get(files).toString())
+            assertTrue(book.setReadable(false))
+            try {
+                assertEquals("its book not to be read: said so", false, runBlocking { ReceivedFiles.setFavourite(app, card, favourite = false) })
+            } finally {
+                assertTrue(book.setReadable(true))
+            }
+            assertEquals("the heart as it was", listOf("Wren - first.mp3"), hearts.value.map { File(it.path).name })
             widgetHeart(card, favourite = true)
             comes { hearts.value.isEmpty() }
             assertEquals(emptyList<SongRef>(), hearts.value)
