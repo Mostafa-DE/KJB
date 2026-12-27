@@ -537,8 +537,8 @@ class BookSessionTest {
 
     @Test
     fun `a queue with the book's parts in another order plays on after a song, the part before it heard to its end`() = runTest {
-        // To its end, swiped, and to its end with 1 and 3 taken out as it plays.
-        for (crossfade in listOf(0, 6)) for (way in listOf("ends", "swiped", "1 and 3 taken out")) {
+        // To its end, swiped, and to its end with the parts before it taken out as it plays.
+        for (crossfade in listOf(0, 6)) for (way in listOf("ends", "swiped", "parts before it taken out")) {
             for ((from, next) in listOf(0 to 2, 2 to 1)) {
                 val order = listOf(parts[0], parts[2], parts[1])
                 val songAt = order.indexOf(parts[from]) + 1
@@ -547,11 +547,28 @@ class BookSessionTest {
                 run.rig.run(15_000)
                 assertEquals("crossfade $crossfade: the song plays", songAt, run.engine.index)
                 if (way == "swiped") leaves[0].second(run)
-                if (way == "1 and 3 taken out") run.core.change { queues -> queues.removeUids(queues.currentId!!, queues.current!!.items.filter { it.song.path in listOf(parts[0].path, parts[2].path) }.map { it.uid }) }
+                if (way == "parts before it taken out") run.core.change { queues -> queues.removeUids(queues.currentId!!, queues.current!!.items.take(songAt).map { it.uid }) }
                 shadowOf(Looper.getMainLooper()).idle()
                 run.rig.run(if (way == "swiped") 5_000 else 25_000)
-                run.standsIn("crossfade $crossfade, song $songAt, $way", if (way == "1 and 3 taken out") 1 else next, 0, plays = true)
+                run.standsIn("crossfade $crossfade, song $songAt, $way", next, 0, plays = true)
             }
+        }
+    }
+
+    @Test
+    fun `once the queue has ended on a song, a song above the book is followed by the book's kept place`() = runTest {
+        val above = song("Music/Harbour Glass/02 Low Tide.mp3", album = "Harbour Glass", durationMs = 30_000)
+        val known = Library.of(parts + music + above, Settings())
+        // The song above, 1, 3, 2, a song: 3 is next after 2. The song above, 2, 1, 3, a song: after 3 the book is finished.
+        for (crossfade in listOf(0, 6)) for ((order, kept) in listOf(listOf(0, 2, 1) to 2, listOf(1, 0, 2) to 0)) {
+            val what = "crossfade $crossfade, parts $order"
+            val run = Wired(this, InMemory(), listOf(above) + order.map(parts::get) + music, index = 3, positionMs = 595_000, crossfade = crossfade, known = known)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(45_000)
+            assertEquals(what, Triple(0, 0L, false), run.stands)
+            run.engine.setPlayWhenReady(true)
+            run.rig.run(35_000)
+            run.standsIn(what, kept, 0, plays = kept == 2, finished = kept == 0)
         }
     }
 

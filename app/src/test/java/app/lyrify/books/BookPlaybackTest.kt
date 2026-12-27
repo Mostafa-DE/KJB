@@ -1568,7 +1568,7 @@ class BookPlaybackTest {
         SECOND_PLAYED_NEXT, SECOND_TAPPED, PAUSED_AND_CONTINUED, PART_UNPLAYABLE
     }
 
-    /** When `books.json` is read, which has the book at its start if not in time. */
+    /** When `books.json` is read. Read during the song or after it, it has the book at its start; else where the book was before the song. */
     private enum class Read { IN_TIME, DURING_THE_SONG, AFTER_IT, AFTER_IT_KJB_STARTED_AGAIN }
 
     private fun cannotBe(stand: Stand, marked: Marked, way: Way, read: Read): String? = when {
@@ -2287,6 +2287,7 @@ class BookPlaybackTest {
             assertFalse(what, run.store.readable)
             if (!after) run.readAt()
             run.songEnds()
+            runCurrent()
             run.hear(5)
             if (after) run.readAt()
             assertTrue(what, run.store.readable)
@@ -2295,7 +2296,8 @@ class BookPlaybackTest {
             // Heard to its end meanwhile, the book is finished, whatever the file says.
             val goes = own && from == 0
             assertEquals(what, parts[if (goes) 1 else next].path, path)
-            if (goes) assertTrue("$what: $positionMs", positionMs in 300_000L..336_000L) else assertEquals(what, if (after) 36_000L else 5_000L, positionMs)
+            // Read after the song, the part after it sounded for some of the time till then.
+            if (goes && after) assertTrue("$what: $positionMs", positionMs in 300_000L..336_000L) else assertEquals(what, (if (goes) 300_000L else 0L) + if (after) 36_000L else 5_000L, positionMs)
             run.close()
         }
     }
