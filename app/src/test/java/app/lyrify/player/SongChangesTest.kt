@@ -748,6 +748,44 @@ class SongChangesTest {
     }
 
     @Test
+    @Config(qualifiers = "xxhdpi")
+    fun `KJB started paused with the whole phone queued hands the phone little in its first half minute`() = firstHalfMinute(play = false)
+
+    @Test
+    @Config(qualifiers = "xxhdpi")
+    fun `KJB started and played with the whole phone queued hands the phone little in its first half minute`() = firstHalfMinute(play = true)
+
+    /**
+     * What reaches the phone from the service's start at the 701st of 7,500 songs, the ten after it retagged a second apart.
+     * Only the first of them is next to the song playing and handed over at once; the others are held for a minute.
+     * On a screen as sharp as a phone's: Media3 cuts a cover to 320 dp, which on the test's own screen hides one too large.
+     */
+    private fun firstHalfMinute(play: Boolean) {
+        queued()
+        playAt(700)
+        service.destroy()
+        readLibrary()
+        Sent.clear()
+        Sent.longest = 0
+        val end = SystemClock.elapsedRealtime() + 30_000
+        service = started()
+        waitFor("the queue") { player.mediaItemCount >= 200 }
+        if (play) tap { onPlay() }
+        (702L..711L).forEach { retag(it, "Tide Bell $it") }
+        val left = end - SystemClock.elapsedRealtime()
+        assertTrue("the queue came too late: the last song was tagged ${-left} ms after the half minute", left >= 0)
+        // In small steps, so that the player's own thread keeps up: Media3 gives up a song that stands still for 10 s.
+        while (SystemClock.elapsedRealtime() < end) pass(100)
+
+        assertEquals("playing", play, player.isPlaying)
+        assertEquals("the song", "Paper Lantern 701", marked())
+        val sent = "${Sent.notifications} notifications, ${Sent.queues} queues, the longest of ${Sent.longest} songs, ${Sent.queueBytes} bytes, ${Sent.metadata.size} details, a cover of ${Sent.coverBytes} bytes, ${Sent.states} states"
+        assertTrue(sent, Sent.notifications in 1..8 && Sent.queues in 1..3 && Sent.longest <= 200 && Sent.queueBytes < 400_000)
+        assertTrue(sent, Sent.states in 1..if (play) 30 else 12)
+        assertTrue("larger than 512 px square, or none: $sent", Sent.coverBytes in 1..512 * 512 * 4)
+    }
+
+    @Test
     fun `a song added to a short queue goes to the phone once`() = added(40, queues = 1)
 
     @Test
@@ -1268,6 +1306,9 @@ class SongChangesTest {
         var queues = 0
         var queueBytes = 0L
         val metadata = mutableListOf<MediaMetadata>()
+
+        /** The largest cover in them. */
+        val coverBytes: Int get() = metadata.flatMap { of -> listOf(MediaMetadata.METADATA_KEY_ART, MediaMetadata.METADATA_KEY_ALBUM_ART, MediaMetadata.METADATA_KEY_DISPLAY_ICON).mapNotNull(of::getBitmap) }.maxOfOrNull { it.allocationByteCount } ?: 0
         var notifications = 0
 
         /** The song each of them names. */
@@ -1276,8 +1317,9 @@ class SongChangesTest {
         /** Of those, the ones without the song's cover. */
         var coverless = 0
 
-        /** What the phone's own controllers may do now, among the rest. */
+        /** What the phone's own controllers may do now, among the rest, and how often it was handed over. */
         var state: PlaybackState? = null
+        var states = 0
 
         /** Where the phone hands on a tap outside KJB. */
         var phone: MediaSession.Callback? = null
@@ -1292,6 +1334,7 @@ class SongChangesTest {
             notifications = 0
             titles.clear()
             coverless = 0
+            states = 0
         }
     }
 
@@ -1321,6 +1364,7 @@ class SongChangesTest {
         @Implementation
         fun setPlaybackState(state: PlaybackState?) {
             Sent.state = state
+            Sent.states++
         }
 
         @Implementation
