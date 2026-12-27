@@ -3129,8 +3129,8 @@ class SongFilesTest {
             receiver.phone.queues = queues
             val files = receiver.anew(backgroundScope)
             files.start()
-            var looks = 0
-            lookTill({ "more looks" }) { ++looks > 20 }
+            // The queues' change is asked for by the time the start is done: this look at the book waits behind it.
+            files.saved()
             assertEquals("$name: its library path", SongRef(saved), files.queuedAs(card))
             assertNotNull("$name: it plays", files.source(fileId))
         }
