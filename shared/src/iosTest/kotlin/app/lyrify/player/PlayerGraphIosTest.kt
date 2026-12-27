@@ -10,6 +10,7 @@ import app.lyrify.books.BookState
 import app.lyrify.books.BookStorage
 import app.lyrify.books.BookStore
 import app.lyrify.books.FileChapters
+import app.lyrify.books.IosBooks
 import app.lyrify.books.bookFixtures
 import app.lyrify.books.bookSource
 import app.lyrify.books.switchAsBook
@@ -279,7 +280,7 @@ class PlayerGraphIosTest {
 
     private fun pump(within: Duration = 1.seconds) = mainUntil(within, turns = 0, each = { output.render() }) { false }
 
-    private fun player(read: Boolean = true, attached: Boolean = true): IosPlayerGraph {
+    private fun player(read: Boolean = true, attached: Boolean = true, books: BookStore = this.books): IosPlayerGraph {
         library.value = if (read) LibraryState.Ready(Library.of(songs, Settings())) else LibraryState.Loading
         return IosPlayerGraph(
             library,
@@ -969,6 +970,38 @@ class PlayerGraphIosTest {
         until("in the kept part") { player.engine.index == 2 }
         assertEquals(4_000L, player.engine.positionMs)
         assertEquals(false, player.engine.playWhenReady)
+    }
+
+    @Test
+    fun `a start on the files 4_7_0 left has the same books and queues and places and plays on from them`() {
+        fun booksClosed() = assertTrue(IosBooks.close().let { work -> work == null || mainUntil { work.isCompleted } }, "books not closed")
+        booksClosed()
+        Phone470.into(folder)
+        try {
+            val books = IosBooks.store { folder }
+            val player = player(read = false, books = books)
+            fun same(said: String) {
+                assertEquals(Phone470.books, books.state.value, said)
+                assertEquals(Phone470.queues, player.core.book.value, said)
+                assertEquals(Phone470.repeat, player.core.repeat.value, said)
+            }
+            until("the queues and the books read") { player.core.ready.value && books.ready.value }
+            same("as read")
+
+            library.value = LibraryState.Ready(Library.of(Phone470.songs, Settings()))
+            until("loaded") { player.engine.loaded == listOf(3L, 4L, 5L, 6L) }
+            assertEquals(1 to 4_000L, player.engine.index to player.engine.positionMs)
+            // What a start does by itself is done by then.
+            mainUntil(within = 1.seconds, turns = 0) { false }
+            same("once the songs are read")
+
+            player.setPlayWhenReady(true)
+            until("heard from its place on") { player.playing.value && player.engine.positionMs > 4_200 }
+            assertEquals(1 to 1.5f, player.engine.index to player.transport.value.speed)
+        } finally {
+            closed()
+            booksClosed()
+        }
     }
 
     @Test
