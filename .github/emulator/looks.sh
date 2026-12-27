@@ -29,8 +29,8 @@ at_rest() {
   done
   return 1
 }
-# opened: the menu opened anew from its page, at rest and not scrolled.
-opened() {
+# menu_opened: the menu opened anew from its page, at rest and not scrolled.
+menu_opened() {
   place=
   if ! on "$under" > /dev/null; then go "${page[@]}"; await "$under" || return 1; fi
   at=$(on "$opener") || return 1
@@ -111,7 +111,7 @@ look() {
   # 4.6.0's menu of the player has no more than 50 px to scroll, on Android 14.
   [ "$2" = player ] || want=200
   if [ $SECONDS -gt $ends ]; then result="NOT DONE, no time left"
-  elif ! opened; then result="NOT DONE, the menu is not open and at rest"; told="the page: $(python3 "$here/page.py" "$T/page.xml" | tr -s ' \n' ' ' | cut -c1-200)"
+  elif ! menu_opened; then result="NOT DONE, the menu is not open and at rest"; told="the page: $(python3 "$here/page.py" "$T/page.xml" | tr -s ' \n' ' ' | cut -c1-200)"
   else
     rest=$place
     if [ "$3" = slow ] && ! scrolled $want; then result="NOT EQUAL, not dragged"; told="scrolled $far px, not $want"
