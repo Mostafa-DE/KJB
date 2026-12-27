@@ -4658,11 +4658,79 @@ class CampTest {
     @Test
     fun `a song missing while the host sent none is asked for once the host sends songs`() = runTest {
         val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = false))
-        assertEquals(0, asked(net))
+        wait(3_000)
+        assertEquals(0 to 1, asked(net) to net["kit"].files.looks, "asks, and looks at the disk")
         net["wren"].camp.changeRules(CampSettings())
         wait(3_000)
         assertEquals(1, asked(net))
         assertEquals(1, net["kit"].said.count { it == CampSaid.NotSending("wren") }, "said once")
+    }
+
+    @Test
+    fun `a member keeps a friend's copy of the Camp's song once a stay and never one its own library may have`() = runTest {
+        for (sends in listOf(true, false)) {
+            val net = camped(members = listOf("kit"), settings = CampSettings(autoSend = sends)) { it["kit"].player.copyMs = mapOf("h-lantern" to 10_000L) }
+            val files = net["kit"].files
+            wait(5_000)
+            assertEquals(emptyList(), files.keepAsks.toList(), "$sends, its library not looked through yet")
+            wait(10_000)
+            assertTrue(files.keepAsks.size > 2 && files.keepAsks.all { it == "h-lantern" }, "$sends, none here yet: ${files.keepAsks}")
+            files.listenFirst += "h-lantern"
+            wait(3_000)
+            val asks = files.keepAsks.size
+            wait(20_000)
+            assertEquals(asks, files.keepAsks.size, "$sends, once it is to be kept")
+            net["kit"].camp.leave()
+            wait(2_000)
+            assertTrue(net["kit"].camp.join(camp(net)))
+            wait(20_000)
+            assertEquals(asks + 1, files.keepAsks.size, "$sends, once more in a new stay")
+        }
+    }
+
+    @Test
+    fun `a member who took the Camp over still keeps a friend's copy of its songs and a host who started it does not`() = runTest {
+        val net = camped(members = listOf("kit"))
+        wait(5_000)
+        val kit = net["kit"]
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val asks = kit.files.keepAsks.size
+        wait(5_000)
+        assertTrue(kit.files.keepAsks.size > asks, "hosting now, none here yet")
+        // The song looked for and not there, as on the phone that took over.
+        val starter = camped(members = listOf("kit"))["wren"]
+        starter.player.mine = emptyMap()
+        starter.camp.putView(starter.view.copy(copies = emptyMap(), lookedUp = emptySet()))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING to false, starter.view.phase to starter.view.ownQueue)
+        assertTrue("h-lantern" in starter.view.lookedUp && "h-lantern" !in starter.view.copies)
+        assertEquals(emptyList(), starter.files.keepAsks.toList(), "the host who started it")
+    }
+
+    @Test
+    fun `a friend's copy asked for by the Camp's card counts for the looks and one from the stay before is still asked for`() = runTest {
+        for (anew in listOf(false, true)) {
+            val net = camped(members = listOf("kit")) { it.cards("wren") }
+            val kit = net["kit"]
+            wait(10_000)
+            val keep = kit.files.keeps.single()
+            if (anew) {
+                kit.camp.leave()
+                wait(2_000)
+                assertTrue(kit.camp.join(camp(net)))
+                wait(10_000)
+            }
+            val asks = kit.files.keepAsks.size
+            kit.files.listenFirst += "h-lantern"
+            keep()
+            assertEquals(asks + 1, kit.files.keepAsks.size, "joined anew $anew, asked for by the card")
+            wait(20_000)
+            assertEquals(asks + if (anew) 2 else 1, kit.files.keepAsks.size, "joined anew $anew, then once a stay by a look")
+            kit.files.keeps.last()()
+            assertEquals(asks + if (anew) 2 else 1, kit.files.keepAsks.size, "joined anew $anew, then no more by a card")
+        }
     }
 
     @Test

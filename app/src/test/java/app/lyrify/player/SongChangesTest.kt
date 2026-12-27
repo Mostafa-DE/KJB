@@ -74,6 +74,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.withContext
@@ -770,11 +772,16 @@ class SongChangesTest {
             // KJB started anew: its song files' book is not read yet.
             fun field(name: String) = SongFiles::class.java.getDeclaredField(name).apply { isAccessible = true }
             val files = HuddleGraph.files(app)
-            field("kept").set(files, null)
-            @Suppress("UNCHECKED_CAST")
-            (field("_incoming").get(files) as MutableStateFlow<Map<String, IncomingFile>>).value = emptyMap()
             val book = File(field("book").get(files).toString())
-            assertTrue(book.setReadable(false))
+            // Under the book's lock: the Keep above may still be writing it, and would have it in memory again.
+            runBlocking {
+                (field("lock").get(files) as Mutex).withLock {
+                    field("kept").set(files, null)
+                    @Suppress("UNCHECKED_CAST")
+                    (field("_incoming").get(files) as MutableStateFlow<Map<String, IncomingFile>>).value = emptyMap()
+                    assertTrue(book.setReadable(false))
+                }
+            }
             try {
                 assertEquals("its book not to be read: said so", false, runBlocking { ReceivedFiles.setFavourite(app, card, favourite = false) })
             } finally {

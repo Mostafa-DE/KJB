@@ -603,14 +603,12 @@ class SongFiles(
             sweep()
         }
         val here = withContext(Dispatchers.IO) { afterCamp(read.incoming, how).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
-        // A kept song's row a month on, while a queue has the song by its card's address ([queuedAs]).
-        val named = if (read.incoming.any { it.stage == FileStage.SAVED && now - it.at >= KEEP_MS }) inQueues(phone.queues().first()) else emptySet()
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too), and the friends' cards it held back.
-                // A Listen first copy here ends by its own days alone ([sweep]).
-                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED && (it.listen || named == null || "$SCHEME://${it.fileId}" in named) }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
+                // A Listen first copy here ends by its own days alone ([sweep]), a kept song's row below.
+                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
                 asks = book.asks.filter { now - it.at < KEEP_MS },
                 // The Camp's own token given back by [resume] below, never the one its card still needs (c5), as [ended] does.
@@ -633,6 +631,13 @@ class SongFiles(
                     fileSystem.listOrNull(temporaryDir).orEmpty().filter { it.name.substringBefore('.') !in camp }.forEach(::delete)
                 }
             }
+        }
+        // A kept song's row a month on goes once no queue has the song by its card's address ([queuedAs]), in a change after the
+        // start's own, as the queues may be read late; none while they can't be, and not one changed since.
+        val old = book.incoming.filter { it.stage == FileStage.SAVED && !it.listen && now - it.at >= KEEP_MS }
+        if (old.isNotEmpty()) scope.launch {
+            val named = inQueues(phone.queues().first()) ?: return@launch
+            change { book -> book.copy(incoming = book.incoming.filter { it !in old || "$SCHEME://${it.fileId}" in named }) }
         }
         resume()
     }
@@ -1521,7 +1526,7 @@ class SongFiles(
         arrivals.remove(entry.fileId)?.delete()
         // None came with it: the usual lookup, outside the landing as it may take a while.
         lookup?.let { phone.lyrics(it, entry.song, null) }
-        // To be kept since it was on its way ([keepHere]).
+        // One to be kept, marked here or on its way ([keepHere], [keepListed]), goes into the library now.
         if (entry.listen) keepAsked()
         return if (done) FileStep.DONE else FileStep.RETRY
     }
@@ -1899,7 +1904,7 @@ class SongFiles(
      * can't play ([FilePhone.plays]) opens no window either and failed at once: nothing of it comes, and the Camp's member
      * hears music of their own.
      */
-    override fun fetch(file: SongFile, how: CampFetch) {
+    override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {
         if (file.host !in hosts || file.key == null || file.token == null) return
         val plays = phone.plays(file.ext)
         if (how == CampFetch.STREAM && phone.playsArriving && plays) {
@@ -1928,7 +1933,7 @@ class SongFiles(
             if (kept == null) book()
             reader?.join()
             // Before the wait for its download, which may outlast the Camp or this run of KJB.
-            if (how == CampFetch.KEEP) keepHere(file.hash)
+            if (how == CampFetch.KEEP) keep()
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null
             var over = false
@@ -1966,9 +1971,13 @@ class SongFiles(
         }.invokeOnCompletion { wanted.update { it - file.fileId } }
     }
 
-    override suspend fun keepHere(hash: String) {
-        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true) else it }) } ?: return
-        scope.launch { keepAsked() }
+    override suspend fun keepHere(hash: String): Boolean {
+        // Asked each second while a Camp is on the song.
+        if (kept != null && _incoming.value.values.none { it.file.hash == hash && it.listen }) return false
+        var here = false
+        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true).also { row -> if (row.stage == FileStage.SAVED) here = true } else it }) } ?: return false
+        if (here) scope.launch { keepAsked() }
+        return here
     }
 
     /**

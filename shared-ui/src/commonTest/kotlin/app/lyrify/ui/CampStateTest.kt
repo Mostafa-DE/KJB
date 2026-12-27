@@ -157,7 +157,7 @@ class CampStateTest {
 
             override fun room(size: Long): Boolean = true
 
-            override fun fetch(file: SongFile, how: CampFetch) {}
+            override fun fetch(file: SongFile, how: CampFetch, keep: suspend () -> Unit) {}
 
             override fun playable(hash: String): SongRef? = SongRef("$SONG_FILE_SCHEME://$hash").takeIf { hash in arrived }
 
