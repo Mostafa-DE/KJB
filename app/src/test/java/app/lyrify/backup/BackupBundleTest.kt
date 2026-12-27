@@ -123,6 +123,14 @@ class BackupBundleTest {
     }
 
     @Test
+    fun `a book's count of chapters not shown is not backed up`() {
+        val books = BackupFixtures.books.copy(books = BackupFixtures.books.books.mapValues { it.value.copy(chaptersLeftOut = 40) })
+        val file = entries(zip(BackupFixtures.snapshot.copy(books = books))).first { it.first == "books.json" }.second
+        assertEquals(entries(zip()).first { it.first == "books.json" }.second, file)
+        assertEquals(BackupFixtures.booksKept, contents(zip(BackupFixtures.snapshot.copy(books = books))).books)
+    }
+
+    @Test
     fun `hidden songs and books in one backup both come back, and the songs name the files of each, in format 2`() {
         // A song only Hidden songs names, beside the books, which name their own files.
         val drift = song("Music/Odds/Drift.mp3", title = "Drift", album = "Odds", durationMs = 199_000, id = 31)

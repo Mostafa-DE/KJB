@@ -440,6 +440,18 @@ class BackupRestoreTest {
     }
 
     @Test
+    fun `of a book on both, the phone's count of chapters not shown stays with its chapters`() {
+        val backup = BackupFixtures.booksKept.books.getValue(archive.path).copy(lastPlayedAt = T0 + 9)
+        val phone = backup.copy(lastPlayedAt = T0 + 2, chapters = listOf(Chapter(0, 36_000_000, "The Whole Archive")), chaptersStamp = "300000000:9", chaptersLeftOut = 40)
+        fun left(phone: BookEntry, backup: BookEntry) = RestorePlan.mergeBooks(BookState(mapOf(phone.id to phone)), BookState(mapOf(backup.id to backup))).books.getValue(archive.path).chaptersLeftOut
+
+        assertEquals(40, left(phone, backup))
+        // One a backup brought never pairs with the phone's chapters.
+        assertEquals(40, left(phone, backup.copy(chaptersLeftOut = 7)))
+        assertEquals(0, left(phone.copy(chaptersLeftOut = 0), backup.copy(chaptersLeftOut = 7)))
+    }
+
+    @Test
     fun `the phone's marks stay, the backup's are added for songs and folders the phone has no mark for either way`() {
         val note = "${VOLUME_PHONE}Music/Spoken/Note.mp3"
         val now = BookState(marks = BookMarks(songs = setOf(bell.path), folders = setOf("Music/Night Ferry"), notSongs = setOf(water.path), notFolders = setOf("Talks")))

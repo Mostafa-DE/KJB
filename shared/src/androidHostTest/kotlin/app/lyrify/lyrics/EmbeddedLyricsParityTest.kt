@@ -2,6 +2,8 @@ package app.lyrify.lyrics
 
 import app.lyrify.decodeLatin1
 import app.lyrify.decodeUtf16
+import app.lyrify.decodeWindows1252
+import app.lyrify.decodeWindows1256
 import app.lyrify.inflateWithOkio
 import app.lyrify.lyrics.LyricsTagFixtures.frame
 import okio.Buffer
@@ -46,6 +48,13 @@ class EmbeddedLyricsParityTest {
         val all = ByteArray(256) { it.toByte() }
         assertEquals(String(all, Charsets.ISO_8859_1), decodeLatin1(all))
         (0..255).forEach { assertEquals("byte $it", String(byteArrayOf(it.toByte()), Charsets.ISO_8859_1), decodeLatin1(byteArrayOf(it.toByte()))) }
+    }
+
+    @Test
+    fun `the older Windows code pages of a book's chapter titles decode as java nio does`() {
+        val all = ByteArray(256) { it.toByte() }
+        assertEquals(String(all, charset("windows-1252")), decodeWindows1252(all))
+        assertEquals(String(all, charset("windows-1256")), decodeWindows1256(all))
     }
 
     @Test

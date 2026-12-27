@@ -124,7 +124,7 @@ fun SongSheetsHost(sheets: SongSheets, ui: LibraryUi, onLeft: () -> Unit = {}, o
                     onDismiss = sheets::close,
                     ui = ui,
                     bookmarks = { SongBookmarks(song.ref, sheets::close) },
-                    hasChapters = { graph.chapterReader.read(it.path, it.durationMs)?.isNotEmpty() == true },
+                    hasChapters = { graph.chapterReader.read(it.path, it.durationMs)?.chapters?.isNotEmpty() == true },
                 ) { row ->
                     when (row) {
                         SheetRow.PLAY_NEXT -> playNext(listOf(song.ref), ui.title(song))

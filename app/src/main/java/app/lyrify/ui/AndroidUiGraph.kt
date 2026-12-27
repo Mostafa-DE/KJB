@@ -140,6 +140,8 @@ class AndroidUiGraph(
 
     override fun readChapters(book: Book) = BooksGraph.chapters(context).ensure(book)
 
+    override val chaptersFailed: StateFlow<Set<String>> get() = BooksGraph.chapters(context).failed
+
     override val chapterReader: ChapterReader get() = Media3Chapters(context)
 
     override val output: StateFlow<OutputKey> get() = LiveEq.of(context.applicationContext).output

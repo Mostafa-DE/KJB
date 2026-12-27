@@ -69,7 +69,7 @@ class BookChaptersDeviceTest {
 
     private fun chapters(file: File): List<Chapter> {
         val started = System.nanoTime()
-        val read = runBlocking { Media3Chapters(context).read(file.path, FIXTURE_MS) }
+        val read = runBlocking { Media3Chapters(context).read(file.path, FIXTURE_MS)?.chapters }
         Log.i(LOG_TAG, "books device test: ${read?.size} chapters read in ${TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)} ms")
         return checkNotNull(read) { "not read" }
     }

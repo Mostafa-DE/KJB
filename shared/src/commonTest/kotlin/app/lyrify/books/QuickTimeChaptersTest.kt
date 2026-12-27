@@ -4,11 +4,15 @@ import app.lyrify.lyrics.LyricsTagFixtures.UTF16
 import app.lyrify.lyrics.LyricsTagFixtures.UTF16BE
 import app.lyrify.lyrics.LyricsTagFixtures.string
 import app.lyrify.tags.PayloadFile
+import kotlinx.coroutines.test.runTest
 import okio.Buffer
+import okio.ByteString.Companion.decodeHex
 import okio.FileSystem
+import okio.Path.Companion.toPath
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -18,10 +22,21 @@ import kotlin.test.assertTrue
  * allow, and broken. Made-up names only.
  */
 class QuickTimeChaptersTest {
-    private fun read(bytes: ByteArray): List<Chapter> = quickTimeChapters(Bytes(bytes))
+    private fun read(bytes: ByteArray): List<Chapter> = quickTimeChapters(Bytes(bytes)).chapters
 
     /** Each chapter as (start ms, end ms, title). */
     private fun marks(chapters: List<Chapter>): List<Triple<Long, Long, String?>> = chapters.map { Triple(it.startMs, it.endMs, it.title) }
+
+    /** What the iPhone's reader gives for [bytes] as a file, read off the test's thread as in the app. */
+    private suspend fun readAsFile(bytes: ByteArray, durationMs: Long): ReadChapters? {
+        val file = FileSystem.SYSTEM_TEMPORARY_DIRECTORY / "kjb-chapters-${Random.nextLong().toULong()}"
+        try {
+            FileSystem.SYSTEM.write(file) { write(bytes) }
+            return FileChapters({ it.toPath() }).read(file.toString(), durationMs)
+        } finally {
+            FileSystem.SYSTEM.delete(file)
+        }
+    }
 
     private fun fixture(name: String): ByteArray = FileSystem.SYSTEM.read(bookFixtures() / name) { readByteArray() }
 
@@ -139,6 +154,111 @@ class QuickTimeChaptersTest {
         assertEquals("Part ${BookState.MAX_CHAPTERS - 1}", read.last().title)
     }
 
+    @Test
+    fun `a chapter track past the cap says how many chapters it holds`() {
+        val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
+        val read = quickTimeChapters(Bytes(book(many, ticks = List(many.size) { TIMESCALE })))
+        assertEquals(BookState.MAX_CHAPTERS, read.chapters.size)
+        assertEquals(BookState.MAX_CHAPTERS + 50L, read.count)
+        assertEquals(3, quickTimeChapters(Bytes(book(List(3) { sample("Act 1", encd = false) }, sizes = stz2(4)))).count)
+    }
+
+    @Test
+    fun `the iPhone's reader says how many chapters of a file it left out`() = runTest {
+        val many = List(BookState.MAX_CHAPTERS + 50) { sample("Part $it", encd = false) }
+        val read = readAsFile(book(many, ticks = List(many.size) { TIMESCALE }), many.size * 1_000L)
+        assertEquals(BookState.MAX_CHAPTERS to 50, read?.let { it.chapters.size to it.leftOut })
+    }
+
+    @Test
+    fun `the movie's length is read from its mvhd and is none when it says none`() {
+        fun lengthMs(bytes: ByteArray) = quickTimeChapters(Bytes(bytes)).durationMs
+        val bytes = book(listOf(sample("Lantern One")))
+        assertNull(lengthMs(bytes))
+        patch(bytes, "mvhd", 12, 1_000)
+        patch(bytes, "mvhd", 16, 7_200_000)
+        assertEquals(7_200_000L, lengthMs(bytes))
+        patch(bytes, "mvhd", 16, 0xFFFF_FFFFL)
+        assertNull(lengthMs(bytes))
+        fun wide(ticks: Long) = box("moov", full("mvhd", 1, u64(0), u64(0), u32(600), u64(ticks), ByteArray(80)))
+        assertEquals(40 * 3_600_000L, lengthMs(wide(600L * 40 * 3_600)))
+        assertNull(lengthMs(wide(-1)))
+        assertNull(lengthMs(wide(Long.MAX_VALUE)))
+    }
+
+    // Titles without a byte order mark
+
+    /** On Android a pattern that repeats a group passes this too: only the iPhone's regex can tell the two apart. */
+    @Test
+    fun `a title in an older Windows code page reads as Arabic when it holds an Arabic word and else as Western`() {
+        val titles = listOf(
+            "Señor" to "5365f16f72", "Größe" to "4772f6df65", "São Paulo" to "53e36f205061756c6f", "niño" to "6e69f16f",
+            "À la carte" to "c0206c61206361727465", "Café" to "436166e9", "Café à minuit" to "436166e920e0206d696e756974",
+            "Síðasti kafli" to "53edf061737469206b61666c69", "Ráð" to "52e1f0", "Gæði" to "47e6f069", "Báðir" to "42e1f06972", "INTRODUÇÃO" to "494e54524f4455c7c34f",
+            "Två" to "5476e5", "É" to "c9", "ß" to "df", "“Intro” – part 1" to "93496e74726f94209620706172742031",
+            "الفصل الأول" to "c7e1ddd5e120c7e1c3e6e1", "مقدمة الكتاب" to "e3decfe3c920c7e1dfcac7c8",
+            "Chapter 1 مقدمة" to "43686170746572203120e3decfe3c9", "كتاب" to "dfcac7c8", "باب" to "c8c7c8",
+            "Chapter 1 كتاب" to "43686170746572203120dfcac7c8", "بابا" to "c8c7c8c7", "مُقَدِّمَة" to "e3f5def3cff6f8e3f3c9",
+        )
+        assertEquals(titles.map { it.first }, read(book(titles.map { (_, bytes) -> text(bytes.decodeHex().toByteArray()) })).map { it.title })
+    }
+
+    @Test
+    fun `a title of Arabic letters alone is read however long it is`() = runTest {
+        assertEquals("م".repeat(1_024), readAsFile(book(listOf(text(ByteArray(1_024) { 0xE3.toByte() }))), 4_000)?.chapters?.single()?.title)
+    }
+
+    // This records a known limit, not the wanted result: accented capitals are Arabic letters in windows-1256, so three in a row read as Arabic.
+    @Test
+    fun `records a known limit and not the goal of three accented capitals in a row reading as Arabic`() {
+        val samples = listOf("43414e4349d34e20c1c9cd", "dec1cdd0").map { text(it.decodeHex().toByteArray()) }
+        assertEquals(listOf("CANCIسN ءةح", "قءحذ"), read(book(samples)).map { it.title })
+    }
+
+    @Test
+    fun `ASCII and well-formed UTF-8 titles read as they are up to a NUL`() {
+        val titles = listOf("Chapter 1", "Señor Größe São Paulo", "الفصل الأول", "Chapter\u0000junk")
+        assertEquals(titles.map { it.substringBefore('\u0000') }, read(book(titles.map { text(it.encodeToByteArray()) })).map { it.title })
+    }
+
+    @Test
+    fun `UTF-8 cut at the read limit is still UTF-8`() {
+        // The cut falls inside a letter of two, three and four bytes, after each of its bytes but the last.
+        val long = listOf("a", "aa", "aaa").flatMap { start -> listOf("ب", "灯", "𝄞").map { start + it.repeat(600) } }
+        read(book(long.map { text(it.encodeToByteArray()) })).zip(long).forEach { (chapter, title) -> assertEquals(title.take(200), chapter.title?.take(200)) }
+    }
+
+    @Test
+    fun `a UTF-16 title without a byte order mark reads as its text in either byte order`() {
+        val titles = listOf(
+            "Chapter One", "مقدمة", "1. مقدمة", "Предисловие", "Größe", "Capítulo 1", "Café à minuit", "II", "III", "XX",
+            // These are no UTF-8 either.
+            "Über", "Été", "Ángel", "کتاب", "گل", "Ελλάδα", "שלום", "مُقَدِّمَة",
+        )
+        val samples = titles.flatMap { listOf(text(utf16(it, littleEndian = false)), text(utf16(it, littleEndian = true))) }
+        assertEquals(titles.flatMap { listOf(it, it) }, read(book(samples)).map { it.title })
+    }
+
+    @Test
+    fun `common titles ending in a line break or in a NUL and junk read as they are`() {
+        val titles = (1..60).map { "Chapter $it" } + (1..20).map { "Part $it" } + (1..40).map { it.toString().padStart(2, '0') } + (1..40).map { "$it" } + listOf(
+            "Prologue", "Epilogue", "Introduction", "Preface", "Foreword", "Afterword", "Credits", "Opening Credits", "End Credits", "Acknowledgments",
+            "Dedication", "Interlude", "Appendix", "Contents", "Title", "Intro", "Outro", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight",
+            "Nine", "Ten", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+            "Chapter One", "Chapter Two", "Chapter Three", "The Lantern Room", "The Low Tide", "Kapitel 1", "Capítulo 1", "الفصل 1", "فصل ١",
+        )
+        for (tail in listOf("\r", "\n", "\r\n", "\u000B", "\u0000junk", "\u0000\u0000\u0012\u0034")) {
+            assertEquals(titles, read(book(titles.map { text((it + tail).encodeToByteArray()) })).map { it.title }, "tail ${tail.map { it.code }}")
+        }
+    }
+
+    @Test
+    fun `a line break inside a title is a space and a short title with one stays text`() {
+        // The last one's bytes after its NUL repeat it, as UTF-16 of one letter would.
+        val samples = listOf("Part\n", "AB\nC", "é\n", "AB\r\nC", "AA\u0000\u0000AA").map { text(it.encodeToByteArray()) }
+        assertEquals(listOf("Part", "AB C", "é", "AB C", "AA"), read(book(samples)).map { it.title })
+    }
+
     // Broken files
 
     @Test
@@ -192,9 +312,9 @@ class QuickTimeChaptersTest {
         val book = book(listOf(sample("Lantern One"), sample("Lantern Two")))
         // A file may give 0 bytes a read; one that never gives more is not asked again and again.
         val stalled = Bytes(book, most = 0)
-        assertEquals(emptyList(), quickTimeChapters(stalled))
+        assertEquals(emptyList(), quickTimeChapters(stalled).chapters)
         assertEquals(1, stalled.reads)
-        assertEquals(listOf("Lantern One", "Lantern Two"), quickTimeChapters(Bytes(book, most = 1)).map { it.title })
+        assertEquals(listOf("Lantern One", "Lantern Two"), quickTimeChapters(Bytes(book, most = 1)).chapters.map { it.title })
     }
 
     @Test
@@ -255,6 +375,10 @@ private fun full(type: String, version: Int, vararg body: ByteArray): ByteArray 
 
 /** A chapter sample: the text's 16-bit length and [bytes]. */
 private fun text(bytes: ByteArray): ByteArray = u16(bytes.size) + bytes
+
+/** [title] in UTF-16 of one byte order, without its mark. */
+private fun utf16(title: String, littleEndian: Boolean): ByteArray =
+    Buffer().apply { title.forEach { if (littleEndian) writeShortLe(it.code) else writeShort(it.code) } }.readByteArray()
 
 /** A chapter sample as Apple's and ffmpeg's are: [title] in UTF-8, then (with [encd]) the encd atom saying so. */
 private fun sample(title: String, encd: Boolean = true): ByteArray = text(title.encodeToByteArray()) + if (encd) box("encd", u32(0x100)) else ByteArray(0)
@@ -352,7 +476,7 @@ private fun book(
 }
 
 /** Writes [value] as 32 bits [at] bytes into the body of the first (or [last]) box of [type] in [bytes]. */
-private fun patch(bytes: ByteArray, type: String, at: Int, value: Long, last: Boolean = false) {
+internal fun patch(bytes: ByteArray, type: String, at: Int, value: Long, last: Boolean = false) {
     val found = find(bytes, type, last)
     u32(value).copyInto(bytes, found + 4 + at)
 }

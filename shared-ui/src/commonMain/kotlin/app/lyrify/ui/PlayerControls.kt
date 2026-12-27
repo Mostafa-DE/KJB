@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +80,7 @@ import app.lyrify.books.bookNowAt
 import app.lyrify.books.chapterPlace
 import app.lyrify.books.chapterTicks
 import app.lyrify.books.nextChapter
+import app.lyrify.books.noChapters
 import app.lyrify.books.playingBook
 import app.lyrify.books.previousChapter
 import app.lyrify.huddle.CampAction
@@ -91,6 +93,7 @@ import app.lyrify.settings.DockTab
 import app.lyrify.settings.Settings
 import app.lyrify.sharedui.Res
 import app.lyrify.sharedui.book_next_chapter
+import app.lyrify.sharedui.book_no_chapters
 import app.lyrify.sharedui.book_previous_chapter
 import app.lyrify.sharedui.books_chapters
 import app.lyrify.sharedui.player_back_seconds
@@ -589,15 +592,16 @@ fun SeekJump(icon: Int, label: String, enabled: Boolean = true, jump: () -> Unit
     ) { Icon(painterOf(icon), contentDescription = null, modifier = Modifier.size(27.dp).alpha(if (enabled) 1f else DISABLED_ALPHA)) }
 }
 
-/** A place in the player's second row ([secondaryButtons]); [ROOM] is an empty one, so the others keep their places. */
+/** A place in the player's second row ([secondaryButtons]); [ROOM] is an empty one, so the others keep their places, or where [CHAPTERS] would be says a book has none ([noChapters]). */
 @HiddenFromObjC
 enum class PlayerButton { SHUFFLE, CHAPTERS, QUEUE, FAVOURITE, LIBRARY, REPEAT, ROOM }
 
 /**
  * The second row, left to right (3.1, the user's: the heart in the middle, Library where the sleep timer was, which
  * moved to the "⋯"): Shuffle, Queue, the heart, Library and Repeat. A [book] never shuffles or repeats: Chapters takes
- * Shuffle's place when it has [chapters], and room is kept for what it lacks. Nor does the live Camp's queue ([camp]),
- * which keeps the Camp's order and plays as Repeat off: room is kept for both.
+ * Shuffle's place when it has [chapters], and room is kept for what it lacks (for Chapters, [SecondaryRow] may say
+ * "No chapters" there). Nor does the live Camp's queue ([camp]), which keeps the Camp's order and plays as Repeat off:
+ * room is kept for both.
  */
 @HiddenFromObjC
 fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<PlayerButton> = listOf(
@@ -615,7 +619,8 @@ fun secondaryButtons(book: Boolean, chapters: Boolean, camp: Boolean): List<Play
 /**
  * The second row ([secondaryButtons]): Shuffle, Queue, the heart, Library ([onLibrary]: the player closes onto the
  * Library item of the bottom bar) and Repeat, each 48 dp to touch. Toggles that are on show in the highlight colour,
- * with a bar. A [book] has Chapters in Shuffle's place when it has chapters.
+ * with a bar. A [book] has Chapters in Shuffle's place when it has chapters, "No chapters" when they
+ * could not be read or a long file has none ([noChapters]), and else room.
  */
 @Composable
 fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, onLibrary: () -> Unit, book: BookNow? = null, onChapters: () -> Unit = {}) {
@@ -624,12 +629,14 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
     val (favourite, heart) = rememberHeart(ui.item.song)
     val step = ui.queue.shuffleStep
     val graph = LocalUiGraph.current
+    val books by remember(graph) { graph.books }.state.collectAsStateWithLifecycle()
+    val chaptersFailed by graph.chaptersFailed.collectAsStateWithLifecycle()
     // The Shuffle button's last message: a newer tap cancels it, so a step already left is never announced, nor undone.
     val shuffleSaid = remember { mutableStateOf<Job?>(null) }
     val repeat = ui.repeat
     val liveCamp by connection.liveCamp.collectAsStateWithLifecycle()
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp)) {
-        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEach { button ->
+        secondaryButtons(book != null, book?.chapters?.isNotEmpty() == true, onLiveCamp(ui.queue, liveCamp)).forEachIndexed { at, button ->
             when (button) {
                 // Off, Shuffle, Smart shuffle, and round again (Smart shuffle option A, user 2026-11-22); Smart shuffle wears
                 // the suggestion mark, and its message's Undo goes back to plain Shuffle.
@@ -652,7 +659,14 @@ fun SecondaryRow(ui: PlayerUi, connection: PlayerUiPort, onQueue: () -> Unit, on
                     val next = connection.cycleRepeat()
                     scope.launch { toasts.show(Toast(getString(repeatLabel(next)), if (next == Repeat.ONE) glyph(Glyph.REPEAT_ONE) else glyph(Glyph.REPEAT))) }
                 }
-                PlayerButton.ROOM -> Spacer(Modifier.size(TOUCH))
+                // Said in Chapters' place and on a tap, never as a message by itself.
+                PlayerButton.ROOM -> if (at == 0 && book != null && noChapters(book.book, books, chaptersFailed)) {
+                    RoundButton(glyph(Glyph.FORMAT_LIST_NUMBERED), stringResource(Res.string.book_no_chapters), tint = LocalContentColor.current.copy(alpha = DISABLED_ALPHA)) {
+                        scope.launch { toasts.show(Toast(getString(Res.string.book_no_chapters), glyph(Glyph.FORMAT_LIST_NUMBERED))) }
+                    }
+                } else {
+                    Spacer(Modifier.size(TOUCH))
+                }
             }
         }
     }
