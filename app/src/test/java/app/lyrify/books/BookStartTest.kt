@@ -500,15 +500,23 @@ class BookStartTest {
     }
 
     @Test
-    fun `the place an Opened file queue goes on at is written into books json, and music writes nothing`() {
+    fun `the place an Opened file queue goes on at is written into books json, and music writes nothing`() = runTest {
         val converted = openedLeft(listOf(orchard.ref), 0, 600_000, at = 100).goesOnAsBook(state, noCopy)
-        val kept = state.keptFor(converted, library, now = 300)
+        val books = BookStore(object : BookStorage {
+            override suspend fun load(): BookState = state
+
+            override suspend fun save(state: BookState): Boolean = true
+        }, backgroundScope)
+        runCurrent()
+        books.keepFor(musicPlaying, library, now = 300, heard = true)
+        books.keepFor(converted, null, now = 300, heard = true)
+        assertEquals(state, books.state.value)
+        books.keepFor(converted, library, now = 300, heard = true)
+        val kept = books.state.value
         assertEquals(BookPlace(0, 600_000), kept.placeOf(oneFile))
         assertEquals(300L, kept.entryOf(oneFile)?.lastPlayedAt)
         // The folder book's other place is left as it was.
         assertEquals(state.placeOf(folderBook), kept.placeOf(folderBook))
-        assertSame(state, state.keptFor(musicPlaying, library, now = 300))
-        assertSame(state, state.keptFor(converted, null, now = 300))
         // Resume on the queues pages writes it too.
         val connection = File("../shared-ui/src/commonMain/kotlin/app/lyrify/ui/OwnPlayerPort.kt").readText()
         assertTrue(connection.contains("if (core.resumeIntoBook(queueId, library(), bookStore) { path -> library()?.let { copyOf(path, it) } }) play()"))

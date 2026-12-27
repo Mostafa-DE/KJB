@@ -10,8 +10,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -110,6 +113,10 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         }
     }
 
+    /** [book] at [place] [now], none of it heard since the last one (a seek or a stop while paused): a finished book stays as it is. */
+    fun withPlaceUnheard(book: Book, place: BookPlace, now: Long): BookState =
+        if (entryOf(book)?.finished == true) this else withPlace(book, place, now)
+
     /** [book] played to its end [now]: finished, its place back at the start. */
     fun finished(book: Book, now: Long): BookState =
         change(book) { it.copy(place = BookPlace(), partPath = null, lastPlayedAt = now, finished = true) }
@@ -182,14 +189,15 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
      * What was played, set and marked while `books.json` could not be read, over what it [kept] ([BookStore]). A book's
      * kept place stays, as one started meanwhile began at its start for want of it; not for one [chosen] meanwhile, by id (the
      * person went to a place in it, a restart brought its queue's own, a list's tap or an opened file began it elsewhere),
-     * one finished meanwhile, or one kept at its start. The rest set meanwhile wins.
+     * one finished meanwhile, or one kept at its start. A book kept finished stays so, unless [listened] to meanwhile, by id.
+     * The rest set meanwhile wins.
      */
-    fun over(kept: BookState, chosen: Set<String>): BookState = BookState(
+    fun over(kept: BookState, chosen: Set<String>, listened: Set<String>): BookState = BookState(
         keepNewest(
             books.values.fold(kept.books) { all, now ->
                 val keys = kept.keysOf(now.id, now.parts)
                 val was = kept.newestOf(keys) ?: return@fold all + (now.id to now)
-                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in chosen || was.place == BookPlace())) now else was
+                val placed = if (now.finished || now.lastPlayedAt != null && (now.id in listened || !was.finished) && (now.id in chosen || was.place == BookPlace())) now else was
                 all - keys.toSet() + (now.id to placed.copy(
                     id = now.id,
                     speed = now.speed ?: was.speed,
@@ -227,6 +235,9 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
         fun cappedLeftOut(count: Int): Int = count.takeIf { it in 0..MAX_CHAPTERS_LEFT_OUT } ?: 0
     }
 }
+
+/** The person's own mark on [book]: Mark finished ([finished]), or Start over. */
+data class OwnMark(val book: Book, val finished: Boolean)
 
 /** Where the books are kept: `books.json` in the app (`BookFiles`), memory in tests. */
 interface BookStorage {
@@ -270,6 +281,14 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books heard before their places could be read ([heard]), by id. */
     private val unplaced = HashMap<String, Book>()
 
+    /** The books heard or started over ([keep], [startOver]), by id: a Finished read only later is from before that. */
+    private val listened = HashSet<String>()
+
+    private val _marked = MutableSharedFlow<OwnMark>(extraBufferCapacity = 1)
+
+    /** The person's own marks as they are made, never a restore's: the player follows them ([BookDriver]). */
+    val marked: SharedFlow<OwnMark> = _marked.asSharedFlow()
+
     init {
         scope.launch {
             val kept = try {
@@ -284,8 +303,8 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
             }
             val staying = chosen.keys + stays.filterValues { it(kept) }.keys
             val before = _state.value
-            val now = before.over(kept, staying)
-            unplaced.values.removeAll { it.id in staying || now.placeOf(it) == before.placeOf(it) }
+            val now = before.over(kept, staying, listened)
+            unplaced.values.removeAll { it.id in staying || now.placeOf(it).let { place -> place == before.placeOf(it) || place == BookPlace() } }
             readable = true
             _state.value = now
             // Listening before the changes that waited for the read come in.
@@ -310,6 +329,27 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     fun chose(book: Book) {
         if (book.id !in chosen) chosen[book.id] = kept(book)
         unplaced -= book.id
+    }
+
+    /** The person's "Start over" on [book], in the player too ([marked]). */
+    fun startOver(book: Book) {
+        chose(book)
+        listened += book.id
+        change { it.startOver(book) }
+        _marked.tryEmit(OwnMark(book, finished = false))
+    }
+
+    /** The person's "Mark finished" on [book], which pauses it in the player ([marked]). */
+    fun markFinished(book: Book) {
+        chose(book)
+        change { it.markFinished(book) }
+        _marked.tryEmit(OwnMark(book, finished = true))
+    }
+
+    /** The player's [place] in [book], kept [now]: [heard] when the book's own sound came since the last one. */
+    fun keep(book: Book, place: BookPlace, now: Long, heard: Boolean) {
+        if (heard) listened += book.id
+        change { if (heard) it.withPlace(book, place, now) else it.withPlaceUnheard(book, place, now) }
     }
 
     /**

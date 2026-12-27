@@ -5,6 +5,7 @@ import app.lyrify.library.Library
 import app.lyrify.library.LibraryGraph
 import app.lyrify.library.LibraryState
 import app.lyrify.library.Song
+import app.lyrify.player.EngineExtras
 import app.lyrify.player.EngineListener
 import app.lyrify.player.OpenedFiles
 import app.lyrify.player.PlaybackService
@@ -29,7 +30,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The "Opened file" queue playing, when it is left on a book's file, made that book's queue ([openedAsBook]) while the
- * player is [paused] (not asked to play), and its place kept in `books.json` ([books], [keptFor]): a cache copy is looked
+ * player is [paused] (not asked to play), and its place kept in `books.json` ([books], [keepFor]): a cache copy is looked
  * up by [copyOf] first (by its name and size, off the main thread), the library's own file needs no lookup. Main thread.
  */
 suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf: suspend (String) -> Song?, paused: () -> Boolean) {
@@ -44,7 +45,7 @@ suspend fun PlayerCore.openedIntoBook(library: Library, books: BookStore, copyOf
         queues.openedAsBook(library, books.state.value, { ref -> copy?.takeIf { ref == item } }, now())
             .also { made -> playingBook(made?.book?.current, library)?.let { books.opened(it.book, queues.current!!.updatedAt) } }
     }
-    if (book.value.currentId != was) books.change { it.keptFor(book.value, library, now()) }
+    if (book.value.currentId != was) books.keepFor(book.value, library, now(), heard = true)
 }
 
 /**
@@ -72,7 +73,7 @@ class BookPart : ServicePart {
         val chapters = BooksGraph.chapters(service)
         fun playing(): PlayingBook? = playingBook(core.book.value.current, (library.value as? LibraryState.Ready)?.library, engine.loaded.getOrNull(engine.index))
         val store = BooksGraph.store(service)
-        val made = BookDriver(engine, ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)
+        val made = BookDriver(EngineExtras(engine), ::playing, store, { start -> core.upkeep { it.toPlace(start, (library.value as? LibraryState.Ready)?.library, core.now()).book } }, System::currentTimeMillis)
         driver = made
         // Left paused by the user, not waiting on a load or a call: what the player is asked to do, not whether it sounds.
         val paused = MutableStateFlow(!engine.playWhenReady)

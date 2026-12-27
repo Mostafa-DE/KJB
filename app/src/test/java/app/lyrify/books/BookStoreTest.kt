@@ -254,6 +254,20 @@ class BookStoreTest {
     }
 
     @Test
+    fun `a place heard makes a finished book one listened to again, from its first moment, and one not heard leaves it as it was`() = runTest {
+        val finished = kept.finished(keeper, now = 8)
+        val store = store(MemoryBooks(finished))
+        runCurrent()
+        store.keep(keeper, BookPlace(0, 120_000), now = 20, heard = false)
+        assertEquals(finished, store.state.value)
+        store.keep(orchard, BookPlace(0, 70_000), now = 21, heard = false)
+        assertEquals(finished.withPlace(orchard, BookPlace(0, 70_000), now = 21), store.state.value)
+        store.keep(keeper, BookPlace(0, 400), now = 22, heard = true)
+        assertFalse(store.state.value.entryOf(keeper)!!.finished)
+        assertEquals(BookPlace(0, 400), store.state.value.placeOf(keeper))
+    }
+
+    @Test
     fun `books read only later are as they were kept when nothing changed meanwhile, the library hears their marks, and nothing is written`() = runTest {
         val disk = FailingRead(kept)
         val logs = mutableListOf<String>()

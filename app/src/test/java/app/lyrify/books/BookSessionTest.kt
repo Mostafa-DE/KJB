@@ -5,6 +5,7 @@ import androidx.media3.common.PlaybackException
 import app.lyrify.audio.FadeRig
 import app.lyrify.library.Library
 import app.lyrify.library.song
+import app.lyrify.player.EngineExtras
 import app.lyrify.player.EngineListener
 import app.lyrify.player.LyrifyPlayer
 import app.lyrify.player.PlaybackPlace
@@ -22,6 +23,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -58,7 +60,7 @@ class BookSessionTest {
         }, backgroundScope, wall = { testScheduler.currentTime })
         val rig = FadeRig(this, crossfadeSeconds = 0, songs = parts, source = bookSource(book), play = false)
         val engine = rig.engine
-        val driver = BookDriver(engine, { playingBook(core.book.value.current, library, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }) { testScheduler.currentTime }
+        val driver = BookDriver(EngineExtras(engine), { playingBook(core.book.value.current, library, engine.loaded.getOrNull(engine.index)) }, store, { start -> core.upkeep { it.toPlace(start, library, core.now()).book } }) { testScheduler.currentTime }
         engine.load(emptyList(), -1, 0)
         engine.addListener(object : EngineListener {
             override fun onSongStarted(uid: Long, lap: Boolean, natural: Boolean) {
@@ -136,5 +138,34 @@ class BookSessionTest {
         val at = after(keptPart = 1, queued = BookPlace(1, 300_000)) { _, _, _ -> }
         assertEquals(1, at.partIndex)
         assertTrue("at $at", at.positionMs in 338_000..342_000)
+    }
+
+    @Test
+    fun `a book marked finished between two looks of the driver pauses the engine and stays finished until it is heard again`() = runTest {
+        for (crossfade in listOf(0, 6)) {
+            val store = BookStore(object : BookStorage {
+                override suspend fun load(): BookState = BookState()
+
+                override suspend fun save(state: BookState): Boolean = true
+            }, backgroundScope)
+            val rig = FadeRig(this, crossfade, songs = parts, source = bookSource(book), play = false)
+            val engine = rig.engine
+            val driver = BookDriver(EngineExtras(engine), { PlayingBook(book, engine.index) }, store, goTo = {}) { testScheduler.currentTime }
+            engine.addListener(object : EngineListener {
+                override fun onPlayingChanged(playing: Boolean) = driver.playingChanged(playing)
+            })
+            backgroundScope.launch { driver.run() }
+            engine.setPlayWhenReady(true)
+            rig.run(8_500)
+            store.markFinished(book)
+            rig.run(20_000)
+            assertFalse("crossfade $crossfade: it plays on", engine.isPlaying)
+            assertTrue("crossfade $crossfade", store.state.value.entryOf(book)!!.finished)
+            engine.setPlayWhenReady(true)
+            rig.run(2_000)
+            engine.setPlayWhenReady(false)
+            rig.run(100)
+            assertFalse("crossfade $crossfade: heard again", store.state.value.entryOf(book)!!.finished)
+        }
     }
 }

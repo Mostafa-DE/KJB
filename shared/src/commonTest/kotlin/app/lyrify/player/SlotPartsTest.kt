@@ -349,6 +349,44 @@ class SlotPartsTest {
     }
 
     @Test
+    fun aBookMarkedFinishedInThePlayerPausesAndStaysFinishedUntilItIsHeardAgain() = runTest {
+        val rig = Rig(this, (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) })
+        val book = rig.library.books.single()
+        rig.play(bookSource(book), index = 1)
+        rig.rendered(30_000)
+        rig.books.markFinished(book)
+        runCurrent()
+        assertFalse(rig.engine.isPlaying, "it plays on")
+        rig.engine.seek(1, 60_000)
+        rig.close()
+        assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+        rig.engine.setPlayWhenReady(true)
+        // Its first render is the start.
+        rig.rendered(100)
+        rig.rendered(2_000)
+        rig.engine.setPlayWhenReady(false)
+        assertEquals(false to BookPlace(1, 62_000), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
+    }
+
+    @Test
+    fun aBookStartedOverInThePlayerGoesToItsStartAndPlaysOnIfItPlayed() = runTest {
+        for (plays in listOf(true, false)) {
+            val rig = Rig(this, (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) })
+            val book = rig.library.books.single()
+            rig.play(bookSource(book), index = 1)
+            rig.rendered(30_000)
+            rig.engine.setPlayWhenReady(plays)
+            rig.books.startOver(book)
+            runCurrent()
+            rig.sync()
+            assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs, "plays: $plays")
+            assertEquals(plays, rig.engine.playWhenReady)
+            rig.close()
+            assertEquals(false to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "plays: $plays")
+        }
+    }
+
+    @Test
     fun aOneFileBooksChaptersAreReadOnceItIsOnThePlayerNeverMusicsOrAFolderBooks() = runTest {
         val music = Rig(this, songs)
         music.play(album)

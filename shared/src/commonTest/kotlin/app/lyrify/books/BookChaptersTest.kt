@@ -267,9 +267,9 @@ class BookChaptersTest {
         val counted = BookState().withChapters(single, "kept", listOf(Chapter(0, 12_000, "One")), leftOut = 40)
         val readMeanwhile = BookState().withChapters(single, "now", listOf(Chapter(0, 12_000, "Two")))
         fun left(state: BookState) = state.entryOf(single)?.let { it.chaptersStamp to it.chaptersLeftOut }
-        assertEquals("now" to 0, left(readMeanwhile.over(counted, emptySet())))
-        assertEquals("kept" to 40, left(counted.over(readMeanwhile, emptySet())))
-        assertEquals("kept" to 40, left(BookState().withSpeed(single, Speed(1.5f)).over(counted, emptySet())), "only a speed set meanwhile")
+        assertEquals("now" to 0, left(readMeanwhile.over(counted, emptySet(), emptySet())))
+        assertEquals("kept" to 40, left(counted.over(readMeanwhile, emptySet(), emptySet())))
+        assertEquals("kept" to 40, left(BookState().withSpeed(single, Speed(1.5f)).over(counted, emptySet(), emptySet())), "only a speed set meanwhile")
 
         val other = counted.books.getValue(single.id).copy(parts = listOf("/storage/emulated/0/Audiobooks/Lantern Keeper 2.m4b"))
         assertEquals(null to 0, left(BookState(mapOf(single.id to other))))
