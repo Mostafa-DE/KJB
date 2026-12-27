@@ -268,6 +268,27 @@ class BookStoreTest {
     }
 
     @Test
+    fun `a finished book not heard before it could be read keeps the day it was played last`() = runTest {
+        val finished = kept.finished(keeper, now = 8)
+        val ways = listOf<Triple<String, Long, (BookStore) -> Unit>>(
+            Triple("not heard", 8) { it.keep(keeper, BookPlace(0, 120_000), now = 20, listenedTo = false) },
+            Triple("heard", 20) { it.keep(keeper, BookPlace(0, 120_000), now = 20, listenedTo = true) },
+            Triple("heard to its end", 20) { store -> store.change { it.finished(keeper, now = 20) } },
+        )
+        for ((way, playedAt, act) in ways) {
+            val disk = FailingRead(finished)
+            val store = store(disk)
+            advanceTimeBy(1_000)
+            act(store)
+            disk.fails = false
+            advanceTimeBy(31_000)
+            assertTrue(store.readable)
+            assertEquals(way, playedAt, store.state.value.entryOf(keeper)!!.lastPlayedAt)
+            assertEquals(way, way != "heard", store.state.value.entryOf(keeper)!!.finished)
+        }
+    }
+
+    @Test
     fun `books read only later are as they were kept when nothing changed meanwhile, the library hears their marks, and nothing is written`() = runTest {
         val disk = FailingRead(kept)
         val logs = mutableListOf<String>()

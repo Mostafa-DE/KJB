@@ -9,6 +9,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -201,7 +202,7 @@ data class BookState(val books: Map<String, BookEntry> = emptyMap(), val marks: 
                 all - keys.toSet() + (now.id to placed.copy(
                     id = now.id,
                     speed = now.speed ?: was.speed,
-                    lastPlayedAt = now.lastPlayedAt ?: was.lastPlayedAt,
+                    lastPlayedAt = if (was.finished && !now.finished && now.id !in listened) was.lastPlayedAt else now.lastPlayedAt ?: was.lastPlayedAt,
                     chapters = now.chapters ?: was.chapters,
                     chaptersStamp = now.chaptersStamp ?: was.chaptersStamp,
                     chaptersLeftOut = (if (now.chapters != null) now else was).chaptersLeftOut,
@@ -284,9 +285,9 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
     /** The books heard or started over ([keep], [startOver]), by id: a Finished read only later is from before that. */
     private val listened = HashSet<String>()
 
-    private val _marked = MutableSharedFlow<OwnMark>(extraBufferCapacity = 1)
+    private val _marked = MutableSharedFlow<OwnMark>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
-    /** The person's own marks as they are made, never a restore's: the player follows them ([BookDriver]). */
+    /** The person's own marks as they are made, the last one when two come close together, never a restore's: the player follows them ([BookDriver]). */
     val marked: SharedFlow<OwnMark> = _marked.asSharedFlow()
 
     init {
@@ -339,7 +340,7 @@ class BookStore(private val storage: BookStorage, private val scope: CoroutineSc
         _marked.tryEmit(OwnMark(book, finished = false))
     }
 
-    /** The person's "Mark finished" on [book], which pauses it in the player ([marked]). */
+    /** The person's "Mark finished" on [book], in the player too, which pauses at its start ([marked]). */
     fun markFinished(book: Book) {
         chose(book)
         change { it.markFinished(book) }

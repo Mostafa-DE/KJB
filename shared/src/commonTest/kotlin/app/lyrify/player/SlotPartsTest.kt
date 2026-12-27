@@ -356,7 +356,9 @@ class SlotPartsTest {
         rig.rendered(30_000)
         rig.books.markFinished(book)
         runCurrent()
+        rig.sync()
         assertFalse(rig.engine.isPlaying, "it plays on")
+        assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs)
         rig.engine.seek(1, 60_000)
         rig.close()
         assertEquals(true to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) })
@@ -383,6 +385,32 @@ class SlotPartsTest {
             assertEquals(plays, rig.engine.playWhenReady)
             rig.close()
             assertEquals(false to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, "plays: $plays")
+        }
+    }
+
+    @Test
+    fun aMarkMadeWhileASongPlaysInTheBooksQueueIsFollowedAtTheSongsEnd() = runTest {
+        val music = song("Music/Harbour Glass/01 Paper Lantern.flac", album = "Harbour Glass", durationMs = 180_000)
+        val parts = (1..3).map { song("Audiobooks/Folder Book/$it.mp3", album = "Folder Book", track = it, durationMs = 600_000) }
+        // The song between two parts, and last in the queue.
+        for (at in listOf(1, 3)) {
+            for (finished in listOf(true, false)) {
+                val rig = Rig(this, parts.take(at) + music + parts.drop(at))
+                val book = rig.library.books.single()
+                rig.play(bookSource(book), index = at)
+                rig.rendered(30_000)
+                if (finished) rig.books.markFinished(book) else rig.books.startOver(book)
+                runCurrent()
+                rig.sync()
+                assertEquals(at to true, rig.engine.index to rig.engine.isPlaying, "the song plays on")
+                rig.toTheEnd()
+                rig.sync()
+                val what = "song $at, finished: $finished"
+                assertEquals(0 to 0L, rig.engine.index to rig.engine.positionMs, what)
+                assertEquals(at == 1 && !finished, rig.engine.playWhenReady, what)
+                rig.close()
+                assertEquals(finished to BookPlace(), rig.books.state.value.let { it.entryOf(book)?.finished to it.placeOf(book) }, what)
+            }
         }
     }
 
