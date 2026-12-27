@@ -42,6 +42,7 @@ import app.lyrify.huddle.FileFriends
 import app.lyrify.huddle.FileStage
 import app.lyrify.huddle.HuddleGraph
 import app.lyrify.huddle.IncomingFile
+import app.lyrify.huddle.PhoneFiles
 import app.lyrify.huddle.SongFile
 import app.lyrify.huddle.SongFiles
 import app.lyrify.library.LibraryGraph
@@ -72,6 +73,9 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -94,6 +98,7 @@ import java.nio.ByteOrder
 import java.nio.file.Files
 import java.time.Duration
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.random.Random
@@ -694,6 +699,59 @@ class SongChangesTest {
             val row = HuddleGraph.files(app).incoming.value.getValue("heart")
             assertEquals("still kept", false to "made up heart", row.listen to File(row.saved!!).readText())
         } finally {
+            emptied()
+        }
+    }
+
+    @Test
+    fun `with a media scan that never answers a friend's song put in Favourites has its heart full at once, the next one too, and both are kept`() {
+        queued(40)
+        val cards = listening("scanned", "waiting")
+        val files = HuddleGraph.files(app)
+        val hand = TestCoroutineScheduler()
+        val scans = CopyOnWriteArrayList<String>()
+        val ended = CopyOnWriteArrayList<String>()
+        fun scanOf(phone: Any) = phone.javaClass.getDeclaredField("scan").apply { isAccessible = true }
+        val phone = SongFiles::class.java.getDeclaredField("phone").apply { isAccessible = true }.get(files)
+        // The app's own scan and its limit, on a clock of this test's.
+        @Suppress("UNCHECKED_CAST")
+        val own = PhoneFiles(app).let { scanOf(it).get(it) } as suspend (File) -> Unit
+        val scan: suspend (File) -> Unit = { song ->
+            withContext(StandardTestDispatcher(hand)) {
+                scans += song.name
+                own(song)
+                ended += song.name
+            }
+        }
+        scanOf(phone).set(phone, scan)
+        val hearts = LibraryGraph.favourites(app).songs.stateIn(scope, SharingStarted.Eagerly, emptyList())
+        fun full() = service.get().onGetSession(ControllerInfo.createTestOnlyControllerInfo(app.packageName, 0, 0, 0, 0, true, Bundle.EMPTY, true))!!.mediaButtonPreferences.any { it.icon == CommandButton.ICON_HEART_FILLED }
+        fun row(id: String) = files.incoming.value.getValue(id)
+        fun heard(card: SongRef) = files.file(card.path)?.let { File(it).readText() }
+        try {
+            playing(cards[0])
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("the first's heart", full())
+            assertTrue("the first's scan", comes { hand.runCurrent(); scans.toList() == listOf("Wren - scanned.mp3") })
+            playing(cards[1])
+            assertEquals("the second's before", false, full())
+            tap { onCustomAction(COMMAND_FAVOURITE, Bundle.EMPTY) }
+            assertTrue("the second's heart", full())
+            assertTrue("the second to be kept", comes { row("waiting").yes })
+            hand.advanceTimeBy(29_999)
+            hand.runCurrent()
+            pass(1_000)
+            assertEquals("while the scan has no answer: ended, the second's turn, its heart", Triple(emptyList<String>(), true, true), Triple(ended.toList(), row("waiting").listen, full()))
+            assertEquals("what plays", listOf("made up scanned", "made up waiting"), cards.map(::heard))
+
+            hand.advanceTimeBy(1)
+            assertTrue("the second's scan", comes { hand.runCurrent(); scans.toList() == listOf("Wren - scanned.mp3", "Wren - waiting.mp3") })
+            assertTrue("both in Favourites from the library: ${hearts.value}", comes { hearts.value.map { File(it.path).name }.toSet() == scans.toSet() })
+            assertEquals("both kept", listOf(false to "made up scanned", false to "made up waiting"), listOf("scanned", "waiting").map { row(it).listen to File(row(it).saved!!).readText() })
+            pass(1_000)
+            assertTrue("the heart at the end", full())
+        } finally {
+            comes { hand.advanceTimeBy(30_000); hand.runCurrent(); ended.size == 2 }
             emptied()
         }
     }

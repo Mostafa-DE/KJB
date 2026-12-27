@@ -234,10 +234,10 @@ class From460Test {
         val sent = LinkedHashMap<String, Pair<Card, ByteArray>>()
         runBlocking {
             val sending = kit.files(scope)
-            for ((n, state) in listOf("SAVED", "RECEIVING", "WAITING", "HELD", "OTHER_COPY", "IN_CAMP", "NEW").withIndex()) {
+            for ((n, state) in listOf("SAVED", "RECEIVING", "WAITING", "HELD", "OTHER_COPY", "IN_CAMP", "NEW", "ASKED").withIndex()) {
                 val bytes = Random(n).nextBytes(if (state == "RECEIVING") 2 * Messages.FILE_PART_BYTES.toInt() + 70_000 else 10_000)
-                // A song of its own: the book has a "Get Auk's copy" of Paper Lantern, which saves that one for good.
-                sending.send(kit.song(bytes).copy(title = state), listOf("f-Wren"))
+                // A song of its own, but the one 4.6.0's book has a "Get Auk's copy" of: Paper Lantern, saved for good.
+                sending.send(kit.song(bytes).let { if (state == "ASKED") it else it.copy(title = state) }, listOf("f-Wren"))
                 assertEquals(FileStep.DONE, sending.upload("F${n + 1}".padEnd(22, 'x'), null))
                 sent[state] = kit.cards.last().first to bytes
             }
@@ -296,6 +296,7 @@ class From460Test {
             // One whose card comes after the update is listened to first.
             val (new) = sent.getValue("NEW")
             files.received(auk, Message.Share("m", now, new))
+            files.received(auk, Message.Share("m-asked", now, sent.getValue("ASKED").first))
             for (state in sent.keys - "SAVED") assertEquals(state, FileStep.DONE, files.receive(sent.getValue(state).first.file!!.fileId, null))
             val came = files.incoming.value.getValue(new.file!!.fileId)
             assertEquals(FileStage.SAVED to true, came.stage to came.listen)
