@@ -2073,13 +2073,12 @@ class SongFiles(
      * tap, before the wait for another song's save, and one cut short or not saved is gone on with at each [resume].
      */
     override suspend fun keep(fileId: String, other: Boolean): KeepAnswer {
-        var tapped = false
-        change { book -> book.toKeep(setOf(fileId)).also { tapped = it != book } } ?: run { tapped = false }
-        return keep(fileId, other, tapped)
+        change { it.toKeep(setOf(fileId)) }
+        return keep(fileId, other, asked = false)
     }
 
-    /** [keep], marked by this tap alone ([tapped]): asking about another version takes the mark off. [asked]: only while it is marked. */
-    private suspend fun keep(fileId: String, other: Boolean, tapped: Boolean = false, asked: Boolean = false): KeepAnswer {
+    /** [asked]: only while it is marked. Asking about another version takes the mark off; a song in a list is marked again ([keepListed]). */
+    private suspend fun keep(fileId: String, other: Boolean, asked: Boolean): KeepAnswer {
         var dropped: OwedAck? = null
         val answer = landing.withLock {
             // A Listen first copy only while it is here: one gone (its days, or its file) is kept no more.
@@ -2093,7 +2092,7 @@ class SongFiles(
             val landed = entry.keeping?.takeIf { phone.hash(it, entry.file.size) == entry.file.hash }
             val copy = if (landed != null) null else alreadyHere(entry.song, entry.file)
             if (copy != null && copy.path == null && !other) {
-                if (tapped) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(yes = false) else it }) }
+                if (entry.listen) change { book -> book.copy(incoming = book.incoming.map { if (it.fileId == fileId) it.copy(yes = false) else it }) }
                 return@withLock KeepAnswer.OTHER_COPY
             }
             val here = entry.stage == FileStage.SAVED

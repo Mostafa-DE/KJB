@@ -2805,6 +2805,23 @@ class SongFilesTest {
     }
 
     @Test
+    fun `a Keep that could not read the library and then asks about another version saves nothing after No thanks`() = runTest {
+        val huddle = FakeFiles { 1_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper))
+        val files = receiver.files(backgroundScope)
+        val (fileId, _, copy) = listening(huddle, receiver, files, 120, backgroundScope)
+        receiver.phone.library += receiver.song(Random(121).nextBytes(10_000), at = "Music/Rips/Paper Lantern.mp3")
+        receiver.phone.unreadable = true
+        assertEquals(KeepAnswer.NOT_READ, files.keep(fileId))
+        receiver.phone.unreadable = false
+        assertEquals(KeepAnswer.OTHER_COPY, files.keep(fileId))
+        files.resume()
+        assertEquals("nothing saved", emptyList<String>(), receiver.phone.saves.toList())
+        assertEquals("on Listen first, to be kept", true to false, files.incoming.value.getValue(fileId).let { it.listen to it.yes })
+        assertTrue(copy.exists())
+    }
+
+    @Test
     fun `a Listen first copy a list has as KJB starts is kept once, marked before or not`() = runTest {
         for ((n, marked) in listOf(true, false).withIndex()) {
             val huddle = FakeFiles { 1_000L }
