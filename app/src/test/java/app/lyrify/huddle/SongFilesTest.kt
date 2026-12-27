@@ -2981,6 +2981,9 @@ class SongFilesTest {
         val before = receiver.anew(backgroundScope)
         val old = listening(huddle, receiver, before, 125, backgroundScope).first
         assertEquals(KeepAnswer.SAVED, before.keep(old))
+        // One not kept, whose days no answer of the server has counted.
+        val left = listening(huddle, receiver, before, 129, backgroundScope).first
+        receiver.friends.answered = false
         now += 40 * DAY_MS
         val read = CompletableDeferred<Unit>()
         receiver.phone.beforeQueues = { read.await() }
@@ -2991,11 +2994,12 @@ class SongFilesTest {
             val (camps, card) = sent(huddle, Random(126).nextBytes(10_000), backgroundScope)
             files.fetch(card.file!!.copy(campId = "c1"), CampFetch.TEMPORARY)
             lookTill({ "the Camp's copy: ${files.incoming.value[camps]}" }) { files.incoming.value[camps]?.stage == FileStage.SAVED }
-            assertEquals("both, no queue read yet", setOf(old, camps), files.incoming.value.keys)
+            assertEquals("all, no queue read yet", setOf(old, left, camps), files.incoming.value.keys)
             read.complete(Unit)
             lookTill({ "the old row gone: ${files.incoming.value}" }) { old !in files.incoming.value }
             assertEquals("the Camp's copy", FileStage.SAVED to true, files.incoming.value.getValue(camps).let { it.stage to it.temporary })
             assertNotNull("it plays", files.playableNow(card.file!!.hash))
+            assertEquals("the one not kept", FileStage.SAVED to true, files.incoming.value.getValue(left).let { it.stage to it.listen })
         } finally {
             read.complete(Unit)
         }
