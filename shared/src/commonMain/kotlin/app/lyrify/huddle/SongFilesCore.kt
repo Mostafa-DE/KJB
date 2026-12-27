@@ -603,14 +603,12 @@ class SongFiles(
             sweep()
         }
         val here = withContext(Dispatchers.IO) { afterCamp(read.incoming, how).filter { now - it.at < KEEP_MS && (it.stage in UNDER_WAY || it.stage == FileStage.OTHER_COPY) && !it.temporary && arrival(it).complete }.mapTo(HashSet()) { it.fileId } }
-        // A kept song's row a month on, while a queue has the song by its card's address ([queuedAs]).
-        val named = if (read.incoming.any { it.stage == FileStage.SAVED && now - it.at >= KEEP_MS }) inQueues(phone.queues().first()) else emptySet()
         val book = change { book ->
             book.copy(
                 sent = book.sent.filter { now - it.expiresAt < KEEP_MS }.map { if (it.expiresAt <= now) it.copy(owner = null, key = null, tokens = emptyMap(), waiting = emptyList(), sealed = emptyMap()) else it },
                 // A Camp's temporary copies are over with the run they came in (fx14, a crash too), and the friends' cards it held back.
-                // A Listen first copy here ends by its own days alone ([sweep]).
-                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED && (it.listen || named == null || "$SCHEME://${it.fileId}" in named) }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
+                // A Listen first copy here ends by its own days alone ([sweep]), a kept song's row below.
+                incoming = afterCamp(book.incoming, how).filter { now - it.at < KEEP_MS || it.stage == FileStage.SAVED }.map { if ((it.stage in UNDER_WAY || it.stage == FileStage.HELD || it.stage == FileStage.OTHER_COPY) && it.file.expiresAt <= now && it.fileId !in here) it.copy(stage = FileStage.EXPIRED) else it },
                 wants = book.wants.filter { now - it.at < KEEP_MS },
                 asks = book.asks.filter { now - it.at < KEEP_MS },
                 // The Camp's own token given back by [resume] below, never the one its card still needs (c5), as [ended] does.
@@ -633,6 +631,12 @@ class SongFiles(
                     fileSystem.listOrNull(temporaryDir).orEmpty().filter { it.name.substringBefore('.') !in camp }.forEach(::delete)
                 }
             }
+        }
+        // A kept song's row a month on goes once no queue has the song by its card's address ([queuedAs]): beside the start, as
+        // the queues may be read late, and never while they can't be.
+        if (book.incoming.any { it.stage == FileStage.SAVED && !it.listen && now - it.at >= KEEP_MS }) scope.launch {
+            val named = inQueues(phone.queues().first()) ?: return@launch
+            change { book -> book.copy(incoming = book.incoming.filter { now - it.at < KEEP_MS || it.stage != FileStage.SAVED || it.listen || "$SCHEME://${it.fileId}" in named }) }
         }
         resume()
     }
