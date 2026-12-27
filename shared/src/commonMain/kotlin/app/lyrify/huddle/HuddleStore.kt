@@ -512,8 +512,7 @@ object HuddleBackup {
                             item[SENT_LINE]?.let { cards += HuddleJson.json.decodeFromJsonElement(Sent.serializer(), it) }
                             item[PLAY_LINE]?.let { plays += HuddleJson.json.decodeFromJsonElement(FriendPlay.serializer(), it) }
                             item[CAMP_LINE]?.let { HuddleJson.json.decodeFromJsonElement(CampRecap.serializer(), it) }?.withinLimits()?.let { camp ->
-                                val bytes = HuddleJson.json.encodeToString(CampRecap.serializer(), camp).utf8Size().toInt()
-                                if (bytes <= CampRecap.BYTES_MAX) camps.add(camp, bytes)
+                                camps.add(camp, HuddleJson.json.encodeToString(CampRecap.serializer(), camp).utf8Size().toInt())
                             }
                             (item[PHOTO_LINE] as? JsonObject)?.let { photo ->
                                 val id = photo.text(PHOTO_ID) ?: return@let
@@ -824,13 +823,14 @@ internal class OkioHuddlePhotos(
 
 /**
  * A backup's past Camps as they are read, each with its bytes as JSON: the newest [HuddleBackup.CAMPS_MAX] of them, in
- * [HuddleBackup.CAMPS_BYTES], and how many were [leftOut]. Cut each time they pass twice either, so a file of millions
- * never fills the memory.
+ * [HuddleBackup.CAMPS_BYTES], and how many were [leftOut], each once. Cut each time they pass twice either, so a file of
+ * millions never fills the memory; past [OUT_MAX] left out, one that comes again is counted again.
  */
 internal class NewestCamps {
     val held: ArrayList<Pair<CampRecap, Int>> = ArrayList()
-    var leftOut: Int = 0
-        private set
+    val leftOut: Int get() = (out - held.mapTo(HashSet()) { it.first.campId }).size + more
+    private val out = HashSet<String>()
+    private var more = 0
     private var room: Long = 2L * HuddleBackup.CAMPS_BYTES
 
     /** The newest one left out: an older one is too, so it never takes the room of a newer. */
@@ -839,7 +839,7 @@ internal class NewestCamps {
     fun add(camp: CampRecap, bytes: Int) {
         val added = camp to bytes
         if (newestOut?.let { NEWEST.compare(it, added) <= 0 } == true) {
-            leftOut++
+            leave(added)
             return
         }
         held += added
@@ -854,14 +854,19 @@ internal class NewestCamps {
             left -= bytes
             left >= 0
         }
-        leftOut += newest.size - kept.size
+        newest.drop(kept.size).forEach(::leave)
         newestOut = newest.getOrNull(kept.size) ?: newestOut
         room = 2L * HuddleBackup.CAMPS_BYTES - kept.sumOf { it.second }
         held.clear()
         held += kept
     }
 
+    private fun leave(camp: Pair<CampRecap, Int>) {
+        if (out.size < OUT_MAX) out += camp.first.campId else if (camp.first.campId !in out) more++
+    }
+
     private companion object {
+        const val OUT_MAX = 10_000
         val NEWEST: Comparator<Pair<CampRecap, Int>> = compareByDescending<Pair<CampRecap, Int>> { it.first.startedAt }.thenBy { it.first.campId }
     }
 }

@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.lyrify.huddle.CampRecap
@@ -217,9 +218,10 @@ fun CampRecapScreen(
                                     }
                                 }
                                 Column(Modifier.weight(1f)) {
-                                    recap.songs.firstOrNull { it.hash == dedication.hash }?.let { Text(it.song.title, style = RowTitle, color = colors.onSurface) }
+                                    recap.songs.firstOrNull { it.hash == dedication.hash }?.let { Text(it.song.title, style = RowTitle, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                                     Text(stringResource(Res.string.recap_dedication, from, to), style = FigureLabel, color = colors.onSurfaceVariant)
-                                    dedication.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface) }
+                                    // The longest note KJB writes takes 12 lines on a 320 dp phone with the largest text.
+                                    dedication.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface, maxLines = 15, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
                         }

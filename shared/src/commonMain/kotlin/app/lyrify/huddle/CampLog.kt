@@ -12,6 +12,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.SerializationStrategy
+import kotlinx.serialization.builtins.serializer
+import okio.utf8Size
 
 // The Camp log (KJB 4.4, ci1): what Insights' Camp card counts, kept in plays.db beside Huddle's history (PlaysSchema
 // version 10) and written by watching the Camp from outside (Camp.view and Camp.reactions, as the Camp screen reads
@@ -179,8 +182,10 @@ data class CampRecap(
 
     /**
      * This Camp as a backup may bring it back: each time, count and list within what the screens show, one past it brought
-     * inside (a clock set on during a Camp adds years to it, one set back ends it before it started). Null for one that
-     * hasn't ended or whose texts KJB never writes: too long, or with half an emoji, whose row can't be read again.
+     * inside (a clock set on during a Camp adds years to it; one set back ends it before it started, and it stays so), with
+     * as many of its first songs as [BYTES_MAX] has room for, and of the loved ones those among them. Null for one that
+     * hasn't ended, has no room without its songs either, or whose texts KJB never writes: too long, or with half an emoji,
+     * whose row can't be read again.
      */
     fun withinLimits(): CampRecap? {
         fun time(of: Long) = of.coerceIn(0, TIME_MAX)
@@ -191,19 +196,38 @@ data class CampRecap(
             return of.entries.take(LIST_MAX).associate { (emoji, times) -> emoji to times.coerceIn(0, room).also { room -= it } }
         }
         fun texts(of: Iterable<String?>, max: Int = Messages.TEXT_MAX) = of.all { it == null || it.length <= max && it.encodeToByteArray().decodeToString() == it }
-        return copy(
+        val camp = copy(
             startedAt = time(startedAt), endedAt = time(endedAt ?: return null), togetherMs = length(togetherMs), inMs = length(inMs),
             friends = friends.entries.take(LIST_MAX).associate { (friend, ms) -> friend to length(ms) }, others = count(others),
-            sent = counts(sent), received = counts(received), loved = loved.entries.take(LIST_MAX).associate { (hash, times) -> hash to count(times) },
+            sent = counts(sent), received = counts(received), loved = loved.mapValues { count(it.value) },
             songs = songs.take(LIST_MAX).map { it.copy(song = it.song.copy(durationMs = length(it.song.durationMs)), at = time(it.at), heardMs = length(it.heardMs)) },
             dedications = dedications.take(LIST_MAX), otherDedications = count(otherDedications), goodbyes = goodbyes.take(LIST_MAX),
             joins = count(joins), breaks = count(breaks), lost = count(lost), celebrations = count(celebrations),
-        ).takeIf { camp ->
-            campId.isNotEmpty() && texts(listOf(campId, host, newHost, closing) + camp.friends.keys + camp.sent.keys + camp.received.keys + camp.loved.keys) &&
-                texts(camp.songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
-                texts(camp.dedications.flatMap { listOf(it.from, it.to, it.hash) } + camp.goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
-                texts(camp.dedications.map { it.note }, Messages.CAMP_NOTE_MAX)
+        )
+        val written = campId.isNotEmpty() && texts(listOf(campId, host, newHost, closing) + camp.friends.keys + camp.sent.keys + camp.received.keys) &&
+            texts(camp.songs.flatMap { listOf(it.hash, it.song.title, it.song.artist, it.song.album) }) &&
+            texts(camp.dedications.flatMap { listOf(it.from, it.to, it.hash) } + camp.goodbyes.flatMap { listOf(it.friend, it.bye) }) &&
+            texts(camp.dedications.map { it.note }, Messages.CAMP_NOTE_MAX)
+        return if (written) camp.withinBytes() else null
+    }
+
+    /** This Camp with the songs it has room for ([withinLimits]). Each is measured once: a file of large Camps must not take minutes. */
+    private fun withinBytes(): CampRecap? {
+        fun <T> bytes(of: SerializationStrategy<T>, what: T) = HuddleJson.json.encodeToString(of, what).utf8Size()
+        var room = BYTES_MAX - bytes(CampRecap.serializer(), copy(loved = emptyMap(), songs = emptyList()))
+        if (room < 0) return null
+        val hearts = HashSet<String>()
+        val kept = songs.takeWhile { song ->
+            // The song, its comma, and with its first play its loved count ("hash":3) and that one's comma.
+            room -= bytes(RecapSong.serializer(), song) + if (song === songs.first()) 0 else 1
+            loved[song.hash]?.takeIf { song.hash !in hearts }?.let { times ->
+                room -= bytes(String.serializer(), song.hash) + 1 + "$times".length + if (hearts.isEmpty()) 0 else 1
+                hearts += song.hash
+            }
+            room >= 0
         }
+        val hashes = kept.mapTo(HashSet()) { it.hash }
+        return copy(songs = kept, loved = loved.filterKeys { it in hashes })
     }
 
     companion object {

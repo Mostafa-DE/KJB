@@ -948,7 +948,7 @@ class Huddle(
 
     /**
      * [cards], [plays] and [camps] kept in the history ([HuddleLog.keep]: plays past [PLAYS_KEPT_MS] let go), the cards and
-     * plays told to what shows them; Insights read the Camps as they open.
+     * plays told to what shows them; the restore tells Insights of the Camps.
      */
     private suspend fun keep(cards: List<KeptCard> = emptyList(), plays: List<FriendPlay> = emptyList(), camps: List<CampRecap> = emptyList()): Boolean =
         moved().keep(cards, plays, clock() - PLAYS_KEPT_MS, camps).also { kept ->

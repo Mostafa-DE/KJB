@@ -434,7 +434,7 @@ class CampsRestoreTest {
         val texts = mapOf(
             "id" to base.copy(campId = HALF), "host" to base.copy(host = HALF), "friend's id" to base.copy(friends = mapOf(HALF to 1)),
             "sent emoji" to base.copy(sent = mapOf(HALF to 1)), "received emoji" to base.copy(received = mapOf(HALF to 1)),
-            "song's hash" to base.copy(songs = listOf(song.copy(hash = HALF))), "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = HALF)))),
+            "song's hash" to base.copy(songs = listOf(song.copy(hash = HALF)), loved = mapOf(HALF to 3)), "song's title" to base.copy(songs = listOf(song.copy(song = lantern.copy(title = HALF)))),
             "song's artist" to base.copy(songs = listOf(song.copy(song = lantern.copy(artist = HALF)))), "song's album" to base.copy(songs = listOf(song.copy(song = lantern.copy(album = HALF)))),
             "dedication from" to base.copy(dedications = listOf(dedication.copy(from = HALF))), "dedication to" to base.copy(dedications = listOf(dedication.copy(to = HALF))),
             "dedication hash" to base.copy(dedications = listOf(dedication.copy(hash = HALF))), "dedication note" to base.copy(dedications = listOf(dedication.copy(note = HALF))),
