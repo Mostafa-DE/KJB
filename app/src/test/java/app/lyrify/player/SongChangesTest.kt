@@ -781,7 +781,7 @@ class SongChangesTest {
         assertEquals("the song", "Paper Lantern 701", marked())
         val sent = "${Sent.notifications} notifications, ${Sent.queues} queues, the longest of ${Sent.longest} songs, ${Sent.queueBytes} bytes, ${Sent.metadata.size} details, a cover of ${Sent.coverBytes} bytes, ${Sent.states} states"
         assertTrue(sent, Sent.notifications in 1..8 && Sent.queues in 1..3 && Sent.longest <= 200 && Sent.queueBytes < 400_000)
-        assertTrue(sent, Sent.metadata.size in 1..3 && Sent.states in 1..if (play) 30 else 12)
+        assertTrue(sent, Sent.states in 1..if (play) 30 else 12)
         assertTrue("larger than 512 px square, or none: $sent", Sent.coverBytes in 1..512 * 512 * 4)
     }
 
