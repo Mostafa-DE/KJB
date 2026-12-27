@@ -1519,6 +1519,8 @@ class SongFiles(
         arrivals.remove(entry.fileId)?.delete()
         // None came with it: the usual lookup, outside the landing as it may take a while.
         lookup?.let { phone.lyrics(it, entry.song, null) }
+        // To be kept since it was on its way ([keepHere]).
+        if (entry.listen) keepAsked()
         return if (done) FileStep.DONE else FileStep.RETRY
     }
 
@@ -1923,6 +1925,8 @@ class SongFiles(
             // Its row needs the book, and the start still to come clears the last Camp's copies: after both ([readAgain]).
             if (kept == null) book()
             reader?.join()
+            // Before the wait for its download, which may outlast the Camp or this run of KJB.
+            if (how == CampFetch.KEEP) keepHere(file.hash)
             var taken: IncomingFile? = null
             var dropped: OwedAck? = null
             var over = false
@@ -1941,8 +1945,6 @@ class SongFiles(
                             dropped = before.file.token?.takeIf { it != file.token && it != (before.card ?: before.takeIf { row -> row.friendId != null })?.file?.token }?.let { OwedAck(file.fileId, it, before.file.expiresAt) }
                             book.copy(incoming = book.incoming.map { if (it.fileId == file.fileId) it.copy(friendId = null, file = file, stage = stage, got = 0, saved = null, at = clock(), temporary = how != CampFetch.KEEP && it.card?.stage !in UNDER_WAY, lyrics = campLyrics[file.fileId] ?: it.lyrics, had = false, tries = 0, stalledAt = 0, listen = false, landed = 0, keeping = null, card = it.card ?: it.takeIf { row -> row.friendId != null }) else it }, owed = book.owed.owing(listOfNotNull(dropped)).takenBack(file.fileId, file.token))
                         }
-                        // "Keep this Camp's songs" on, and a friend sent it here on Listen first before.
-                        how == CampFetch.KEEP -> book.toKeep(setOf(file.fileId))
                         else -> book
                     }
                     // Its Camp ended before this change: nothing written down, nothing fetched (council r8f).
@@ -1959,8 +1961,12 @@ class SongFiles(
                 if (plays && before.stage == FileStage.OTHER_COPY && before.file.onRequest) before.friendId?.let { tell(it, before.song, file.fileId, have = false) }
             }
             receive(file.fileId, null)
-            if (how == CampFetch.KEEP) keepAsked()
         }.invokeOnCompletion { wanted.update { it - file.fileId } }
+    }
+
+    override suspend fun keepHere(hash: String) {
+        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true) else it }) } ?: return
+        scope.launch { keepAsked() }
     }
 
     /**

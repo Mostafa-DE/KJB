@@ -2663,6 +2663,147 @@ class SongFilesTest {
         assertEquals("the other: on Listen first, to be kept", true to false, files.incoming.value.getValue(left.first).let { it.listen to it.yes })
     }
 
+    /** This phone's book as it is written has its one song to be kept. */
+    private fun Side.marked(): Boolean = "\"yes\":true" in File(root, "huddle-files.json").readText()
+
+    /** The one song of this phone's written book: its stage, whether on Listen first, its audio where the book has it, and the songs in the library's folder. */
+    private suspend fun Side.landed(scope: CoroutineScope): List<Any?> = files(scope).saved()!!.singleOrNull().let { row -> listOf(row?.stage, row?.listen, row?.saved?.startsWith("$root/saved/"), row?.saved?.let { File(it).length().toInt() }, File(root, "saved").list().orEmpty().size) }
+
+    @Test
+    fun `a friend's song on its way on Listen first is kept where a Camp keeps its songs, its days over or not`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { 1_900_000_000_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val files = receiver.files(backgroundScope)
+        files.start()
+        val (fileId, card) = sent(huddle, Random(118).nextBytes(10_000), backgroundScope)
+        files.received(juniper, Message.Share("m1", 2_000, card))
+        assertEquals(FileStage.WAITING to true, files.incoming.value.getValue(fileId).let { it.stage to it.listen })
+        files.fetch(card.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.KEEP)
+        lookTill({ "the song: ${files.incoming.value[fileId]}" }) { files.incoming.value.getValue(fileId).stage == FileStage.SAVED }
+        now += 8 * DAY_MS
+        files.resume()
+        assertEquals("in the library, once", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
+    }
+
+    @Test
+    fun `a friend's song a Camp keeps is kept though KJB closes while it is on its way, and is opened again without the Camp`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { 1_900_000_000_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        receiver.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+        val run = CoroutineScope(backgroundScope.coroutineContext + Job(backgroundScope.coroutineContext.job))
+        val before = receiver.anew(run)
+        before.start()
+        val (fileId, card) = sent(huddle, Random(119).nextBytes(10_000), backgroundScope)
+        before.received(juniper, Message.Share("m1", 2_000, card))
+        val coming = CompletableDeferred<Unit>()
+        val gate = CompletableDeferred<Unit>()
+        huddle.holdGet = {
+            coming.complete(Unit)
+            gate.await()
+        }
+        try {
+            // Its own download under way first.
+            run.launch { before.receive(fileId, null) }
+            coming.await()
+            before.fetch(card.file!!.copy(campId = "c1", token = "t-camp"), CampFetch.KEEP)
+            withContext(Dispatchers.IO) { withTimeoutOrNull(5_000) { while (!receiver.marked()) delay(20) } }
+            val next = receiver.anew(backgroundScope)
+            huddle.holdGet = {}
+            next.start()
+            assertEquals("on its way still", FileStage.WAITING to true, next.incoming.value.getValue(fileId).let { row -> (if (row.stage == FileStage.RECEIVING) FileStage.WAITING else row.stage) to row.listen })
+            assertEquals(FileStep.DONE, next.receive(fileId))
+            assertEquals("in the library as it arrives, once", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
+            now += 8 * DAY_MS
+            next.resume()
+            assertEquals("still there", listOf(FileStage.SAVED, false, true, 10_000, 1), receiver.landed(backgroundScope))
+        } finally {
+            gate.complete(Unit)
+        }
+    }
+
+    @Test
+    fun `A friend's song here on Listen first before a Camp plays it is kept by a member who keeps the Camp's songs, and as it was by one who does not, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        try {
+            for (keeps in listOf(true, false)) {
+                var now = 1_000L
+                val two = TwoCamps("keeps-$keeps", this, huddles(logs), { now }, keeps).also(rooms::add)
+                two.member.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+                val fileId = two.friendsCard()
+                assertEquals(FileStep.DONE, two.files.receive(fileId))
+                two.joined()
+                two.till("listening") { two.camp.view.value.phase == CampPhase.LISTENING && two.hash in two.camp.view.value.lookedUp }
+                if (keeps) two.till("kept") { !two.files.incoming.value.getValue(fileId).listen }
+                var looks = 0
+                two.till("more looks", stepMs = 250) { ++looks > 20 }
+                assertEquals("$keeps: no card for the Camp", 1, two.host.friends.cards.size)
+                assertEquals("$keeps: marked", keeps, two.member.marked())
+                now += 8 * DAY_MS
+                two.files.resume()
+                val row = two.files.incoming.value.getValue(fileId)
+                assertEquals("$keeps: past its days", if (keeps) FileStage.SAVED to false else FileStage.EXPIRED to true, row.stage to row.listen)
+                if (keeps) assertEquals("in the library, once", listOf(FileStage.SAVED, false, true, 200_000, 1), two.member.landed(backgroundScope))
+            }
+        } finally {
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
+    @Test
+    fun `A friend's song on its way as a Camp that keeps its songs ends, or is left, lands in the library once, end to end`() = runTest(timeout = END_TO_END_MAX) {
+        val logs = ArrayList<JdbcHuddleLog>()
+        val rooms = ArrayList<TwoCamps>()
+        val gate = CompletableDeferred<Unit>()
+        val ends = ArrayList<List<Any?>>()
+        try {
+            for (left in listOf(false, true)) {
+                var now = 1_000L
+                val two = TwoCamps("left-$left", this, huddles(logs), { now }).also(rooms::add)
+                val go = CompletableDeferred<Unit>(gate)
+                two.member.phone.receivedSongs = ReceivedSongs.LISTEN_FIRST
+                val fileId = two.friendsCard()
+                val coming = CompletableDeferred<Unit>()
+                two.server.holdGet = {
+                    coming.complete(Unit)
+                    go.await()
+                }
+                backgroundScope.launch { two.files.receive(fileId, null) }
+                coming.await()
+                two.joined()
+                two.till("the Camp's card") { two.host.friends.cards.size > 1 }
+                two.hand(two.host.friends.cards.last().second)
+                two.till("listening") { two.camp.view.value.phase == CampPhase.LISTENING }
+                var looks = 0
+                two.till("marked, or not at all") { two.member.marked() || ++looks > 50 }
+                assertEquals("$left: on its way", true, two.files.incoming.value.getValue(fileId).let { it.listen && it.stage != FileStage.SAVED })
+
+                if (left) two.camp.leave() else two.hostCamp.end()
+                two.till("the Camp over") { two.camp.view.value.phase !in Camp.LIVE }
+                go.complete(Unit)
+                two.till("here") { two.files.incoming.value.getValue(fileId).stage == FileStage.SAVED }
+                now += 8 * DAY_MS
+                two.files.resume()
+                ends += two.member.landed(backgroundScope)
+            }
+            assertEquals("past its days in the library, once: the Camp ended, and left", List(2) { listOf(FileStage.SAVED, false, true, 200_000, 1) }, ends)
+        } finally {
+            gate.complete(Unit)
+            withContext(NonCancellable) {
+                rooms.forEach { it.close() }
+                backgroundScope.coroutineContext.job.cancelAndJoin()
+            }
+            logs.forEach(JdbcHuddleLog::close)
+        }
+    }
+
     @Test
     fun `a Listen first copy a list has as KJB starts is kept once, marked before or not`() = runTest {
         for ((n, marked) in listOf(true, false).withIndex()) {
@@ -11461,13 +11602,13 @@ class SongFilesTest {
      * Juniper's phone hosting a Camp that Wren's joins ([phones], as [huddles] gives them), each its own Huddle, Camp and song
      * files, the song on Juniper's alone. The Camps' time goes on by [till]'s looks, a step at each, never by the time they take.
      */
-    private inner class TwoCamps(name: String, private val scope: TestScope, phones: Pair<Huddle, Huddle>) {
+    private inner class TwoCamps(name: String, private val scope: TestScope, phones: Pair<Huddle, Huddle>, now: () -> Long = { 1_000L }, private val keeps: Boolean = true) {
         val wrenPhone = phones.first
         val juniperPhone = phones.second
         val wrenThere = runBlocking { juniperPhone.state.first().friends.single() }
         val server = FakeFiles { 1_000L }
         val host = Side("host-$name", server, listOf(wrenThere))
-        val member = Side("member-$name", server, listOf(juniper))
+        val member = Side("member-$name", server, listOf(juniper), clock = now)
         val song = host.song(Random(142).nextBytes(200_000)).copy(durationMs = DAY_MS).also { host.phone.library += it }
         val hash = runBlocking { checkNotNull(host.phone.hash(song.path, song.sizeBytes)) }
         val hostFiles = host.files(scope.backgroundScope).also(juniperPhone::plug)
@@ -11482,14 +11623,14 @@ class SongFilesTest {
                 delay(5)
             }
         }
-        private val hostCamp = camp(juniperPhone, hostFiles, song.ref)
+        val hostCamp = camp(juniperPhone, hostFiles, song.ref)
         val camp = camp(wrenPhone, files, null)
 
         private fun camp(phone: Huddle, files: SongFiles, copy: SongRef?): Camp {
             val link = object : CampLink by campLink(phone) {
                 override suspend fun serverClock(): ClockSample = clock.currentTime.let { ClockSample(it * 1_000_000, HUDDLE_NOW + it.toDouble(), it * 1_000_000) }
             }
-            return Camp(link, files, live, ticks = { clock.currentTime * 1_000_000 }, bootMs = { clock.currentTime }).also(phone::plug).also { camp ->
+            return Camp(link, files, live, ticks = { clock.currentTime * 1_000_000 }, bootMs = { clock.currentTime }, keeps = { keeps }).also(phone::plug).also { camp ->
                 camp.attach(object : CampPlayer {
                     override suspend fun playing(): CampNow = CampNow(dayLong, hash, 60_000, true, emptyList(), readMs = clock.currentTime, queue = listOf(dayLong to song.ref))
                     override suspend fun copy(song: CardSong, hash: String): CampCopy = CampCopy(copy, null)
@@ -11504,6 +11645,16 @@ class SongFilesTest {
                     override suspend fun autoplay(songs: List<SongRef>): List<Pair<CardSong, SongRef>> = emptyList()
                 })
             }
+        }
+
+        /** Juniper sends the song to Wren as a friend, whole on the server; its file id. */
+        suspend fun friendsCard(): String {
+            assertEquals(SendAnswer.SENT, hostFiles.send(song, listOf(wrenThere.id)))
+            val fileId = server.files.keys.single()
+            assertEquals(FileStep.DONE, hostFiles.upload(fileId))
+            hand(host.friends.cards.single().second)
+            till("the friend's card") { fileId in files.incoming.value }
+            return fileId
         }
 
         /** Wren joining, whose Camp then asks for the song by itself; the Camp's id. */
