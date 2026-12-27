@@ -311,7 +311,7 @@ class IosHuddleGraph(
     private val notices = MutableStateFlow<OwnNotices?>(null)
     private var knocks: Job? = null
 
-    /** What KJB's own notification said last. Main thread only. */
+    /** What KJB's own notification says, null once it went. Main thread only. */
     private var said: PushNotice? = null
 
     /** Held by one message from its words to its notification, so the newest shows last. */
@@ -328,7 +328,10 @@ class IosHuddleGraph(
                     // A read runs on as KJB leaves the front, also before its screen is made and gives [notices].
                     val own = notices.filterNotNull().first()
                     if (notice == null) {
-                        if ((said as? PushNotice.CampStarted)?.campId == over) own.inviteOver()
+                        if ((said as? PushNotice.CampStarted)?.campId == over) {
+                            own.inviteOver()
+                            said = null
+                        }
                     } else {
                         val (title, body) = own.words(notice)
                         if (!front.value) {
@@ -341,13 +344,19 @@ class IosHuddleGraph(
         }
     }
 
+    /** KJB is in front: its notifications go. Main thread only. */
+    private fun opened() {
+        said = null
+        notices.value?.opened()
+    }
+
     /**
      * KJB's own notifications go to [notices] from now, first of what a friend sent before it. Knocks are followed from here
      * too: one still unanswered is told again each time this is called. Main thread only.
      */
     fun show(notices: OwnNotices) {
         this.notices.value = notices
-        if (front.value) notices.opened()
+        if (front.value) opened()
         knocks?.cancel()
         knocks = scope.launch(Dispatchers.Main) {
             var asking = emptySet<String>()
@@ -667,7 +676,7 @@ class IosHuddleGraph(
             center.addObserverForName(UIApplicationWillEnterForegroundNotification, null, NSOperationQueue.mainQueue) { _ ->
                 sync = sync ?: huddle.syncWhileInFront()
                 front.value = true
-                notices.value?.opened()
+                opened()
                 finishParts()
                 scope.launch { files.resume() }
                 scope.launch { address?.check() }
@@ -684,7 +693,7 @@ class IosHuddleGraph(
         if (started()) {
             sync = huddle.syncWhileInFront()
             front.value = true
-            notices.value?.opened()
+            opened()
         }
         // Both here and at once, as [front] above: the player gives its own time back soon after a pause (SlotEngine.restInMs),
         // however busy the other threads are.

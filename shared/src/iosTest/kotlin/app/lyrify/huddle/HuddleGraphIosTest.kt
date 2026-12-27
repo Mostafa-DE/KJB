@@ -622,7 +622,7 @@ class HuddleGraphIosTest {
         val made = launch(http = online)
         startHuddle(firebase, keys)
         assertTrue(mainUntil { items.value.isNotEmpty() }, "nothing given")
-        assertEquals(listOf<String?>("""{"openCamps":false,"asks":true,"friends":[{"box":"in-kit","key":"${HuddleCrypto.encode(key)}","name":"Kit","level":2}]}"""), items.value)
+        assertEquals(listOf<String?>("""{"asks":true,"friends":[{"box":"in-kit","key":"${HuddleCrypto.encode(key)}","name":"Kit","level":2}]}"""), items.value)
         assertTrue(made.huddle.remove(kit.id))
         assertTrue(mainUntil { items.value.size == 2 }, "not taken away")
         assertNull(items.value.last())
@@ -852,9 +852,12 @@ class HuddleGraphIosTest {
     }
 
     /** What the server answers a read with while Kit's [message] waits, its [place]th. */
-    private fun inbox(message: Message, place: Int = 1): String {
-        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), "in-kit".encodeToByteArray(), SecureRandom()))
-        return """{"now":1800000000000,"mailboxes":[{"mailbox":"in-kit","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}]}"""
+    private fun inbox(message: Message, place: Int = 1): String = inbox(Triple("in-kit", message, place))
+
+    /** Each in the mailbox it names, at its place. */
+    private fun inbox(vararg messages: Triple<String, Message, Int>): String = messages.joinToString(",", """{"now":1800000000000,"mailboxes":[""", "]}") { (box, message, place) ->
+        val data = HuddleCrypto.encode(HuddleCrypto.seal(key, Messages.encode(message), box.encodeToByteArray(), SecureRandom()))
+        """{"mailbox":"$box","messages":[{"id":"$place","sentAt":1800000000000,"data":"$data"}]}"""
     }
 
     @Test
@@ -2164,8 +2167,12 @@ class HuddleGraphIosTest {
         /** What the next notice's words wait for. */
         var making: CompletableDeferred<Unit>? = null
 
+        /** How many notices' words were made. */
+        var worded = 0
+
         override suspend fun words(notice: PushNotice): Pair<String, String> {
             making.also { making = null }?.await()
+            worded++
             return when (notice) {
                 is PushNotice.CampStarted -> "${notice.name} starts" to notice.song.title
                 is PushNotice.CardSent -> "${notice.name} sends" to notice.card.songs.first().title
@@ -2195,14 +2202,15 @@ class HuddleGraphIosTest {
     }
 
     /**
-     * Kit's messages as a KJB over [library] with [settings] reads them behind the front, and what it asks of its notifications,
-     * given to it at once, or, not [shown], by [show].
+     * Friends' messages as a KJB over [library] with [settings] reads them behind the front, the process's own once [launched],
+     * and what it asks of its notifications, given to it at once, or, not [shown], by [show].
      */
-    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true) {
-        private var message: Message? = null
+    private inner class Reads(library: IosLibraryGraph, settings: Settings = Settings(), shown: Boolean = true, launched: Boolean = false) {
+        private var answer = """{"now":1800000000000,"mailboxes":[]}"""
         private var place = 0
+        private val http = HttpPort { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), answer.encodeToByteArray()) else online.exchange(it) }
         val notices = Notices()
-        val made = graph(http = { if (it.url.endsWith("messages/inbox")) HttpAnswer.Answered(200, emptyMap(), inbox(checkNotNull(message), place).encodeToByteArray()) else online.exchange(it) }, library = library, sockets = null, settings = settings)
+        val made = if (launched) launch(http = http, library = library) else graph(http = http, library = library, sockets = null, settings = settings)
 
         init {
             // Its first word, of knocks, is no message's.
@@ -2217,10 +2225,12 @@ class HuddleGraphIosTest {
             return notices.asked.toList()
         }
 
-        /** What [next] asks for, with [then] before the main queue's turn. */
-        suspend fun asksFor(next: Message, then: () -> Unit = {}): List<String> {
-            message = next
-            place++
+        /** What Kit's [next] asks for, with [then] before the main queue's turn. */
+        suspend fun asksFor(next: Message, then: () -> Unit = {}): List<String> = asksFor(inbox(next, ++place), then)
+
+        /** What the server's [inbox] asks for. */
+        suspend fun asksFor(inbox: String, then: () -> Unit = {}): List<String> {
+            answer = inbox
             notices.asked.clear()
             assertTrue(made.huddle.sync())
             then()
@@ -2311,8 +2321,19 @@ class HuddleGraphIosTest {
         assertEquals(emptyList(), reads.asksFor(campInvite), "its words are not there yet")
         reads.made.front.value = true
         making.complete(Unit)
+        assertTrue(mainUntil { reads.notices.worded == 1 }, "its words are not made")
         mainTurn()
-        assertFalse(mainUntil(200.milliseconds) { reads.notices.asked.isNotEmpty() }, "${reads.notices.asked}")
+        assertEquals(emptyList(), reads.notices.asked.toList())
+    }
+
+    @Test
+    fun `of two friends' messages in one read behind the front the newer one shows last whichever friend is first`() = runBlocking {
+        val rook = kit.copy(id = "f-rook", name = "Rook", outBox = "out-rook", inBox = "in-rook", joinId = "join-rook")
+        befriend(friends = listOf(kit, rook).map { it.copy(level = Messages.LEVEL) })
+        val card = Message.Share("m1", 1_800_000_000_000, Card(CardKind.SONG, listOf(paper)))
+        val reads = Reads(library())
+        assertEquals(listOf("Rook sends Paper Lantern", "Kit starts Paper Lantern"), reads.asksFor(inbox(Triple("in-kit", campInvite, 8), Triple("in-rook", card, 7))))
+        assertEquals(listOf("Kit sends Paper Lantern", "Rook sends Paper Lantern"), reads.asksFor(inbox(Triple("in-kit", card.copy(id = "m2b"), 9), Triple("in-rook", card.copy(id = "m3b"), 10))))
     }
 
     @Test
@@ -2326,9 +2347,32 @@ class HuddleGraphIosTest {
         assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite))
         assertEquals(emptyList(), reads.asksFor(end.copy(id = "m11", campId = openInvite.campId)), "another Camp's")
         assertEquals(listOf("invite over"), reads.asksFor(end.copy(id = "m12")), "this one's")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m15")), "what shows since is not its own")
         assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite.copy(id = "m13")))
         assertEquals(listOf("Kit sends Paper Lantern"), reads.asksFor(card), "in the invite's place")
         assertEquals(emptyList(), reads.asksFor(end.copy(id = "m14")), "the card stays")
+    }
+
+    @Test
+    fun `a Camp's end takes nothing away once KJB was opened after its invite`() = runBlocking {
+        val end = campInvite.copy(id = "m10", type = CampSignalType.END, song = null, startedAt = null)
+        befriend(friends = listOf(kit.copy(level = Messages.LEVEL)))
+        val reads = Reads(library(), launched = true)
+        assertTrue(mainUntil { startedAsked == 1 }, "the front rule is installed")
+
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite))
+        reads.made.front.value = true
+        assertEquals("opened", reads.show().first())
+        reads.made.front.value = false
+        assertEquals(emptyList(), reads.asksFor(end), "its screen made in front")
+
+        // Last, as KJB in front reads by itself.
+        assertEquals(listOf("Kit starts Paper Lantern"), reads.asksFor(campInvite.copy(id = "m11")))
+        post(UIApplicationWillEnterForegroundNotification)
+        assertTrue(mainUntil { reads.made.front.value }, "not in front")
+        post(UIApplicationDidEnterBackgroundNotification)
+        assertTrue(mainUntil { !reads.made.front.value }, "still in front")
+        assertEquals(emptyList(), reads.asksFor(end.copy(id = "m12")), "back in front")
     }
 
     @Test
