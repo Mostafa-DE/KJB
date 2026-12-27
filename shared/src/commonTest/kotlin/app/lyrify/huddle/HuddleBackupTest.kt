@@ -131,6 +131,9 @@ class HuddleBackupTest {
         val (newest, _) = newestOf(large + (camp(99) to 9))
         assertEquals(large.take(16), newest.held)
         assertEquals(25, newest.leftOut)
+        val (again, _) = newestOf(large + List(20) { large.first() } + (camp(99) to 9))
+        assertEquals(large.take(16), again.held, "the same Camp many times")
+        assertEquals(25, again.leftOut, "the same Camp many times")
         val mixed = (1..3_000).map { n -> camp(n) to Random(n).nextInt(1, CampRecap.BYTES_MAX) }
         var room = HuddleBackup.CAMPS_BYTES
         val first = mixed.takeWhile { (_, bytes) -> (room >= bytes).also { room -= bytes } }
