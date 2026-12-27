@@ -1981,6 +1981,43 @@ class SongFilesTest {
     }
 
     @Test
+    fun `as KJB starts no Listen first copy past its days goes while the player's queues are not read yet, and then only the one in no kept or pinned queue`() = runTest {
+        var now = 1_800_000_000_000L
+        val huddle = FakeFiles { 1_900_000_000_000L }
+        val receiver = Side("receiver", huddle, listOf(juniper), clock = { now })
+        val before = receiver.anew(backgroundScope)
+        val copies = listOf(130, 131, 132).map { listening(huddle, receiver, before, it, backgroundScope) }
+        val (kept, pinned, none) = copies.map { it.first }
+        fun queue(id: String, song: String) = Queue(id, QueueSource(SourceKind.HUDDLE, id, "Kit"), listOf(QueueItem(0, SongRef("${SongFiles.SCHEME}://$song"))), 0)
+        receiver.phone.queues = QueueBook(listOf(queue("q1", kept), queue("q2", pinned)), saved = listOf("q1", "q2"), pinned = listOf("q2"))
+        now += 8 * DAY_MS
+        val asked = CompletableDeferred<Unit>()
+        val read = CompletableDeferred<Unit>()
+        receiver.phone.beforeQueues = {
+            asked.complete(Unit)
+            read.await()
+        }
+        val files = receiver.anew(backgroundScope)
+        val starting = backgroundScope.launch { files.start() }
+        fun here() = copies.map { (fileId, _, copy) -> files.incoming.value.getValue(fileId).stage to copy.exists() }
+        val stays = FileStage.SAVED to true
+        try {
+            assertEquals("the server's clock, past their days", now, receiver.friends.time.now())
+            lookTill({ "the queues asked for" }) { asked.isCompleted }
+            var looks = 0
+            lookTill({ "more looks" }) { ++looks > 20 }
+            assertEquals("the queues not read yet", listOf(stays, stays, stays), here())
+            read.complete(Unit)
+            lookTill({ "$none gone: ${here()}" }) { here()[2] == FileStage.EXPIRED to false }
+            lookTill({ "the start" }) { starting.isCompleted }
+            files.resume()
+            assertEquals("kept, pinned and in no queue", listOf(stays, stays, FileStage.EXPIRED to false), here())
+        } finally {
+            read.complete(Unit)
+        }
+    }
+
+    @Test
     fun `adopting a copy that landed, its book write failing, keeps the Listen first copy, and the next Keep adopts it and has the library scan it`() = runTest {
         val bytes = Random(64).nextBytes(10_000)
         val server = FakeFiles { 1_000L }
