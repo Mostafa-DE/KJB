@@ -111,8 +111,9 @@ class WhatsNewTest {
     @Test
     fun `KJB 4_7's release is versionCode 27 with its six cards, the next after this build's while that is 26`() {
         assertEquals(listOf(27, 26, 25, 24, 23, 22, 21, 19), RELEASES.map { it.versionCode })
-        // Settings and the shell open with the build's own release: this build's, and named 26 or 27 the same.
-        for (version in listOf(BuildConfig.VERSION_CODE, 26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
+        for (version in listOf(26, 27)) assertEquals(version, whatsNewDue(0, version).first().versionCode)
+        // This build has no cards of its own: who saw 4.7's sees none, who comes from 4.6 sees them.
+        assertEquals(emptyList<Release>() to RELEASES.take(1), whatsNewDue(27, BuildConfig.VERSION_CODE) to whatsNewDue(26, BuildConfig.VERSION_CODE))
         assertEquals(listOf("4.7", "4.6", "4.5", "4.4.2", "4.4.1", "4.4", "4.3", "4.2"), RELEASES.map { it.name })
         val next = RELEASES.first()
         assertEquals(
