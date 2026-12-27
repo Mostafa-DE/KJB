@@ -539,9 +539,9 @@ private fun ReceivedSheet(id: String, playNow: Boolean, onPlayer: () -> Unit, on
                     )
                 }
             }
-            Text(song.title, style = ReceivedTitle, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
+            Text(song.title, style = ReceivedTitle, textAlign = TextAlign.Center, maxLines = 100, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(top = 8.dp))
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
-                song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, modifier = Modifier.weight(1f, fill = false)) }
+                song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 100, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false)) }
                 SongLength(song.durationMs)
             }
             // Its file's words on the chip, not Not in your library, while it comes, once saved, or why it cannot come (fx8).

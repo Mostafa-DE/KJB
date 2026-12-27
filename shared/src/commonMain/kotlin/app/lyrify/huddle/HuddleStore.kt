@@ -593,7 +593,8 @@ object HuddleBackup {
  * answer was lost, sent again as it was, makes the same friend on both phones), each friend's latest play of the two,
  * its own name and Listen privately kept when set, the members stopped on either ([HuddleState.stopped]), and [key] (the passphrase the restore was opened with) kept for the
  * next backups. The backup's past friends it does not know come back as past friends, and a friend who left this phone
- * stays left, their latest play too (a backup made before). The backup's cards and plays go to the history
+ * stays left, their latest play too (a backup made before). Each name it brings is cleaned as an invite's is
+ * ([Invites.cleanName]), "?" when nothing is left of a friend's. The backup's cards and plays go to the history
  * (Huddle.restore).
  */
 fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
@@ -602,13 +603,14 @@ fun HuddleState.restored(backup: HuddleState, key: BackupKey?): HuddleState {
     val left = past.map { it.id }.toSet()
     val joinIds = joins.map { it.joinId }.toSet()
     return copy(
-        name = name ?: backup.name,
+        name = name ?: backup.name?.let(Invites::cleanName),
         self = self ?: backup.self,
-        friends = friends + backup.friends.filter { it.inBox !in boxes && it.id !in left },
-        past = past + backup.past.filter { gone -> gone.id !in left && friends.none { it.id == gone.id } },
+        friends = friends + backup.friends.filter { it.inBox !in boxes && it.id !in left }
+            .map { it.copy(name = Invites.cleanName(it.name) ?: "?", rename = it.rename?.let(Invites::cleanName), taken = it.taken?.let(Invites::cleanStandIn)) },
+        past = past + backup.past.filter { gone -> gone.id !in left && friends.none { it.id == gone.id } }.map { it.copy(name = Invites.cleanStandIn(it.name) ?: "?") },
         // A Camp is kept in memory only: none of a backup's friend requests is current.
         invites = invites + backup.invites.filter { it.token !in tokens }.map { if (it.forSelf != null) it.copy(ended = true) else it },
-        joins = joins + backup.joins.filter { it.joinId !in joinIds },
+        joins = joins + backup.joins.filter { it.joinId !in joinIds }.map { it.copy(name = Invites.cleanName(it.name) ?: "?") },
         plays = latestPlays(plays + backup.plays.filter { it.friend !in left }),
         privateUntil = privateUntil ?: backup.privateUntil,
         stopped = (backup.stopped.filter { it !in stopped } + stopped).takeLast(HuddleState.STOPPED_MAX),

@@ -739,6 +739,9 @@ class HuddleScreenTest {
         assertTrue(sheet.contains("val copy = friend?.takeIf { answerable }?.let { copyState(it, song, wants, incoming.values) }"))
         // Only a friend's card is opened: one you sent writes nothing.
         assertTrue(sheet.contains("LaunchedEffect(id) { if (!mine) huddle.opened(id) }"))
+        // A card may come from a backup, whose texts have no limit of their own: no title or artist makes the sheet too tall to draw.
+        assertTrue(sheet.contains("Text(song.title, style = ReceivedTitle, textAlign = TextAlign.Center, maxLines = 100,"))
+        assertTrue(sheet.contains("song.artist?.let { Text(it, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center, maxLines = 100,"))
     }
 
     @Test

@@ -1693,7 +1693,7 @@ fun ReactionEmoji(emoji: String, taps: Int? = null, size: Dp = 32.dp) {
     when {
         art == null || failed || LocalReducedMotion.current || emoji == "🐷" && still == null -> {
             // An emoji draws its own colours: the ink is the Camp card's, as on its ground.
-            with(LocalDensity.current) { Text(emoji, fontSize = (size - 6.dp).toSp(), lineHeight = size.toSp(), color = BrandLilac) }
+            with(LocalDensity.current) { Text(emoji, fontSize = (size - 6.dp).toSp(), lineHeight = size.toSp(), color = BrandLilac, maxLines = 1) }
         }
         // The pig face, Noto's still image.
         still != null -> {

@@ -161,7 +161,7 @@ fun CampRecapScreen(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-                Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface)
+                Text(recapTitle(recap, names), style = RowTitle, color = colors.onSurface, maxLines = 200, overflow = TextOverflow.Ellipsis)
                 if (people > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy((-8).dp)) {
@@ -175,7 +175,7 @@ fun CampRecapScreen(
             InsightsCard {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallFigure(recap.songs.size.toLong(), pluralStringResource(Res.plurals.recap_songs_played, recap.songs.size), Modifier.weight(1f))
-                    SmallFigure(people.toLong(), stringResource(Res.string.recap_joined, nameList(listOf(you) + with.map { it.name })), Modifier.weight(1f))
+                    SmallFigure(people.toLong(), stringResource(Res.string.recap_joined, nameList(listOf(you) + with.map { it.name })), Modifier.weight(1f), maxLines = 200)
                 }
                 val reactions = recap.sent.values.sum() + recap.received.values.sum()
                 val dedications = recap.dedications.size + recap.otherDedications
@@ -194,8 +194,8 @@ fun CampRecapScreen(
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.semantics(mergeDescendants = true) {}) {
                         if (here != null) SongCover(SongArt(here.path, here.ref.mediaStoreId), size = 56.dp, shape = RoundedCornerShape(8.dp))
                         Column(Modifier.weight(1f)) {
-                            Text(loved.song.title, style = RowTitle, color = colors.onSurface)
-                            loved.song.artist?.let { Text(it, style = FigureLabel, color = colors.onSurfaceVariant) }
+                            Text(loved.song.title, style = RowTitle, color = colors.onSurface, maxLines = 100, overflow = TextOverflow.Ellipsis)
+                            loved.song.artist?.let { Text(it, style = FigureLabel, color = colors.onSurfaceVariant, maxLines = 100, overflow = TextOverflow.Ellipsis) }
                             Text(pluralStringResource(Res.plurals.recap_loved_reactions, times, formatCount(times)), style = FigureLabel, color = colors.onSurfaceVariant)
                             if (here != null && here.ref in favourites) Text(stringResource(Res.string.recap_in_favourites), style = FigureLabel, color = colors.onSurfaceVariant)
                         }
@@ -208,6 +208,8 @@ fun CampRecapScreen(
                 InsightsCard {
                     CardHead(stringResource(Res.string.recap_dedications_title), glyph(Glyph.SEND))
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // On a 320 dp phone with the largest text KJB's longest title takes 44 lines, two names 16 and a note 12. A backup
+                        // may bring 1,000 of these rows, which much past 100 lines each are too tall to draw.
                         dedications.forEach { dedication ->
                             val from = if (dedication.from == HuddlePhotos.OWN) you else checkNotNull(names[dedication.from]).name
                             val to = if (dedication.to == HuddlePhotos.OWN) you else checkNotNull(names[dedication.to]).name
@@ -218,9 +220,8 @@ fun CampRecapScreen(
                                     }
                                 }
                                 Column(Modifier.weight(1f)) {
-                                    recap.songs.firstOrNull { it.hash == dedication.hash }?.let { Text(it.song.title, style = RowTitle, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) }
-                                    Text(stringResource(Res.string.recap_dedication, from, to), style = FigureLabel, color = colors.onSurfaceVariant)
-                                    // The longest note KJB writes takes 12 lines on a 320 dp phone with the largest text.
+                                    recap.songs.firstOrNull { it.hash == dedication.hash }?.let { Text(it.song.title, style = RowTitle, color = colors.onSurface, maxLines = 50, overflow = TextOverflow.Ellipsis) }
+                                    Text(stringResource(Res.string.recap_dedication, from, to), style = FigureLabel, color = colors.onSurfaceVariant, maxLines = 20, overflow = TextOverflow.Ellipsis)
                                     dedication.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurface, maxLines = 15, overflow = TextOverflow.Ellipsis) }
                                 }
                             }
@@ -255,7 +256,7 @@ fun CampRecapScreen(
             if (heir != null || counts.isNotEmpty()) {
                 InsightsCard {
                     CardHead(stringResource(Res.string.recap_comings), glyph(Glyph.GROUP))
-                    if (heir != null) Text(stringResource(Res.string.recap_passed_mic, heir), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface)
+                    if (heir != null) Text(stringResource(Res.string.recap_passed_mic, heir), style = MaterialTheme.typography.bodyMedium, color = colors.onSurface, maxLines = 100, overflow = TextOverflow.Ellipsis)
                     if (counts.isNotEmpty()) Text(counts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
                 }
             }

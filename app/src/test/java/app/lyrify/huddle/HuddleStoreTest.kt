@@ -557,7 +557,7 @@ class HuddleStoreTest {
         )
         val restored = HuddleState().restored(backup, null)
         assertEquals("x x", restored.name)
-        assertEquals(listOf(friend("f1", "x x").copy(rename = "x x", taken = "x x"), friend("f2", "?")), restored.friends)
+        assertEquals(listOf(friend("f1", "x x").copy(rename = "x x", taken = "x x"), friend("f2", "?").copy(rename = null)), restored.friends)
         assertEquals(listOf(PastFriend("f3", "x x", 7_000), PastFriend("f4", "?", 7_000)), restored.past)
         assertEquals(listOf("x x", "?"), restored.joins.map { it.name })
         assertNull("asked for again", HuddleState().restored(HuddleState(name = "\n"), null).name)

@@ -32,6 +32,7 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -145,10 +146,10 @@ fun CardHead(title: String, icon: Int? = null, line: String? = null, action: (@C
 
 /** A small figure on the card's ground: [value] (counted up) over its [label]. */
 @Composable
-fun SmallFigure(value: Long, label: String, modifier: Modifier = Modifier, text: @Composable (Long) -> AnnotatedString = { countText(it) }) {
+fun SmallFigure(value: Long, label: String, modifier: Modifier = Modifier, maxLines: Int = Int.MAX_VALUE, text: @Composable (Long) -> AnnotatedString = { countText(it) }) {
     Column(modifier.background(MaterialTheme.colorScheme.surface, RoundedCornerShape(16.dp)).padding(10.dp).semantics(mergeDescendants = true) {}) {
         Counted(value, FigureValue, MaterialTheme.colorScheme.onSurface, text = text)
-        Text(label, style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(label, style = FigureLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
     }
 }
 

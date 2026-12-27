@@ -211,7 +211,7 @@ class CampRecapTest {
         compose.onAllNodesWithText("${tall.name} to ${tall.name}").assertCountEquals(CampRecap.LIST_MAX)
         fun lines(text: String) = compose.onAllNodesWithText(text, useUnmergedTree = true).let { all -> List(all.fetchSemanticsNodes().size) { layoutOf(all[it]).lineCount } }
         val row = CampRecap.LIST_MAX
-        assertEquals("the most loved song's title and artist, and the dedications' titles", listOf(100, 100) + List(row) { 50 }, lines(title.title))
+        assertEquals("the most loved song's title and artist, the dedications' titles and the reaction", listOf(100, 100) + List(row) { 50 } + 1, lines(title.title))
         assertEquals(List(row) { 20 }, lines("${tall.name} to ${tall.name}"))
         assertEquals(List(row) { 15 }, lines(recap.dedications.first().note!!))
         assertEquals(listOf(200), lines("You rocked it with ${tall.name} 🤘"))

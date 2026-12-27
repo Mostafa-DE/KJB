@@ -130,8 +130,13 @@ object Invites {
      * A name as KJB keeps it: control characters as spaces, spaces as one, no direction marks (they could make a name
      * read as another), at most [NAME_MAX] characters; null when nothing is left.
      */
-    fun cleanName(text: String): String? =
-        clip(text.map { if (it.isISOControl()) ' ' else it }.filterNot { it in DIRECTION_MARKS }.joinToString("").replace(SPACES, " "), NAME_MAX)
+    fun cleanName(text: String): String? = clean(text, NAME_MAX)
+
+    /** As [cleanName], with room for the number of a stand-in ("<name> 2", [Friend.taken]), under which a friend may have left too. */
+    internal fun cleanStandIn(text: String): String? = clean(text, NAME_MAX + 5)
+
+    private fun clean(text: String, max: Int): String? =
+        clip(text.map { if (it.isISOControl()) ' ' else it }.filterNot { it in DIRECTION_MARKS }.joinToString("").replace(SPACES, " "), max)
 
     /** The friendship's mailboxes and keys from the agreed [secret], the [token] and both public keys; [inviter]'s side or the joiner's. */
     private fun pairKeys(secret: ByteArray, token: ByteArray, inviterKey: ByteArray, joinerKey: ByteArray, inviter: Boolean): PairKeys {
