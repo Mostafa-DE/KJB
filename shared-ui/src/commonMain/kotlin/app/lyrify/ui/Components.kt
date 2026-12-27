@@ -724,6 +724,8 @@ fun ConfirmDialog(
                         .shadow(24.dp, DialogShape, ambientColor = chrome.shadow, spotColor = chrome.shadow)
                         .background(chrome.sheet, DialogShape)
                         .semantics { paneTitle = title }
+                        // Higher than the screen: the fields and buttons are scrolled to.
+                        .verticalScroll(rememberScrollState())
                         .padding(24.dp),
                 ) {
                     Box(

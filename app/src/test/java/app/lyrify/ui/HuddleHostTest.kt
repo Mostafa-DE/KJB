@@ -33,6 +33,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
@@ -43,6 +44,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
@@ -1636,6 +1638,31 @@ class HuddleHostTest {
         compose.waitForIdle()
         compose.onNodeWithText(sharedWords("huddle_passphrase_title")).assertDoesNotExist()
         compose.onNodeWithText(sharedWords("huddle_privacy_title")).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhoneWithTheLargestText() = passphraseReached()
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhone() = passphraseReached()
+
+    /** The dialog's words, then its two fields and two buttons, each whole on the screen once scrolled to. */
+    private fun passphraseReached() {
+        runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
+        compose.setContent { Shell { HuddlePage(onBack = {}) } }
+        waitFor(sharedWords("menu_more"))
+        compose.onNodeWithContentDescription(sharedWords("menu_more")).performClick()
+        compose.onNodeWithText(sharedWords("huddle_passphrase_title")).performClick()
+        waitFor(sharedWords("huddle_passphrase_text"))
+        val whole = listOf("huddle_passphrase_field", "huddle_passphrase_again", "remove_cancel", "huddle_passphrase_set").map { name ->
+            val node = compose.onNodeWithText(sharedWords(name))
+            runCatching { node.performScrollTo() }
+            val at = node.getUnclippedBoundsInRoot()
+            Triple(name, at.bottom - at.top >= 48.dp, at.top >= 0.dp && at.bottom <= 568.dp - 24.dp)
+        }
+        assertEquals(whole.map { (name) -> Triple(name, true, true) }, whole)
     }
 
     @Test
