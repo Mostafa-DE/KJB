@@ -4689,6 +4689,27 @@ class CampTest {
     }
 
     @Test
+    fun `a member who took the Camp over still keeps a friend's copy of its songs and a host who started it does not`() = runTest {
+        val net = camped(members = listOf("kit"))
+        wait(5_000)
+        val kit = net["kit"]
+        assertTrue(net["wren"].camp.leave(handTo = "f-kit"))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING, kit.view.phase)
+        val asks = kit.files.keepAsks.size
+        wait(5_000)
+        assertTrue(kit.files.keepAsks.size > asks, "hosting now, none here yet")
+        // The song looked for and not there, as on the phone that took over.
+        val starter = camped(members = listOf("kit"))["wren"]
+        starter.player.mine = emptyMap()
+        starter.camp.putView(starter.view.copy(copies = emptyMap(), lookedUp = emptySet()))
+        wait(5_000)
+        assertEquals(CampPhase.HOSTING to false, starter.view.phase to starter.view.ownQueue)
+        assertTrue("h-lantern" in starter.view.lookedUp && "h-lantern" !in starter.view.copies)
+        assertEquals(emptyList(), starter.files.keepAsks.toList(), "the host who started it")
+    }
+
+    @Test
     fun `a friend's copy asked for by the Camp's card counts for the looks and one from the stay before is still asked for`() = runTest {
         for (anew in listOf(false, true)) {
             val net = camped(members = listOf("kit")) { it.cards("wren") }

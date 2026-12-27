@@ -1975,7 +1975,7 @@ class SongFiles(
         // Asked each second while a Camp is on the song.
         if (kept != null && _incoming.value.values.none { it.file.hash == hash && it.listen }) return false
         var here = false
-        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true).also { here = true } else it }) } ?: return false
+        change { book -> book.copy(incoming = book.incoming.map { if (it.file.hash == hash && it.listen && (it.stage in UNDER_WAY || it.stage == FileStage.SAVED && it.saved?.let(phone::isFile) == true)) it.copy(yes = true).also { row -> if (row.stage == FileStage.SAVED) here = true } else it }) } ?: return false
         if (here) scope.launch { keepAsked() }
         return here
     }
