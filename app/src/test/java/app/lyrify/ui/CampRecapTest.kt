@@ -8,11 +8,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -196,6 +198,8 @@ class CampRecapTest {
             }
         }
         compose.onAllNodesWithText("You to You").assertCountEquals(CampRecap.LIST_MAX)
+        assertEquals(2, layoutOf(compose.onAllNodesWithText(title.title, useUnmergedTree = true).onFirst()).lineCount)
+        assertEquals(15, layoutOf(compose.onAllNodesWithText(recap.dedications.first().note!!, useUnmergedTree = true).onFirst()).lineCount)
         compose.onNodeWithText("Relive it in Insights").performScrollTo().assertExists()
     }
 
@@ -207,11 +211,11 @@ class CampRecapTest {
         val notes = listOf("W", "語", "🤘").flatMap { letter -> (1..20).map { n -> (letter.repeat(n) + " ").repeat(60).take(Messages.CAMP_NOTE_MAX / letter.length * letter.length).trim() } }.distinct()
         val recap = quiet.copy(dedications = notes.map { RecapDedication(wren.id, HuddlePhotos.OWN, "h-lantern", it) })
         compose.setContent { LyrifyTheme { CampRecapScreen(recap, listOf(wren, auk), library, emptySet(), onClose = {}, onSave = { _, _ -> }, onInsights = null) } }
-        val cut = notes.filter { note ->
-            mutableListOf<TextLayoutResult>().also { compose.onNodeWithText(note, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single().hasVisualOverflow
-        }
-        assertEquals(emptyList<String>(), cut)
+        assertEquals(emptyList<String>(), notes.filter { layoutOf(compose.onNodeWithText(it, useUnmergedTree = true)).hasVisualOverflow })
     }
+
+    private fun layoutOf(text: SemanticsNodeInteraction): TextLayoutResult =
+        mutableListOf<TextLayoutResult>().also { text.fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action?.invoke(it) }.single()
 
     @Test
     fun aCampAtEveryLimitOfABackupHasItsRowInInsights() {
