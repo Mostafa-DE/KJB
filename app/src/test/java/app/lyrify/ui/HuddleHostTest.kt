@@ -35,6 +35,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
@@ -1660,7 +1661,7 @@ class HuddleHostTest {
     @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
     fun theBackupPassphrasesFieldsAndButtonsAreReachedOnASmallPhoneOverTheKeyboardWithTheLargestText() = passphraseReached(keyboard = 260.dp)
 
-    /** The dialog's words, then its two fields and two buttons, each whole on the screen once scrolled to. */
+    /** The dialog's words, then its two fields and two buttons, each whole on the screen once scrolled to, and cut off by nothing. */
     private fun passphraseReached(keyboard: Dp = 0.dp) {
         runBlocking { HuddleFiles.of(compose.activity).change { HuddleState(name = "Kit") } }
         compose.setContent { Shell { HuddlePage(onBack = {}) } }
@@ -1680,7 +1681,7 @@ class HuddleHostTest {
             val node = compose.onNodeWithText(sharedWords(name))
             node.performScrollTo()
             val at = node.getUnclippedBoundsInRoot()
-            Triple(name, at.bottom - at.top >= 48.dp, at.top >= 0.dp && at.bottom <= 568.dp - keyboard - 24.dp)
+            Triple(name, at.bottom - at.top >= 48.dp, at == node.getBoundsInRoot() && at.bottom <= 568.dp - keyboard)
         }
         assertEquals(whole.map { (name) -> Triple(name, true, true) }, whole)
     }
