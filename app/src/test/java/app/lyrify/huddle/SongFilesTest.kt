@@ -54,8 +54,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
@@ -6249,6 +6251,9 @@ class SongFilesTest {
         /** What runs in the scope for as long as it lives (the book's flow): not the run's work. */
         private var idle = 0
 
+        /** The one job [SongFiles.start] leaves running, which reads the lists on: not the run's work either. */
+        private var standing: Job? = null
+
         @Volatile private var live = false
 
         /** A Camp ended and the next not begun: rows that turn temporary meanwhile are an ended Camp's too (inv 5). */
@@ -6616,12 +6621,15 @@ class SongFilesTest {
                 files.start()
                 tellTags()
             }
-            // The lists' flow too, from the start on.
-            idle++
+            val until = System.nanoTime() + 10_000_000_000
+            while (receiver.phone.listing.isEmpty()) if (System.nanoTime() > until) fail("the lists are not read on") else Thread.sleep(5)
+            standing = scope.coroutineContext[Job]!!.children.single { job -> receiver.phone.listing.any { job.holds(it) } }
         }
 
+        private fun Job.holds(other: Job): Boolean = this === other || children.any { it.holds(other) }
+
         /** The run's jobs going, and those of them held at a gate still shut. */
-        private fun busy() = scope.coroutineContext[Job]!!.children.count { it.isActive } - idle
+        private fun busy() = scope.coroutineContext[Job]!!.children.count { it.isActive && it !== standing } - idle
 
         // One let through, though not woken yet, runs on till done (soak seed 132, council r10).
         private fun gated() = gets.count { it !in open } + if (landingOpen.get()) 0 else landings.get()
@@ -10947,7 +10955,18 @@ class SongFilesTest {
         /** The playlists and Favourites ([FilePhone.playlists]). */
         var playlists: PlaylistsState? by lists::value
 
-        override fun playlists(): Flow<PlaylistsState?> = lists
+        override fun playlists(): Flow<PlaylistsState?> = flow {
+            val job = currentCoroutineContext().job
+            listing += job
+            try {
+                emitAll(lists)
+            } finally {
+                listing -= job
+            }
+        }
+
+        /** The jobs reading [playlists] now. */
+        val listing: MutableSet<Job> = ConcurrentHashMap.newKeySet()
 
         override suspend fun updatePlaylists(change: (PlaylistsState) -> PlaylistsState): Boolean = lists.value?.let { lists.compareAndSet(it, change(it)) } == true
 
