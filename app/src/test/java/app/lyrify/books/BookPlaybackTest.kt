@@ -1212,6 +1212,36 @@ class BookPlaybackTest {
     }
 
     @Test
+    fun `a pause as the player comes back from a song to a finished book, before it says so, is no listen`() = runTest {
+        val run = driving()
+        run.store.markFinished(book)
+        run.playing = null
+        run.driver.songStarted(uid = 9, lap = false, natural = false)
+        run.driver.playingChanged(true)
+        run.playing = PlayingBook(book, 1)
+        run.port.positionMs = 308_000
+        run.driver.playingChanged(false)
+        run.driver.songStarted(uid = 2, lap = false, natural = false)
+        run.driver.stopped()
+        runCurrent()
+        assertTrue(run.store.state.value.entryOf(book)!!.finished)
+    }
+
+    @Test
+    fun `an opened file of a finished book, played and left paused, is a listen once it goes on as the book`() = runTest {
+        val opened = QueueBook().play(listOf(parts[0].ref), 0, QueueSource(SourceKind.OPENED, "", ""), now = 100).book.place(0, 400_000)
+        for (late in listOf(false, true)) {
+            val run = Late(this, BookState().finished(book, now = 50), queues = opened, fails = late)
+            run.core.openedIntoBook(library, run.store, { null }) { true }
+            run.fails = false
+            advanceTimeBy(31_000)
+            runCurrent()
+            assertFalse("late: $late", run.finished)
+            assertEquals("late: $late", BookPlace(0, 400_000), run.store.state.value.placeOf(book))
+        }
+    }
+
+    @Test
     fun `a restore's Finished never moves the player, and stays while the book is paused`() = runTest {
         for (plays in listOf(true, false)) {
             val run = Late(this, keptAt(1, 300_000), fails = false)
