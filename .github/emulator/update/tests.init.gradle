@@ -1,0 +1,29 @@
+// Beside the build files, which stay as they are. -PnoLiveName, for 4.6.0's tree alone: its second Huddle name, which has
+// no switch there, is huddle.invalid too, in every build type. -PtestsTo=<folder>, with :app:testsTo: the unit tests are
+// built, and how to start them is written there, so that they run without Gradle where there is no network.
+allprojects { p ->
+    p.plugins.withId('com.android.application') {
+        if (p.path == ':app' && p.hasProperty('noLiveName')) {
+            p.extensions.getByName('androidComponents').finalizeDsl({ ext ->
+                ext.defaultConfig.buildConfigField('String', 'HUDDLE_DOMAIN', '"huddle.invalid"')
+            } as org.gradle.api.Action)
+        }
+    }
+    p.afterEvaluate {
+        if (p.path == ':app' && p.hasProperty('testsTo')) {
+            p.tasks.register('testsTo') { t ->
+                def test = p.tasks.named('testDebugUnitTest').get()
+                t.inputs.files(test.classpath)
+                t.dependsOn(test.testClassesDirs)
+                def out = new File(p.property('testsTo').toString())
+                t.doLast {
+                    out.mkdirs()
+                    new File(out, 'classpath').text = test.classpath.files.findAll { it.exists() }.join(':')
+                    new File(out, 'java').text = test.javaLauncher.get().executablePath.asFile.path
+                    new File(out, 'options').text = (test.jvmArgs + test.systemProperties.collect { k, v -> "-D$k=$v" }).join('\n')
+                    new File(out, 'folder').text = test.workingDir.path
+                }
+            }
+        }
+    }
+}
